@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'SpaceGrotesk-Light';
+  src: url('./assets/fonts/SpaceGrotesk-Light.ttf') format('truetype')
+}
+
+@font-face {
+  font-family: 'SpaceGrotesk-Regular';
+  src: url('./assets/fonts/SpaceGrotesk-Regular.ttf') format('truetype')
+}
+
+@font-face {
+  font-family: 'SpaceGrotesk-Medium';
+  src: url('./assets/fonts/SpaceGrotesk-Medium.ttf') format('truetype')
+}
+
+@font-face {
+  font-family: 'SpaceGrotesk-Bold';
+  src: url('./assets/fonts/SpaceGrotesk-Bold.ttf') format('truetype')
+}
+
+body {
+  margin: 0;
+  font-family: 'SpaceGrotesk-Regular';
+}
+
+code {
+  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
+    monospace;
+}
