@@ -6,7 +6,7 @@ import ProjectsTable from './ProjectsTable';
 
 const Dashboard = () => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [industry, setIndustry] = useState('All Industry');
+  const [platform, setPlatform] = useState('All Platform');
   const [sortOrder, setSortOrder] = useState('Newest First');
   
   const { data: projects = [], isLoading } = useQuery({
@@ -14,27 +14,26 @@ const Dashboard = () => {
     queryFn: fetchProjects,
   });
   
-  // Filter projects based on search term and industry
+  // Filter projects based on search term and platform
   const filteredProjects = projects.filter(project => {
-    const matchesSearch = project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          project.description.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const matchesIndustry = industry === 'All Industry' || 
-                              project.industry === industry;
-    
-    return matchesSearch && matchesIndustry;
+    const title = project.title?.toLowerCase() || '';
+    const description = project.project_description?.toLowerCase() || '';
+    const matchesSearch = title.includes(searchTerm.toLowerCase()) || description.includes(searchTerm.toLowerCase());
+    const matchesPlatform = platform === 'All Platform' || project.project_platform === platform;
+    return matchesSearch && matchesPlatform;
   });
+  
   
   // Sort projects based on sort order
   const sortedProjects = [...filteredProjects].sort((a, b) => {
     if (sortOrder === 'Newest First') {
-      return new Date(b.createdAt) - new Date(a.createdAt);
+      return new Date(b.createdDate) - new Date(a.createdDate);
     } else if (sortOrder === 'Oldest First') {
-      return new Date(a.createdAt) - new Date(b.createdAt);
+      return new Date(a.createdDate) - new Date(b.createdDate);
     } else if (sortOrder === 'Name (A-Z)') {
-      return a.name.localeCompare(b.name);
+      return a.title.localeCompare(b.title);
     } else if (sortOrder === 'Name (Z-A)') {
-      return b.name.localeCompare(a.name);
+      return b.title.localeCompare(a.title);
     }
     return 0;
   });
@@ -43,15 +42,9 @@ const Dashboard = () => {
     <div className="p-6">
       <div className="flex justify-between items-center mb-6">
         <div>
-          <h1 className="text-2xl font-bold">Dashboard</h1>
+          <h1 className="text-2xl font-bold">XDR</h1>
           <p className="text-gray-600">Manage and SDR Project Modules</p>
         </div>
-        <Link to="/projects/new" className="bg-[#292c89] text-white px-4 py-2 rounded-md flex items-center">
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
-          </svg>
-          Create New Project
-        </Link>
       </div>
 
       <div className="bg-white rounded-md shadow-sm p-6">
@@ -60,7 +53,7 @@ const Dashboard = () => {
         <div className="flex justify-between mb-4">
           <input 
             type="text" 
-            placeholder="Search by title, industry, or level" 
+            placeholder="Search projects" 
             className="px-4 py-2 border rounded-md w-1/3"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -68,15 +61,13 @@ const Dashboard = () => {
           <div className="flex space-x-2">
             <select 
               className="px-4 py-2 border rounded-md"
-              value={industry}
-              onChange={(e) => setIndustry(e.target.value)}
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
             >
-              <option>All Industry</option>
-              <option>Telecom</option>
-              <option>Emergency Services</option>
-              <option>Logistics</option>
-              <option>Aviation</option>
-              <option>Meteorology</option>
+              <option>All Platform</option>
+              <option>Web</option>
+              <option>iOS</option>
+              <option>Android</option>
             </select>
             <select 
               className="px-4 py-2 border rounded-md"
@@ -97,6 +88,7 @@ const Dashboard = () => {
           <ProjectsTable projects={sortedProjects} />
         )}
       </div>
+
     </div>
   );
 };

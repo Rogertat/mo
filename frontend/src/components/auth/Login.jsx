@@ -23,7 +23,7 @@ const Login = () => {
   useEffect(() => {
     const authToken = localStorage.getItem('authToken');
     if (authToken) {
-      navigate({ to: '/' });
+      navigate({ to: '/dashboard' });
     }
   }, [navigate]);
 
@@ -92,7 +92,7 @@ const Login = () => {
       {/* Left Panel - Blue Background */}
       <div className="hidden md:flex md:w-1/2 bg-indigo-800 justify-center items-center">
         <div className="text-white text-4xl font-bold px-10">
-          X-DR
+          Xelera
         </div>
       </div>
       
