@@ -2,7 +2,7 @@
 // This file contains functions for interacting with the projects API
 
 // Get API base URL from environment variables or fallback to localhost
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL;
 
 /**
  * Fetch all projects
