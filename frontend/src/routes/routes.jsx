@@ -10,31 +10,59 @@ import {
 import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
+import ProjectsListing from '../components/dashboard/ProjectsListing';
+import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
-// Define a simple root route
+
+// Define root route (empty shell)
 const rootRoute = createRootRoute({
   component: () => <Outlet />
 });
 
-// Login route (public)
+// App layout route (protected routes with sidebar)
+const appLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'appLayout',
+  component: RootLayout
+});
+
+// Login route (public) directly under root
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  component: Login,
+  component: Login, // Use Login component directly
 });
 
-// Dashboard route
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
+// Dashboard route under appLayout
+const dashboardRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
   path: '/',
-  component: RootLayout,
+  component: ProjectsListing,
 });
 
-// Simple route tree without auth protection for debugging
+const projectsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/projects',
+  component: Dashboard,
+});
+
+// Project details route
+const projectDetailsRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: '/projects/$projectId/details',
+  component: ProjectDetailsScreen,
+});
+
+// Route tree with proper nesting
 const routeTree = rootRoute.addChildren([
   loginRoute,
-  indexRoute
+  appLayoutRoute.addChildren([
+    dashboardRoute,
+    projectsRoute,
+    projectDetailsRoute
+  ])
 ]);
 
 // Create router
 export const router = createRouter({ routeTree });
+export { projectDetailsRoute };

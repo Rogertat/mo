@@ -1,54 +1,237 @@
-// Mock API functions for projects
-// Replace these with actual API calls in production
+// API functions for projects
+// This file contains functions for interacting with the projects API
 
-// Fetch all projects
+// Get API base URL from environment variables or fallback to localhost
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+
+/**
+ * Fetch all projects
+ * @returns {Promise<Array>} Array of project objects
+ */
 export const fetchProjects = async () => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 500));
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects`);
     
-    return [
-        { id: 1, name: 'Aircraft Traffic Analytics', description: 'Collect and analyze ADS-B data to monitor air traffic patterns and density.', industry: 'Aviation', createdAt: '2025-05-12' },
-        { id: 2, name: 'Maritime Vessel Tracking', description: 'Use AIS signal analysis to track ships and analyze maritime logistics.', industry: 'Logistics', createdAt: '2025-05-11' },
-        { id: 3, name: 'Spectrum Occupancy Analysis', description: 'Analyze spectrum usage over time to detect high-usage bands and interference.', industry: 'Telecom', createdAt: '2025-05-10' },
-        { id: 4, name: 'Weather Satellite Imaging', description: 'Capture and decode NOAA satellite images; analyze cloud cover trends.', industry: 'Meteorology', createdAt: '2025-05-09' },
-        { id: 5, name: 'RF Signal Fingerprinting', description: 'Identify and classify RF sources using machine learning on I/Q samples.', industry: 'Security', createdAt: '2025-05-08' },
-        { id: 6, name: 'Public Safety Scanner', description: 'Analyze radio traffic (e.g., police, fire) to identify incident frequency trends.', industry: 'Emergency Services', createdAt: '2025-05-07' },
-        { id: 7, name: 'Broadcast Monitoring', description: 'Monitor and log radio/TV broadcasts for compliance and content analysis.', industry: 'Media', createdAt: '2025-05-06' },
-        { id: 8, name: 'Cell Tower Location Mapping', description: 'Triangulate and analyze LTE/4G tower signals for coverage mapping.', industry: 'Telecom', createdAt: '2025-05-05' },
-        { id: 9, name: 'Drone Detection System', description: 'Detect and classify drone RF signatures in restricted areas.', industry: 'Security', createdAt: '2025-05-04' },
-        { id: 10, name: 'Amateur Radio Trend Analysis', description: 'Monitor ham radio bands to study usage trends and global communication.', industry: 'Hobbyist', createdAt: '2025-05-03' },
-      ];
-      
-  };
-  
-  // Create a new project
-  export const createProject = async (project) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 800));
-    console.log('Creating project:', project);
-    return { ...project, id: Math.floor(Math.random() * 1000), createdAt: new Date().toISOString().split('T')[0] };
-  };
-  
-  // Update project
-  export const updateProject = async (id, projectData) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 600));
-    console.log('Updating project:', id, projectData);
-    return { ...projectData, id, updatedAt: new Date().toISOString().split('T')[0] };
-  };
-  
-  // Delete project
-  export const deleteProject = async (id) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 500));
-    console.log('Deleting project:', id);
-    return { success: true };
-  };
-  
-  // Change password API call
-  export const changePassword = async (passwordData) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 700));
-    console.log('Changing password:', passwordData);
-    return { success: true, message: 'Password changed successfully' };
-  };
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data.projects || data; // Handle different API response formats
+  } catch (error) {
+    console.error('Error fetching projects:', error);
+    throw error; // Re-throw to allow React Query to handle the error
+  }
+};
+
+/**
+ * Create a new project
+ * @param {Object} projectData - Project data
+ * @returns {Promise<Object>} Created project
+ */
+export const createProject = async (projectData) => {
+  try {
+    // Format project data for API
+    const formattedData = {
+      title: projectData.projectName,
+      owner: "Admin", // This could be dynamic based on logged-in user
+      created_date: new Date().toISOString(),
+      xdr_status: 40,
+      tagxpert_status: 40,
+      project_type: projectData.platform || "Web",
+      project_name: projectData.projectName,
+      project_description: projectData.description,
+      project_industry: projectData.industry,
+      project_platform: projectData.platform,
+      project_domain_url: projectData.domainUrl,
+      project_environment: projectData.environment,
+      project_analytics_tool: projectData.analyticsTool
+    };
+    
+    const response = await fetch(`${API_BASE_URL}/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // Add any authentication headers here if needed
+      },
+      body: JSON.stringify(formattedData),
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+    }
+    
+    return response.json();
+  } catch (error) {
+    console.error('Error creating project:', error);
+    throw error;
+  }
+};
+
+/**
+ * Update an existing project
+ * @param {string|number} id - Project ID
+ * @param {Object} projectData - Updated project data
+ * @returns {Promise<Object>} Updated project
+ */
+export const updateProject = async (id, projectData) => {
+  try {
+    // Format the project data for the API
+    const formattedData = {
+      // Add only the fields that can be updated
+      project_name: projectData.projectName,
+      project_description: projectData.description,
+      project_industry: projectData.industry,
+      project_platform: projectData.platform,
+      project_domain_url: projectData.domainUrl,
+      project_environment: projectData.environment,
+      project_analytics_tool: projectData.analyticsTool
+    };
+    
+    const response = await fetch(`${API_BASE_URL}/projects/${id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        // Add any authentication headers here if needed
+      },
+      body: JSON.stringify(formattedData),
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+    }
+    
+    return response.json();
+  } catch (error) {
+    console.error('Error updating project:', error);
+    throw error;
+  }
+};
+
+/**
+ * Delete a project
+ * @param {string|number} id - Project ID
+ * @returns {Promise<Object>} Response object indicating success
+ */
+export const deleteProject = async (id) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${id}`, {
+      method: 'DELETE',
+      headers: {
+        // Add any authentication headers here if needed
+      },
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
+    }
+    
+    return { success: true, id };
+  } catch (error) {
+    console.error('Error deleting project:', error);
+    throw error;
+  }
+};
+
+/**
+ * Fetch a single project by ID
+ * @param {string|number} id - Project ID
+ * @returns {Promise<Object>} Project object
+ */
+export const fetchProjectById = async (id) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${id}`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    return response.json();
+  } catch (error) {
+    console.error(`Error fetching project with ID ${id}:`, error);
+    throw error;
+  }
+};
+
+/**
+ * Fetch all available analytics tools
+ * @returns {Promise<Array>} Array of analytics tools objects
+ */
+export const fetchAnalyticsTools = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/analytics-tools`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data.data || []; // Return the data array from the response
+  } catch (error) {
+    console.error('Error fetching analytics tools:', error);
+    throw error;
+  }
+};
+
+/**
+ * Fetch all available environments
+ * @returns {Promise<Array>} Array of environments objects
+ */
+export const fetchEnvironments = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/environments`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data.data || []; // Return the data array from the response
+  } catch (error) {
+    console.error('Error fetching environments:', error);
+    throw error;
+  }
+};
+
+/**
+ * Fetch all available platforms
+ * @returns {Promise<Array>} Array of platforms objects
+ */
+export const fetchPlatforms = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/platforms`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data.data || []; // Return the data array from the response
+  } catch (error) {
+    console.error('Error fetching platforms:', error);
+    throw error;
+  }
+};
+
+/**
+ * Fetch all available industries
+ * @returns {Promise<Array>} Array of industries objects
+ */
+export const fetchIndustries = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/industries`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data.data || []; // Return the data array from the response
+  } catch (error) {
+    console.error('Error fetching industries:', error);
+    throw error;
+  }
+};
