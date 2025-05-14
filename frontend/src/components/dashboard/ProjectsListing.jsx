@@ -216,7 +216,7 @@ const ProjectsListing = () => {
                                         </div>
 
                                         <div className="mt-2 pt-2">
-                                            <h4 className="font-medium">Project Summary</h4>
+                                            <h4 className="font-medium">{project.project_description}</h4>
 
                                             {/* Progress Bars */}
                                             <div className="mt-2 space-y-3 border-t pt-3">

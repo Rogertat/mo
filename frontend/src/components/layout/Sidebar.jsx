@@ -45,7 +45,7 @@ const Sidebar = () => {
             </svg>
             XDR
           </Link>
-
+{/* 
           <Link
             to="/#"
             className="py-2 px-4 rounded text-gray-700 hover:text-white hover:bg-[#249e5e] transition-colors flex items-center"
@@ -88,7 +88,7 @@ const Sidebar = () => {
               <path d="M13 7a3 3 0 11-6 0 3 3 0 016 0zm-7.53 1.06A5.97 5.97 0 004 10a6 6 0 0012 0 5.97 5.97 0 00-1.47-1.94 1.5 1.5 0 10-2.06 2.06A3.99 3.99 0 0110 14a3.99 3.99 0 01-2.47-.88 1.5 1.5 0 10-2.06-2.06z" />
             </svg>
             Xyndicate
-          </Link>
+          </Link> */}
         </div>
 
         <div className="mt-auto px-4 py-3 border-t border-[#d3d3d3]">
