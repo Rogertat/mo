@@ -1,7 +1,6 @@
-# main.py
 from fastapi import FastAPI, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, desc
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, desc, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from typing import List, Optional, Dict
@@ -54,7 +53,6 @@ class User(UserBase):
     class Config:
         orm_mode = True
 
-
 class Platform(BaseModel):
     id: int
     name: str
@@ -70,7 +68,7 @@ def verify_password(plain_password, hashed_password):
 def get_password_hash(password):
     return pwd_context.hash(password)
 
-# Define SQLAlchemy models
+# Define SQLAlchemy models for Projects
 class ProjectDB(Base):
     __tablename__ = "projects"
     
@@ -88,6 +86,55 @@ class ProjectDB(Base):
     project_domain_url = Column(String, nullable=True)
     project_environment = Column(String, nullable=True)
     project_analytics_tool = Column(String, nullable=True)
+
+# New model classes for additional tables
+class GoalDB(Base):
+    __tablename__ = "goals"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class KpiCategoryDB(Base):
+    __tablename__ = "kpi_categories"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class KpiDB(Base):
+    __tablename__ = "kpis"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class TypeDB(Base):
+    __tablename__ = "types"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class MetricDB(Base):
+    __tablename__ = "metrics"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class DimensionDB(Base):
+    __tablename__ = "dimensions"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class EvarDB(Base):
+    __tablename__ = "evars"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class PropertyDB(Base):
+    __tablename__ = "properties"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
 
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
@@ -128,6 +175,24 @@ class Project(ProjectBase):
     class Config:
         orm_mode = True
 
+# Base model for common category items
+class CategoryBase(BaseModel):
+    name: str
+    is_active: Optional[bool] = True
+
+class CategoryCreate(CategoryBase):
+    pass
+
+class CategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class Category(CategoryBase):
+    id: int
+    
+    class Config:
+        orm_mode = True
+
 # Sample data for metadata - simplified version with only id and name
 SAMPLE_METADATA = {
     "industries": [
@@ -156,6 +221,90 @@ SAMPLE_METADATA = {
         {"id": 4, "name": "Matomo"},
         {"id": 5, "name": "Other"}
     ]
+}
+
+# Sample data for new entity tables
+SAMPLE_ENTITY_DATA = {
+  "goals": [
+    "Boost customer signups",
+    "Increase form submissions",
+    "Enhance lead conversions",
+    "Improve application rates",
+    "Drive user engagement",
+    "Maximize lead quality",
+    "Reduce form abandonment",
+    "Accelerate onboarding",
+    "Increase checkout completions",
+    "Capture high-intent traffic"
+  ],
+  "kpi_categories": [
+    "Conversion",
+    "Acquisition",
+    "Engagement",
+    "Retention",
+    "Performance",
+    "Quality",
+    "Funnel Progression",
+    "Lead Management",
+    "User Behavior",
+    "Form Efficiency"
+  ],
+  "kpis": [
+    "Form Completion Rate",
+    "Lead Conversion Rate",
+    "Click-through Rate",
+    "Signup Rate",
+    "Abandonment Rate",
+    "Return Visitor Rate",
+    "Time to Complete",
+    "Field Drop-off Rate",
+    "Page Interaction Rate",
+    "Checkout Completion Rate"
+  ],
+  "type": [
+    "metrics",
+    "dimension"
+  ],
+  "metrics": [
+    "Form Started",
+    "Form Submitted",
+    "Page View",
+    "Click",
+    "Field Focus",
+    "Field Blur",
+    "Validation Error",
+    "Form Success",
+    "Form Error",
+    "Session Start"
+  ],
+  "dimension": [
+    "eVar",
+    "property"
+  ],
+  "eVar": [
+    "eVar41",
+    "eVar42",
+    "eVar43",
+    "eVar44",
+    "eVar45",
+    "eVar46",
+    "eVar47",
+    "eVar48",
+    "eVar49",
+    "eVar50"
+  ],
+  "property": [
+    "Form Type",
+    "Source",
+    "Page Name",
+    "Error Type",
+    "Campaign",
+    "Device Type",
+    "Field Name",
+    "User Type",
+    "Segment",
+    "Browser"
+  ]
 }
 
 # Create database tables
@@ -194,7 +343,7 @@ class AdminAuth(AuthenticationBackend):
             return False
         return True
 
-# SQLAdmin Model View
+# SQLAdmin Model Views
 class ProjectAdmin(ModelView, model=ProjectDB):
     column_list = [ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
                   ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
@@ -208,10 +357,61 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     column_details_exclude_list = []
     column_default_sort = ("created_date", True)
 
+# Admin views for new entities
+class GoalAdmin(ModelView, model=GoalDB):
+    column_list = [GoalDB.id, GoalDB.name, GoalDB.is_active]
+    column_searchable_list = [GoalDB.name]
+    column_sortable_list = [GoalDB.id, GoalDB.name]
+
+class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
+    column_list = [KpiCategoryDB.id, KpiCategoryDB.name, KpiCategoryDB.is_active]
+    column_searchable_list = [KpiCategoryDB.name]
+    column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
+
+class KpiAdmin(ModelView, model=KpiDB):
+    column_list = [KpiDB.id, KpiDB.name, KpiDB.is_active]
+    column_searchable_list = [KpiDB.name]
+    column_sortable_list = [KpiDB.id, KpiDB.name]
+
+class TypeAdmin(ModelView, model=TypeDB):
+    column_list = [TypeDB.id, TypeDB.name, TypeDB.is_active]
+    column_searchable_list = [TypeDB.name]
+    column_sortable_list = [TypeDB.id, TypeDB.name]
+
+class MetricAdmin(ModelView, model=MetricDB):
+    column_list = [MetricDB.id, MetricDB.name, MetricDB.is_active]
+    column_searchable_list = [MetricDB.name]
+    column_sortable_list = [MetricDB.id, MetricDB.name]
+
+class DimensionAdmin(ModelView, model=DimensionDB):
+    column_list = [DimensionDB.id, DimensionDB.name, DimensionDB.is_active]
+    column_searchable_list = [DimensionDB.name]
+    column_sortable_list = [DimensionDB.id, DimensionDB.name]
+
+class EvarAdmin(ModelView, model=EvarDB):
+    column_list = [EvarDB.id, EvarDB.name, EvarDB.is_active]
+    column_searchable_list = [EvarDB.name]
+    column_sortable_list = [EvarDB.id, EvarDB.name]
+
+class PropertyAdmin(ModelView, model=PropertyDB):
+    column_list = [PropertyDB.id, PropertyDB.name, PropertyDB.is_active]
+    column_searchable_list = [PropertyDB.name]
+    column_sortable_list = [PropertyDB.id, PropertyDB.name]
+
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
 admin = Admin(app, engine, authentication_backend=authentication_backend)
 admin.add_view(ProjectAdmin)
+
+# Add new admin views
+admin.add_view(GoalAdmin)
+admin.add_view(KpiCategoryAdmin)
+admin.add_view(KpiAdmin)
+admin.add_view(TypeAdmin)
+admin.add_view(MetricAdmin)
+admin.add_view(DimensionAdmin)
+admin.add_view(EvarAdmin)
+admin.add_view(PropertyAdmin)
 
 # Add CORS middleware
 app.add_middleware(
@@ -285,6 +485,66 @@ def init_sample_data(db: Session):
         
         db.add_all(sample_projects)
         db.commit()
+    
+    # Initialize sample data for new entity tables
+    # Goals
+    if db.query(GoalDB).count() == 0:
+        goals = [GoalDB(name=goal) for goal in SAMPLE_ENTITY_DATA["goals"]]
+        db.add_all(goals)
+        db.commit()
+    
+    # KPI Categories
+    if db.query(KpiCategoryDB).count() == 0:
+        categories = [KpiCategoryDB(name=cat) for cat in SAMPLE_ENTITY_DATA["kpi_categories"]]
+        db.add_all(categories)
+        db.commit()
+    
+    # KPIs
+    if db.query(KpiDB).count() == 0:
+        kpis = [KpiDB(name=kpi) for kpi in SAMPLE_ENTITY_DATA["kpis"]]
+        db.add_all(kpis)
+        db.commit()
+    
+    # Types
+    if db.query(TypeDB).count() == 0:
+        types = [TypeDB(name=t) for t in SAMPLE_ENTITY_DATA["type"]]
+        db.add_all(types)
+        db.commit()
+    
+    # Metrics
+    if db.query(MetricDB).count() == 0:
+        metrics = [MetricDB(name=metric) for metric in SAMPLE_ENTITY_DATA["metrics"]]
+        db.add_all(metrics)
+        db.commit()
+    
+    # Dimensions
+    if db.query(DimensionDB).count() == 0:
+        dimensions = [DimensionDB(name=dim) for dim in SAMPLE_ENTITY_DATA["dimension"]]
+        db.add_all(dimensions)
+        db.commit()
+    
+    # eVars
+    if db.query(EvarDB).count() == 0:
+        evars = [EvarDB(name=evar) for evar in SAMPLE_ENTITY_DATA["eVar"]]
+        db.add_all(evars)
+        db.commit()
+    
+    # Properties
+    if db.query(PropertyDB).count() == 0:
+        properties = [PropertyDB(name=prop) for prop in SAMPLE_ENTITY_DATA["property"]]
+        db.add_all(properties)
+        db.commit()
+    
+    # Create a sample admin user if no users exist
+    if db.query(UserDB).count() == 0:
+        admin_user = UserDB(
+            name="Admin User",
+            email="admin@example.com",
+            role="admin",
+            hashed_password=get_password_hash("admin123")
+        )
+        db.add(admin_user)
+        db.commit()
 
 # Initialize database with sample data on startup
 @app.on_event("startup")
@@ -310,6 +570,7 @@ def create_industry(industry: Industry):
     SAMPLE_METADATA["industries"].append(new_industry)
     
     return new_industry
+
 # DELETE endpoint to remove an industry by ID
 @app.delete("/api/industries/{industry_id}", response_model=dict)
 def delete_industry(industry_id: int):
@@ -340,6 +601,7 @@ def create_platform(platform: Platform):
     SAMPLE_METADATA["platforms"].append(new_platform)
     
     return new_platform
+
 # DELETE endpoint to remove a platform by ID
 @app.delete("/api/platforms/{platform_id}", response_model=dict)
 def delete_platform(platform_id: int):
@@ -362,7 +624,7 @@ def get_environments():
 def get_analytics_tools():
     return {"data": SAMPLE_METADATA["analytics_tools"]}
 
-# API Routes
+# Project API Routes
 @app.get("/api/projects", response_model=dict)
 def get_projects(
     owner: Optional[str] = None,
@@ -613,6 +875,486 @@ def list_users(
     users = query.offset(skip).limit(limit).all()
     
     return users
+
+# GOALS API
+@app.get("/api/goals", response_model=Dict)
+def get_goals(db: Session = Depends(get_db)):
+    """Get all goals"""
+    goals = db.query(GoalDB).all()
+    return {
+        "count": len(goals),
+        "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
+    }
+
+@app.get("/api/goals/{goal_id}", response_model=Dict)
+def get_goal(goal_id: int, db: Session = Depends(get_db)):
+    """Get a specific goal by ID"""
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
+
+@app.post("/api/goals", response_model=Dict, status_code=201)
+def create_goal(goal: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new goal"""
+    db_goal = GoalDB(name=goal.name, is_active=goal.is_active)
+    
+    db.add(db_goal)
+    db.commit()
+    db.refresh(db_goal)
+    
+    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+
+@app.put("/api/goals/{goal_id}", response_model=Dict)
+def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing goal"""
+    db_goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if db_goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Update fields if provided
+    if goal_update.name is not None:
+        db_goal.name = goal_update.name
+    if goal_update.is_active is not None:
+        db_goal.is_active = goal_update.is_active
+    
+    db.commit()
+    db.refresh(db_goal)
+    
+    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+
+@app.delete("/api/goals/{goal_id}", response_model=Dict)
+def delete_goal(goal_id: int, db: Session = Depends(get_db)):
+    """Delete a goal"""
+    db_goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if db_goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    db.delete(db_goal)
+    db.commit()
+    
+    return {"message": "Goal deleted successfully"}
+
+# KPI CATEGORIES API
+@app.get("/api/kpi-categories", response_model=Dict)
+def get_kpi_categories(db: Session = Depends(get_db)):
+    """Get all KPI categories"""
+    categories = db.query(KpiCategoryDB).all()
+    return {
+        "count": len(categories),
+        "data": [{"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in categories]
+    }
+
+@app.get("/api/kpi-categories/{category_id}", response_model=Dict)
+def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
+    """Get a specific KPI category by ID"""
+    category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    return {"id": category.id, "name": category.name, "is_active": category.is_active}
+
+@app.post("/api/kpi-categories", response_model=Dict, status_code=201)
+def create_kpi_category(category: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new KPI category"""
+    db_category = KpiCategoryDB(name=category.name, is_active=category.is_active)
+    
+    db.add(db_category)
+    db.commit()
+    db.refresh(db_category)
+    
+    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+
+@app.put("/api/kpi-categories/{category_id}", response_model=Dict)
+def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing KPI category"""
+    db_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if db_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Update fields if provided
+    if category_update.name is not None:
+        db_category.name = category_update.name
+    if category_update.is_active is not None:
+        db_category.is_active = category_update.is_active
+    
+    db.commit()
+    db.refresh(db_category)
+    
+    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+
+@app.delete("/api/kpi-categories/{category_id}", response_model=Dict)
+def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
+    """Delete a KPI category"""
+    db_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if db_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    db.delete(db_category)
+    db.commit()
+    
+    return {"message": "KPI category deleted successfully"}
+
+# KPIS API
+@app.get("/api/kpis", response_model=Dict)
+def get_kpis(db: Session = Depends(get_db)):
+    """Get all KPIs"""
+    kpis = db.query(KpiDB).all()
+    return {
+        "count": len(kpis),
+        "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
+    }
+
+@app.get("/api/kpis/{kpi_id}", response_model=Dict)
+def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
+    """Get a specific KPI by ID"""
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
+
+@app.post("/api/kpis", response_model=Dict, status_code=201)
+def create_kpi(kpi: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new KPI"""
+    db_kpi = KpiDB(name=kpi.name, is_active=kpi.is_active)
+    
+    db.add(db_kpi)
+    db.commit()
+    db.refresh(db_kpi)
+    
+    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+
+@app.put("/api/kpis/{kpi_id}", response_model=Dict)
+def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing KPI"""
+    db_kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if db_kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Update fields if provided
+    if kpi_update.name is not None:
+        db_kpi.name = kpi_update.name
+    if kpi_update.is_active is not None:
+        db_kpi.is_active = kpi_update.is_active
+    
+    db.commit()
+    db.refresh(db_kpi)
+    
+    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+
+@app.delete("/api/kpis/{kpi_id}", response_model=Dict)
+def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
+    """Delete a KPI"""
+    db_kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if db_kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    db.delete(db_kpi)
+    db.commit()
+    
+    return {"message": "KPI deleted successfully"}
+
+# TYPES API
+@app.get("/api/types", response_model=Dict)
+def get_types(db: Session = Depends(get_db)):
+    """Get all types"""
+    types = db.query(TypeDB).all()
+    return {
+        "count": len(types),
+        "data": [{"id": type_item.id, "name": type_item.name, "is_active": type_item.is_active} for type_item in types]
+    }
+
+@app.get("/api/types/{type_id}", response_model=Dict)
+def get_type(type_id: int, db: Session = Depends(get_db)):
+    """Get a specific type by ID"""
+    type_item = db.query(TypeDB).filter(TypeDB.id == type_id).first()
+    if type_item is None:
+        raise HTTPException(status_code=404, detail="Type not found")
+    
+    return {"id": type_item.id, "name": type_item.name, "is_active": type_item.is_active}
+
+@app.post("/api/types", response_model=Dict, status_code=201)
+def create_type(type_item: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new type"""
+    db_type = TypeDB(name=type_item.name, is_active=type_item.is_active)
+    
+    db.add(db_type)
+    db.commit()
+    db.refresh(db_type)
+    
+    return {"id": db_type.id, "name": db_type.name, "is_active": db_type.is_active}
+
+@app.put("/api/types/{type_id}", response_model=Dict)
+def update_type(type_id: int, type_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing type"""
+    db_type = db.query(TypeDB).filter(TypeDB.id == type_id).first()
+    if db_type is None:
+        raise HTTPException(status_code=404, detail="Type not found")
+    
+    # Update fields if provided
+    if type_update.name is not None:
+        db_type.name = type_update.name
+    if type_update.is_active is not None:
+        db_type.is_active = type_update.is_active
+    
+    db.commit()
+    db.refresh(db_type)
+    
+    return {"id": db_type.id, "name": db_type.name, "is_active": db_type.is_active}
+
+@app.delete("/api/types/{type_id}", response_model=Dict)
+def delete_type(type_id: int, db: Session = Depends(get_db)):
+    """Delete a type"""
+    db_type = db.query(TypeDB).filter(TypeDB.id == type_id).first()
+    if db_type is None:
+        raise HTTPException(status_code=404, detail="Type not found")
+    
+    db.delete(db_type)
+    db.commit()
+    
+    return {"message": "Type deleted successfully"}
+
+# METRICS API
+@app.get("/api/metrics", response_model=Dict)
+def get_metrics(db: Session = Depends(get_db)):
+    """Get all metrics"""
+    metrics = db.query(MetricDB).all()
+    return {
+        "count": len(metrics),
+        "data": [{"id": metric.id, "name": metric.name, "is_active": metric.is_active} for metric in metrics]
+    }
+
+@app.get("/api/metrics/{metric_id}", response_model=Dict)
+def get_metric(metric_id: int, db: Session = Depends(get_db)):
+    """Get a specific metric by ID"""
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    return {"id": metric.id, "name": metric.name, "is_active": metric.is_active}
+
+@app.post("/api/metrics", response_model=Dict, status_code=201)
+def create_metric(metric: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new metric"""
+    db_metric = MetricDB(name=metric.name, is_active=metric.is_active)
+    
+    db.add(db_metric)
+    db.commit()
+    db.refresh(db_metric)
+    
+    return {"id": db_metric.id, "name": db_metric.name, "is_active": db_metric.is_active}
+
+@app.put("/api/metrics/{metric_id}", response_model=Dict)
+def update_metric(metric_id: int, metric_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing metric"""
+    db_metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if db_metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Update fields if provided
+    if metric_update.name is not None:
+        db_metric.name = metric_update.name
+    if metric_update.is_active is not None:
+        db_metric.is_active = metric_update.is_active
+    
+    db.commit()
+    db.refresh(db_metric)
+    
+    return {"id": db_metric.id, "name": db_metric.name, "is_active": db_metric.is_active}
+
+@app.delete("/api/metrics/{metric_id}", response_model=Dict)
+def delete_metric(metric_id: int, db: Session = Depends(get_db)):
+    """Delete a metric"""
+    db_metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if db_metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    db.delete(db_metric)
+    db.commit()
+    
+    return {"message": "Metric deleted successfully"}
+
+# DIMENSIONS API
+@app.get("/api/dimensions", response_model=Dict)
+def get_dimensions(db: Session = Depends(get_db)):
+    """Get all dimensions"""
+    dimensions = db.query(DimensionDB).all()
+    return {
+        "count": len(dimensions),
+        "data": [{"id": dim.id, "name": dim.name, "is_active": dim.is_active} for dim in dimensions]
+    }
+
+@app.get("/api/dimensions/{dimension_id}", response_model=Dict)
+def get_dimension(dimension_id: int, db: Session = Depends(get_db)):
+    """Get a specific dimension by ID"""
+    dimension = db.query(DimensionDB).filter(DimensionDB.id == dimension_id).first()
+    if dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    return {"id": dimension.id, "name": dimension.name, "is_active": dimension.is_active}
+
+@app.post("/api/dimensions", response_model=Dict, status_code=201)
+def create_dimension(dimension: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new dimension"""
+    db_dimension = DimensionDB(name=dimension.name, is_active=dimension.is_active)
+    
+    db.add(db_dimension)
+    db.commit()
+    db.refresh(db_dimension)
+    
+    return {"id": db_dimension.id, "name": db_dimension.name, "is_active": db_dimension.is_active}
+
+@app.put("/api/dimensions/{dimension_id}", response_model=Dict)
+def update_dimension(dimension_id: int, dimension_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing dimension"""
+    db_dimension = db.query(DimensionDB).filter(DimensionDB.id == dimension_id).first()
+    if db_dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    # Update fields if provided
+    if dimension_update.name is not None:
+        db_dimension.name = dimension_update.name
+    if dimension_update.is_active is not None:
+        db_dimension.is_active = dimension_update.is_active
+    
+    db.commit()
+    db.refresh(db_dimension)
+    
+    return {"id": db_dimension.id, "name": db_dimension.name, "is_active": db_dimension.is_active}
+
+@app.delete("/api/dimensions/{dimension_id}", response_model=Dict)
+def delete_dimension(dimension_id: int, db: Session = Depends(get_db)):
+    """Delete a dimension"""
+    db_dimension = db.query(DimensionDB).filter(DimensionDB.id == dimension_id).first()
+    if db_dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    db.delete(db_dimension)
+    db.commit()
+    
+    return {"message": "Dimension deleted successfully"}
+
+# EVARS API
+@app.get("/api/evars", response_model=Dict)
+def get_evars(db: Session = Depends(get_db)):
+    """Get all eVars"""
+    evars = db.query(EvarDB).all()
+    return {
+        "count": len(evars),
+        "data": [{"id": evar.id, "name": evar.name, "is_active": evar.is_active} for evar in evars]
+    }
+
+@app.get("/api/evars/{evar_id}", response_model=Dict)
+def get_evar(evar_id: int, db: Session = Depends(get_db)):
+    """Get a specific eVar by ID"""
+    evar = db.query(EvarDB).filter(EvarDB.id == evar_id).first()
+    if evar is None:
+        raise HTTPException(status_code=404, detail="eVar not found")
+    
+    return {"id": evar.id, "name": evar.name, "is_active": evar.is_active}
+
+@app.post("/api/evars", response_model=Dict, status_code=201)
+def create_evar(evar: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new eVar"""
+    db_evar = EvarDB(name=evar.name, is_active=evar.is_active)
+    
+    db.add(db_evar)
+    db.commit()
+    db.refresh(db_evar)
+    
+    return {"id": db_evar.id, "name": db_evar.name, "is_active": db_evar.is_active}
+
+@app.put("/api/evars/{evar_id}", response_model=Dict)
+def update_evar(evar_id: int, evar_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing eVar"""
+    db_evar = db.query(EvarDB).filter(EvarDB.id == evar_id).first()
+    if db_evar is None:
+        raise HTTPException(status_code=404, detail="eVar not found")
+    
+    # Update fields if provided
+    if evar_update.name is not None:
+        db_evar.name = evar_update.name
+    if evar_update.is_active is not None:
+        db_evar.is_active = evar_update.is_active
+    
+    db.commit()
+    db.refresh(db_evar)
+    
+    return {"id": db_evar.id, "name": db_evar.name, "is_active": db_evar.is_active}
+
+@app.delete("/api/evars/{evar_id}", response_model=Dict)
+def delete_evar(evar_id: int, db: Session = Depends(get_db)):
+    """Delete an eVar"""
+    db_evar = db.query(EvarDB).filter(EvarDB.id == evar_id).first()
+    if db_evar is None:
+        raise HTTPException(status_code=404, detail="eVar not found")
+    
+    db.delete(db_evar)
+    db.commit()
+    
+    return {"message": "eVar deleted successfully"}
+
+# PROPERTIES API
+@app.get("/api/properties", response_model=Dict)
+def get_properties(db: Session = Depends(get_db)):
+    """Get all properties"""
+    properties = db.query(PropertyDB).all()
+    return {
+        "count": len(properties),
+        "data": [{"id": prop.id, "name": prop.name, "is_active": prop.is_active} for prop in properties]
+    }
+
+@app.get("/api/properties/{property_id}", response_model=Dict)
+def get_property(property_id: int, db: Session = Depends(get_db)):
+    """Get a specific property by ID"""
+    property_item = db.query(PropertyDB).filter(PropertyDB.id == property_id).first()
+    if property_item is None:
+        raise HTTPException(status_code=404, detail="Property not found")
+    
+    return {"id": property_item.id, "name": property_item.name, "is_active": property_item.is_active}
+
+@app.post("/api/properties", response_model=Dict, status_code=201)
+def create_property(property_item: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new property"""
+    db_property = PropertyDB(name=property_item.name, is_active=property_item.is_active)
+    
+    db.add(db_property)
+    db.commit()
+    db.refresh(db_property)
+    
+    return {"id": db_property.id, "name": db_property.name, "is_active": db_property.is_active}
+
+@app.put("/api/properties/{property_id}", response_model=Dict)
+def update_property(property_id: int, property_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing property"""
+    db_property = db.query(PropertyDB).filter(PropertyDB.id == property_id).first()
+    if db_property is None:
+        raise HTTPException(status_code=404, detail="Property not found")
+    
+    # Update fields if provided
+    if property_update.name is not None:
+        db_property.name = property_update.name
+    if property_update.is_active is not None:
+        db_property.is_active = property_update.is_active
+    
+    db.commit()
+    db.refresh(db_property)
+    
+    return {"id": db_property.id, "name": db_property.name, "is_active": db_property.is_active}
+
+@app.delete("/api/properties/{property_id}", response_model=Dict)
+def delete_property(property_id: int, db: Session = Depends(get_db)):
+    """Delete a property"""
+    db_property = db.query(PropertyDB).filter(PropertyDB.id == property_id).first()
+    if db_property is None:
+        raise HTTPException(status_code=404, detail="Property not found")
+    
+    db.delete(db_property)
+    db.commit()
+    
+    return {"message": "Property deleted successfully"}
 
 if __name__ == "__main__":
     import uvicorn
