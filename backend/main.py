@@ -5,19 +5,61 @@ from sqlalchemy import create_engine, Column, Integer, String, DateTime, desc
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 from datetime import datetime
 import os
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
+from passlib.context import CryptContext
+
+# Password hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # Database setup with SQLAlchemy
 SQLALCHEMY_DATABASE_URL = "sqlite:///./projects.db"
 engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+# User model
+class UserDB(Base):
+    __tablename__ = "users"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    email = Column(String, unique=True, nullable=False)
+    role = Column(String, nullable=False)
+    hashed_password = Column(String, nullable=False)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# User Pydantic models
+class UserBase(BaseModel):
+    name: str
+    email: EmailStr
+    role: str
+
+class UserCreate(UserBase):
+    password: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class User(UserBase):
+    id: int
+    created_date: datetime
+
+    class Config:
+        orm_mode = True
+
+# Helper functions for password
+def verify_password(plain_password, hashed_password):
+    return pwd_context.verify(plain_password, hashed_password)
+
+def get_password_hash(password):
+    return pwd_context.hash(password)
 
 # Define SQLAlchemy model
 class ProjectDB(Base):
@@ -386,6 +428,67 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
     db.commit()
     
     return {"message": "Project deleted successfully"}
+
+# User registration endpoint
+@app.post("/api/register", response_model=User)
+def register_user(user: UserCreate, db: Session = Depends(get_db)):
+    """Register a new user"""
+    # Check if user with email already exists
+    db_user = db.query(UserDB).filter(UserDB.email == user.email).first()
+    if db_user:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    # Create new user
+    hashed_password = get_password_hash(user.password)
+    db_user = UserDB(
+        name=user.name,
+        email=user.email,
+        role=user.role,
+        hashed_password=hashed_password
+    )
+    
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+    
+    return db_user
+
+# Login endpoint
+@app.post("/api/login", response_model=User)
+def login(user_login: UserLogin, db: Session = Depends(get_db)):
+    """Login user"""
+    # Find user by email
+    db_user = db.query(UserDB).filter(UserDB.email == user_login.email).first()
+    if not db_user:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    # Verify password
+    if not verify_password(user_login.password, db_user.hashed_password):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    return db_user
+
+@app.get("/api/users", response_model=List[User])
+def list_users(
+    role: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """
+    List all registered users with optional filtering by role.
+    Supports pagination with skip and limit parameters.
+    """
+    query = db.query(UserDB)
+    
+    # Filter by role if provided
+    if role:
+        query = query.filter(UserDB.role == role)
+    
+    # Apply pagination
+    users = query.offset(skip).limit(limit).all()
+    
+    return users
 
 if __name__ == "__main__":
     import uvicorn
