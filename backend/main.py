@@ -54,6 +54,15 @@ class User(UserBase):
     class Config:
         orm_mode = True
 
+
+class Platform(BaseModel):
+    id: int
+    name: str
+
+class Industry(BaseModel):
+    id: int
+    name: str
+
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -289,9 +298,61 @@ async def startup_event():
 def get_industries():
     return {"data": SAMPLE_METADATA["industries"]}
 
+# POST endpoint to create a new industry
+@app.post("/api/industries", response_model=Industry, status_code=201)
+def create_industry(industry: Industry):
+    """Create a new industry"""
+    if any(ind["name"] == industry.name for ind in SAMPLE_METADATA["industries"]):
+        raise HTTPException(status_code=400, detail="Industry already exists")
+    
+    new_id = len(SAMPLE_METADATA["industries"]) + 1
+    new_industry = {"id": new_id, "name": industry.name}
+    SAMPLE_METADATA["industries"].append(new_industry)
+    
+    return new_industry
+# DELETE endpoint to remove an industry by ID
+@app.delete("/api/industries/{industry_id}", response_model=dict)
+def delete_industry(industry_id: int):
+    """Delete an industry by ID"""
+    global SAMPLE_METADATA
+    industry_to_delete = next((ind for ind in SAMPLE_METADATA["industries"] if ind["id"] == industry_id), None)
+    
+    if industry_to_delete is None:
+        raise HTTPException(status_code=404, detail="Industry not found")
+    
+    SAMPLE_METADATA["industries"].remove(industry_to_delete)
+    
+    return {"message": "Industry deleted successfully"}
+
 @app.get("/api/platforms", response_model=Dict)
 def get_platforms():
     return {"data": SAMPLE_METADATA["platforms"]}
+
+# POST endpoint to create a new platform
+@app.post("/api/platforms", response_model=Platform, status_code=201)
+def create_platform(platform: Platform):
+    """Create a new platform"""
+    if any(pl["name"] == platform.name for pl in SAMPLE_METADATA["platforms"]):
+        raise HTTPException(status_code=400, detail="Platform already exists")
+    
+    new_id = len(SAMPLE_METADATA["platforms"]) + 1
+    new_platform = {"id": new_id, "name": platform.name}
+    SAMPLE_METADATA["platforms"].append(new_platform)
+    
+    return new_platform
+# DELETE endpoint to remove a platform by ID
+@app.delete("/api/platforms/{platform_id}", response_model=dict)
+def delete_platform(platform_id: int):
+    """Delete a platform by ID"""
+    global SAMPLE_METADATA
+    platform_to_delete = next((pl for pl in SAMPLE_METADATA["platforms"] if pl["id"] == platform_id), None)
+    
+    if platform_to_delete is None:
+        raise HTTPException(status_code=404, detail="Platform not found")
+    
+    SAMPLE_METADATA["platforms"].remove(platform_to_delete)
+    
+    return {"message": "Platform deleted successfully"}
 
 @app.get("/api/environments", response_model=Dict)
 def get_environments():
