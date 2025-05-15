@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, desc
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
-from typing import List, Optional
+from typing import List, Optional, Dict
 from pydantic import BaseModel
 from datetime import datetime
 import os
@@ -76,6 +76,36 @@ class Project(ProjectBase):
     
     class Config:
         orm_mode = True
+
+# Sample data for metadata - simplified version with only id and name
+SAMPLE_METADATA = {
+    "industries": [
+        {"id": 1, "name": "Banking"},
+        {"id": 2, "name": "Retail"},
+        {"id": 3, "name": "Travel"},
+        {"id": 4, "name": "Healthcare"},
+        {"id": 5, "name": "Aviation"},
+        {"id": 6, "name": "Technology"},
+        {"id": 7, "name": "Other"}
+    ],
+    "platforms": [
+        {"id": 1, "name": "iOS"},
+        {"id": 2, "name": "Android"},
+        {"id": 3, "name": "Web"}
+    ],
+    "environments": [
+        {"id": 1, "name": "Dev"},
+        {"id": 2, "name": "QA"},
+        {"id": 3, "name": "Prod"}
+    ],
+    "analytics_tools": [
+        {"id": 1, "name": "Google Analytics"},
+        {"id": 2, "name": "Adobe Analytics"},
+        {"id": 3, "name": "AEP"},
+        {"id": 4, "name": "Matomo"},
+        {"id": 5, "name": "Other"}
+    ]
+}
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -212,11 +242,32 @@ async def startup_event():
     init_sample_data(db)
     db.close()
 
+# API endpoints for metadata - separate endpoints with simplified data
+@app.get("/api/industries", response_model=Dict)
+def get_industries():
+    return {"data": SAMPLE_METADATA["industries"]}
+
+@app.get("/api/platforms", response_model=Dict)
+def get_platforms():
+    return {"data": SAMPLE_METADATA["platforms"]}
+
+@app.get("/api/environments", response_model=Dict)
+def get_environments():
+    return {"data": SAMPLE_METADATA["environments"]}
+
+@app.get("/api/analytics-tools", response_model=Dict)
+def get_analytics_tools():
+    return {"data": SAMPLE_METADATA["analytics_tools"]}
+
 # API Routes
 @app.get("/api/projects", response_model=dict)
 def get_projects(
     owner: Optional[str] = None,
     project_type: Optional[str] = Query(None, alias="type"),
+    industry: Optional[str] = None,
+    platform: Optional[str] = None,
+    environment: Optional[str] = None,
+    analytics_tool: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """Get all projects or filter by query parameters"""
@@ -228,6 +279,18 @@ def get_projects(
     if project_type:
         query = query.filter(ProjectDB.project_type == project_type)
     
+    if industry:
+        query = query.filter(ProjectDB.project_industry == industry)
+
+    if platform:
+        query = query.filter(ProjectDB.project_platform == platform)
+
+    if environment:
+        query = query.filter(ProjectDB.project_environment == environment)
+
+    if analytics_tool:
+        query = query.filter(ProjectDB.project_analytics_tool == analytics_tool)
+
     # Sort by creation date descending by default
     query = query.order_by(desc(ProjectDB.created_date))
     
