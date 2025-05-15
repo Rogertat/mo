@@ -114,6 +114,15 @@ class KpiDB(Base):
     name = Column(String, nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
 
+class MapGoalKpiDB(Base):
+    __tablename__ = "map_goal_kpi"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    goal_id_bigint = Column(Integer, nullable=False)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
 class TypeDB(Base):
     __tablename__ = "types"
     id = Column(Integer, primary_key=True, index=True)
@@ -194,6 +203,26 @@ class CategoryCreate(CategoryBase):
 class CategoryUpdate(BaseModel):
     name: Optional[str] = None
     is_active: Optional[bool] = None
+
+class MapGoalKpiBase(BaseModel):
+    goal_id_bigint: int
+    kpi_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapGoalKpiCreate(MapGoalKpiBase):
+    pass
+
+class MapGoalKpiUpdate(BaseModel):
+    goal_id_bigint: Optional[int] = None
+    kpi_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapGoalKpi(MapGoalKpiBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
 
 class Category(CategoryBase):
     id: int
@@ -405,6 +434,13 @@ class PropertyAdmin(ModelView, model=PropertyDB):
     column_list = [PropertyDB.id, PropertyDB.name, PropertyDB.is_active]
     column_searchable_list = [PropertyDB.name]
     column_sortable_list = [PropertyDB.id, PropertyDB.name]
+
+class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
+    column_list = [MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint, 
+                  MapGoalKpiDB.is_active, MapGoalKpiDB.created_date]
+    column_searchable_list = [MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint]
+    column_sortable_list = [MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint]
+    column_default_sort = ("created_date", True)
 
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
@@ -686,6 +722,209 @@ def delete_analytics_tool(analytics_tool_id: int):
     SAMPLE_METADATA["analytics_tools"].remove(analytics_tool_to_delete)
     
     return {"message": "Analytics tool deleted successfully"}
+
+@app.get("/api/map-goal-kpi", response_model=Dict)
+def get_map_goal_kpis(
+    goal_id: Optional[int] = None,
+    kpi_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """Get all goal-KPI mappings with optional filtering"""
+    query = db.query(MapGoalKpiDB)
+    
+    # Apply filters if provided
+    if goal_id is not None:
+        query = query.filter(MapGoalKpiDB.goal_id_bigint == goal_id)
+    if kpi_id is not None:
+        query = query.filter(MapGoalKpiDB.kpi_id_bigint == kpi_id)
+    if is_active is not None:
+        query = query.filter(MapGoalKpiDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id, 
+            "goal_id_bigint": mapping.goal_id_bigint, 
+            "kpi_id_bigint": mapping.kpi_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.get("/api/map-goal-kpi/{mapping_id}", response_model=Dict)
+def get_map_goal_kpi(mapping_id: int, db: Session = Depends(get_db)):
+    """Get a specific goal-KPI mapping by ID"""
+    mapping = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.id == mapping_id).first()
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="Goal-KPI mapping not found")
+    
+    return {
+        "id": mapping.id, 
+        "goal_id_bigint": mapping.goal_id_bigint, 
+        "kpi_id_bigint": mapping.kpi_id_bigint,
+        "is_active": mapping.is_active,
+        "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+    }
+
+@app.post("/api/map-goal-kpi", response_model=Dict, status_code=201)
+def create_map_goal_kpi(mapping: MapGoalKpiCreate, db: Session = Depends(get_db)):
+    """Create a new goal-KPI mapping"""
+    # Verify that the goal exists
+    goal = db.query(GoalDB).filter(GoalDB.id == mapping.goal_id_bigint).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == mapping.kpi_id_bigint).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapGoalKpiDB).filter(
+        MapGoalKpiDB.goal_id_bigint == mapping.goal_id_bigint,
+        MapGoalKpiDB.kpi_id_bigint == mapping.kpi_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This goal-KPI mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapGoalKpiDB(
+        goal_id_bigint=mapping.goal_id_bigint,
+        kpi_id_bigint=mapping.kpi_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id, 
+        "goal_id_bigint": db_mapping.goal_id_bigint, 
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.put("/api/map-goal-kpi/{mapping_id}", response_model=Dict)
+def update_map_goal_kpi(mapping_id: int, mapping_update: MapGoalKpiUpdate, db: Session = Depends(get_db)):
+    """Update an existing goal-KPI mapping"""
+    db_mapping = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Goal-KPI mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.goal_id_bigint is not None:
+        # Verify that the goal exists
+        goal = db.query(GoalDB).filter(GoalDB.id == mapping_update.goal_id_bigint).first()
+        if goal is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        db_mapping.goal_id_bigint = mapping_update.goal_id_bigint
+        
+    if mapping_update.kpi_id_bigint is not None:
+        # Verify that the KPI exists
+        kpi = db.query(KpiDB).filter(KpiDB.id == mapping_update.kpi_id_bigint).first()
+        if kpi is None:
+            raise HTTPException(status_code=404, detail="KPI not found")
+        db_mapping.kpi_id_bigint = mapping_update.kpi_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check if the updated mapping would create a duplicate
+    if mapping_update.goal_id_bigint is not None or mapping_update.kpi_id_bigint is not None:
+        goal_id = mapping_update.goal_id_bigint if mapping_update.goal_id_bigint is not None else db_mapping.goal_id_bigint
+        kpi_id = mapping_update.kpi_id_bigint if mapping_update.kpi_id_bigint is not None else db_mapping.kpi_id_bigint
+        
+        existing_mapping = db.query(MapGoalKpiDB).filter(
+            MapGoalKpiDB.goal_id_bigint == goal_id,
+            MapGoalKpiDB.kpi_id_bigint == kpi_id,
+            MapGoalKpiDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This goal-KPI mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id, 
+        "goal_id_bigint": db_mapping.goal_id_bigint, 
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-goal-kpi/{mapping_id}", response_model=Dict)
+def delete_map_goal_kpi(mapping_id: int, db: Session = Depends(get_db)):
+    """Delete a goal-KPI mapping"""
+    db_mapping = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Goal-KPI mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "Goal-KPI mapping deleted successfully"}
+
+# 6. Bonus: Add an endpoint to get KPIs by goal
+@app.get("/api/goals/{goal_id}/kpis", response_model=Dict)
+def get_kpis_by_goal(goal_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
+    """Get all KPIs associated with a specific goal"""
+    # Verify that the goal exists
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Query for mappings with this goal
+    query = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.goal_id_bigint == goal_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapGoalKpiDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    # Get the KPIs for these mappings
+    kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
+    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+    
+    return {
+        "count": len(kpis),
+        "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
+    }
+
+# 7. Bonus: Add an endpoint to get goals by KPI
+@app.get("/api/kpis/{kpi_id}/goals", response_model=Dict)
+def get_goals_by_kpi(kpi_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
+    """Get all goals associated with a specific KPI"""
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Query for mappings with this KPI
+    query = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.kpi_id_bigint == kpi_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapGoalKpiDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    # Get the goals for these mappings
+    goal_ids = [mapping.goal_id_bigint for mapping in mappings]
+    goals = db.query(GoalDB).filter(GoalDB.id.in_(goal_ids)).all()
+    
+    return {
+        "count": len(goals),
+        "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
+    }
 
 # Project API Routes
 @app.get("/api/projects", response_model=dict)
