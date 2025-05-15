@@ -130,126 +130,126 @@ const SelectionSummary = ({
       {goals.map((goal, goalIndex) => (
         categories.map((category, catIndex) => (
           kpis.map((kpi, kpiIndex) => (
-            <div key={`${goalIndex}-${catIndex}-${kpiIndex}`} className="bg-white border border-gray-200 rounded-md p-4 mb-4">
+            <div key={`${goalIndex}-${catIndex}-${kpiIndex}`} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
               <div className="grid grid-cols-3 gap-4 mb-4">
                 <div>
-                  <h3 className="font-semibold text-gray-700">Goal:</h3>
-                  <p className="text-black">{goal}</p>
+                  <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
+                  <p className="text-black text-sm">{goal}</p>
                 </div>
                 <div>
-                  <h3 className="font-semibold text-gray-700">KPI Category:</h3>
-                  <p className="text-black">{category}</p>
+                  <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
+                  <p className="text-black text-sm">{category}</p>
                 </div>
                 <div>
-                  <h3 className="font-semibold text-gray-700">KPI:</h3>
-                  <p className="text-black">{kpi}</p>
+                  <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
+                  <p className="text-black text-sm">{kpi}</p>
                 </div>
               </div>
 
               <div className="grid grid-cols-5 gap-4">
                 <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Metrics:</h3>
+                  <h3 className="font-semibold text-gray-700 text-sm mb-2">Metrics:</h3>
                   <div>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Dimension:</h3>
+                  <h3 className="font-semibold text-gray-700 text-sm mb-2">Dimension:</h3>
                   <div>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
+                    <p className="mb-1 text-sm">Form Started</p>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">eVar</h3>
+                  <h3 className="font-semibold text-gray-700 text-sm mb-2">eVar</h3>
                   <div className="grid grid-cols-1 gap-2">
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar1")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar1")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 1</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar2")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar2")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 2</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar3")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar3")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 3</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar4")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar4")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 4</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar5")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar5")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 5</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar6")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={eVars.includes("eVar6")} disabled className="mr-2 accent-black text-sm" />
                       <span>eVar 6</span>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Events</h3>
+                  <h3 className="font-semibold text-gray-700 text-sm mb-2">Events</h3>
                   <div className="grid grid-cols-1 gap-2">
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 1")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 1")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 1</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 2")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 2")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 2</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 3")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 3")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 3</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 4")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 4")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 4</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 5")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 5")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 5</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 6")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={metrics.includes("Events 6")} disabled className="mr-2 accent-black text-sm" />
                       <span>Events 6</span>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Props</h3>
+                  <h3 className="font-semibold text-gray-700 text-sm mb-2">Props</h3>
                   <div className="grid grid-cols-1 gap-2">
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 1")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 1")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 1</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 2")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 2")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 2</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 3")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 3")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 3</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 4")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 4")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 4</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 5")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 5")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 5</span>
                     </div>
                     <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 6")} disabled className="mr-2 accent-black" />
+                      <input type="checkbox" checked={properties.includes("Props 6")} disabled className="mr-2 accent-black text-sm" />
                       <span>Props 6</span>
                     </div>
                   </div>
@@ -612,7 +612,7 @@ const ProjectDetailsScreen = () => {
                     id={`goal-${goal}`}
                     checked={selectedGoals.includes(goal)}
                     onChange={() => handleGoalToggle(goal)}
-                    className="mt-1 mr-2"
+                    className="mt-[2px] mr-2"
                   />
                   <label htmlFor={`goal-${goal}`} className="cursor-pointer text-xs">
                     {goal}
@@ -634,7 +634,7 @@ const ProjectDetailsScreen = () => {
                       id={`category-${category}`}
                       checked={selectedCategories.includes(category)}
                       onChange={() => handleCategoryToggle(category)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`category-${category}`} className="cursor-pointer text-xs">
                       {category}
@@ -657,7 +657,7 @@ const ProjectDetailsScreen = () => {
                       id={`kpi-${kpi}`}
                       checked={selectedKPIs.includes(kpi)}
                       onChange={() => handleKPIToggle(kpi)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`kpi-${kpi}`} className="cursor-pointer text-xs">
                       {kpi}
@@ -680,7 +680,7 @@ const ProjectDetailsScreen = () => {
                       id={`type-${type}`}
                       checked={selectedTypes.includes(type)}
                       onChange={() => handleTypeToggle(type)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`type-${type}`} className="cursor-pointer text-xs">
                       {type}
@@ -703,7 +703,7 @@ const ProjectDetailsScreen = () => {
                       id={`metric-${metric}`}
                       checked={selectedMetrics.includes(metric)}
                       onChange={() => handleMetricToggle(metric)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`metric-${metric}`} className="cursor-pointer text-xs">
                       {metric}
@@ -729,7 +729,7 @@ const ProjectDetailsScreen = () => {
                         id={`dimType-${dimType}`}
                         checked={selectedDimensionTypes.includes(dimType)}
                         onChange={() => handleDimensionTypeToggle(dimType)}
-                        className="mt-1 mr-2"
+                        className="mt-[2px] mr-2"
                       />
                       <label htmlFor={`dimType-${dimType}`} className="cursor-pointer text-xs">
                         {displayName}
@@ -753,7 +753,7 @@ const ProjectDetailsScreen = () => {
                       id={`eVar-${eVar}`}
                       checked={selectedEVars.includes(eVar)}
                       onChange={() => handleEVarToggle(eVar)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`eVar-${eVar}`} className="cursor-pointer text-xs">
                       {eVar}
@@ -776,7 +776,7 @@ const ProjectDetailsScreen = () => {
                       id={`property-${property}`}
                       checked={selectedProperties.includes(property)}
                       onChange={() => handlePropertyToggle(property)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`property-${property}`} className="cursor-pointer text-xs">
                       {property}
