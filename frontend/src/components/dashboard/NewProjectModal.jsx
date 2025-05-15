@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { z } from 'zod';
-import { createProject } from '../../api/projectsApi';
+import { 
+  createProject, 
+  fetchAnalyticsTools, 
+  fetchEnvironments, 
+  fetchPlatforms, 
+  fetchIndustries 
+} from '../../api/projectsApi';
 
 const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
     const [formData, setFormData] = useState({
@@ -13,34 +19,155 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
         analyticsTool: ''
     });
 
+    // State for dropdown options from API
+    const [analyticsTools, setAnalyticsTools] = useState([]);
+    const [environments, setEnvironments] = useState([]);
+    const [platforms, setPlatforms] = useState([]);
+    const [industries, setIndustries] = useState([]);
+    
+    // Loading states for dropdowns
+    const [isLoadingDropdowns, setIsLoadingDropdowns] = useState({
+        analyticsTools: false,
+        environments: false,
+        platforms: false,
+        industries: false
+    });
+    
+    // Error states for dropdowns
+    const [dropdownErrors, setDropdownErrors] = useState({
+        analyticsTools: null,
+        environments: null,
+        platforms: null,
+        industries: null
+    });
+
     const [errors, setErrors] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitSuccess, setSubmitSuccess] = useState(false);
     const [apiError, setApiError] = useState(null);
 
-    // Define validation schema based on provided requirements
-    const projectSchema = z.object({
-        projectName: z.string()
-            .min(3, 'Project name must be at least 3 characters')
-            .max(100, 'Project name must be at most 100 characters'),
-        description: z.string()
-            .max(500, 'Description must be at most 500 characters'),
-        industry: z.enum(['Banking', 'Retail', 'Travel', 'Healthcare', 'Technology', 'Other'], {
-            errorMap: () => ({ message: 'Please select an industry' })
-        }),
-        platform: z.enum(['Web', 'iOS', 'Android', 'Multiple'], {
-            errorMap: () => ({ message: 'Please select a platform' })
-        }),
-        domainUrl: z.string()
-            .url('Please enter a valid URL')
-            .startsWith('https://', 'URL must start with https://'),
-        environment: z.enum(['Dev', 'QA', 'Prod'], {
-            errorMap: () => ({ message: 'Please select an environment' })
-        }),
-        analyticsTool: z.enum(['Google Analytics', 'Adobe Analytics', 'AEP', 'Matomo', 'Other'], {
-            errorMap: () => ({ message: 'Please select an analytics tool' })
-        })
-    });
+    // Define dynamic validation schema based on available options
+    const createProjectSchema = () => {
+        return z.object({
+            projectName: z.string()
+                .min(3, 'Project name must be at least 3 characters')
+                .max(100, 'Project name must be at most 100 characters'),
+            description: z.string()
+                .max(500, 'Description must be at most 500 characters'),
+            industry: industries.length > 0 
+                ? z.string().refine(val => industries.some(i => i.name === val || i.id === val), { 
+                    message: 'Please select a valid industry' 
+                })
+                : z.string().min(1, 'Please select an industry'),
+            platform: platforms.length > 0
+                ? z.string().refine(val => platforms.some(p => p.name === val || p.id === val), {
+                    message: 'Please select a valid platform'
+                })
+                : z.string().min(1, 'Please select a platform'),
+            domainUrl: z.string()
+                .url('Please enter a valid URL')
+                .startsWith('https://', 'URL must start with https://'),
+            environment: environments.length > 0
+                ? z.string().refine(val => environments.some(e => e.name === val || e.id === val), {
+                    message: 'Please select a valid environment'
+                })
+                : z.string().min(1, 'Please select an environment'),
+            analyticsTool: analyticsTools.length > 0
+                ? z.string().refine(val => analyticsTools.some(t => t.name === val || t.id === val), {
+                    message: 'Please select a valid analytics tool'
+                })
+                : z.string().min(1, 'Please select an analytics tool')
+        });
+    };
+
+    // Fetch dropdown options when modal opens
+    useEffect(() => {
+        if (isOpen) {
+            fetchDropdownOptions();
+        }
+    }, [isOpen]);
+
+    // Function to fetch all dropdown options
+    const fetchDropdownOptions = async () => {
+        await Promise.all([
+            fetchAnalyticsToolsOptions(),
+            fetchEnvironmentsOptions(),
+            fetchPlatformsOptions(),
+            fetchIndustriesOptions()
+        ]);
+    };
+
+    // Fetch analytics tools
+    const fetchAnalyticsToolsOptions = async () => {
+        try {
+            setIsLoadingDropdowns(prev => ({ ...prev, analyticsTools: true }));
+            const tools = await fetchAnalyticsTools();
+            setAnalyticsTools(tools);
+            setDropdownErrors(prev => ({ ...prev, analyticsTools: null }));
+        } catch (error) {
+            console.error('Failed to fetch analytics tools:', error);
+            setDropdownErrors(prev => ({ 
+                ...prev, 
+                analyticsTools: 'Failed to load analytics tools. Please try again.' 
+            }));
+        } finally {
+            setIsLoadingDropdowns(prev => ({ ...prev, analyticsTools: false }));
+        }
+    };
+
+    // Fetch environments
+    const fetchEnvironmentsOptions = async () => {
+        try {
+            setIsLoadingDropdowns(prev => ({ ...prev, environments: true }));
+            const envs = await fetchEnvironments();
+            setEnvironments(envs);
+            setDropdownErrors(prev => ({ ...prev, environments: null }));
+        } catch (error) {
+            console.error('Failed to fetch environments:', error);
+            setDropdownErrors(prev => ({ 
+                ...prev, 
+                environments: 'Failed to load environments. Please try again.' 
+            }));
+        } finally {
+            setIsLoadingDropdowns(prev => ({ ...prev, environments: false }));
+        }
+    };
+
+    // Fetch platforms
+    const fetchPlatformsOptions = async () => {
+        try {
+            setIsLoadingDropdowns(prev => ({ ...prev, platforms: true }));
+            const plats = await fetchPlatforms();
+            setPlatforms(plats);
+            setDropdownErrors(prev => ({ ...prev, platforms: null }));
+        } catch (error) {
+            console.error('Failed to fetch platforms:', error);
+            setDropdownErrors(prev => ({ 
+                ...prev, 
+                platforms: 'Failed to load platforms. Please try again.' 
+            }));
+        } finally {
+            setIsLoadingDropdowns(prev => ({ ...prev, platforms: false }));
+        }
+    };
+
+    // Fetch industries
+    const fetchIndustriesOptions = async () => {
+        try {
+            setIsLoadingDropdowns(prev => ({ ...prev, industries: true }));
+            const inds = await fetchIndustries();
+            setIndustries(inds);
+            setDropdownErrors(prev => ({ ...prev, industries: null }));
+        } catch (error) {
+            console.error('Failed to fetch industries:', error);
+            setDropdownErrors(prev => ({ 
+                ...prev, 
+                industries: 'Failed to load industries. Please try again.' 
+            }));
+        } finally {
+            setIsLoadingDropdowns(prev => ({ ...prev, industries: false }));
+        }
+    };
 
     const handleChange = (e) => {
         const { name, value } = e.target;
@@ -70,7 +197,8 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
         setApiError(null);
 
         try {
-            // Validate form data
+            // Validate form data with dynamic schema
+            const projectSchema = createProjectSchema();
             projectSchema.parse(formData);
 
             // Call the API to create the project
@@ -120,6 +248,48 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
             setIsSubmitting(false);
         }
     };
+
+    // Function to retry loading a specific dropdown
+    const handleRetryDropdown = (dropdown) => {
+        switch (dropdown) {
+            case 'analyticsTools':
+                fetchAnalyticsToolsOptions();
+                break;
+            case 'environments':
+                fetchEnvironmentsOptions();
+                break;
+            case 'platforms':
+                fetchPlatformsOptions();
+                break;
+            case 'industries':
+                fetchIndustriesOptions();
+                break;
+            default:
+                fetchDropdownOptions();
+        }
+    };
+
+    // Helper function to render loading spinner
+    const renderLoadingSpinner = () => (
+        <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+    );
+
+    // Helper function to render dropdown error with retry button
+    const renderDropdownError = (dropdown, errorMessage) => (
+        <div className="flex items-center text-sm text-red-500 mt-1">
+            <span>{errorMessage}</span>
+            <button 
+                type="button" 
+                onClick={() => handleRetryDropdown(dropdown)}
+                className="ml-2 text-blue-500 hover:text-blue-700 underline text-xs"
+            >
+                Retry
+            </button>
+        </div>
+    );
 
     if (!isOpen) return null;
 
@@ -206,23 +376,32 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     Industry <span className="text-red-500">*</span>
                                 </label>
-                                <select
-                                    name="industry"
-                                    value={formData.industry}
-                                    onChange={handleChange}
-                                    className={`w-full px-3 py-2 border rounded-md ${errors.industry ? 'border-red-500' : 'border-gray-300'
-                                        }`}
-                                >
-                                    <option value="">Select Industry</option>
-                                    <option value="Banking">Banking</option>
-                                    <option value="Retail">Retail</option>
-                                    <option value="Travel">Travel</option>
-                                    <option value="Healthcare">Healthcare</option>
-                                    <option value="Technology">Technology</option>
-                                    <option value="Other">Other</option>
-                                </select>
+                                <div className="relative">
+                                    <select
+                                        name="industry"
+                                        value={formData.industry}
+                                        onChange={handleChange}
+                                        className={`w-full px-3 py-2 border rounded-md ${errors.industry ? 'border-red-500' : 'border-gray-300'}`}
+                                        disabled={isLoadingDropdowns.industries}
+                                    >
+                                        <option value="">Select Industry</option>
+                                        {industries.map(industry => (
+                                            <option key={industry.id} value={industry.name}>
+                                                {industry.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {isLoadingDropdowns.industries && (
+                                        <div className="absolute right-2 top-2">
+                                            {renderLoadingSpinner()}
+                                        </div>
+                                    )}
+                                </div>
                                 {errors.industry && (
                                     <p className="mt-1 text-sm text-red-500">{errors.industry}</p>
+                                )}
+                                {dropdownErrors.industries && (
+                                    renderDropdownError('industries', dropdownErrors.industries)
                                 )}
                             </div>
 
@@ -231,25 +410,35 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     Platform <span className="text-red-500">*</span>
                                 </label>
-                                <select
-                                    name="platform"
-                                    value={formData.platform}
-                                    onChange={handleChange}
-                                    className={`w-full px-3 py-2 border rounded-md ${errors.platform ? 'border-red-500' : 'border-gray-300'
-                                        }`}
-                                >
-                                    <option value="">Select Platform</option>
-                                    <option value="Web">Web</option>
-                                    <option value="iOS">iOS</option>
-                                    <option value="Android">Android</option>
-                                    <option value="Multiple">Multiple</option>
-                                </select>
+                                <div className="relative">
+                                    <select
+                                        name="platform"
+                                        value={formData.platform}
+                                        onChange={handleChange}
+                                        className={`w-full px-3 py-2 border rounded-md ${errors.platform ? 'border-red-500' : 'border-gray-300'}`}
+                                        disabled={isLoadingDropdowns.platforms}
+                                    >
+                                        <option value="">Select Platform</option>
+                                        {platforms.map(platform => (
+                                            <option key={platform.id} value={platform.name}>
+                                                {platform.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {isLoadingDropdowns.platforms && (
+                                        <div className="absolute right-2 top-2">
+                                            {renderLoadingSpinner()}
+                                        </div>
+                                    )}
+                                </div>
                                 {errors.platform && (
                                     <p className="mt-1 text-sm text-red-500">{errors.platform}</p>
                                 )}
+                                {dropdownErrors.platforms && (
+                                    renderDropdownError('platforms', dropdownErrors.platforms)
+                                )}
                             </div>
                         </div>
-
 
                         {/* Domain URL */}
                         <div>
@@ -276,19 +465,32 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     Environment <span className="text-red-500">*</span>
                                 </label>
-                                <select
-                                    name="environment"
-                                    value={formData.environment}
-                                    onChange={handleChange}
-                                    className={`w-full px-3 py-2 border rounded-md ${errors.environment ? 'border-red-500' : 'border-gray-300'}`}
-                                >
-                                    <option value="">Select Environment</option>
-                                    <option value="Dev">Dev</option>
-                                    <option value="QA">QA</option>
-                                    <option value="Prod">Prod</option>
-                                </select>
+                                <div className="relative">
+                                    <select
+                                        name="environment"
+                                        value={formData.environment}
+                                        onChange={handleChange}
+                                        className={`w-full px-3 py-2 border rounded-md ${errors.environment ? 'border-red-500' : 'border-gray-300'}`}
+                                        disabled={isLoadingDropdowns.environments}
+                                    >
+                                        <option value="">Select Environment</option>
+                                        {environments.map(environment => (
+                                            <option key={environment.id} value={environment.name}>
+                                                {environment.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {isLoadingDropdowns.environments && (
+                                        <div className="absolute right-2 top-2">
+                                            {renderLoadingSpinner()}
+                                        </div>
+                                    )}
+                                </div>
                                 {errors.environment && (
                                     <p className="mt-1 text-sm text-red-500">{errors.environment}</p>
+                                )}
+                                {dropdownErrors.environments && (
+                                    renderDropdownError('environments', dropdownErrors.environments)
                                 )}
                             </div>
 
@@ -297,25 +499,35 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     Analytics Tool <span className="text-red-500">*</span>
                                 </label>
-                                <select
-                                    name="analyticsTool"
-                                    value={formData.analyticsTool}
-                                    onChange={handleChange}
-                                    className={`w-full px-3 py-2 border rounded-md ${errors.analyticsTool ? 'border-red-500' : 'border-gray-300'}`}
-                                >
-                                    <option value="">Select Analytics Tool</option>
-                                    <option value="Google Analytics">Google Analytics</option>
-                                    <option value="Adobe Analytics">Adobe Analytics</option>
-                                    <option value="AEP">AEP</option>
-                                    <option value="Matomo">Matomo</option>
-                                    <option value="Other">Other</option>
-                                </select>
+                                <div className="relative">
+                                    <select
+                                        name="analyticsTool"
+                                        value={formData.analyticsTool}
+                                        onChange={handleChange}
+                                        className={`w-full px-3 py-2 border rounded-md ${errors.analyticsTool ? 'border-red-500' : 'border-gray-300'}`}
+                                        disabled={isLoadingDropdowns.analyticsTools}
+                                    >
+                                        <option value="">Select Analytics Tool</option>
+                                        {analyticsTools.map(tool => (
+                                            <option key={tool.id} value={tool.name}>
+                                                {tool.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    {isLoadingDropdowns.analyticsTools && (
+                                        <div className="absolute right-2 top-2">
+                                            {renderLoadingSpinner()}
+                                        </div>
+                                    )}
+                                </div>
                                 {errors.analyticsTool && (
                                     <p className="mt-1 text-sm text-red-500">{errors.analyticsTool}</p>
                                 )}
+                                {dropdownErrors.analyticsTools && (
+                                    renderDropdownError('analyticsTools', dropdownErrors.analyticsTools)
+                                )}
                             </div>
                         </div>
-
 
                         {/* Form Actions */}
                         <div className="flex justify-end space-x-3 pt-4 border-t">
@@ -328,7 +540,11 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                             </button>
                             <button
                                 type="submit"
-                                disabled={isSubmitting}
+                                disabled={isSubmitting || 
+                                    isLoadingDropdowns.analyticsTools || 
+                                    isLoadingDropdowns.environments || 
+                                    isLoadingDropdowns.platforms || 
+                                    isLoadingDropdowns.industries}
                                 className="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-[#249e5e] hover:bg-[#1e8a4f] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50"
                             >
                                 {isSubmitting ? 'Creating...' : 'Create Project'}
