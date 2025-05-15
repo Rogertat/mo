@@ -63,6 +63,15 @@ class Industry(BaseModel):
     id: int
     name: str
 
+class Environment(BaseModel):
+    id: int
+    name: str
+
+class AnalyticsTool(BaseModel):
+    id: int
+    name: str
+
+
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -358,9 +367,65 @@ def delete_platform(platform_id: int):
 def get_environments():
     return {"data": SAMPLE_METADATA["environments"]}
 
+@app.post("/api/environments", response_model=Environment, status_code=201)
+def create_environment(environment: Environment):
+    """Create a new environment"""
+    # Check if environment with the same name already exists
+    if any(env["name"] == environment.name for env in SAMPLE_METADATA["environments"]):
+        raise HTTPException(status_code=400, detail="Environment already exists")
+    
+    # Assign a new ID
+    new_id = len(SAMPLE_METADATA["environments"]) + 1
+    new_environment = {"id": new_id, "name": environment.name}
+    SAMPLE_METADATA["environments"].append(new_environment)
+    
+    return new_environment
+
+@app.delete("/api/environments/{environment_id}", response_model=dict)
+def delete_environment(environment_id: int):
+    """Delete an environment by ID"""
+    global SAMPLE_METADATA
+    environment_to_delete = next((env for env in SAMPLE_METADATA["environments"] if env["id"] == environment_id), None)
+    
+    if environment_to_delete is None:
+        raise HTTPException(status_code=404, detail="Environment not found")
+    
+    SAMPLE_METADATA["environments"].remove(environment_to_delete)
+    
+    return {"message": "Environment deleted successfully"}
+
+
 @app.get("/api/analytics-tools", response_model=Dict)
 def get_analytics_tools():
     return {"data": SAMPLE_METADATA["analytics_tools"]}
+
+@app.post("/api/analytics-tools", response_model=AnalyticsTool, status_code=201)
+def create_analytics_tool(analytics_tool: AnalyticsTool):
+    """Create a new analytics tool"""
+    # Check if analytics tool with the same name already exists
+    if any(tool["name"] == analytics_tool.name for tool in SAMPLE_METADATA["analytics_tools"]):
+        raise HTTPException(status_code=400, detail="Analytics tool already exists")
+    
+    # Assign a new ID
+    new_id = len(SAMPLE_METADATA["analytics_tools"]) + 1
+    new_analytics_tool = {"id": new_id, "name": analytics_tool.name}
+    SAMPLE_METADATA["analytics_tools"].append(new_analytics_tool)
+    
+    return new_analytics_tool
+
+@app.delete("/api/analytics-tools/{analytics_tool_id}", response_model=dict)
+def delete_analytics_tool(analytics_tool_id: int):
+    """Delete an analytics tool by ID"""
+    global SAMPLE_METADATA
+    analytics_tool_to_delete = next((tool for tool in SAMPLE_METADATA["analytics_tools"] if tool["id"] == analytics_tool_id), None)
+    
+    if analytics_tool_to_delete is None:
+        raise HTTPException(status_code=404, detail="Analytics tool not found")
+    
+    SAMPLE_METADATA["analytics_tools"].remove(analytics_tool_to_delete)
+    
+    return {"message": "Analytics tool deleted successfully"}
+
 
 # API Routes
 @app.get("/api/projects", response_model=dict)
