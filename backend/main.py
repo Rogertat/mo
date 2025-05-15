@@ -69,14 +69,6 @@ class AnalyticsTool(BaseModel):
     id: int
     name: str
 
-class MapGoalKPI(BaseModel):
-    goal_id: int
-    kpi_id: int
-
-    class Config:
-        orm_mode = True
-
-
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -151,18 +143,6 @@ class PropertyDB(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
-
-class MapGoalKPIDB(Base):
-    __tablename__ = "map_goal_kpi"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    goal_id = Column(Integer, ForeignKey('goals.id'), nullable=False)
-    kpi_id = Column(Integer, ForeignKey('kpis.id'), nullable=False)
-
-# Create database tables
-Base.metadata.create_all(bind=engine)
-
-
 
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
@@ -1438,43 +1418,6 @@ def delete_property(property_id: int, db: Session = Depends(get_db)):
     db.commit()
     
     return {"message": "Property deleted successfully"}
-
-@app.post("/api/map-goal-kpi", response_model=MapGoalKPI, status_code=201)
-def create_map_goal_kpi(map_goal_kpi: MapGoalKPI, db: Session = Depends(get_db)):
-    """Create a new mapping between a goal and a KPI"""
-    
-    # Check if the goal exists
-    goal = db.query(GoalDB).filter(GoalDB.id == map_goal_kpi.goal_id).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    
-    # Check if the KPI exists
-    kpi = db.query(KpiDB).filter(KpiDB.id == map_goal_kpi.kpi_id).first()
-    if not kpi:
-        raise HTTPException(status_code=404, detail="KPI not found")
-    
-    # Create a new mapping
-    new_mapping = MapGoalKPIDB(goal_id=map_goal_kpi.goal_id, kpi_id=map_goal_kpi.kpi_id)
-    db.add(new_mapping)
-    db.commit()
-    db.refresh(new_mapping)
-    
-    return new_mapping
-
-@app.get("/api/goals/{goal_id}/kpis", response_model=List[Kpi])
-def get_kpis_by_goal(goal_id: int, db: Session = Depends(get_db)):
-    """Get all KPIs associated with a specific goal ID"""
-    
-    # Check if the goal exists
-    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    
-    # Get all KPIs associated with the goal
-    kpis = db.query(KpiDB).join(MapGoalKPIDB).filter(MapGoalKPIDB.goal_id == goal_id).all()
-    
-    return kpis
-
 
 if __name__ == "__main__":
     import uvicorn
