@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -111,8 +112,8 @@ const ProjectDetailsScreen = () => {
   const [selectedKPIs, setSelectedKPIs] = useState([]);
   const [selectedComponents, setSelectedComponents] = useState([]);
   const [selectedTypes, setSelectedTypes] = useState([]);
-  const [selectedMetrics, setSelectedMetrics] = useState([]);
   const [selectedDimensionTypes, setSelectedDimensionTypes] = useState([]);
+  const [selectedMetrics, setSelectedMetrics] = useState([]);
   const [selectedEVars, setSelectedEVars] = useState([]);
   const [selectedProperties, setSelectedProperties] = useState([]);
   
@@ -165,7 +166,6 @@ const ProjectDetailsScreen = () => {
 
   // Toggle type selection (Metrics/Dimension)
   const handleTypeToggle = (type) => {
-    console.log(type)
     if (selectedTypes.includes(type)) {
       setSelectedTypes(selectedTypes.filter(t => t !== type));
     } else {
@@ -280,7 +280,7 @@ const ProjectDetailsScreen = () => {
                   }
                 }
                 
-                if (selectedDimensionTypes.includes('Property')) {
+                if (selectedDimensionTypes.includes('property')) {
                   for (const property of selectedProperties) {
                     // Add a row for each property
                     mappingData.push([
@@ -381,10 +381,21 @@ const ProjectDetailsScreen = () => {
                        ((selectedTypes.includes('Metrics') && selectedMetrics.length > 0) || 
                         (selectedTypes.includes('Dimension') && 
                          ((selectedDimensionTypes.includes('eVar') && selectedEVars.length > 0) || 
-                          (selectedDimensionTypes.includes('Property') && selectedProperties.length > 0))));
+                          (selectedDimensionTypes.includes('property') && selectedProperties.length > 0))));
+
+  // Determine which sections to show based on current selections
+  const showKpiCategories = selectedGoals.length > 0;
+  const showKpis = showKpiCategories && selectedCategories.length > 0;
+  const showComponents = showKpis && selectedKPIs.length > 0;
+  const showTypes = showComponents && selectedComponents.length > 0;
+  const showMetrics = showTypes && selectedTypes.includes('Metrics');
+  const showDimensionTypes = showTypes && selectedTypes.includes('Dimension');
+  const showEVars = showDimensionTypes && selectedDimensionTypes.includes('eVar');
+  const showProperties = showDimensionTypes && selectedDimensionTypes.includes('property');
 
   return (
     <div className="p-6">
+      {/* Header with back button and project info */}
       <div className="flex items-center mb-6">
         <button 
           onClick={handleBack}
@@ -395,7 +406,7 @@ const ProjectDetailsScreen = () => {
           </svg>
         </button>
         <div>
-          <h1 className="text-2xl font-bold">{project?.title}</h1>
+          <h1 className="text-2xl font-bold">{project?.title || 'Project Details'}</h1>
           <p className="text-gray-600">{project?.description}</p>
           <div className="flex space-x-2 mt-1">
             <span className="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded">
@@ -408,13 +419,15 @@ const ProjectDetailsScreen = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-        {/* Left Column - Selections */}
-        <div className="md:col-span-8 space-y-6">
+      <div className="bg-white p-6 rounded-md shadow-sm mb-6">
+        <h2 className="text-xl font-bold border-b pb-4 mb-6">Travel Deals Dashboard - Selection</h2>
+
+        {/* Grid layout for selection columns */}
+        <div className="grid grid-cols-1 md:grid-cols-7 gap-4">
           {/* Goal Selection */}
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">Goal</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div className="md:col-span-1">
+            <h3 className="font-medium mb-2">Goal</h3>
+            <div className="space-y-2">
               {DATA.goals.map(goal => (
                 <div key={goal} className="flex items-start">
                   <input
@@ -424,7 +437,7 @@ const ProjectDetailsScreen = () => {
                     onChange={() => handleGoalToggle(goal)}
                     className="mt-1 mr-2"
                   />
-                  <label htmlFor={`goal-${goal}`} className="cursor-pointer">
+                  <label htmlFor={`goal-${goal}`} className="cursor-pointer text-xs">
                     {goal}
                   </label>
                 </div>
@@ -432,95 +445,103 @@ const ProjectDetailsScreen = () => {
             </div>
           </div>
 
-          {/* KPI Category Selection */}
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">KPI Category</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {DATA.kpi_categories.map(category => (
-                <div key={category} className="flex items-start">
-                  <input
-                    type="checkbox"
-                    id={`category-${category}`}
-                    checked={selectedCategories.includes(category)}
-                    onChange={() => handleCategoryToggle(category)}
-                    className="mt-1 mr-2"
-                  />
-                  <label htmlFor={`category-${category}`} className="cursor-pointer">
-                    {category}
-                  </label>
-                </div>
-              ))}
+          {/* KPI Category Selection - only show if goals selected */}
+          {showKpiCategories && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">KPI Category</h3>
+              <div className="space-y-2">
+                {DATA.kpi_categories.map(category => (
+                  <div key={category} className="flex items-start">
+                    <input
+                      type="checkbox"
+                      id={`category-${category}`}
+                      checked={selectedCategories.includes(category)}
+                      onChange={() => handleCategoryToggle(category)}
+                      className="mt-1 mr-2"
+                    />
+                    <label htmlFor={`category-${category}`} className="cursor-pointer text-xs">
+                      {category}
+                    </label>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* KPI Selection */}
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">KPI</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {DATA.kpis.map(kpi => (
-                <div key={kpi} className="flex items-start">
-                  <input
-                    type="checkbox"
-                    id={`kpi-${kpi}`}
-                    checked={selectedKPIs.includes(kpi)}
-                    onChange={() => handleKPIToggle(kpi)}
-                    className="mt-1 mr-2"
-                  />
-                  <label htmlFor={`kpi-${kpi}`} className="cursor-pointer">
-                    {kpi}
-                  </label>
-                </div>
-              ))}
+          {/* KPI Selection - only show if categories selected */}
+          {showKpis && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">KPI</h3>
+              <div className="space-y-2">
+                {DATA.kpis.map(kpi => (
+                  <div key={kpi} className="flex items-start">
+                    <input
+                      type="checkbox"
+                      id={`kpi-${kpi}`}
+                      checked={selectedKPIs.includes(kpi)}
+                      onChange={() => handleKPIToggle(kpi)}
+                      className="mt-1 mr-2"
+                    />
+                    <label htmlFor={`kpi-${kpi}`} className="cursor-pointer text-xs">
+                      {kpi}
+                    </label>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Component Selection */}
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">Components</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {DATA.components.map(component => (
-                <div key={component} className="flex items-start">
-                  <input
-                    type="checkbox"
-                    id={`component-${component}`}
-                    checked={selectedComponents.includes(component)}
-                    onChange={() => handleComponentToggle(component)}
-                    className="mt-1 mr-2"
-                  />
-                  <label htmlFor={`component-${component}`} className="cursor-pointer">
-                    {component}
-                  </label>
-                </div>
-              ))}
+          {/* Component Selection - only show if KPIs selected */}
+          {showComponents && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">Component</h3>
+              <div className="space-y-2">
+                {DATA.components.map(component => (
+                  <div key={component} className="flex items-start">
+                    <input
+                      type="checkbox"
+                      id={`component-${component}`}
+                      checked={selectedComponents.includes(component)}
+                      onChange={() => handleComponentToggle(component)}
+                      className="mt-1 mr-2"
+                    />
+                    <label htmlFor={`component-${component}`} className="cursor-pointer text-xs">
+                      {component}
+                    </label>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Type Selection */}
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">Type</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {['Metrics', 'Dimension'].map(type => (
-                <div key={type} className="flex items-start">
-                  <input
-                    type="checkbox"
-                    id={`type-${type}`}
-                    checked={selectedTypes.includes(type)}
-                    onChange={() => handleTypeToggle(type)}
-                    className="mt-1 mr-2"
-                  />
-                  <label htmlFor={`type-${type}`} className="cursor-pointer">
-                    {type}
-                  </label>
-                </div>
-              ))}
+          {/* Type Selection - only show if components selected */}
+          {showTypes && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">Type</h3>
+              <div className="space-y-2">
+                {['Metrics', 'Dimension'].map(type => (
+                  <div key={type} className="flex items-start">
+                    <input
+                      type="checkbox"
+                      id={`type-${type}`}
+                      checked={selectedTypes.includes(type)}
+                      onChange={() => handleTypeToggle(type)}
+                      className="mt-1 mr-2"
+                    />
+                    <label htmlFor={`type-${type}`} className="cursor-pointer text-xs">
+                      {type}
+                    </label>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Show Metrics if selected */}
-          {selectedTypes.includes('Metrics') && (
-            <div className="bg-white p-6 rounded-md shadow-sm">
-              <h2 className="text-lg font-semibold mb-4">Metrics</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {/* Show Metrics if Metrics type is selected */}
+          {showMetrics && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">Metrics</h3>
+              <div className="space-y-2">
                 {DATA.type.metrics.events.map(metric => (
                   <div key={metric} className="flex items-start">
                     <input
@@ -530,7 +551,7 @@ const ProjectDetailsScreen = () => {
                       onChange={() => handleMetricToggle(metric)}
                       className="mt-1 mr-2"
                     />
-                    <label htmlFor={`metric-${metric}`} className="cursor-pointer">
+                    <label htmlFor={`metric-${metric}`} className="cursor-pointer text-xs">
                       {metric}
                     </label>
                   </div>
@@ -540,33 +561,37 @@ const ProjectDetailsScreen = () => {
           )}
 
           {/* Show Dimension Types if Dimension is selected */}
-          {selectedTypes.includes('Dimension') && (
-            <div className="bg-white p-6 rounded-md shadow-sm">
-              <h2 className="text-lg font-semibold mb-4">Dimension Type</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {Object.keys(DATA.type.dimension.dimension_type).map(dimType => (
-                  <div key={dimType} className="flex items-start">
-                    <input
-                      type="checkbox"
-                      id={`dimType-${dimType}`}
-                      checked={selectedDimensionTypes.includes(dimType)}
-                      onChange={() => handleDimensionTypeToggle(dimType)}
-                      className="mt-1 mr-2"
-                    />
-                    <label htmlFor={`dimType-${dimType}`} className="cursor-pointer">
-                      {dimType}
-                    </label>
-                  </div>
-                ))}
+          {showDimensionTypes && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">Dimension Type</h3>
+              <div className="space-y-2">
+                {Object.keys(DATA.type.dimension.dimension_type).map(dimType => {
+                  // Capitalize first letter for display
+                  const displayName = dimType.charAt(0).toUpperCase() + dimType.slice(1);
+                  return (
+                    <div key={dimType} className="flex items-start">
+                      <input
+                        type="checkbox"
+                        id={`dimType-${dimType}`}
+                        checked={selectedDimensionTypes.includes(dimType)}
+                        onChange={() => handleDimensionTypeToggle(dimType)}
+                        className="mt-1 mr-2"
+                      />
+                      <label htmlFor={`dimType-${dimType}`} className="cursor-pointer text-xs">
+                        {displayName}
+                      </label>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Show eVars if Dimension Type eVar is selected */}
-          {selectedTypes.includes('Dimension') && selectedDimensionTypes.includes('eVar') && (
-            <div className="bg-white p-6 rounded-md shadow-sm">
-              <h2 className="text-lg font-semibold mb-4">eVar</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {/* Show eVars if eVar dimension type is selected */}
+          {showEVars && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">eVar</h3>
+              <div className="space-y-2">
                 {DATA.type.dimension.dimension_type.eVar.map(eVar => (
                   <div key={eVar} className="flex items-start">
                     <input
@@ -576,7 +601,7 @@ const ProjectDetailsScreen = () => {
                       onChange={() => handleEVarToggle(eVar)}
                       className="mt-1 mr-2"
                     />
-                    <label htmlFor={`eVar-${eVar}`} className="cursor-pointer">
+                    <label htmlFor={`eVar-${eVar}`} className="cursor-pointer text-xs">
                       {eVar}
                     </label>
                   </div>
@@ -585,11 +610,11 @@ const ProjectDetailsScreen = () => {
             </div>
           )}
 
-          {/* Show Properties if Dimension Type Property is selected */}
-          {selectedTypes.includes('Dimension') && selectedDimensionTypes.includes('property') && (
-            <div className="bg-white p-6 rounded-md shadow-sm">
-              <h2 className="text-lg font-semibold mb-4">Property</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {/* Show Properties if property dimension type is selected */}
+          {showProperties && (
+            <div className="md:col-span-1">
+              <h3 className="font-medium mb-2">Property</h3>
+              <div className="space-y-2">
                 {DATA.type.dimension.dimension_type.property.map(property => (
                   <div key={property} className="flex items-start">
                     <input
@@ -599,7 +624,7 @@ const ProjectDetailsScreen = () => {
                       onChange={() => handlePropertyToggle(property)}
                       className="mt-1 mr-2"
                     />
-                    <label htmlFor={`property-${property}`} className="cursor-pointer">
+                    <label htmlFor={`property-${property}`} className="cursor-pointer text-xs">
                       {property}
                     </label>
                   </div>
@@ -608,119 +633,32 @@ const ProjectDetailsScreen = () => {
             </div>
           )}
         </div>
+      </div>
 
-        {/* Right Column - Summary and Actions */}
-        <div className="md:col-span-4 space-y-6">
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">Summary</h2>
-            <div className="space-y-4">
-              <div>
-                <span className="text-gray-500 block">Project:</span>
-                <span className="font-medium">{project?.title}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Industry:</span>
-                <span className="font-medium">{project?.project_industry}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Platform:</span>
-                <span className="font-medium">{project?.project_platform}</span>
-              </div>
-              <div>
-                <span className="text-gray-500 block">Selected Goals:</span>
-                {selectedGoals.length > 0 ? (
-                  <ul className="list-disc pl-5">
-                    {selectedGoals.map(goal => (
-                      <li key={goal}>{goal}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-gray-400">None selected</span>
-                )}
-              </div>
-              <div>
-                <span className="text-gray-500 block">Selected KPI Categories:</span>
-                {selectedCategories.length > 0 ? (
-                  <ul className="list-disc pl-5">
-                    {selectedCategories.map(cat => (
-                      <li key={cat}>{cat}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-gray-400">None selected</span>
-                )}
-              </div>
-              <div>
-                <span className="text-gray-500 block">Selected KPIs:</span>
-                {selectedKPIs.length > 0 ? (
-                  <ul className="list-disc pl-5">
-                    {selectedKPIs.map(kpi => (
-                      <li key={kpi}>{kpi}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-gray-400">None selected</span>
-                )}
-              </div>
-              <div>
-                <span className="text-gray-500 block">Selected Components:</span>
-                {selectedComponents.length > 0 ? (
-                  <ul className="list-disc pl-5">
-                    {selectedComponents.map(comp => (
-                      <li key={comp}>{comp}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-gray-400">None selected</span>
-                )}
-              </div>
-              <div>
-                <span className="text-gray-500 block">Selected Types:</span>
-                {selectedTypes.length > 0 ? (
-                  <ul className="list-disc pl-5">
-                    {selectedTypes.map(type => (
-                      <li key={type}>{type}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="text-gray-400">None selected</span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-md shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">Actions</h2>
-            <button
-              onClick={handleExport}
-              disabled={isExporting || !hasSelections}
-              className="w-full bg-[#249e5e] text-white py-2 rounded-md flex items-center justify-center disabled:opacity-50"
-            >
-              {isExporting ? (
-                <>
-                  <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                  </svg>
-                  Exporting...
-                </>
-              ) : (
-                <>
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
-                  </svg>
-                  Export to Excel
-                </>
-              )}
-            </button>
-
-            {!hasSelections && (
-              <p className="text-sm text-gray-500 mt-2 text-center">
-                Please make selections in all required categories to enable export
-              </p>
-            )}
-          </div>
-        </div>
+      {/* Export Button */}
+      <div className="mt-6 flex justify-end">
+        <button
+          onClick={handleExport}
+          disabled={isExporting || !hasSelections}
+          className="bg-[#249e5e] text-white py-2 px-4 rounded-md flex items-center justify-center disabled:opacity-50"
+        >
+          {isExporting ? (
+            <>
+              <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Exporting...
+            </>
+          ) : (
+            <>
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
+                <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
+              </svg>
+              Export to Excel
+            </>
+          )}
+        </button>
       </div>
     </div>
   );
