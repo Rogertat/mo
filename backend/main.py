@@ -54,6 +54,11 @@ class User(UserBase):
     class Config:
         orm_mode = True
 
+class Industry(BaseModel):
+    id: int
+    name: str
+
+
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -288,6 +293,34 @@ async def startup_event():
 @app.get("/api/industries", response_model=Dict)
 def get_industries():
     return {"data": SAMPLE_METADATA["industries"]}
+
+@app.post("/api/industries", response_model=Industry, status_code=201)
+def create_industry(industry: Industry, db: Session = Depends(get_db)):
+    """Create a new industry"""
+    # Check if industry with the same name already exists
+    if any(ind["name"] == industry.name for ind in SAMPLE_METADATA["industries"]):
+        raise HTTPException(status_code=400, detail="Industry already exists")
+    
+    # Assign a new ID
+    new_id = len(SAMPLE_METADATA["industries"]) + 1
+    new_industry = {"id": new_id, "name": industry.name}
+    SAMPLE_METADATA["industries"].append(new_industry)
+    
+    return new_industry
+
+@app.delete("/api/industries/{industry_id}", response_model=dict)
+def delete_industry(industry_id: int):
+    """Delete an industry by ID"""
+    global SAMPLE_METADATA
+    industry_to_delete = next((ind for ind in SAMPLE_METADATA["industries"] if ind["id"] == industry_id), None)
+    
+    if industry_to_delete is None:
+        raise HTTPException(status_code=404, detail="Industry not found")
+    
+    SAMPLE_METADATA["industries"].remove(industry_to_delete)
+    
+    return {"message": "Industry deleted successfully"}
+
 
 @app.get("/api/platforms", response_model=Dict)
 def get_platforms():
