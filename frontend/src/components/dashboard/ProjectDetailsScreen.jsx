@@ -99,13 +99,77 @@ const SelectionSummary = ({
   onExport,
   isExporting,
   projectTitle,
-  onBack
+  onBack,
+  onUpdateSelections
 }) => {
+  // State to track which cards are in edit mode
+  const [editModeCards, setEditModeCards] = useState({});
+  // Temporary state for storing changes during edit mode
+  const [tempMetrics, setTempMetrics] = useState([...metrics]);
+  const [tempEVars, setTempEVars] = useState([...eVars]);
+  const [tempProperties, setTempProperties] = useState([...properties]);
+
+  // Toggle edit mode for a specific card
+  const toggleEditMode = (cardId) => {
+    setEditModeCards(prev => ({
+      ...prev,
+      [cardId]: !prev[cardId]
+    }));
+  };
+
+  // Handle checkbox changes for metrics
+  const handleMetricToggle = (event, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempMetrics.includes(event)) {
+        setTempMetrics(tempMetrics.filter(m => m !== event));
+      } else {
+        setTempMetrics([...tempMetrics, event]);
+      }
+    }
+  };
+
+  // Handle checkbox changes for eVars
+  const handleEVarToggle = (eVar, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempEVars.includes(eVar)) {
+        setTempEVars(tempEVars.filter(e => e !== eVar));
+      } else {
+        setTempEVars([...tempEVars, eVar]);
+      }
+    }
+  };
+
+  // Handle checkbox changes for properties
+  const handlePropertyToggle = (property, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempProperties.includes(property)) {
+        setTempProperties(tempProperties.filter(p => p !== property));
+      } else {
+        setTempProperties([...tempProperties, property]);
+      }
+    }
+  };
+
+  // Save changes when edit mode is turned off
+  const saveChanges = (cardId) => {
+    // Call the parent function to update the selections
+    if (onUpdateSelections) {
+      onUpdateSelections({
+        metrics: tempMetrics,
+        eVars: tempEVars,
+        properties: tempProperties
+      });
+    }
+    
+    // Turn off edit mode
+    toggleEditMode(cardId);
+  };
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-4">
         <div className="flex items-center">
-          <button 
+          <button
             onClick={onBack}
             className="mr-4 text-gray-500 hover:text-gray-700"
           >
@@ -129,134 +193,143 @@ const SelectionSummary = ({
 
       {goals.map((goal, goalIndex) => (
         categories.map((category, catIndex) => (
-          kpis.map((kpi, kpiIndex) => (
-            <div key={`${goalIndex}-${catIndex}-${kpiIndex}`} className="bg-white border border-gray-200 rounded-md p-4 mb-4">
-              <div className="grid grid-cols-3 gap-4 mb-4">
-                <div>
-                  <h3 className="font-semibold text-gray-700">Goal:</h3>
-                  <p className="text-black">{goal}</p>
+          kpis.map((kpi, kpiIndex) => {
+            // Create a unique ID for each card
+            const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
+            const isEditing = editModeCards[cardId] || false;
+            
+            return (
+              <div key={cardId} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
+                <div className="grid grid-cols-3 gap-4 mb-4 border-b pb-4">
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
+                    <p className="text-black text-sm ml-1">{goal}</p>
+                  </div>
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
+                    <p className="text-black text-sm ml-1">{category}</p>
+                  </div>
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
+                    <p className="text-black text-sm ml-1">{kpi}</p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-semibold text-gray-700">KPI Category:</h3>
-                  <p className="text-black">{category}</p>
+
+                <div className="flex justify-between mb-4">
+                  <h3 className="font-semibold text-gray-700 text-sm">Selection Details</h3>
+                  {isEditing ? (
+                    <div className="flex space-x-2">
+                      <button
+                        onClick={() => saveChanges(cardId)}
+                        className="bg-green-500 text-white px-3 py-1 rounded-md text-xs"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => toggleEditMode(cardId)}
+                        className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => toggleEditMode(cardId)}
+                      className="bg-black text-white px-3 py-1 rounded-md text-xs"
+                    >
+                      Edit
+                    </button>
+                  )}
                 </div>
-                <div>
-                  <h3 className="font-semibold text-gray-700">KPI:</h3>
-                  <p className="text-black">{kpi}</p>
+
+                <div className="flex justify-between gap-8">
+                  {/* Left side: Metrics + Dimension */}
+                  <div className="flex flex-wrap gap-4 w-1/2">
+                    {/* Metrics */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Metrics:</h3>
+                      <div className="space-y-1">
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                      </div>
+                    </div>
+
+                    {/* Dimension */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Dimension:</h3>
+                      <div className="space-y-1">
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right side: eVar + Events + Props */}
+                  <div className="flex flex-wrap gap-6 w-1/2">
+                    {/* eVar */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">eVar</h3>
+                      <div className="space-y-1">
+                        {['eVar1', 'eVar2', 'eVar3', 'eVar4', 'eVar5', 'eVar6', 'eVar7', 'eVar8', 'eVar9', 'eVar10'].map(eVar => (
+                          <div key={eVar} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempEVars.includes(eVar) : eVars.includes(eVar)} 
+                              disabled={!isEditing}
+                              onChange={() => handleEVarToggle(eVar, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{eVar.replace('eVar', 'eVar ')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Events */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Events</h3>
+                      <div className="space-y-1">
+                        {['Events 1', 'Events 2', 'Events 3', 'Events 4', 'Events 5', 'Events 6', 'Events 7', 'Events 8', 'Events 9', 'Events 10'].map(event => (
+                          <div key={event} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempMetrics.includes(event) : metrics.includes(event)} 
+                              disabled={!isEditing}
+                              onChange={() => handleMetricToggle(event, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{event}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Props */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Props</h3>
+                      <div className="space-y-1">
+                        {['Props 1', 'Props 2', 'Props 3', 'Props 4', 'Props 5', 'Props 6', 'Props 7', 'Props 8', 'Props 9', 'Props 10'].map(prop => (
+                          <div key={prop} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempProperties.includes(prop) : properties.includes(prop)} 
+                              disabled={!isEditing}
+                              onChange={() => handlePropertyToggle(prop, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{prop}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 </div>
+
               </div>
-
-              <div className="grid grid-cols-5 gap-4">
-                <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Metrics:</h3>
-                  <div>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Dimension:</h3>
-                  <div>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                    <p className="mb-1">Form Started</p>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">eVar</h3>
-                  <div className="grid grid-cols-1 gap-2">
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar1")} disabled className="mr-2 accent-black" />
-                      <span>eVar 1</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar2")} disabled className="mr-2 accent-black" />
-                      <span>eVar 2</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar3")} disabled className="mr-2 accent-black" />
-                      <span>eVar 3</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar4")} disabled className="mr-2 accent-black" />
-                      <span>eVar 4</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar5")} disabled className="mr-2 accent-black" />
-                      <span>eVar 5</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={eVars.includes("eVar6")} disabled className="mr-2 accent-black" />
-                      <span>eVar 6</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Events</h3>
-                  <div className="grid grid-cols-1 gap-2">
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 1")} disabled className="mr-2 accent-black" />
-                      <span>Events 1</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 2")} disabled className="mr-2 accent-black" />
-                      <span>Events 2</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 3")} disabled className="mr-2 accent-black" />
-                      <span>Events 3</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 4")} disabled className="mr-2 accent-black" />
-                      <span>Events 4</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 5")} disabled className="mr-2 accent-black" />
-                      <span>Events 5</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={metrics.includes("Events 6")} disabled className="mr-2 accent-black" />
-                      <span>Events 6</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold text-gray-700 mb-2">Props</h3>
-                  <div className="grid grid-cols-1 gap-2">
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 1")} disabled className="mr-2 accent-black" />
-                      <span>Props 1</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 2")} disabled className="mr-2 accent-black" />
-                      <span>Props 2</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 3")} disabled className="mr-2 accent-black" />
-                      <span>Props 3</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 4")} disabled className="mr-2 accent-black" />
-                      <span>Props 4</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 5")} disabled className="mr-2 accent-black" />
-                      <span>Props 5</span>
-                    </div>
-                    <div className="flex items-center">
-                      <input type="checkbox" checked={properties.includes("Props 6")} disabled className="mr-2 accent-black" />
-                      <span>Props 6</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))
+            );
+          })
         ))
       ))}
     </div>
@@ -360,6 +433,13 @@ const ProjectDetailsScreen = () => {
     } else {
       setSelectedProperties([...selectedProperties, property]);
     }
+  };
+
+  // Update selections from summary view
+  const handleUpdateSelections = (updates) => {
+    if (updates.metrics) setSelectedMetrics(updates.metrics);
+    if (updates.eVars) setSelectedEVars(updates.eVars);
+    if (updates.properties) setSelectedProperties(updates.properties);
   };
 
   // Export to Excel functionality
@@ -555,6 +635,7 @@ const ProjectDetailsScreen = () => {
         isExporting={isExporting}
         projectTitle={project.title}
         onBack={toggleSummary}
+        onUpdateSelections={handleUpdateSelections}
       />
     );
   }
@@ -612,7 +693,7 @@ const ProjectDetailsScreen = () => {
                     id={`goal-${goal}`}
                     checked={selectedGoals.includes(goal)}
                     onChange={() => handleGoalToggle(goal)}
-                    className="mt-1 mr-2"
+                    className="mt-[2px] mr-2"
                   />
                   <label htmlFor={`goal-${goal}`} className="cursor-pointer text-xs">
                     {goal}
@@ -634,7 +715,7 @@ const ProjectDetailsScreen = () => {
                       id={`category-${category}`}
                       checked={selectedCategories.includes(category)}
                       onChange={() => handleCategoryToggle(category)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`category-${category}`} className="cursor-pointer text-xs">
                       {category}
@@ -657,7 +738,7 @@ const ProjectDetailsScreen = () => {
                       id={`kpi-${kpi}`}
                       checked={selectedKPIs.includes(kpi)}
                       onChange={() => handleKPIToggle(kpi)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`kpi-${kpi}`} className="cursor-pointer text-xs">
                       {kpi}
@@ -680,7 +761,7 @@ const ProjectDetailsScreen = () => {
                       id={`type-${type}`}
                       checked={selectedTypes.includes(type)}
                       onChange={() => handleTypeToggle(type)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`type-${type}`} className="cursor-pointer text-xs">
                       {type}
@@ -703,7 +784,7 @@ const ProjectDetailsScreen = () => {
                       id={`metric-${metric}`}
                       checked={selectedMetrics.includes(metric)}
                       onChange={() => handleMetricToggle(metric)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`metric-${metric}`} className="cursor-pointer text-xs">
                       {metric}
@@ -729,7 +810,7 @@ const ProjectDetailsScreen = () => {
                         id={`dimType-${dimType}`}
                         checked={selectedDimensionTypes.includes(dimType)}
                         onChange={() => handleDimensionTypeToggle(dimType)}
-                        className="mt-1 mr-2"
+                        className="mt-[2px] mr-2"
                       />
                       <label htmlFor={`dimType-${dimType}`} className="cursor-pointer text-xs">
                         {displayName}
@@ -753,7 +834,7 @@ const ProjectDetailsScreen = () => {
                       id={`eVar-${eVar}`}
                       checked={selectedEVars.includes(eVar)}
                       onChange={() => handleEVarToggle(eVar)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`eVar-${eVar}`} className="cursor-pointer text-xs">
                       {eVar}
@@ -776,7 +857,7 @@ const ProjectDetailsScreen = () => {
                       id={`property-${property}`}
                       checked={selectedProperties.includes(property)}
                       onChange={() => handlePropertyToggle(property)}
-                      className="mt-1 mr-2"
+                      className="mt-[2px] mr-2"
                     />
                     <label htmlFor={`property-${property}`} className="cursor-pointer text-xs">
                       {property}
