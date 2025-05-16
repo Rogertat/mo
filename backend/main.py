@@ -171,6 +171,26 @@ class MapKpiCategoryKpiDB(Base):
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
 
+# KPI to Metric mapping table
+class MapKpiMetricDB(Base):
+    __tablename__ = "map_kpi_metric"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    metric_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# KPI to Dimension mapping table
+class MapKpiDimensionDB(Base):
+    __tablename__ = "map_kpi_dimension"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
     title: str
@@ -282,6 +302,48 @@ class MapKpiCategoryKpiUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 class MapKpiCategoryKpi(MapKpiCategoryKpiBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# KPI to Metric models
+class MapKpiMetricBase(BaseModel):
+    kpi_id_bigint: int
+    metric_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiMetricCreate(MapKpiMetricBase):
+    pass
+
+class MapKpiMetricUpdate(BaseModel):
+    kpi_id_bigint: Optional[int] = None
+    metric_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiMetric(MapKpiMetricBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# KPI to Dimension models
+class MapKpiDimensionBase(BaseModel):
+    kpi_id_bigint: int
+    dimension_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiDimensionCreate(MapKpiDimensionBase):
+    pass
+
+class MapKpiDimensionUpdate(BaseModel):
+    kpi_id_bigint: Optional[int] = None
+    dimension_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiDimension(MapKpiDimensionBase):
     id: int
     created_date: Optional[datetime] = None
     
@@ -519,6 +581,24 @@ class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
                            MapKpiCategoryKpiDB.kpi_id_bigint]
     column_default_sort = ("created_date", True)
 
+class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
+    column_list = [MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
+                  MapKpiMetricDB.metric_id_bigint, MapKpiMetricDB.is_active,
+                  MapKpiMetricDB.created_date]
+    column_searchable_list = [MapKpiMetricDB.kpi_id_bigint, MapKpiMetricDB.metric_id_bigint]
+    column_sortable_list = [MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
+                           MapKpiMetricDB.metric_id_bigint]
+    column_default_sort = ("created_date", True)
+
+class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
+    column_list = [MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
+                  MapKpiDimensionDB.dimension_id_bigint, MapKpiDimensionDB.is_active,
+                  MapKpiDimensionDB.created_date]
+    column_searchable_list = [MapKpiDimensionDB.kpi_id_bigint, MapKpiDimensionDB.dimension_id_bigint]
+    column_sortable_list = [MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
+                           MapKpiDimensionDB.dimension_id_bigint]
+    column_default_sort = ("created_date", True)
+
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
 admin = Admin(app, engine, authentication_backend=authentication_backend)
@@ -526,6 +606,8 @@ admin.add_view(ProjectAdmin)
 
 admin.add_view(MapGoalKpiCategoryAdmin)
 admin.add_view(MapKpiCategoryKpiAdmin)
+admin.add_view(MapKpiMetricAdmin)
+admin.add_view(MapKpiDimensionAdmin)
 
 # Add new admin views
 admin.add_view(GoalAdmin)
@@ -2593,6 +2675,540 @@ def remove_kpis_from_category(
         "not_found": not_found_kpi_ids
     }
 
+@app.get("/api/map-kpi-metric", response_model=Dict)
+def get_map_kpi_metrics(
+    kpi_id: Optional[int] = None,
+    metric_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all KPI to Metric mappings with optional filtering.
+    """
+    query = db.query(MapKpiMetricDB)
+    
+    # Apply filters if provided
+    if kpi_id is not None:
+        query = query.filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
+    if metric_id is not None:
+        query = query.filter(MapKpiMetricDB.metric_id_bigint == metric_id)
+    if is_active is not None:
+        query = query.filter(MapKpiMetricDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "kpi_id_bigint": mapping.kpi_id_bigint,
+            "metric_id_bigint": mapping.metric_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.get("/api/map-kpi-metric/{mapping_id}", response_model=Dict)
+def get_map_kpi_metric(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Get a specific KPI to Metric mapping by ID.
+    """
+    mapping = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.id == mapping_id).first()
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Metric mapping not found")
+    
+    return {
+        "id": mapping.id,
+        "kpi_id_bigint": mapping.kpi_id_bigint,
+        "metric_id_bigint": mapping.metric_id_bigint,
+        "is_active": mapping.is_active,
+        "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+    }
+
+@app.post("/api/map-kpi-metric", response_model=Dict, status_code=201)
+def create_map_kpi_metric(mapping: MapKpiMetricCreate, db: Session = Depends(get_db)):
+    """
+    Create a new KPI to Metric mapping.
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == mapping.kpi_id_bigint).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Verify that the Metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == mapping.metric_id_bigint).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapKpiMetricDB).filter(
+        MapKpiMetricDB.kpi_id_bigint == mapping.kpi_id_bigint,
+        MapKpiMetricDB.metric_id_bigint == mapping.metric_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This KPI to Metric mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapKpiMetricDB(
+        kpi_id_bigint=mapping.kpi_id_bigint,
+        metric_id_bigint=mapping.metric_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "metric_id_bigint": db_mapping.metric_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.put("/api/map-kpi-metric/{mapping_id}", response_model=Dict)
+def update_map_kpi_metric(mapping_id: int, mapping_update: MapKpiMetricUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing KPI to Metric mapping.
+    """
+    db_mapping = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Metric mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.kpi_id_bigint is not None:
+        # Verify that the KPI exists
+        kpi = db.query(KpiDB).filter(KpiDB.id == mapping_update.kpi_id_bigint).first()
+        if kpi is None:
+            raise HTTPException(status_code=404, detail="KPI not found")
+        db_mapping.kpi_id_bigint = mapping_update.kpi_id_bigint
+        
+    if mapping_update.metric_id_bigint is not None:
+        # Verify that the Metric exists
+        metric = db.query(MetricDB).filter(MetricDB.id == mapping_update.metric_id_bigint).first()
+        if metric is None:
+            raise HTTPException(status_code=404, detail="Metric not found")
+        db_mapping.metric_id_bigint = mapping_update.metric_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check if the updated mapping would create a duplicate
+    if mapping_update.kpi_id_bigint is not None or mapping_update.metric_id_bigint is not None:
+        kpi_id = mapping_update.kpi_id_bigint if mapping_update.kpi_id_bigint is not None else db_mapping.kpi_id_bigint
+        metric_id = mapping_update.metric_id_bigint if mapping_update.metric_id_bigint is not None else db_mapping.metric_id_bigint
+        
+        existing_mapping = db.query(MapKpiMetricDB).filter(
+            MapKpiMetricDB.kpi_id_bigint == kpi_id,
+            MapKpiMetricDB.metric_id_bigint == metric_id,
+            MapKpiMetricDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This KPI to Metric mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "metric_id_bigint": db_mapping.metric_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-kpi-metric/{mapping_id}", response_model=Dict)
+def delete_map_kpi_metric(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a KPI to Metric mapping.
+    """
+    db_mapping = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Metric mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "KPI to Metric mapping deleted successfully"}
+
+# 6. API endpoints for KPI to Dimension mapping
+
+@app.get("/api/map-kpi-dimension", response_model=Dict)
+def get_map_kpi_dimensions(
+    kpi_id: Optional[int] = None,
+    dimension_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all KPI to Dimension mappings with optional filtering.
+    """
+    query = db.query(MapKpiDimensionDB)
+    
+    # Apply filters if provided
+    if kpi_id is not None:
+        query = query.filter(MapKpiDimensionDB.kpi_id_bigint == kpi_id)
+    if dimension_id is not None:
+        query = query.filter(MapKpiDimensionDB.dimension_id_bigint == dimension_id)
+    if is_active is not None:
+        query = query.filter(MapKpiDimensionDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "kpi_id_bigint": mapping.kpi_id_bigint,
+            "dimension_id_bigint": mapping.dimension_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.get("/api/map-kpi-dimension/{mapping_id}", response_model=Dict)
+def get_map_kpi_dimension(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Get a specific KPI to Dimension mapping by ID.
+    """
+    mapping = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.id == mapping_id).first()
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Dimension mapping not found")
+    
+    return {
+        "id": mapping.id,
+        "kpi_id_bigint": mapping.kpi_id_bigint,
+        "dimension_id_bigint": mapping.dimension_id_bigint,
+        "is_active": mapping.is_active,
+        "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+    }
+
+@app.post("/api/map-kpi-dimension", response_model=Dict, status_code=201)
+def create_map_kpi_dimension(mapping: MapKpiDimensionCreate, db: Session = Depends(get_db)):
+    """
+    Create a new KPI to Dimension mapping.
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == mapping.kpi_id_bigint).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Verify that the Dimension exists
+    dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping.dimension_id_bigint).first()
+    if dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapKpiDimensionDB).filter(
+        MapKpiDimensionDB.kpi_id_bigint == mapping.kpi_id_bigint,
+        MapKpiDimensionDB.dimension_id_bigint == mapping.dimension_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This KPI to Dimension mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapKpiDimensionDB(
+        kpi_id_bigint=mapping.kpi_id_bigint,
+        dimension_id_bigint=mapping.dimension_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.put("/api/map-kpi-dimension/{mapping_id}", response_model=Dict)
+def update_map_kpi_dimension(mapping_id: int, mapping_update: MapKpiDimensionUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing KPI to Dimension mapping.
+    """
+    db_mapping = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Dimension mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.kpi_id_bigint is not None:
+        # Verify that the KPI exists
+        kpi = db.query(KpiDB).filter(KpiDB.id == mapping_update.kpi_id_bigint).first()
+        if kpi is None:
+            raise HTTPException(status_code=404, detail="KPI not found")
+        db_mapping.kpi_id_bigint = mapping_update.kpi_id_bigint
+        
+    if mapping_update.dimension_id_bigint is not None:
+        # Verify that the Dimension exists
+        dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping_update.dimension_id_bigint).first()
+        if dimension is None:
+            raise HTTPException(status_code=404, detail="Dimension not found")
+        db_mapping.dimension_id_bigint = mapping_update.dimension_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check if the updated mapping would create a duplicate
+    if mapping_update.kpi_id_bigint is not None or mapping_update.dimension_id_bigint is not None:
+        kpi_id = mapping_update.kpi_id_bigint if mapping_update.kpi_id_bigint is not None else db_mapping.kpi_id_bigint
+        dimension_id = mapping_update.dimension_id_bigint if mapping_update.dimension_id_bigint is not None else db_mapping.dimension_id_bigint
+        
+        existing_mapping = db.query(MapKpiDimensionDB).filter(
+            MapKpiDimensionDB.kpi_id_bigint == kpi_id,
+            MapKpiDimensionDB.dimension_id_bigint == dimension_id,
+            MapKpiDimensionDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This KPI to Dimension mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-kpi-dimension/{mapping_id}", response_model=Dict)
+def delete_map_kpi_dimension(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a KPI to Dimension mapping.
+    """
+    db_mapping = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI to Dimension mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "KPI to Dimension mapping deleted successfully"}
+
+# 7. Key endpoint: Get metrics and dimensions for a specific KPI
+@app.get("/api/kpis/{kpi_id}/metrics-and-dimensions", response_model=Dict)
+def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
+    """
+    Get all metrics and dimensions associated with a specific KPI.
+    
+    This endpoint retrieves all metrics and dimensions that are mapped to the specified KPI ID.
+    It combines both mappings into a single response for convenience.
+    
+    Parameters:
+    - kpi_id: The ID of the KPI
+    - is_active: Optional filter for active/inactive mappings (defaults to True)
+    
+    Returns:
+    - A dictionary with KPI details, metrics, and dimensions
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Query for metric mappings with this KPI
+    metric_query = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        metric_query = metric_query.filter(MapKpiMetricDB.is_active == is_active)
+    
+    metric_mappings = metric_query.all()
+    
+    # Get the metrics for these mappings
+    metric_ids = [mapping.metric_id_bigint for mapping in metric_mappings]
+    metrics = db.query(MetricDB).filter(MetricDB.id.in_(metric_ids)).all()
+    
+    # Create a dictionary for quick lookup of metrics by id
+    metric_dict = {metric.id: {"id": metric.id, "name": metric.name, "is_active": metric.is_active} for metric in metrics}
+    
+    # Create a list of metrics with mapping details
+    metric_result = []
+    for mapping in metric_mappings:
+        if mapping.metric_id_bigint in metric_dict:
+            metric_info = metric_dict[mapping.metric_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "metric_id": metric_info["id"],
+                "metric_name": metric_info["name"],
+                "is_metric_active": metric_info["is_active"]
+            }
+            metric_result.append(mapping_info)
+    
+    # Query for dimension mappings with this KPI
+    dimension_query = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.kpi_id_bigint == kpi_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        dimension_query = dimension_query.filter(MapKpiDimensionDB.is_active == is_active)
+    
+    dimension_mappings = dimension_query.all()
+    
+    # Get the dimensions for these mappings
+    dimension_ids = [mapping.dimension_id_bigint for mapping in dimension_mappings]
+    dimensions = db.query(DimensionDB).filter(DimensionDB.id.in_(dimension_ids)).all()
+    
+    # Create a dictionary for quick lookup of dimensions by id
+    dimension_dict = {dim.id: {"id": dim.id, "name": dim.name, "is_active": dim.is_active} for dim in dimensions}
+    
+    # Create a list of dimensions with mapping details
+    dimension_result = []
+    for mapping in dimension_mappings:
+        if mapping.dimension_id_bigint in dimension_dict:
+            dim_info = dimension_dict[mapping.dimension_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "dimension_id": dim_info["id"],
+                "dimension_name": dim_info["name"],
+                "is_dimension_active": dim_info["is_active"]
+            }
+            dimension_result.append(mapping_info)
+    
+    return {
+        "kpi_id": kpi_id,
+        "kpi_name": kpi.name,
+        "is_kpi_active": kpi.is_active,
+        "metrics": {
+            "count": len(metric_result),
+            "data": metric_result
+        },
+        "dimensions": {
+            "count": len(dimension_result),
+            "data": dimension_result
+        }
+    }
+
+# 8. Endpoint to add both metric and dimension to a KPI in one request
+@app.post("/api/kpis/{kpi_id}/assign-metric-and-dimension", response_model=Dict)
+def assign_metric_and_dimension_to_kpi(
+    kpi_id: int,
+    metric_id: int,
+    dimension_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Assign both a metric and dimension to a KPI in a single operation.
+    
+    This endpoint ensures that a KPI has both a metric and dimension mapped to it,
+    as both are required. It handles creating both mappings in a single transaction.
+    
+    Parameters:
+    - kpi_id: The ID of the KPI
+    - metric_id: The ID of the metric to map
+    - dimension_id: The ID of the dimension to map
+    
+    Returns:
+    - A dictionary with details of the created mappings
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Verify that the dimension exists
+    dimension = db.query(DimensionDB).filter(DimensionDB.id == dimension_id).first()
+    if dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    # Check if the metric mapping already exists
+    existing_metric_mapping = db.query(MapKpiMetricDB).filter(
+        MapKpiMetricDB.kpi_id_bigint == kpi_id,
+        MapKpiMetricDB.metric_id_bigint == metric_id
+    ).first()
+    
+    # Check if the dimension mapping already exists
+    existing_dimension_mapping = db.query(MapKpiDimensionDB).filter(
+        MapKpiDimensionDB.kpi_id_bigint == kpi_id,
+        MapKpiDimensionDB.dimension_id_bigint == dimension_id
+    ).first()
+    
+    # Create new mappings or use existing ones
+    metric_mapping = None
+    dimension_mapping = None
+    
+    try:
+        # Create metric mapping if it doesn't exist
+        if existing_metric_mapping:
+            metric_mapping = existing_metric_mapping
+            # Ensure it's active if it already exists
+            if not metric_mapping.is_active:
+                metric_mapping.is_active = True
+        else:
+            metric_mapping = MapKpiMetricDB(
+                kpi_id_bigint=kpi_id,
+                metric_id_bigint=metric_id,
+                is_active=True
+            )
+            db.add(metric_mapping)
+        
+        # Create dimension mapping if it doesn't exist
+        if existing_dimension_mapping:
+            dimension_mapping = existing_dimension_mapping
+            # Ensure it's active if it already exists
+            if not dimension_mapping.is_active:
+                dimension_mapping.is_active = True
+        else:
+            dimension_mapping = MapKpiDimensionDB(
+                kpi_id_bigint=kpi_id,
+                dimension_id_bigint=dimension_id,
+                is_active=True
+            )
+            db.add(dimension_mapping)
+        
+        # Commit both mappings
+        db.commit()
+        
+        # Refresh the mappings to get their IDs and timestamps
+        if not existing_metric_mapping:
+            db.refresh(metric_mapping)
+        if not existing_dimension_mapping:
+            db.refresh(dimension_mapping)
+        
+        # Prepare the response
+        response = {
+            "kpi_id": kpi_id,
+            "kpi_name": kpi.name,
+            "metric": {
+                "mapping_id": metric_mapping.id,
+                "metric_id": metric_id,
+                "metric_name": metric.name,
+                "is_new": not existing_metric_mapping,
+                "created_date": metric_mapping.created_date.isoformat() if metric_mapping.created_date else None
+            },
+            "dimension": {
+                "mapping_id": dimension_mapping.id,
+                "dimension_id": dimension_id,
+                "dimension_name": dimension.name,
+                "is_new": not existing_dimension_mapping,
+                "created_date": dimension_mapping.created_date.isoformat() if dimension_mapping.created_date else None
+            }
+        }
+        
+        return response
+        
+    except Exception as e:
+        # Roll back in case of error
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error creating mappings: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn
