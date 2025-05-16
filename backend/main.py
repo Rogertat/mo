@@ -3,10 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, desc, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
-from typing import List, Optional, Dict, Union
+from typing import List, Optional, Dict
 from pydantic import BaseModel, EmailStr
 from datetime import datetime
-from enum import Enum as PyEnum
 import os
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
@@ -69,19 +68,6 @@ class Environment(BaseModel):
 class AnalyticsTool(BaseModel):
     id: int
     name: str
-
-class Status(str, PyEnum):
-    Enabled = "Enabled"
-    Disabled = "Disabled"
-
-class Platforms(str, PyEnum):
-    Web = "Web"
-    App = "App"
-    Both = "Web/App"
-
-class Path(str, PyEnum):
-    Yes = "Yes"
-    No = "No"
 
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
@@ -160,164 +146,12 @@ class EvarDB(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
-    context = Column(String, nullable=True)
-    adobe_analytics_name = Column(String, nullable=True)
-    status = Column(String, nullable=True)
-    expiration = Column(String, nullable=True)
-    platforms = Column(String, nullable=True)
-    description = Column(String, nullable=True)
-    where_when_to_set = Column(String, nullable=True)
-    set_example = Column(String, nullable=True)
-    key_notes = Column(String, nullable=True)
 
 class PropertyDB(Base):
     __tablename__ = "properties"
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
-    context = Column(String, nullable=True)
-    adobe_analytics_name = Column(String, nullable=True)
-    status = Column(String, nullable=True)
-    platforms = Column(String, nullable=True)
-    description = Column(String, nullable=True)
-    where_when_to_set = Column(String, nullable=True)
-    set_example = Column(String, nullable=True)
-    key_notes = Column(String, nullable=True)
-    reports_and_analytics = Column(String, nullable=True)
-    path = Column(String, nullable=True)
-
-class EventDB(Base):
-    __tablename__ = "events"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-    context = Column(String, nullable=True)
-    adobe_analytics_name = Column(String, nullable=True)
-    status = Column(String, nullable=True)
-    platforms = Column(String, nullable=True)
-    description = Column(String, nullable=True)
-    where_when_to_set = Column(String, nullable=True)
-    set_example = Column(String, nullable=True)
-    key_notes = Column(String, nullable=True)
-    type = Column(String, nullable=True)
-
-class PropertyBase(BaseModel):
-    name: str
-    is_active: Optional[bool] = True
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-    reports_and_analytics: Optional[str] = None
-    path: Optional[Path] = None
-
-class PropertyCreate(PropertyBase):
-    pass
-
-class PropertyUpdate(BaseModel):
-    name: Optional[str] = None
-    is_active: Optional[bool] = None
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-    reports_and_analytics: Optional[str] = None
-    path: Optional[Path] = None
-
-class Property(PropertyBase):
-    id: int
-    
-    class Config:
-        orm_mode = True
-
-# Update Pydantic models for eVars
-class EvarBase(BaseModel):
-    name: str
-    is_active: Optional[bool] = True
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    expiration: Optional[str] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-
-class EvarCreate(EvarBase):
-    pass
-
-class EvarUpdate(BaseModel):
-    name: Optional[str] = None
-    is_active: Optional[bool] = None
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    expiration: Optional[str] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-
-class Evar(EvarBase):
-    id: int
-    
-    class Config:
-        orm_mode = True
-
-# Create Pydantic models for Events
-class EventBase(BaseModel):
-    name: str
-    is_active: Optional[bool] = True
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-    type: Optional[str] = None
-
-class EventCreate(EventBase):
-    pass
-
-class EventUpdate(BaseModel):
-    name: Optional[str] = None
-    is_active: Optional[bool] = None
-    context: Optional[str] = None
-    adobe_analytics_name: Optional[str] = None
-    status: Optional[Status] = None
-    platforms: Optional[Platforms] = None
-    description: Optional[str] = None
-    where_when_to_set: Optional[str] = None
-    set_example: Optional[str] = None
-    key_notes: Optional[str] = None
-    type: Optional[str] = None
-
-class Event(EventBase):
-    id: int
-    
-    class Config:
-        orm_mode = True
-
-# Add Admin view for Events
-class EventAdmin(ModelView, model=EventDB):
-    column_list = [EventDB.id, EventDB.name, EventDB.is_active, EventDB.context, 
-                  EventDB.adobe_analytics_name, EventDB.status, EventDB.platforms,
-                  EventDB.description, EventDB.type]
-    column_searchable_list = [EventDB.name, EventDB.context, EventDB.adobe_analytics_name]
-    column_sortable_list = [EventDB.id, EventDB.name]
-
 
 class MapGoalKpiCategoryDB(Base):
     __tablename__ = "map_goal_kpi_category"
@@ -784,9 +618,6 @@ admin.add_view(MetricAdmin)
 admin.add_view(DimensionAdmin)
 admin.add_view(EvarAdmin)
 admin.add_view(PropertyAdmin)
-
-# Add the admin view to the admin panel
-admin.add_view(EventAdmin)
 
 # Add CORS middleware
 app.add_middleware(
@@ -1872,87 +1703,36 @@ def delete_dimension(dimension_id: int, db: Session = Depends(get_db)):
 # EVARS API
 @app.get("/api/evars", response_model=Dict)
 def get_evars(db: Session = Depends(get_db)):
-    """Get all eVars with expanded information"""
+    """Get all eVars"""
     evars = db.query(EvarDB).all()
     return {
         "count": len(evars),
-        "data": [{
-            "id": evar.id, 
-            "name": evar.name, 
-            "is_active": evar.is_active,
-            "context": evar.context,
-            "adobe_analytics_name": evar.adobe_analytics_name,
-            "status": evar.status,
-            "expiration": evar.expiration,
-            "platforms": evar.platforms,
-            "description": evar.description,
-            "where_when_to_set": evar.where_when_to_set,
-            "set_example": evar.set_example,
-            "key_notes": evar.key_notes
-        } for evar in evars]
+        "data": [{"id": evar.id, "name": evar.name, "is_active": evar.is_active} for evar in evars]
     }
 
 @app.get("/api/evars/{evar_id}", response_model=Dict)
 def get_evar(evar_id: int, db: Session = Depends(get_db)):
-    """Get a specific eVar by ID with expanded information"""
+    """Get a specific eVar by ID"""
     evar = db.query(EvarDB).filter(EvarDB.id == evar_id).first()
     if evar is None:
         raise HTTPException(status_code=404, detail="eVar not found")
     
-    return {
-        "id": evar.id, 
-        "name": evar.name, 
-        "is_active": evar.is_active,
-        "context": evar.context,
-        "adobe_analytics_name": evar.adobe_analytics_name,
-        "status": evar.status,
-        "expiration": evar.expiration,
-        "platforms": evar.platforms,
-        "description": evar.description,
-        "where_when_to_set": evar.where_when_to_set,
-        "set_example": evar.set_example,
-        "key_notes": evar.key_notes
-    }
+    return {"id": evar.id, "name": evar.name, "is_active": evar.is_active}
 
 @app.post("/api/evars", response_model=Dict, status_code=201)
-def create_evar(evar: EvarCreate, db: Session = Depends(get_db)):
-    """Create a new eVar with expanded information"""
-    db_evar = EvarDB(
-        name=evar.name,
-        is_active=evar.is_active,
-        context=evar.context,
-        adobe_analytics_name=evar.adobe_analytics_name,
-        status=evar.status.value if evar.status else None,
-        expiration=evar.expiration,
-        platforms=evar.platforms.value if evar.platforms else None,
-        description=evar.description,
-        where_when_to_set=evar.where_when_to_set,
-        set_example=evar.set_example,
-        key_notes=evar.key_notes
-    )
+def create_evar(evar: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new eVar"""
+    db_evar = EvarDB(name=evar.name, is_active=evar.is_active)
     
     db.add(db_evar)
     db.commit()
     db.refresh(db_evar)
     
-    return {
-        "id": db_evar.id, 
-        "name": db_evar.name, 
-        "is_active": db_evar.is_active,
-        "context": db_evar.context,
-        "adobe_analytics_name": db_evar.adobe_analytics_name,
-        "status": db_evar.status,
-        "expiration": db_evar.expiration,
-        "platforms": db_evar.platforms,
-        "description": db_evar.description,
-        "where_when_to_set": db_evar.where_when_to_set,
-        "set_example": db_evar.set_example,
-        "key_notes": db_evar.key_notes
-    }
+    return {"id": db_evar.id, "name": db_evar.name, "is_active": db_evar.is_active}
 
 @app.put("/api/evars/{evar_id}", response_model=Dict)
-def update_evar(evar_id: int, evar_update: EvarUpdate, db: Session = Depends(get_db)):
-    """Update an existing eVar with expanded information"""
+def update_evar(evar_id: int, evar_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing eVar"""
     db_evar = db.query(EvarDB).filter(EvarDB.id == evar_id).first()
     if db_evar is None:
         raise HTTPException(status_code=404, detail="eVar not found")
@@ -1962,42 +1742,11 @@ def update_evar(evar_id: int, evar_update: EvarUpdate, db: Session = Depends(get
         db_evar.name = evar_update.name
     if evar_update.is_active is not None:
         db_evar.is_active = evar_update.is_active
-    if evar_update.context is not None:
-        db_evar.context = evar_update.context
-    if evar_update.adobe_analytics_name is not None:
-        db_evar.adobe_analytics_name = evar_update.adobe_analytics_name
-    if evar_update.status is not None:
-        db_evar.status = evar_update.status.value
-    if evar_update.expiration is not None:
-        db_evar.expiration = evar_update.expiration
-    if evar_update.platforms is not None:
-        db_evar.platforms = evar_update.platforms.value
-    if evar_update.description is not None:
-        db_evar.description = evar_update.description
-    if evar_update.where_when_to_set is not None:
-        db_evar.where_when_to_set = evar_update.where_when_to_set
-    if evar_update.set_example is not None:
-        db_evar.set_example = evar_update.set_example
-    if evar_update.key_notes is not None:
-        db_evar.key_notes = evar_update.key_notes
     
     db.commit()
     db.refresh(db_evar)
     
-    return {
-        "id": db_evar.id, 
-        "name": db_evar.name, 
-        "is_active": db_evar.is_active,
-        "context": db_evar.context,
-        "adobe_analytics_name": db_evar.adobe_analytics_name,
-        "status": db_evar.status,
-        "expiration": db_evar.expiration,
-        "platforms": db_evar.platforms,
-        "description": db_evar.description,
-        "where_when_to_set": db_evar.where_when_to_set,
-        "set_example": db_evar.set_example,
-        "key_notes": db_evar.key_notes
-    }
+    return {"id": db_evar.id, "name": db_evar.name, "is_active": db_evar.is_active}
 
 @app.delete("/api/evars/{evar_id}", response_model=Dict)
 def delete_evar(evar_id: int, db: Session = Depends(get_db)):
@@ -2011,235 +1760,39 @@ def delete_evar(evar_id: int, db: Session = Depends(get_db)):
     
     return {"message": "eVar deleted successfully"}
 
-@app.get("/api/events", response_model=Dict)
-def get_events(db: Session = Depends(get_db)):
-    """Get all events"""
-    events = db.query(EventDB).all()
-    return {
-        "count": len(events),
-        "data": [{
-            "id": event.id, 
-            "name": event.name, 
-            "is_active": event.is_active,
-            "context": event.context,
-            "adobe_analytics_name": event.adobe_analytics_name,
-            "status": event.status,
-            "platforms": event.platforms,
-            "description": event.description,
-            "where_when_to_set": event.where_when_to_set,
-            "set_example": event.set_example,
-            "key_notes": event.key_notes,
-            "type": event.type
-        } for event in events]
-    }
-
-@app.get("/api/events/{event_id}", response_model=Dict)
-def get_event(event_id: int, db: Session = Depends(get_db)):
-    """Get a specific event by ID"""
-    event = db.query(EventDB).filter(EventDB.id == event_id).first()
-    if event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    
-    return {
-        "id": event.id, 
-        "name": event.name, 
-        "is_active": event.is_active,
-        "context": event.context,
-        "adobe_analytics_name": event.adobe_analytics_name,
-        "status": event.status,
-        "platforms": event.platforms,
-        "description": event.description,
-        "where_when_to_set": event.where_when_to_set,
-        "set_example": event.set_example,
-        "key_notes": event.key_notes,
-        "type": event.type
-    }
-
-@app.post("/api/events", response_model=Dict, status_code=201)
-def create_event(event: EventCreate, db: Session = Depends(get_db)):
-    """Create a new event"""
-    db_event = EventDB(
-        name=event.name,
-        is_active=event.is_active,
-        context=event.context,
-        adobe_analytics_name=event.adobe_analytics_name,
-        status=event.status.value if event.status else None,
-        platforms=event.platforms.value if event.platforms else None,
-        description=event.description,
-        where_when_to_set=event.where_when_to_set,
-        set_example=event.set_example,
-        key_notes=event.key_notes,
-        type=event.type
-    )
-    
-    db.add(db_event)
-    db.commit()
-    db.refresh(db_event)
-    
-    return {
-        "id": db_event.id, 
-        "name": db_event.name, 
-        "is_active": db_event.is_active,
-        "context": db_event.context,
-        "adobe_analytics_name": db_event.adobe_analytics_name,
-        "status": db_event.status,
-        "platforms": db_event.platforms,
-        "description": db_event.description,
-        "where_when_to_set": db_event.where_when_to_set,
-        "set_example": db_event.set_example,
-        "key_notes": db_event.key_notes,
-        "type": db_event.type
-    }
-
-@app.put("/api/events/{event_id}", response_model=Dict)
-def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
-    """Update an existing event"""
-    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
-    if db_event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    
-    # Update fields if provided
-    if event_update.name is not None:
-        db_event.name = event_update.name
-    if event_update.is_active is not None:
-        db_event.is_active = event_update.is_active
-    if event_update.context is not None:
-        db_event.context = event_update.context
-    if event_update.adobe_analytics_name is not None:
-        db_event.adobe_analytics_name = event_update.adobe_analytics_name
-    if event_update.status is not None:
-        db_event.status = event_update.status.value
-    if event_update.platforms is not None:
-        db_event.platforms = event_update.platforms.value
-    if event_update.description is not None:
-        db_event.description = event_update.description
-    if event_update.where_when_to_set is not None:
-        db_event.where_when_to_set = event_update.where_when_to_set
-    if event_update.set_example is not None:
-        db_event.set_example = event_update.set_example
-    if event_update.key_notes is not None:
-        db_event.key_notes = event_update.key_notes
-    if event_update.type is not None:
-        db_event.type = event_update.type
-    
-    db.commit()
-    db.refresh(db_event)
-    
-    return {
-        "id": db_event.id, 
-        "name": db_event.name, 
-        "is_active": db_event.is_active,
-        "context": db_event.context,
-        "adobe_analytics_name": db_event.adobe_analytics_name,
-        "status": db_event.status,
-        "platforms": db_event.platforms,
-        "description": db_event.description,
-        "where_when_to_set": db_event.where_when_to_set,
-        "set_example": db_event.set_example,
-        "key_notes": db_event.key_notes,
-        "type": db_event.type
-    }
-
-@app.delete("/api/events/{event_id}", response_model=Dict)
-def delete_event(event_id: int, db: Session = Depends(get_db)):
-    """Delete an event"""
-    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
-    if db_event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    
-    db.delete(db_event)
-    db.commit()
-    
-    return {"message": "Event deleted successfully"}
-
 # PROPERTIES API
 @app.get("/api/properties", response_model=Dict)
 def get_properties(db: Session = Depends(get_db)):
-    """Get all properties with expanded information"""
+    """Get all properties"""
     properties = db.query(PropertyDB).all()
     return {
         "count": len(properties),
-        "data": [{
-            "id": prop.id, 
-            "name": prop.name, 
-            "is_active": prop.is_active,
-            "context": prop.context,
-            "adobe_analytics_name": prop.adobe_analytics_name,
-            "status": prop.status,
-            "platforms": prop.platforms,
-            "description": prop.description,
-            "where_when_to_set": prop.where_when_to_set,
-            "set_example": prop.set_example,
-            "key_notes": prop.key_notes,
-            "reports_and_analytics": prop.reports_and_analytics,
-            "path": prop.path
-        } for prop in properties]
+        "data": [{"id": prop.id, "name": prop.name, "is_active": prop.is_active} for prop in properties]
     }
 
 @app.get("/api/properties/{property_id}", response_model=Dict)
 def get_property(property_id: int, db: Session = Depends(get_db)):
-    """Get a specific property by ID with expanded information"""
+    """Get a specific property by ID"""
     property_item = db.query(PropertyDB).filter(PropertyDB.id == property_id).first()
     if property_item is None:
         raise HTTPException(status_code=404, detail="Property not found")
     
-    return {
-        "id": property_item.id, 
-        "name": property_item.name, 
-        "is_active": property_item.is_active,
-        "context": property_item.context,
-        "adobe_analytics_name": property_item.adobe_analytics_name,
-        "status": property_item.status,
-        "platforms": property_item.platforms,
-        "description": property_item.description,
-        "where_when_to_set": property_item.where_when_to_set,
-        "set_example": property_item.set_example,
-        "key_notes": property_item.key_notes,
-        "reports_and_analytics": property_item.reports_and_analytics,
-        "path": property_item.path
-    }
+    return {"id": property_item.id, "name": property_item.name, "is_active": property_item.is_active}
 
 @app.post("/api/properties", response_model=Dict, status_code=201)
-def create_property(property_item: PropertyCreate, db: Session = Depends(get_db)):
-    """Create a new property with expanded information"""
-    db_property = PropertyDB(
-        name=property_item.name,
-        is_active=property_item.is_active,
-        context=property_item.context,
-        adobe_analytics_name=property_item.adobe_analytics_name,
-        status=property_item.status.value if property_item.status else None,
-        platforms=property_item.platforms.value if property_item.platforms else None,
-        description=property_item.description,
-        where_when_to_set=property_item.where_when_to_set,
-        set_example=property_item.set_example,
-        key_notes=property_item.key_notes,
-        reports_and_analytics=property_item.reports_and_analytics,
-        path=property_item.path.value if property_item.path else None
-    )
-
+def create_property(property_item: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new property"""
+    db_property = PropertyDB(name=property_item.name, is_active=property_item.is_active)
+    
     db.add(db_property)
     db.commit()
     db.refresh(db_property)
-
-    return {
-        "id": db_property.id, 
-        "name": db_property.name, 
-        "is_active": db_property.is_active,
-        "context": db_property.context,
-        "adobe_analytics_name": db_property.adobe_analytics_name,
-        "status": db_property.status,
-        "platforms": db_property.platforms,
-        "description": db_property.description,
-        "where_when_to_set": db_property.where_when_to_set,
-        "set_example": db_property.set_example,
-        "key_notes": db_property.key_notes,
-        "reports_and_analytics": db_property.reports_and_analytics,
-        "path": db_property.path
-    }
+    
+    return {"id": db_property.id, "name": db_property.name, "is_active": db_property.is_active}
 
 @app.put("/api/properties/{property_id}", response_model=Dict)
-def update_property(property_id: int, property_update: PropertyUpdate, db: Session = Depends(get_db)):
-    """Update an existing property with expanded information"""
+def update_property(property_id: int, property_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing property"""
     db_property = db.query(PropertyDB).filter(PropertyDB.id == property_id).first()
     if db_property is None:
         raise HTTPException(status_code=404, detail="Property not found")
@@ -2249,45 +1802,11 @@ def update_property(property_id: int, property_update: PropertyUpdate, db: Sessi
         db_property.name = property_update.name
     if property_update.is_active is not None:
         db_property.is_active = property_update.is_active
-    if property_update.context is not None:
-        db_property.context = property_update.context
-    if property_update.adobe_analytics_name is not None:
-        db_property.adobe_analytics_name = property_update.adobe_analytics_name
-    if property_update.status is not None:
-        db_property.status = property_update.status.value
-    if property_update.platforms is not None:
-        db_property.platforms = property_update.platforms.value
-    if property_update.description is not None:
-        db_property.description = property_update.description
-    if property_update.where_when_to_set is not None:
-        db_property.where_when_to_set = property_update.where_when_to_set
-    if property_update.set_example is not None:
-        db_property.set_example = property_update.set_example
-    if property_update.key_notes is not None:
-        db_property.key_notes = property_update.key_notes
-    if property_update.reports_and_analytics is not None:
-        db_property.reports_and_analytics = property_update.reports_and_analytics
-    if property_update.path is not None:
-        db_property.path = property_update.path.value
     
     db.commit()
     db.refresh(db_property)
     
-    return {
-        "id": db_property.id, 
-        "name": db_property.name, 
-        "is_active": db_property.is_active,
-        "context": db_property.context,
-        "adobe_analytics_name": db_property.adobe_analytics_name,
-        "status": db_property.status,
-        "platforms": db_property.platforms,
-        "description": db_property.description,
-        "where_when_to_set": db_property.where_when_to_set,
-        "set_example": db_property.set_example,
-        "key_notes": db_property.key_notes,
-        "reports_and_analytics": db_property.reports_and_analytics,
-        "path": db_property.path
-    }
+    return {"id": db_property.id, "name": db_property.name, "is_active": db_property.is_active}
 
 @app.delete("/api/properties/{property_id}", response_model=Dict)
 def delete_property(property_id: int, db: Session = Depends(get_db)):
