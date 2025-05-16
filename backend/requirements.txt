@@ -9,6 +9,4 @@ itsdangerous==2.2.0  # For session management
 python-multipart==0.0.6  # For form data parsing
 passlib[bcrypt]==1.7.4
 email-validator==2.0.0
-
-
-
+bcrypt
