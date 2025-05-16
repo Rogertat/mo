@@ -162,6 +162,15 @@ class MapGoalKpiCategoryDB(Base):
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
 
+class MapKpiCategoryKpiDB(Base):
+    __tablename__ = "map_kpi_category_kpi"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_category_id_bigint = Column(Integer, nullable=False)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
     title: str
@@ -255,6 +264,26 @@ class MapGoalKpi(MapGoalKpiBase):
 
 class Category(CategoryBase):
     id: int
+    
+    class Config:
+        orm_mode = True
+
+class MapKpiCategoryKpiBase(BaseModel):
+    kpi_category_id_bigint: int
+    kpi_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiCategoryKpiCreate(MapKpiCategoryKpiBase):
+    pass
+
+class MapKpiCategoryKpiUpdate(BaseModel):
+    kpi_category_id_bigint: Optional[int] = None
+    kpi_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiCategoryKpi(MapKpiCategoryKpiBase):
+    id: int
+    created_date: Optional[datetime] = None
     
     class Config:
         orm_mode = True
@@ -480,12 +509,23 @@ class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
                            MapGoalKpiCategoryDB.kpi_category_id_bigint]
     column_default_sort = ("created_date", True)
 
+class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
+    column_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+                  MapKpiCategoryKpiDB.kpi_id_bigint, MapKpiCategoryKpiDB.is_active,
+                  MapKpiCategoryKpiDB.created_date]
+    column_searchable_list = [MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+                             MapKpiCategoryKpiDB.kpi_id_bigint]
+    column_sortable_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+                           MapKpiCategoryKpiDB.kpi_id_bigint]
+    column_default_sort = ("created_date", True)
+
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
 admin = Admin(app, engine, authentication_backend=authentication_backend)
 admin.add_view(ProjectAdmin)
 
 admin.add_view(MapGoalKpiCategoryAdmin)
+admin.add_view(MapKpiCategoryKpiAdmin)
 
 # Add new admin views
 admin.add_view(GoalAdmin)
@@ -2113,6 +2153,446 @@ def remove_kpi_categories_from_goal(
         "deleted_mappings": deleted_category_details,
         "not_found": not_found_category_ids
     }
+
+@app.get("/api/map-kpi-category-kpi", response_model=Dict)
+def get_map_kpi_category_kpis(
+    kpi_category_id: Optional[int] = None,
+    kpi_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all KPI category to KPI mappings with optional filtering.
+    """
+    query = db.query(MapKpiCategoryKpiDB)
+    
+    # Apply filters if provided
+    if kpi_category_id is not None:
+        query = query.filter(MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id)
+    if kpi_id is not None:
+        query = query.filter(MapKpiCategoryKpiDB.kpi_id_bigint == kpi_id)
+    if is_active is not None:
+        query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "kpi_category_id_bigint": mapping.kpi_category_id_bigint,
+            "kpi_id_bigint": mapping.kpi_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.get("/api/map-kpi-category-kpi/{mapping_id}", response_model=Dict)
+def get_map_kpi_category_kpi(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Get a specific KPI category to KPI mapping by ID.
+    """
+    mapping = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.id == mapping_id).first()
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="KPI category to KPI mapping not found")
+    
+    return {
+        "id": mapping.id,
+        "kpi_category_id_bigint": mapping.kpi_category_id_bigint,
+        "kpi_id_bigint": mapping.kpi_id_bigint,
+        "is_active": mapping.is_active,
+        "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+    }
+
+@app.post("/api/map-kpi-category-kpi", response_model=Dict, status_code=201)
+def create_map_kpi_category_kpi(mapping: MapKpiCategoryKpiCreate, db: Session = Depends(get_db)):
+    """
+    Create a new KPI category to KPI mapping.
+    """
+    # Verify that the KPI category exists
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == mapping.kpi_category_id_bigint).first()
+    if kpi_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == mapping.kpi_id_bigint).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint == mapping.kpi_category_id_bigint,
+        MapKpiCategoryKpiDB.kpi_id_bigint == mapping.kpi_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This KPI category to KPI mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapKpiCategoryKpiDB(
+        kpi_category_id_bigint=mapping.kpi_category_id_bigint,
+        kpi_id_bigint=mapping.kpi_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_category_id_bigint": db_mapping.kpi_category_id_bigint,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.put("/api/map-kpi-category-kpi/{mapping_id}", response_model=Dict)
+def update_map_kpi_category_kpi(mapping_id: int, mapping_update: MapKpiCategoryKpiUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing KPI category to KPI mapping.
+    """
+    db_mapping = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI category to KPI mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.kpi_category_id_bigint is not None:
+        # Verify that the KPI category exists
+        kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == mapping_update.kpi_category_id_bigint).first()
+        if kpi_category is None:
+            raise HTTPException(status_code=404, detail="KPI category not found")
+        db_mapping.kpi_category_id_bigint = mapping_update.kpi_category_id_bigint
+        
+    if mapping_update.kpi_id_bigint is not None:
+        # Verify that the KPI exists
+        kpi = db.query(KpiDB).filter(KpiDB.id == mapping_update.kpi_id_bigint).first()
+        if kpi is None:
+            raise HTTPException(status_code=404, detail="KPI not found")
+        db_mapping.kpi_id_bigint = mapping_update.kpi_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check if the updated mapping would create a duplicate
+    if mapping_update.kpi_category_id_bigint is not None or mapping_update.kpi_id_bigint is not None:
+        kpi_category_id = mapping_update.kpi_category_id_bigint if mapping_update.kpi_category_id_bigint is not None else db_mapping.kpi_category_id_bigint
+        kpi_id = mapping_update.kpi_id_bigint if mapping_update.kpi_id_bigint is not None else db_mapping.kpi_id_bigint
+        
+        existing_mapping = db.query(MapKpiCategoryKpiDB).filter(
+            MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id,
+            MapKpiCategoryKpiDB.kpi_id_bigint == kpi_id,
+            MapKpiCategoryKpiDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This KPI category to KPI mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "kpi_category_id_bigint": db_mapping.kpi_category_id_bigint,
+        "kpi_id_bigint": db_mapping.kpi_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-kpi-category-kpi/{mapping_id}", response_model=Dict)
+def delete_map_kpi_category_kpi(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a KPI category to KPI mapping.
+    """
+    db_mapping = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="KPI category to KPI mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "KPI category to KPI mapping deleted successfully"}
+
+@app.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
+    """
+    Get all KPIs associated with a specific KPI category.
+    
+    This endpoint retrieves all KPIs that are mapped to the specified KPI category ID.
+    It returns both the KPI information and the mapping details.
+    
+    Parameters:
+    - kpi_category_id: The ID of the KPI category
+    - is_active: Optional filter for active/inactive mappings
+    
+    Returns:
+    - A dictionary with count and a list of KPIs with their mapping details
+    """
+    # Verify that the KPI category exists
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
+    if kpi_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Query for mappings with this KPI category
+    query = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    # Get the KPIs for these mappings
+    kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
+    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+    
+    # Create a dictionary for quick lookup of KPIs by id
+    kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
+    
+    # Create a more detailed response with both mapping and KPI information
+    result = []
+    for mapping in mappings:
+        if mapping.kpi_id_bigint in kpi_dict:
+            kpi_info = kpi_dict[mapping.kpi_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "kpi_id": kpi_info["id"],
+                "kpi_name": kpi_info["name"],
+                "is_kpi_active": kpi_info["is_active"]
+            }
+            result.append(mapping_info)
+    
+    return {
+        "kpi_category_id": kpi_category_id,
+        "kpi_category_name": kpi_category.name,
+        "count": len(result),
+        "data": result
+    }
+
+@app.get("/api/goals/{goal_id}/full-kpi-hierarchy", response_model=Dict)
+def get_full_kpi_hierarchy(goal_id: int, db: Session = Depends(get_db)):
+    """
+    Get the complete hierarchy from a goal through KPI categories to KPIs.
+    
+    This endpoint provides a structured view of all KPIs accessible through
+    a goal, organized by their KPI categories.
+    
+    Parameters:
+    - goal_id: The ID of the goal
+    
+    Returns:
+    - A hierarchical structure of categories and their KPIs
+    """
+    # Verify that the goal exists
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # 1. Get all KPI category mappings for this goal
+    category_mappings = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.goal_id_bigint == goal_id,
+        MapGoalKpiCategoryDB.is_active == True
+    ).all()
+    
+    if not category_mappings:
+        return {
+            "goal_id": goal_id,
+            "goal_name": goal.name,
+            "categories": []
+        }
+    
+    # 2. Get all KPI category IDs
+    category_ids = [mapping.kpi_category_id_bigint for mapping in category_mappings]
+    
+    # 3. Get details of all these categories
+    categories = db.query(KpiCategoryDB).filter(
+        KpiCategoryDB.id.in_(category_ids),
+        KpiCategoryDB.is_active == True
+    ).all()
+    
+    # 4. For each category, get all KPI mappings
+    result = []
+    
+    for category in categories:
+        # Get KPI mappings for this category
+        kpi_mappings = db.query(MapKpiCategoryKpiDB).filter(
+            MapKpiCategoryKpiDB.kpi_category_id_bigint == category.id,
+            MapKpiCategoryKpiDB.is_active == True
+        ).all()
+        
+        if kpi_mappings:
+            # Get all KPI IDs for this category
+            kpi_ids = [mapping.kpi_id_bigint for mapping in kpi_mappings]
+            
+            # Get KPI details
+            kpis = db.query(KpiDB).filter(
+                KpiDB.id.in_(kpi_ids),
+                KpiDB.is_active == True
+            ).all()
+            
+            # Format KPIs
+            kpi_list = [{
+                "kpi_id": kpi.id,
+                "kpi_name": kpi.name,
+                "is_active": kpi.is_active
+            } for kpi in kpis]
+            
+            # Add this category with its KPIs to the result
+            result.append({
+                "category_id": category.id,
+                "category_name": category.name,
+                "is_category_active": category.is_active,
+                "kpis": kpi_list
+            })
+        else:
+            # Add category with empty KPI list
+            result.append({
+                "category_id": category.id,
+                "category_name": category.name,
+                "is_category_active": category.is_active,
+                "kpis": []
+            })
+    
+    return {
+        "goal_id": goal_id,
+        "goal_name": goal.name,
+        "categories": result
+    }
+
+@app.post("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+def add_kpis_to_category(
+    kpi_category_id: int, 
+    kpi_ids: List[int], 
+    db: Session = Depends(get_db)
+):
+    """
+    Add multiple KPIs to a KPI category at once.
+    
+    Parameters:
+    - kpi_category_id: The ID of the KPI category
+    - kpi_ids: A list of KPI IDs to map to the category
+    
+    Returns:
+    - A dictionary with success message and details of created mappings
+    """
+    # Verify that the KPI category exists
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
+    if kpi_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Verify that all KPIs exist
+    existing_kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+    found_kpi_ids = [kpi.id for kpi in existing_kpis]
+    
+    missing_kpi_ids = [kpi_id for kpi_id in kpi_ids if kpi_id not in found_kpi_ids]
+    if missing_kpi_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following KPI IDs were not found: {missing_kpi_ids}"
+        )
+    
+    # Find existing mappings to avoid duplicates
+    existing_mappings = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id,
+        MapKpiCategoryKpiDB.kpi_id_bigint.in_(kpi_ids)
+    ).all()
+    
+    existing_kpi_mappings = [mapping.kpi_id_bigint for mapping in existing_mappings]
+    
+    # Create new mappings for KPIs that aren't already mapped
+    new_mappings = []
+    already_mapped = []
+    
+    for kpi_id in kpi_ids:
+        if kpi_id in existing_kpi_mappings:
+            already_mapped.append(kpi_id)
+        else:
+            mapping = MapKpiCategoryKpiDB(
+                kpi_category_id_bigint=kpi_category_id,
+                kpi_id_bigint=kpi_id,
+                is_active=True
+            )
+            db.add(mapping)
+            new_mappings.append(kpi_id)
+    
+    db.commit()
+    
+    # Get KPI names for more informative response
+    new_kpi_details = []
+    if new_mappings:
+        new_kpis = db.query(KpiDB).filter(KpiDB.id.in_(new_mappings)).all()
+        new_kpi_details = [{"id": kpi.id, "name": kpi.name} for kpi in new_kpis]
+    
+    already_mapped_details = []
+    if already_mapped:
+        already_mapped_kpis = db.query(KpiDB).filter(KpiDB.id.in_(already_mapped)).all()
+        already_mapped_details = [{"id": kpi.id, "name": kpi.name} for kpi in already_mapped_kpis]
+    
+    return {
+        "message": f"Added {len(new_mappings)} new KPIs to KPI category",
+        "kpi_category_id": kpi_category_id,
+        "kpi_category_name": kpi_category.name,
+        "new_mappings": new_kpi_details,
+        "already_mapped": already_mapped_details
+    }
+
+@app.delete("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+def remove_kpis_from_category(
+    kpi_category_id: int, 
+    kpi_ids: List[int], 
+    db: Session = Depends(get_db)
+):
+    """
+    Remove multiple KPIs from a KPI category at once.
+    
+    Parameters:
+    - kpi_category_id: The ID of the KPI category
+    - kpi_ids: A list of KPI IDs to unmap from the category
+    
+    Returns:
+    - A dictionary with success message and details
+    """
+    # Verify that the KPI category exists
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
+    if kpi_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Find existing mappings
+    existing_mappings = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id,
+        MapKpiCategoryKpiDB.kpi_id_bigint.in_(kpi_ids)
+    ).all()
+    
+    if not existing_mappings:
+        return {
+            "message": "No mappings found to delete",
+            "deleted_count": 0
+        }
+    
+    deleted_kpi_ids = [mapping.kpi_id_bigint for mapping in existing_mappings]
+    
+    # Delete the mappings
+    for mapping in existing_mappings:
+        db.delete(mapping)
+    
+    db.commit()
+    
+    # Get KPI names for more informative response
+    deleted_kpis = db.query(KpiDB).filter(KpiDB.id.in_(deleted_kpi_ids)).all()
+    deleted_kpi_details = [{"id": kpi.id, "name": kpi.name} for kpi in deleted_kpis]
+    
+    not_found_kpi_ids = [kpi_id for kpi_id in kpi_ids if kpi_id not in deleted_kpi_ids]
+    
+    return {
+        "message": f"Removed {len(deleted_kpi_ids)} KPIs from KPI category",
+        "kpi_category_id": kpi_category_id,
+        "kpi_category_name": kpi_category.name,
+        "deleted_mappings": deleted_kpi_details,
+        "not_found": not_found_kpi_ids
+    }
+
 
 if __name__ == "__main__":
     import uvicorn
