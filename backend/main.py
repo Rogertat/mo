@@ -875,19 +875,7 @@ def delete_map_goal_kpi(mapping_id: int, db: Session = Depends(get_db)):
 # 6. Bonus: Add an endpoint to get KPIs by goal
 @app.get("/api/goals/{goal_id}/kpis", response_model=Dict)
 def get_kpis_by_goal(goal_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
-    """
-    Get all KPIs associated with a specific goal.
-    
-    This endpoint retrieves all KPIs that are mapped to the specified goal ID.
-    It returns not only the KPI information but also the mapping details.
-    
-    Parameters:
-    - goal_id: The ID of the goal
-    - is_active: Optional filter for active/inactive mappings
-    
-    Returns:
-    - A dictionary with count and a list of KPIs with their mapping details
-    """
+    """Get all KPIs associated with a specific goal"""
     # Verify that the goal exists
     goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
     if goal is None:
@@ -906,81 +894,9 @@ def get_kpis_by_goal(goal_id: int, is_active: Optional[bool] = None, db: Session
     kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
     kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
     
-    # Create a dictionary for quick lookup of KPIs by id
-    kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
-    
-    # Create a more detailed response with both mapping and KPI information
-    result = []
-    for mapping in mappings:
-        if mapping.kpi_id_bigint in kpi_dict:
-            kpi_info = kpi_dict[mapping.kpi_id_bigint]
-            mapping_info = {
-                "mapping_id": mapping.id,
-                "is_mapping_active": mapping.is_active,
-                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
-                "kpi_id": kpi_info["id"],
-                "kpi_name": kpi_info["name"],
-                "is_kpi_active": kpi_info["is_active"]
-            }
-            result.append(mapping_info)
-    
     return {
-        "goal_id": goal_id,
-        "goal_name": goal.name,
-        "count": len(result),
-        "data": result
-    }
-
-@app.get("/api/map-goal-kpi/by-goal/{goal_id}", response_model=Dict)
-def get_goal_kpi_mappings_by_goal(goal_id: int, db: Session = Depends(get_db)):
-    """
-    Get detailed goal-KPI mappings for a specific goal.
-    
-    This endpoint provides comprehensive information about the mappings, including
-    both goal and KPI details for each mapping.
-    
-    Parameters:
-    - goal_id: The ID of the goal
-    
-    Returns:
-    - A dictionary with count and detailed mapping information
-    """
-    # Verify that the goal exists
-    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
-    if goal is None:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    
-    # Query for mappings with this goal
-    mappings = db.query(MapGoalKpiDB).filter(MapGoalKpiDB.goal_id_bigint == goal_id).all()
-    
-    # Get all related KPIs in one query
-    kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
-    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
-    
-    # Create a dictionary for quick lookup of KPIs by id
-    kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
-    
-    # Create detailed response
-    result = []
-    for mapping in mappings:
-        if mapping.kpi_id_bigint in kpi_dict:
-            kpi_info = kpi_dict[mapping.kpi_id_bigint]
-            mapping_info = {
-                "mapping_id": mapping.id,
-                "goal_id": goal_id,
-                "goal_name": goal.name,
-                "is_goal_active": goal.is_active,
-                "kpi_id": kpi_info["id"],
-                "kpi_name": kpi_info["name"],
-                "is_kpi_active": kpi_info["is_active"],
-                "is_mapping_active": mapping.is_active,
-                "created_date": mapping.created_date.isoformat() if mapping.created_date else None
-            }
-            result.append(mapping_info)
-    
-    return {
-        "count": len(result),
-        "data": result
+        "count": len(kpis),
+        "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
     }
 
 # 7. Bonus: Add an endpoint to get goals by KPI
