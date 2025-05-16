@@ -99,8 +99,72 @@ const SelectionSummary = ({
   onExport,
   isExporting,
   projectTitle,
-  onBack
+  onBack,
+  onUpdateSelections
 }) => {
+  // State to track which cards are in edit mode
+  const [editModeCards, setEditModeCards] = useState({});
+  // Temporary state for storing changes during edit mode
+  const [tempMetrics, setTempMetrics] = useState([...metrics]);
+  const [tempEVars, setTempEVars] = useState([...eVars]);
+  const [tempProperties, setTempProperties] = useState([...properties]);
+
+  // Toggle edit mode for a specific card
+  const toggleEditMode = (cardId) => {
+    setEditModeCards(prev => ({
+      ...prev,
+      [cardId]: !prev[cardId]
+    }));
+  };
+
+  // Handle checkbox changes for metrics
+  const handleMetricToggle = (event, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempMetrics.includes(event)) {
+        setTempMetrics(tempMetrics.filter(m => m !== event));
+      } else {
+        setTempMetrics([...tempMetrics, event]);
+      }
+    }
+  };
+
+  // Handle checkbox changes for eVars
+  const handleEVarToggle = (eVar, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempEVars.includes(eVar)) {
+        setTempEVars(tempEVars.filter(e => e !== eVar));
+      } else {
+        setTempEVars([...tempEVars, eVar]);
+      }
+    }
+  };
+
+  // Handle checkbox changes for properties
+  const handlePropertyToggle = (property, cardId) => {
+    if (editModeCards[cardId]) {
+      if (tempProperties.includes(property)) {
+        setTempProperties(tempProperties.filter(p => p !== property));
+      } else {
+        setTempProperties([...tempProperties, property]);
+      }
+    }
+  };
+
+  // Save changes when edit mode is turned off
+  const saveChanges = (cardId) => {
+    // Call the parent function to update the selections
+    if (onUpdateSelections) {
+      onUpdateSelections({
+        metrics: tempMetrics,
+        eVars: tempEVars,
+        properties: tempProperties
+      });
+    }
+    
+    // Turn off edit mode
+    toggleEditMode(cardId);
+  };
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-4">
@@ -129,92 +193,143 @@ const SelectionSummary = ({
 
       {goals.map((goal, goalIndex) => (
         categories.map((category, catIndex) => (
-          kpis.map((kpi, kpiIndex) => (
-            <div key={`${goalIndex}-${catIndex}-${kpiIndex}`} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
-              <div className="grid grid-cols-3 gap-4 mb-4 border-b pb-4">
-                <div className='flex'>
-                  <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
-                  <p className="text-black text-sm ml-1">{goal}</p>
+          kpis.map((kpi, kpiIndex) => {
+            // Create a unique ID for each card
+            const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
+            const isEditing = editModeCards[cardId] || false;
+            
+            return (
+              <div key={cardId} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
+                <div className="grid grid-cols-3 gap-4 mb-4 border-b pb-4">
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
+                    <p className="text-black text-sm ml-1">{goal}</p>
+                  </div>
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
+                    <p className="text-black text-sm ml-1">{category}</p>
+                  </div>
+                  <div className='flex'>
+                    <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
+                    <p className="text-black text-sm ml-1">{kpi}</p>
+                  </div>
                 </div>
-                <div className='flex'>
-                  <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
-                  <p className="text-black text-sm ml-1">{category}</p>
+
+                <div className="flex justify-between mb-4">
+                  <h3 className="font-semibold text-gray-700 text-sm">Selection Details</h3>
+                  {isEditing ? (
+                    <div className="flex space-x-2">
+                      <button
+                        onClick={() => saveChanges(cardId)}
+                        className="bg-green-500 text-white px-3 py-1 rounded-md text-xs"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => toggleEditMode(cardId)}
+                        className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => toggleEditMode(cardId)}
+                      className="bg-black text-white px-3 py-1 rounded-md text-xs"
+                    >
+                      Edit
+                    </button>
+                  )}
                 </div>
-                <div className='flex'>
-                  <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
-                  <p className="text-black text-sm ml-1">{kpi}</p>
+
+                <div className="flex justify-between gap-8">
+                  {/* Left side: Metrics + Dimension */}
+                  <div className="flex flex-wrap gap-4 w-1/2">
+                    {/* Metrics */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Metrics:</h3>
+                      <div className="space-y-1">
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                      </div>
+                    </div>
+
+                    {/* Dimension */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Dimension:</h3>
+                      <div className="space-y-1">
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                        <p className="text-sm">Form Started</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right side: eVar + Events + Props */}
+                  <div className="flex flex-wrap gap-6 w-1/2">
+                    {/* eVar */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">eVar</h3>
+                      <div className="space-y-1">
+                        {['eVar1', 'eVar2', 'eVar3', 'eVar4', 'eVar5', 'eVar6', 'eVar7', 'eVar8', 'eVar9', 'eVar10'].map(eVar => (
+                          <div key={eVar} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempEVars.includes(eVar) : eVars.includes(eVar)} 
+                              disabled={!isEditing}
+                              onChange={() => handleEVarToggle(eVar, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{eVar.replace('eVar', 'eVar ')}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Events */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Events</h3>
+                      <div className="space-y-1">
+                        {['Events 1', 'Events 2', 'Events 3', 'Events 4', 'Events 5', 'Events 6', 'Events 7', 'Events 8', 'Events 9', 'Events 10'].map(event => (
+                          <div key={event} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempMetrics.includes(event) : metrics.includes(event)} 
+                              disabled={!isEditing}
+                              onChange={() => handleMetricToggle(event, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{event}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Props */}
+                    <div>
+                      <h3 className="font-semibold text-gray-700 text-sm mb-1">Props</h3>
+                      <div className="space-y-1">
+                        {['Props 1', 'Props 2', 'Props 3', 'Props 4', 'Props 5', 'Props 6', 'Props 7', 'Props 8', 'Props 9', 'Props 10'].map(prop => (
+                          <div key={prop} className="flex items-center">
+                            <input 
+                              type="checkbox" 
+                              checked={isEditing ? tempProperties.includes(prop) : properties.includes(prop)} 
+                              disabled={!isEditing}
+                              onChange={() => handlePropertyToggle(prop, cardId)}
+                              className="mr-2 accent-black text-sm" 
+                            />
+                            <span>{prop}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 </div>
+
               </div>
-
-              <div className="flex justify-between gap-8">
-                {/* Left side: Metrics + Dimension */}
-                <div className="flex flex-wrap gap-4 w-1/2">
-                  {/* Metrics */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 text-sm mb-1">Metrics:</h3>
-                    <div className="space-y-1">
-                      <p className="text-sm">Form Started</p>
-                      <p className="text-sm">Form Started</p>
-                      <p className="text-sm">Form Started</p>
-                    </div>
-                  </div>
-
-                  {/* Dimension */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 text-sm mb-1">Dimension:</h3>
-                    <div className="space-y-1">
-                      <p className="text-sm">Form Started</p>
-                      <p className="text-sm">Form Started</p>
-                      <p className="text-sm">Form Started</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right side: eVar + Events + Props */}
-                <div className="flex flex-wrap gap-6 w-1/2">
-                  {/* eVar */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 text-sm mb-1">eVar</h3>
-                    <div className="space-y-1">
-                      {['eVar1', 'eVar2', 'eVar3', 'eVar4', 'eVar5', 'eVar6'].map(eVar => (
-                        <div key={eVar} className="flex items-center">
-                          <input type="checkbox" checked={eVars.includes(eVar)} disabled className="mr-2 accent-black text-sm" />
-                          <span>{eVar.replace('eVar', 'eVar ')}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Events */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 text-sm mb-1">Events</h3>
-                    <div className="space-y-1">
-                      {['Events 1', 'Events 2', 'Events 3', 'Events 4', 'Events 5', 'Events 6'].map(event => (
-                        <div key={event} className="flex items-center">
-                          <input type="checkbox" checked={metrics.includes(event)} disabled className="mr-2 accent-black text-sm" />
-                          <span>{event}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Props */}
-                  <div>
-                    <h3 className="font-semibold text-gray-700 text-sm mb-1">Props</h3>
-                    <div className="space-y-1">
-                      {['Props 1', 'Props 2', 'Props 3', 'Props 4', 'Props 5', 'Props 6'].map(prop => (
-                        <div key={prop} className="flex items-center">
-                          <input type="checkbox" checked={properties.includes(prop)} disabled className="mr-2 accent-black text-sm" />
-                          <span>{prop}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-          ))
+            );
+          })
         ))
       ))}
     </div>
@@ -318,6 +433,13 @@ const ProjectDetailsScreen = () => {
     } else {
       setSelectedProperties([...selectedProperties, property]);
     }
+  };
+
+  // Update selections from summary view
+  const handleUpdateSelections = (updates) => {
+    if (updates.metrics) setSelectedMetrics(updates.metrics);
+    if (updates.eVars) setSelectedEVars(updates.eVars);
+    if (updates.properties) setSelectedProperties(updates.properties);
   };
 
   // Export to Excel functionality
@@ -513,6 +635,7 @@ const ProjectDetailsScreen = () => {
         isExporting={isExporting}
         projectTitle={project.title}
         onBack={toggleSummary}
+        onUpdateSelections={handleUpdateSelections}
       />
     );
   }
