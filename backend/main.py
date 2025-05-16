@@ -191,6 +191,36 @@ class MapKpiDimensionDB(Base):
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
 
+# Metric to Event mapping table
+class MapMetricEventDB(Base):
+    __tablename__ = "map_metric_event"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    metric_id_bigint = Column(Integer, nullable=False)
+    event_id_bigint = Column(Integer, nullable=False)  # You don't have an EventDB model yet, we'll assume it exists or use another table
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Dimension to eVar mapping table
+class MapDimensionEvarDB(Base):
+    __tablename__ = "map_dimension_evar"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    evar_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Dimension to Property mapping table
+class MapDimensionPropertyDB(Base):
+    __tablename__ = "map_dimension_property"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    property_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
     title: str
@@ -344,6 +374,69 @@ class MapKpiDimensionUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 class MapKpiDimension(MapKpiDimensionBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Metric to Event models
+class MapMetricEventBase(BaseModel):
+    metric_id_bigint: int
+    event_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapMetricEventCreate(MapMetricEventBase):
+    pass
+
+class MapMetricEventUpdate(BaseModel):
+    metric_id_bigint: Optional[int] = None
+    event_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapMetricEvent(MapMetricEventBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Dimension to eVar models
+class MapDimensionEvarBase(BaseModel):
+    dimension_id_bigint: int
+    evar_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapDimensionEvarCreate(MapDimensionEvarBase):
+    pass
+
+class MapDimensionEvarUpdate(BaseModel):
+    dimension_id_bigint: Optional[int] = None
+    evar_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapDimensionEvar(MapDimensionEvarBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Dimension to Property models
+class MapDimensionPropertyBase(BaseModel):
+    dimension_id_bigint: int
+    property_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapDimensionPropertyCreate(MapDimensionPropertyBase):
+    pass
+
+class MapDimensionPropertyUpdate(BaseModel):
+    dimension_id_bigint: Optional[int] = None
+    property_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapDimensionProperty(MapDimensionPropertyBase):
     id: int
     created_date: Optional[datetime] = None
     
@@ -599,6 +692,33 @@ class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
                            MapKpiDimensionDB.dimension_id_bigint]
     column_default_sort = ("created_date", True)
 
+class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
+    column_list = [MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
+                  MapMetricEventDB.event_id_bigint, MapMetricEventDB.is_active,
+                  MapMetricEventDB.created_date]
+    column_searchable_list = [MapMetricEventDB.metric_id_bigint, MapMetricEventDB.event_id_bigint]
+    column_sortable_list = [MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
+                           MapMetricEventDB.event_id_bigint]
+    column_default_sort = ("created_date", True)
+
+class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
+    column_list = [MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
+                  MapDimensionEvarDB.evar_id_bigint, MapDimensionEvarDB.is_active,
+                  MapDimensionEvarDB.created_date]
+    column_searchable_list = [MapDimensionEvarDB.dimension_id_bigint, MapDimensionEvarDB.evar_id_bigint]
+    column_sortable_list = [MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
+                           MapDimensionEvarDB.evar_id_bigint]
+    column_default_sort = ("created_date", True)
+
+class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
+    column_list = [MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
+                  MapDimensionPropertyDB.property_id_bigint, MapDimensionPropertyDB.is_active,
+                  MapDimensionPropertyDB.created_date]
+    column_searchable_list = [MapDimensionPropertyDB.dimension_id_bigint, MapDimensionPropertyDB.property_id_bigint]
+    column_sortable_list = [MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
+                           MapDimensionPropertyDB.property_id_bigint]
+    column_default_sort = ("created_date", True)
+
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
 admin = Admin(app, engine, authentication_backend=authentication_backend)
@@ -608,6 +728,9 @@ admin.add_view(MapGoalKpiCategoryAdmin)
 admin.add_view(MapKpiCategoryKpiAdmin)
 admin.add_view(MapKpiMetricAdmin)
 admin.add_view(MapKpiDimensionAdmin)
+admin.add_view(MapMetricEventAdmin)
+admin.add_view(MapDimensionEvarAdmin)
+admin.add_view(MapDimensionPropertyAdmin)
 
 # Add new admin views
 admin.add_view(GoalAdmin)
@@ -3209,6 +3332,607 @@ def assign_metric_and_dimension_to_kpi(
         # Roll back in case of error
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error creating mappings: {str(e)}")
+
+@app.get("/api/map-metric-event", response_model=Dict)
+def get_map_metric_events(
+    metric_id: Optional[int] = None,
+    event_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all Metric to Event mappings with optional filtering.
+    """
+    query = db.query(MapMetricEventDB)
+    
+    # Apply filters if provided
+    if metric_id is not None:
+        query = query.filter(MapMetricEventDB.metric_id_bigint == metric_id)
+    if event_id is not None:
+        query = query.filter(MapMetricEventDB.event_id_bigint == event_id)
+    if is_active is not None:
+        query = query.filter(MapMetricEventDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "metric_id_bigint": mapping.metric_id_bigint,
+            "event_id_bigint": mapping.event_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.get("/api/map-metric-event/{mapping_id}", response_model=Dict)
+def get_map_metric_event(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Get a specific Metric to Event mapping by ID.
+    """
+    mapping = db.query(MapMetricEventDB).filter(MapMetricEventDB.id == mapping_id).first()
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="Metric to Event mapping not found")
+    
+    return {
+        "id": mapping.id,
+        "metric_id_bigint": mapping.metric_id_bigint,
+        "event_id_bigint": mapping.event_id_bigint,
+        "is_active": mapping.is_active,
+        "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+    }
+
+@app.post("/api/map-metric-event", response_model=Dict, status_code=201)
+def create_map_metric_event(mapping: MapMetricEventCreate, db: Session = Depends(get_db)):
+    """
+    Create a new Metric to Event mapping.
+    """
+    # Verify that the Metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == mapping.metric_id_bigint).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Assuming we're using the metrics table as events for now
+    # In a real implementation, you would verify against your EventDB
+    event = db.query(MetricDB).filter(MetricDB.id == mapping.event_id_bigint).first()  
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapMetricEventDB).filter(
+        MapMetricEventDB.metric_id_bigint == mapping.metric_id_bigint,
+        MapMetricEventDB.event_id_bigint == mapping.event_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This Metric to Event mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapMetricEventDB(
+        metric_id_bigint=mapping.metric_id_bigint,
+        event_id_bigint=mapping.event_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "metric_id_bigint": db_mapping.metric_id_bigint,
+        "event_id_bigint": db_mapping.event_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.put("/api/map-metric-event/{mapping_id}", response_model=Dict)
+def update_map_metric_event(mapping_id: int, mapping_update: MapMetricEventUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing Metric to Event mapping.
+    """
+    db_mapping = db.query(MapMetricEventDB).filter(MapMetricEventDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Metric to Event mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.metric_id_bigint is not None:
+        # Verify that the Metric exists
+        metric = db.query(MetricDB).filter(MetricDB.id == mapping_update.metric_id_bigint).first()
+        if metric is None:
+            raise HTTPException(status_code=404, detail="Metric not found")
+        db_mapping.metric_id_bigint = mapping_update.metric_id_bigint
+        
+    if mapping_update.event_id_bigint is not None:
+        # Verify that the Event exists
+        event = db.query(MetricDB).filter(MetricDB.id == mapping_update.event_id_bigint).first()
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found")
+        db_mapping.event_id_bigint = mapping_update.event_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check if the updated mapping would create a duplicate
+    if mapping_update.metric_id_bigint is not None or mapping_update.event_id_bigint is not None:
+        metric_id = mapping_update.metric_id_bigint if mapping_update.metric_id_bigint is not None else db_mapping.metric_id_bigint
+        event_id = mapping_update.event_id_bigint if mapping_update.event_id_bigint is not None else db_mapping.event_id_bigint
+        
+        existing_mapping = db.query(MapMetricEventDB).filter(
+            MapMetricEventDB.metric_id_bigint == metric_id,
+            MapMetricEventDB.event_id_bigint == event_id,
+            MapMetricEventDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This Metric to Event mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "metric_id_bigint": db_mapping.metric_id_bigint,
+        "event_id_bigint": db_mapping.event_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-metric-event/{mapping_id}", response_model=Dict)
+def delete_map_metric_event(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a Metric to Event mapping.
+    """
+    db_mapping = db.query(MapMetricEventDB).filter(MapMetricEventDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Metric to Event mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "Metric to Event mapping deleted successfully"}
+
+# 6. API endpoints for Dimension to eVar mapping
+
+@app.get("/api/map-dimension-evar", response_model=Dict)
+def get_map_dimension_evars(
+    dimension_id: Optional[int] = None,
+    evar_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all Dimension to eVar mappings with optional filtering.
+    """
+    query = db.query(MapDimensionEvarDB)
+    
+    # Apply filters if provided
+    if dimension_id is not None:
+        query = query.filter(MapDimensionEvarDB.dimension_id_bigint == dimension_id)
+    if evar_id is not None:
+        query = query.filter(MapDimensionEvarDB.evar_id_bigint == evar_id)
+    if is_active is not None:
+        query = query.filter(MapDimensionEvarDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "dimension_id_bigint": mapping.dimension_id_bigint,
+            "evar_id_bigint": mapping.evar_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.post("/api/map-dimension-evar", response_model=Dict, status_code=201)
+def create_map_dimension_evar(mapping: MapDimensionEvarCreate, db: Session = Depends(get_db)):
+    """
+    Create a new Dimension to eVar mapping.
+    """
+    # Verify that the Dimension exists
+    dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping.dimension_id_bigint).first()
+    if dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    # Verify that the eVar exists
+    evar = db.query(EvarDB).filter(EvarDB.id == mapping.evar_id_bigint).first()
+    if evar is None:
+        raise HTTPException(status_code=404, detail="eVar not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapDimensionEvarDB).filter(
+        MapDimensionEvarDB.dimension_id_bigint == mapping.dimension_id_bigint,
+        MapDimensionEvarDB.evar_id_bigint == mapping.evar_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This Dimension to eVar mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapDimensionEvarDB(
+        dimension_id_bigint=mapping.dimension_id_bigint,
+        evar_id_bigint=mapping.evar_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "evar_id_bigint": db_mapping.evar_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+# 7. API endpoints for Dimension to Property mapping
+
+@app.get("/api/map-dimension-property", response_model=Dict)
+def get_map_dimension_properties(
+    dimension_id: Optional[int] = None,
+    property_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all Dimension to Property mappings with optional filtering.
+    """
+    query = db.query(MapDimensionPropertyDB)
+    
+    # Apply filters if provided
+    if dimension_id is not None:
+        query = query.filter(MapDimensionPropertyDB.dimension_id_bigint == dimension_id)
+    if property_id is not None:
+        query = query.filter(MapDimensionPropertyDB.property_id_bigint == property_id)
+    if is_active is not None:
+        query = query.filter(MapDimensionPropertyDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "dimension_id_bigint": mapping.dimension_id_bigint,
+            "property_id_bigint": mapping.property_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@app.post("/api/map-dimension-property", response_model=Dict, status_code=201)
+def create_map_dimension_property(mapping: MapDimensionPropertyCreate, db: Session = Depends(get_db)):
+    """
+    Create a new Dimension to Property mapping.
+    """
+    # Verify that the Dimension exists
+    dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping.dimension_id_bigint).first()
+    if dimension is None:
+        raise HTTPException(status_code=404, detail="Dimension not found")
+    
+    # Verify that the Property exists
+    property_item = db.query(PropertyDB).filter(PropertyDB.id == mapping.property_id_bigint).first()
+    if property_item is None:
+        raise HTTPException(status_code=404, detail="Property not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapDimensionPropertyDB).filter(
+        MapDimensionPropertyDB.dimension_id_bigint == mapping.dimension_id_bigint,
+        MapDimensionPropertyDB.property_id_bigint == mapping.property_id_bigint
+    ).first()
+    
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="This Dimension to Property mapping already exists")
+    
+    # Create the new mapping
+    db_mapping = MapDimensionPropertyDB(
+        dimension_id_bigint=mapping.dimension_id_bigint,
+        property_id_bigint=mapping.property_id_bigint,
+        is_active=mapping.is_active
+    )
+    
+    db.add(db_mapping)
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "property_id_bigint": db_mapping.property_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+# 8. I'm adding the corresponding PUT and DELETE endpoints for the eVar and Property mappings
+# These follow the same pattern as the other mapping endpoints
+
+@app.put("/api/map-dimension-evar/{mapping_id}", response_model=Dict)
+def update_map_dimension_evar(mapping_id: int, mapping_update: MapDimensionEvarUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing Dimension to eVar mapping.
+    """
+    db_mapping = db.query(MapDimensionEvarDB).filter(MapDimensionEvarDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Dimension to eVar mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.dimension_id_bigint is not None:
+        dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping_update.dimension_id_bigint).first()
+        if dimension is None:
+            raise HTTPException(status_code=404, detail="Dimension not found")
+        db_mapping.dimension_id_bigint = mapping_update.dimension_id_bigint
+        
+    if mapping_update.evar_id_bigint is not None:
+        evar = db.query(EvarDB).filter(EvarDB.id == mapping_update.evar_id_bigint).first()
+        if evar is None:
+            raise HTTPException(status_code=404, detail="eVar not found")
+        db_mapping.evar_id_bigint = mapping_update.evar_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check for duplicates
+    if mapping_update.dimension_id_bigint is not None or mapping_update.evar_id_bigint is not None:
+        dimension_id = mapping_update.dimension_id_bigint if mapping_update.dimension_id_bigint is not None else db_mapping.dimension_id_bigint
+        evar_id = mapping_update.evar_id_bigint if mapping_update.evar_id_bigint is not None else db_mapping.evar_id_bigint
+        
+        existing_mapping = db.query(MapDimensionEvarDB).filter(
+            MapDimensionEvarDB.dimension_id_bigint == dimension_id,
+            MapDimensionEvarDB.evar_id_bigint == evar_id,
+            MapDimensionEvarDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This Dimension to eVar mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "evar_id_bigint": db_mapping.evar_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-dimension-evar/{mapping_id}", response_model=Dict)
+def delete_map_dimension_evar(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a Dimension to eVar mapping.
+    """
+    db_mapping = db.query(MapDimensionEvarDB).filter(MapDimensionEvarDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Dimension to eVar mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "Dimension to eVar mapping deleted successfully"}
+
+@app.put("/api/map-dimension-property/{mapping_id}", response_model=Dict)
+def update_map_dimension_property(mapping_id: int, mapping_update: MapDimensionPropertyUpdate, db: Session = Depends(get_db)):
+    """
+    Update an existing Dimension to Property mapping.
+    """
+    db_mapping = db.query(MapDimensionPropertyDB).filter(MapDimensionPropertyDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Dimension to Property mapping not found")
+    
+    # Update fields if provided
+    if mapping_update.dimension_id_bigint is not None:
+        dimension = db.query(DimensionDB).filter(DimensionDB.id == mapping_update.dimension_id_bigint).first()
+        if dimension is None:
+            raise HTTPException(status_code=404, detail="Dimension not found")
+        db_mapping.dimension_id_bigint = mapping_update.dimension_id_bigint
+        
+    if mapping_update.property_id_bigint is not None:
+        property_item = db.query(PropertyDB).filter(PropertyDB.id == mapping_update.property_id_bigint).first()
+        if property_item is None:
+            raise HTTPException(status_code=404, detail="Property not found")
+        db_mapping.property_id_bigint = mapping_update.property_id_bigint
+        
+    if mapping_update.is_active is not None:
+        db_mapping.is_active = mapping_update.is_active
+    
+    # Check for duplicates
+    if mapping_update.dimension_id_bigint is not None or mapping_update.property_id_bigint is not None:
+        dimension_id = mapping_update.dimension_id_bigint if mapping_update.dimension_id_bigint is not None else db_mapping.dimension_id_bigint
+        property_id = mapping_update.property_id_bigint if mapping_update.property_id_bigint is not None else db_mapping.property_id_bigint
+        
+        existing_mapping = db.query(MapDimensionPropertyDB).filter(
+            MapDimensionPropertyDB.dimension_id_bigint == dimension_id,
+            MapDimensionPropertyDB.property_id_bigint == property_id,
+            MapDimensionPropertyDB.id != mapping_id
+        ).first()
+        
+        if existing_mapping:
+            raise HTTPException(status_code=400, detail="This Dimension to Property mapping already exists")
+    
+    db.commit()
+    db.refresh(db_mapping)
+    
+    return {
+        "id": db_mapping.id,
+        "dimension_id_bigint": db_mapping.dimension_id_bigint,
+        "property_id_bigint": db_mapping.property_id_bigint,
+        "is_active": db_mapping.is_active,
+        "created_date": db_mapping.created_date.isoformat() if db_mapping.created_date else None
+    }
+
+@app.delete("/api/map-dimension-property/{mapping_id}", response_model=Dict)
+def delete_map_dimension_property(mapping_id: int, db: Session = Depends(get_db)):
+    """
+    Delete a Dimension to Property mapping.
+    """
+    db_mapping = db.query(MapDimensionPropertyDB).filter(MapDimensionPropertyDB.id == mapping_id).first()
+    if db_mapping is None:
+        raise HTTPException(status_code=404, detail="Dimension to Property mapping not found")
+    
+    db.delete(db_mapping)
+    db.commit()
+    
+    return {"message": "Dimension to Property mapping deleted successfully"}
+
+# 9. Key endpoint: Get complete KPI details with metrics, dimensions, events, eVars, and properties
+@app.get("/api/kpis/{kpi_id}/complete-details", response_model=Dict)
+def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
+    """
+    Get complete details for a KPI including metrics with events, and dimensions with eVars and properties.
+    
+    This endpoint returns a comprehensive view of a KPI with all its associated elements
+    in the hierarchy:
+    - KPI
+      - Metrics
+        - Events
+      - Dimensions
+        - eVars
+        - Properties
+    
+    Parameters:
+    - kpi_id: The ID of the KPI
+    - is_active: Optional filter for active/inactive mappings (defaults to True)
+    
+    Returns:
+    - A complete hierarchical structure of the KPI and its components
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # 1. Get metrics for this KPI
+    metric_mappings = db.query(MapKpiMetricDB).filter(
+        MapKpiMetricDB.kpi_id_bigint == kpi_id
+    )
+    
+    if is_active is not None:
+        metric_mappings = metric_mappings.filter(MapKpiMetricDB.is_active == is_active)
+    
+    metric_mappings = metric_mappings.all()
+    metric_ids = [mapping.metric_id_bigint for mapping in metric_mappings]
+    metrics = db.query(MetricDB).filter(MetricDB.id.in_(metric_ids)).all()
+    
+    # Create metric result with events
+    metric_result = []
+    for metric in metrics:
+        # Get events for this metric
+        event_mappings = db.query(MapMetricEventDB).filter(
+            MapMetricEventDB.metric_id_bigint == metric.id
+        )
+        
+        if is_active is not None:
+            event_mappings = event_mappings.filter(MapMetricEventDB.is_active == is_active)
+            
+        event_mappings = event_mappings.all()
+        event_ids = [mapping.event_id_bigint for mapping in event_mappings]
+        
+        # For now, we're using MetricDB as a stand-in for EventDB
+        events = db.query(MetricDB).filter(MetricDB.id.in_(event_ids)).all()
+        
+        event_list = [{
+            "event_id": event.id,
+            "event_name": event.name,
+            "is_active": event.is_active
+        } for event in events]
+        
+        metric_result.append({
+            "metric_id": metric.id,
+            "metric_name": metric.name,
+            "is_active": metric.is_active,
+            "events": {
+                "count": len(event_list),
+                "data": event_list
+            }
+        })
+    
+    # 2. Get dimensions for this KPI
+    dimension_mappings = db.query(MapKpiDimensionDB).filter(
+        MapKpiDimensionDB.kpi_id_bigint == kpi_id
+    )
+    
+    if is_active is not None:
+        dimension_mappings = dimension_mappings.filter(MapKpiDimensionDB.is_active == is_active)
+    
+    dimension_mappings = dimension_mappings.all()
+    dimension_ids = [mapping.dimension_id_bigint for mapping in dimension_mappings]
+    dimensions = db.query(DimensionDB).filter(DimensionDB.id.in_(dimension_ids)).all()
+    
+    # Create dimension result with eVars and properties
+    dimension_result = []
+    for dimension in dimensions:
+        # Get eVars for this dimension
+        evar_mappings = db.query(MapDimensionEvarDB).filter(
+            MapDimensionEvarDB.dimension_id_bigint == dimension.id
+        )
+        
+        if is_active is not None:
+            evar_mappings = evar_mappings.filter(MapDimensionEvarDB.is_active == is_active)
+            
+        evar_mappings = evar_mappings.all()
+        evar_ids = [mapping.evar_id_bigint for mapping in evar_mappings]
+        evars = db.query(EvarDB).filter(EvarDB.id.in_(evar_ids)).all()
+        
+        evar_list = [{
+            "evar_id": evar.id,
+            "evar_name": evar.name,
+            "is_active": evar.is_active
+        } for evar in evars]
+        
+        # Get properties for this dimension
+        property_mappings = db.query(MapDimensionPropertyDB).filter(
+            MapDimensionPropertyDB.dimension_id_bigint == dimension.id
+        )
+        
+        if is_active is not None:
+            property_mappings = property_mappings.filter(MapDimensionPropertyDB.is_active == is_active)
+            
+        property_mappings = property_mappings.all()
+        property_ids = [mapping.property_id_bigint for mapping in property_mappings]
+        properties = db.query(PropertyDB).filter(PropertyDB.id.in_(property_ids)).all()
+        
+        property_list = [{
+            "property_id": prop.id,
+            "property_name": prop.name,
+            "is_active": prop.is_active
+        } for prop in properties]
+        
+        dimension_result.append({
+            "dimension_id": dimension.id,
+            "dimension_name": dimension.name,
+            "is_active": dimension.is_active,
+            "evars": {
+                "count": len(evar_list),
+                "data": evar_list
+            },
+            "properties": {
+                "count": len(property_list),
+                "data": property_list
+            }
+        })
+    
+    # 3. Create the combined result
+    result = {
+        "kpi_id": kpi_id,
+        "kpi_name": kpi.name,
+        "is_kpi_active": kpi.is_active,
+        "metrics": {
+            "count": len(metric_result),
+            "data": metric_result
+        },
+        "dimensions": {
+            "count": len(dimension_result),
+            "data": dimension_result
+        }
+    }
+    
+    return result
 
 if __name__ == "__main__":
     import uvicorn
