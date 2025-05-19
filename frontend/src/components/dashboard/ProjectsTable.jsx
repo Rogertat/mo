@@ -35,8 +35,8 @@ const ProjectsTable = ({ projects }) => {
       header: 'Project Name',
       cell: info => info.getValue(),
     }),
-    columnHelper.accessor('description', {
-      header: 'Description',
+    columnHelper.accessor('project_analytics_tool', {
+      header: 'Analytics Tool',
       cell: info => {
         const value = info.getValue();
         const maxLength = 40;
