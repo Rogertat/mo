@@ -12,25 +12,44 @@ from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from passlib.context import CryptContext
+import warnings
+warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+#pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Password hashing with bcrypt version warning suppression
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__ident="2b")
+#pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__implementation="py-bcrypt")
+#pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Database setup with SQLAlchemy
-SQLALCHEMY_DATABASE_URL = "sqlite:///./projects.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
+# Database setup with SQLAlchemy - UPDATED TO MYSQL
+# MySQL Configuration
+MYSQL_CONFIG = {
+    'host': '10.100.21.159',
+    'user': 'francis',
+    'password': 'Francis$531',
+    'database': 'acc_xdr',
+    'port': 3301  # Change if needed
+}
+
+# Create MySQL connection string
+SQLALCHEMY_DATABASE_URL = f"mysql+pymysql://{MYSQL_CONFIG['user']}:{MYSQL_CONFIG['password']}@{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}/{MYSQL_CONFIG['database']}"
+
+# Create engine without the SQLite-specific connect_args
+engine = create_engine(SQLALCHEMY_DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+# Rest of your code remains the same...
 # User model
 class UserDB(Base):
     __tablename__ = "users"
     
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False)
-    email = Column(String, unique=True, nullable=False)
-    role = Column(String, nullable=False)
-    hashed_password = Column(String, nullable=False)
+    name = Column(String(255), nullable=False)  # Add length for MySQL
+    email = Column(String(255), unique=True, nullable=False)  # Add length for MySQL
+    role = Column(String(50), nullable=False)  # Add length for MySQL
+    hashed_password = Column(String(255), nullable=False)  # Add length for MySQL
     created_date = Column(DateTime, default=datetime.utcnow)
 
 # User Pydantic models
@@ -99,37 +118,37 @@ class ProjectDB(Base):
     __tablename__ = "projects"
     
     id = Column(Integer, primary_key=True, index=True)
-    title = Column(String, nullable=False)
-    owner = Column(String, default="Ganesh")
+    title = Column(String(255), nullable=False)  # Add length for MySQL
+    owner = Column(String(100), default="Ganesh")  # Add length for MySQL
     created_date = Column(DateTime, default=datetime.utcnow)
     xdr_status = Column(Integer, default=50)  # Percentage value from 0-100
     tagxpert_status = Column(Integer, default=50)  # Percentage value from 0-100
-    project_type = Column(String, nullable=False)
-    project_name = Column(String, nullable=True)
-    project_description = Column(String, nullable=True)
-    project_industry = Column(String, nullable=True)
-    project_platform = Column(String, nullable=True)
-    project_domain_url = Column(String, nullable=True)
-    project_environment = Column(String, nullable=True)
-    project_analytics_tool = Column(String, nullable=True)
+    project_type = Column(String(50), nullable=False)  # Add length for MySQL
+    project_name = Column(String(255), nullable=True)  # Add length for MySQL
+    project_description = Column(String(1000), nullable=True)  # Add length for MySQL
+    project_industry = Column(String(100), nullable=True)  # Add length for MySQL
+    project_platform = Column(String(100), nullable=True)  # Add length for MySQL
+    project_domain_url = Column(String(255), nullable=True)  # Add length for MySQL
+    project_environment = Column(String(50), nullable=True)  # Add length for MySQL
+    project_analytics_tool = Column(String(100), nullable=True)  # Add length for MySQL
 
 # New model classes for additional tables
 class GoalDB(Base):
     __tablename__ = "goals"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class KpiCategoryDB(Base):
     __tablename__ = "kpi_categories"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class KpiDB(Base):
     __tablename__ = "kpis"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class MapGoalKpiDB(Base):
@@ -144,31 +163,31 @@ class MapGoalKpiDB(Base):
 class TypeDB(Base):
     __tablename__ = "types"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class MetricDB(Base):
     __tablename__ = "metrics"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class DimensionDB(Base):
     __tablename__ = "dimensions"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class EvarDB(Base):
     __tablename__ = "evars"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 class PropertyDB(Base):
     __tablename__ = "properties"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, unique=True)
+    name = Column(String(255), nullable=False, unique=True)  # Add length for MySQL
     is_active = Column(Boolean, default=True)
 
 # Event Database Model
@@ -245,6 +264,8 @@ class MapDimensionPropertyDB(Base):
     property_id_bigint = Column(Integer, nullable=False)
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
+
+# The rest of your code remains unchanged
 
 # Define Pydantic models for request/response
 class ProjectBase(BaseModel):
