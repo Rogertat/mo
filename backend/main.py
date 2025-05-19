@@ -69,6 +69,24 @@ class AnalyticsTool(BaseModel):
     id: int
     name: str
 
+# Event Pydantic Models for API
+class EventBase(BaseModel):
+    name: str
+    is_active: Optional[bool] = True
+
+class EventCreate(EventBase):
+    pass
+
+class EventUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class Event(EventBase):
+    id: int
+    
+    class Config:
+        orm_mode = True
+
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
@@ -149,6 +167,13 @@ class EvarDB(Base):
 
 class PropertyDB(Base):
     __tablename__ = "properties"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+# Event Database Model
+class EventDB(Base):
+    __tablename__ = "events"
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
@@ -648,6 +673,13 @@ class PropertyAdmin(ModelView, model=PropertyDB):
     column_searchable_list = [PropertyDB.name]
     column_sortable_list = [PropertyDB.id, PropertyDB.name]
 
+# Event Admin Class
+class EventAdmin(ModelView, model=EventDB):
+    name = "Events"
+    column_list = [EventDB.id, EventDB.name, EventDB.is_active]
+    column_searchable_list = [EventDB.name]
+    column_sortable_list = [EventDB.id, EventDB.name]
+
 class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
     column_list = [MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint, 
                   MapGoalKpiDB.is_active, MapGoalKpiDB.created_date]
@@ -741,6 +773,7 @@ admin.add_view(MetricAdmin)
 admin.add_view(DimensionAdmin)
 admin.add_view(EvarAdmin)
 admin.add_view(PropertyAdmin)
+admin.add_view(EventAdmin)
 
 # Add CORS middleware
 app.add_middleware(
@@ -3933,6 +3966,85 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
     }
     
     return result
+
+@app.get("/api/events", response_model=Dict)
+def get_events(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all events with optional filtering"""
+    query = db.query(EventDB)
+    
+    if is_active is not None:
+        query = query.filter(EventDB.is_active == is_active)
+    
+    total_count = query.count()
+    events = query.offset(skip).limit(limit).all()
+    
+    return {
+        "count": total_count,
+        "data": [{"id": event.id, "name": event.name, "is_active": event.is_active} for event in events]
+    }
+
+@app.get("/api/events/{event_id}", response_model=Dict)
+def get_event(event_id: int, db: Session = Depends(get_db)):
+    """Get a specific event by ID"""
+    event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    return {"id": event.id, "name": event.name, "is_active": event.is_active}
+
+@app.post("/api/events", response_model=Dict, status_code=201)
+def create_event(event: EventCreate, db: Session = Depends(get_db)):
+    """Create a new event"""
+    existing_event = db.query(EventDB).filter(EventDB.name == event.name).first()
+    if existing_event:
+        raise HTTPException(status_code=400, detail="Event with this name already exists")
+    
+    db_event = EventDB(name=event.name, is_active=event.is_active)
+    db.add(db_event)
+    db.commit()
+    db.refresh(db_event)
+    
+    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+
+@app.put("/api/events/{event_id}", response_model=Dict)
+def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
+    """Update an existing event"""
+    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if db_event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    if event_update.name is not None and event_update.name != db_event.name:
+        existing_event = db.query(EventDB).filter(EventDB.name == event_update.name).first()
+        if existing_event:
+            raise HTTPException(status_code=400, detail="Event with this name already exists")
+        db_event.name = event_update.name
+    
+    if event_update.is_active is not None:
+        db_event.is_active = event_update.is_active
+    
+    db.commit()
+    db.refresh(db_event)
+    
+    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+
+@app.delete("/api/events/{event_id}", response_model=Dict)
+def delete_event(event_id: int, db: Session = Depends(get_db)):
+    """Delete an event"""
+    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if db_event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    db.delete(db_event)
+    db.commit()
+    
+    return {"message": "Event deleted successfully"}
+
+    
 
 if __name__ == "__main__":
     import uvicorn
