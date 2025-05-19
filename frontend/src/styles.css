@@ -35,3 +35,12 @@ code {
   font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
     monospace;
 }
+.bg-flow-norm{
+  padding: 10px;
+}
+.bg-flow-clr-even{
+  background: #ddd;
+}
+.bg-flow-clr-odd{
+  background: #f2f2f2;
+}

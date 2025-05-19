@@ -1522,20 +1522,28 @@ const ProjectDetailsScreen = () => {
               <p className="text-gray-500 text-sm">Loading goals...</p>
             ) : (
               <div className="space-y-2">
-                {goals.map(goal => (
-                  <div key={goal.id} className="flex items-start">
-                    <input
-                      type="checkbox"
-                      id={`goal-${goal.id}`}
-                      checked={selectedGoals.some(g => g.id === goal.id)}
-                      onChange={() => handleGoalToggle(goal)}
-                      className="mt-[2px] mr-2"
-                    />
-                    <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
-                      {goal.name}
-                    </label>
-                  </div>
-                ))}
+                {goals.map((goal, index) => {
+                  const isSelected = selectedGoals.some(g => g.id === goal.id);
+                  return (
+                    <div 
+                      key={goal.id} 
+                      className={`flex items-start bg-flow-norm ${
+                        isSelected ? (index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        id={`goal-${goal.id}`}
+                        checked={isSelected}
+                        onChange={() => handleGoalToggle(goal)}
+                        className="mt-[2px] mr-2"
+                      />
+                      <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
+                        {goal.name}
+                      </label>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1548,8 +1556,11 @@ const ProjectDetailsScreen = () => {
                 <p className="text-gray-500 text-sm">Loading categories...</p>
               ) : (
                 <div className="space-y-2">
-                  {kpiCategories.map(category => (
-                    <div key={category.mapping_id} className="flex items-start">
+                  {kpiCategories.map((category, index) => (
+                    <div 
+                      key={category.kpi_category_id} 
+                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                    >
                       <input
                         type="checkbox"
                         id={`category-${category.kpi_category_id}`}
@@ -1575,8 +1586,11 @@ const ProjectDetailsScreen = () => {
                 <p className="text-gray-500 text-sm">Loading KPIs...</p>
               ) : (
                 <div className="space-y-2">
-                  {kpis.map(kpi => (
-                    <div key={kpi.mapping_id} className="flex items-start">
+                  {kpis.map((kpi, index) => (
+                    <div 
+                      key={kpi.kpi_id} 
+                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                    >
                       <input
                         type="checkbox"
                         id={`kpi-${kpi.kpi_id}`}
@@ -1602,8 +1616,11 @@ const ProjectDetailsScreen = () => {
                 <p className="text-gray-500 text-sm">Loading metrics...</p>
               ) : (
                 <div className="space-y-2">
-                  {metrics.map(metric => (
-                    <div key={metric.mapping_id} className="flex items-start">
+                  {metrics.map((metric, index) => (
+                    <div 
+                      key={metric.metric_id} 
+                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                    >
                       <input
                         type="checkbox"
                         id={`metric-${metric.metric_id}`}
@@ -1629,8 +1646,11 @@ const ProjectDetailsScreen = () => {
                 <p className="text-gray-500 text-sm">Loading dimensions...</p>
               ) : (
                 <div className="space-y-2">
-                  {dimensions.map(dimension => (
-                    <div key={dimension.mapping_id} className="flex items-start">
+                  {dimensions.map((dimension, index) => (
+                    <div 
+                      key={dimension.dimension_id} 
+                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                    >
                       <input
                         type="checkbox"
                         id={`dimension-${dimension.dimension_id}`}
