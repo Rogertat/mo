@@ -12,6 +12,9 @@ from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from passlib.context import CryptContext
+from sqladmin import ModelView
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
 # Password hashing
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -595,6 +598,7 @@ class AdminAuth(AuthenticationBackend):
 
 # SQLAdmin Model Views
 class ProjectAdmin(ModelView, model=ProjectDB):
+    name = "Projects"  # Clean name without "DB" suffix
     column_list = [ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
                   ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
                   ProjectDB.project_name, ProjectDB.project_description,
@@ -609,130 +613,392 @@ class ProjectAdmin(ModelView, model=ProjectDB):
 
 # Admin views for new entities
 class GoalAdmin(ModelView, model=GoalDB):
+    name = "Goals"  # Clean name without "DB" suffix
     column_list = [GoalDB.id, GoalDB.name, GoalDB.is_active]
     column_searchable_list = [GoalDB.name]
     column_sortable_list = [GoalDB.id, GoalDB.name]
 
 class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
+    name = "KPI Categories"  # Clean name without "DB" suffix
     column_list = [KpiCategoryDB.id, KpiCategoryDB.name, KpiCategoryDB.is_active]
     column_searchable_list = [KpiCategoryDB.name]
     column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
 
 class KpiAdmin(ModelView, model=KpiDB):
+    name = "KPIs"  # Clean name without "DB" suffix
     column_list = [KpiDB.id, KpiDB.name, KpiDB.is_active]
     column_searchable_list = [KpiDB.name]
     column_sortable_list = [KpiDB.id, KpiDB.name]
 
-class TypeAdmin(ModelView, model=TypeDB):
+
+    name = "Types"  # Clean name without "DB" suffix
     column_list = [TypeDB.id, TypeDB.name, TypeDB.is_active]
     column_searchable_list = [TypeDB.name]
     column_sortable_list = [TypeDB.id, TypeDB.name]
 
 class MetricAdmin(ModelView, model=MetricDB):
+    name = "Metrics"  # Clean name without "DB" suffix
     column_list = [MetricDB.id, MetricDB.name, MetricDB.is_active]
     column_searchable_list = [MetricDB.name]
     column_sortable_list = [MetricDB.id, MetricDB.name]
 
 class DimensionAdmin(ModelView, model=DimensionDB):
+    name = "Dimensions"  # Clean name without "DB" suffix
     column_list = [DimensionDB.id, DimensionDB.name, DimensionDB.is_active]
     column_searchable_list = [DimensionDB.name]
     column_sortable_list = [DimensionDB.id, DimensionDB.name]
 
 class EvarAdmin(ModelView, model=EvarDB):
+    name = "eVars"  # Clean name without "DB" suffix
     column_list = [EvarDB.id, EvarDB.name, EvarDB.is_active]
     column_searchable_list = [EvarDB.name]
     column_sortable_list = [EvarDB.id, EvarDB.name]
 
 class PropertyAdmin(ModelView, model=PropertyDB):
+    name = "Properties"  # Clean name without "DB" suffix
     column_list = [PropertyDB.id, PropertyDB.name, PropertyDB.is_active]
     column_searchable_list = [PropertyDB.name]
     column_sortable_list = [PropertyDB.id, PropertyDB.name]
 
 class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
-    column_list = [MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint, 
+    name = "Goal to KPI Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapGoalKpiDB.id, "goal_name", "kpi_name", 
                   MapGoalKpiDB.is_active, MapGoalKpiDB.created_date]
-    column_searchable_list = [MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint]
-    column_sortable_list = [MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint]
+    
+    column_labels = {
+        "goal_name": "Goal",
+        "kpi_name": "KPI",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapGoalKpiDB.id, MapGoalKpiDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "goal_name": lambda m, a: db.query(GoalDB.name).filter(GoalDB.id == m.goal_id_bigint).scalar() or "Not Found",
+        "kpi_name": lambda m, a: db.query(KpiDB.name).filter(KpiDB.id == m.kpi_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["goal_id_bigint", "kpi_id_bigint", "is_active"]
+    
+    # Add form choices with {id: name} pairs for dropdowns
+    def on_model_change(self, form, model, is_created):
+        # Ensure form data is properly mapped to model fields
+        pass
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all goals and KPIs for dropdowns
+        with db.session_factory() as session:
+            form_class.goal_id_bigint.kwargs['choices'] = [
+                (goal.id, goal.name) for goal in session.query(GoalDB).all()
+            ]
+            form_class.kpi_id_bigint.kwargs['choices'] = [
+                (kpi.id, kpi.name) for kpi in session.query(KpiDB).all()
+            ]
+        
+        return form_class
 
 class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
-    column_list = [MapGoalKpiCategoryDB.id, MapGoalKpiCategoryDB.goal_id_bigint, 
-                  MapGoalKpiCategoryDB.kpi_category_id_bigint, 
+    name = "Goal to KPI Category Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapGoalKpiCategoryDB.id, "goal_name", "kpi_category_name", 
                   MapGoalKpiCategoryDB.is_active, MapGoalKpiCategoryDB.created_date]
-    column_searchable_list = [MapGoalKpiCategoryDB.goal_id_bigint, MapGoalKpiCategoryDB.kpi_category_id_bigint]
-    column_sortable_list = [MapGoalKpiCategoryDB.id, MapGoalKpiCategoryDB.goal_id_bigint, 
-                           MapGoalKpiCategoryDB.kpi_category_id_bigint]
+    
+    column_labels = {
+        "goal_name": "Goal",
+        "kpi_category_name": "KPI Category",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapGoalKpiCategoryDB.id, MapGoalKpiCategoryDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "goal_name": lambda m, a: db.query(GoalDB.name).filter(GoalDB.id == m.goal_id_bigint).scalar() or "Not Found",
+        "kpi_category_name": lambda m, a: db.query(KpiCategoryDB.name).filter(KpiCategoryDB.id == m.kpi_category_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["goal_id_bigint", "kpi_category_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all goals and KPI categories for dropdowns
+        with db.session_factory() as session:
+            form_class.goal_id_bigint.kwargs['choices'] = [
+                (goal.id, goal.name) for goal in session.query(GoalDB).all()
+            ]
+            form_class.kpi_category_id_bigint.kwargs['choices'] = [
+                (cat.id, cat.name) for cat in session.query(KpiCategoryDB).all()
+            ]
+        
+        return form_class
+
 
 class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
-    column_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                  MapKpiCategoryKpiDB.kpi_id_bigint, MapKpiCategoryKpiDB.is_active,
-                  MapKpiCategoryKpiDB.created_date]
-    column_searchable_list = [MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                             MapKpiCategoryKpiDB.kpi_id_bigint]
-    column_sortable_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                           MapKpiCategoryKpiDB.kpi_id_bigint]
+    name = "KPI Category to KPI Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapKpiCategoryKpiDB.id, "kpi_category_name", "kpi_name", 
+                  MapKpiCategoryKpiDB.is_active, MapKpiCategoryKpiDB.created_date]
+    
+    column_labels = {
+        "kpi_category_name": "KPI Category",
+        "kpi_name": "KPI",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "kpi_category_name": lambda m, a: db.query(KpiCategoryDB.name).filter(KpiCategoryDB.id == m.kpi_category_id_bigint).scalar() or "Not Found",
+        "kpi_name": lambda m, a: db.query(KpiDB.name).filter(KpiDB.id == m.kpi_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["kpi_category_id_bigint", "kpi_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all KPI categories and KPIs for dropdowns
+        with db.session_factory() as session:
+            form_class.kpi_category_id_bigint.kwargs['choices'] = [
+                (cat.id, cat.name) for cat in session.query(KpiCategoryDB).all()
+            ]
+            form_class.kpi_id_bigint.kwargs['choices'] = [
+                (kpi.id, kpi.name) for kpi in session.query(KpiDB).all()
+            ]
+        
+        return form_class
+
 
 class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
-    column_list = [MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
-                  MapKpiMetricDB.metric_id_bigint, MapKpiMetricDB.is_active,
-                  MapKpiMetricDB.created_date]
-    column_searchable_list = [MapKpiMetricDB.kpi_id_bigint, MapKpiMetricDB.metric_id_bigint]
-    column_sortable_list = [MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
-                           MapKpiMetricDB.metric_id_bigint]
+    name = "KPI to Metric Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapKpiMetricDB.id, "kpi_name", "metric_name", 
+                  MapKpiMetricDB.is_active, MapKpiMetricDB.created_date]
+    
+    column_labels = {
+        "kpi_name": "KPI",
+        "metric_name": "Metric",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapKpiMetricDB.id, MapKpiMetricDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "kpi_name": lambda m, a: db.query(KpiDB.name).filter(KpiDB.id == m.kpi_id_bigint).scalar() or "Not Found",
+        "metric_name": lambda m, a: db.query(MetricDB.name).filter(MetricDB.id == m.metric_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["kpi_id_bigint", "metric_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all KPIs and metrics for dropdowns
+        with db.session_factory() as session:
+            form_class.kpi_id_bigint.kwargs['choices'] = [
+                (kpi.id, kpi.name) for kpi in session.query(KpiDB).all()
+            ]
+            form_class.metric_id_bigint.kwargs['choices'] = [
+                (metric.id, metric.name) for metric in session.query(MetricDB).all()
+            ]
+        
+        return form_class
+
 
 class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
-    column_list = [MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
-                  MapKpiDimensionDB.dimension_id_bigint, MapKpiDimensionDB.is_active,
-                  MapKpiDimensionDB.created_date]
-    column_searchable_list = [MapKpiDimensionDB.kpi_id_bigint, MapKpiDimensionDB.dimension_id_bigint]
-    column_sortable_list = [MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
-                           MapKpiDimensionDB.dimension_id_bigint]
+    name = "KPI to Dimension Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapKpiDimensionDB.id, "kpi_name", "dimension_name", 
+                  MapKpiDimensionDB.is_active, MapKpiDimensionDB.created_date]
+    
+    column_labels = {
+        "kpi_name": "KPI",
+        "dimension_name": "Dimension",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapKpiDimensionDB.id, MapKpiDimensionDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "kpi_name": lambda m, a: db.query(KpiDB.name).filter(KpiDB.id == m.kpi_id_bigint).scalar() or "Not Found",
+        "dimension_name": lambda m, a: db.query(DimensionDB.name).filter(DimensionDB.id == m.dimension_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["kpi_id_bigint", "dimension_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all KPIs and dimensions for dropdowns
+        with db.session_factory() as session:
+            form_class.kpi_id_bigint.kwargs['choices'] = [
+                (kpi.id, kpi.name) for kpi in session.query(KpiDB).all()
+            ]
+            form_class.dimension_id_bigint.kwargs['choices'] = [
+                (dim.id, dim.name) for dim in session.query(DimensionDB).all()
+            ]
+        
+        return form_class
+
 
 class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
-    column_list = [MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
-                  MapMetricEventDB.event_id_bigint, MapMetricEventDB.is_active,
-                  MapMetricEventDB.created_date]
-    column_searchable_list = [MapMetricEventDB.metric_id_bigint, MapMetricEventDB.event_id_bigint]
-    column_sortable_list = [MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
-                           MapMetricEventDB.event_id_bigint]
+    name = "Metric to Event Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapMetricEventDB.id, "metric_name", "event_name", 
+                  MapMetricEventDB.is_active, MapMetricEventDB.created_date]
+    
+    column_labels = {
+        "metric_name": "Metric",
+        "event_name": "Event",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapMetricEventDB.id, MapMetricEventDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "metric_name": lambda m, a: db.query(MetricDB.name).filter(MetricDB.id == m.metric_id_bigint).scalar() or "Not Found",
+        # For now, we're using MetricDB as events, so we'll show metric names for events too
+        "event_name": lambda m, a: db.query(MetricDB.name).filter(MetricDB.id == m.event_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["metric_id_bigint", "event_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all metrics for dropdowns
+        with db.session_factory() as session:
+            form_class.metric_id_bigint.kwargs['choices'] = [
+                (metric.id, metric.name) for metric in session.query(MetricDB).all()
+            ]
+            # For now, use metrics as events
+            form_class.event_id_bigint.kwargs['choices'] = [
+                (metric.id, metric.name) for metric in session.query(MetricDB).all()
+            ]
+        
+        return form_class
+
 
 class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
-    column_list = [MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
-                  MapDimensionEvarDB.evar_id_bigint, MapDimensionEvarDB.is_active,
-                  MapDimensionEvarDB.created_date]
-    column_searchable_list = [MapDimensionEvarDB.dimension_id_bigint, MapDimensionEvarDB.evar_id_bigint]
-    column_sortable_list = [MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
-                           MapDimensionEvarDB.evar_id_bigint]
+    name = "Dimension to eVar Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapDimensionEvarDB.id, "dimension_name", "evar_name", 
+                  MapDimensionEvarDB.is_active, MapDimensionEvarDB.created_date]
+    
+    column_labels = {
+        "dimension_name": "Dimension",
+        "evar_name": "eVar",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapDimensionEvarDB.id, MapDimensionEvarDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "dimension_name": lambda m, a: db.query(DimensionDB.name).filter(DimensionDB.id == m.dimension_id_bigint).scalar() or "Not Found",
+        "evar_name": lambda m, a: db.query(EvarDB.name).filter(EvarDB.id == m.evar_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["dimension_id_bigint", "evar_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all dimensions and eVars for dropdowns
+        with db.session_factory() as session:
+            form_class.dimension_id_bigint.kwargs['choices'] = [
+                (dim.id, dim.name) for dim in session.query(DimensionDB).all()
+            ]
+            form_class.evar_id_bigint.kwargs['choices'] = [
+                (evar.id, evar.name) for evar in session.query(EvarDB).all()
+            ]
+        
+        return form_class
+
 
 class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
-    column_list = [MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
-                  MapDimensionPropertyDB.property_id_bigint, MapDimensionPropertyDB.is_active,
-                  MapDimensionPropertyDB.created_date]
-    column_searchable_list = [MapDimensionPropertyDB.dimension_id_bigint, MapDimensionPropertyDB.property_id_bigint]
-    column_sortable_list = [MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
-                           MapDimensionPropertyDB.property_id_bigint]
+    name = "Dimension to Property Mapping"  # Clean, descriptive name
+    
+    # Display names instead of IDs in list view
+    column_list = [MapDimensionPropertyDB.id, "dimension_name", "property_name", 
+                  MapDimensionPropertyDB.is_active, MapDimensionPropertyDB.created_date]
+    
+    column_labels = {
+        "dimension_name": "Dimension",
+        "property_name": "Property",
+        "is_active": "Active",
+        "created_date": "Created Date"
+    }
+    
+    column_sortable_list = [MapDimensionPropertyDB.id, MapDimensionPropertyDB.created_date]
     column_default_sort = ("created_date", True)
+    
+    # Define column formatters to show names instead of IDs
+    column_formatters = {
+        "dimension_name": lambda m, a: db.query(DimensionDB.name).filter(DimensionDB.id == m.dimension_id_bigint).scalar() or "Not Found",
+        "property_name": lambda m, a: db.query(PropertyDB.name).filter(PropertyDB.id == m.property_id_bigint).scalar() or "Not Found"
+    }
+    
+    # Setup form dropdowns to show names
+    form_columns = ["dimension_id_bigint", "property_id_bigint", "is_active"]
+    
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        
+        # Get all dimensions and properties for dropdowns
+        with db.session_factory() as session:
+            form_class.dimension_id_bigint.kwargs['choices'] = [
+                (dim.id, dim.name) for dim in session.query(DimensionDB).all()
+            ]
+            form_class.property_id_bigint.kwargs['choices'] = [
+                (prop.id, prop.name) for prop in session.query(PropertyDB).all()
+            ]
+        
+        return form_class
+
 
 # Setup SQLAdmin
 authentication_backend = AdminAuth(secret_key="supersecretkey")
 admin = Admin(app, engine, authentication_backend=authentication_backend)
 admin.add_view(ProjectAdmin)
 
-admin.add_view(MapGoalKpiCategoryAdmin)
-admin.add_view(MapKpiCategoryKpiAdmin)
-admin.add_view(MapKpiMetricAdmin)
-admin.add_view(MapKpiDimensionAdmin)
-admin.add_view(MapMetricEventAdmin)
-admin.add_view(MapDimensionEvarAdmin)
-admin.add_view(MapDimensionPropertyAdmin)
-
-# Add new admin views
 admin.add_view(GoalAdmin)
 admin.add_view(KpiCategoryAdmin)
 admin.add_view(KpiAdmin)
@@ -741,6 +1007,16 @@ admin.add_view(MetricAdmin)
 admin.add_view(DimensionAdmin)
 admin.add_view(EvarAdmin)
 admin.add_view(PropertyAdmin)
+
+# Mapping views - with improved display of names instead of IDs
+admin.add_view(MapGoalKpiCategoryAdmin)
+admin.add_view(MapKpiCategoryKpiAdmin)
+admin.add_view(MapKpiMetricAdmin)
+admin.add_view(MapKpiDimensionAdmin)
+admin.add_view(MapMetricEventAdmin)
+admin.add_view(MapDimensionEvarAdmin)
+admin.add_view(MapDimensionPropertyAdmin)
+admin.add_view(MapGoalKpiAdmin)
 
 # Add CORS middleware
 app.add_middleware(
