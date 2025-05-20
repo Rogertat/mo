@@ -6,9 +6,10 @@ from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
-    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB
+    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB
 )
 import json
+from datetime import datetime
 from schemas import (
     MapGoalKpiCreate, MapGoalKpiUpdate,
     MapGoalKpiCategoryCreate, MapGoalKpiCategoryUpdate,
@@ -503,16 +504,48 @@ def assign_metric_and_dimension_to_kpi(
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error creating mappings: {str(e)}")
 
-@router.get("/api/kpis/{kpi_id}/complete-details", response_model=Dict)
-def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
+@router.get("/api/kpis/{kpi_id}/{project_id}/complete-details", response_model=Dict)
+def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
     """
     Get complete details for a KPI including metrics with events, and dimensions with eVars and properties.
+    Also includes project details for the specified project_id.
     Stores the details in a structured table with individual columns for each attribute.
     """
+    from datetime import datetime
+    
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
     if kpi is None:
         raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Verify that the project exists
+    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Find the KPI categories that this KPI belongs to
+    kpi_category_mappings = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_id_bigint == kpi_id
+    )
+    
+    if is_active is not None:
+        kpi_category_mappings = kpi_category_mappings.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    
+    kpi_category_mappings = kpi_category_mappings.all()
+    kpi_category_ids = [mapping.kpi_category_id_bigint for mapping in kpi_category_mappings]
+    kpi_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(kpi_category_ids)).all()
+    
+    # Find the goals associated with these KPI categories
+    goal_mappings = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.kpi_category_id_bigint.in_(kpi_category_ids)
+    )
+    
+    if is_active is not None:
+        goal_mappings = goal_mappings.filter(MapGoalKpiCategoryDB.is_active == is_active)
+    
+    goal_mappings = goal_mappings.all()
+    goal_ids = [mapping.goal_id_bigint for mapping in goal_mappings]
+    goals = db.query(GoalDB).filter(GoalDB.id.in_(goal_ids)).all()
     
     # 1. Get metrics for this KPI
     metric_mappings = db.query(MapKpiMetricDB).filter(
@@ -540,24 +573,54 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
         event_mappings = event_mappings.all()
         event_ids = [mapping.event_id_bigint for mapping in event_mappings]
         
-        # Get events 
+        # Get events
         events = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
         
-        event_list = [{
-            "event_id": event.id,
-            "event_name": event.name,
-            "is_active": event.is_active
-        } for event in events]
+        # Include all DB columns for events
+        event_list = []
+        for event in events:
+            event_dict = {}
+            
+            # Manual mapping to ensure we get all columns and handle case-sensitivity
+            event_dict["id"] = event.id
+            event_dict["name"] = event.Name if hasattr(event, 'Name') else "Unknown"
+            event_dict["is_active"] = event.is_active
+            
+            # Additional properties from database (using exact column names from schema)
+            if hasattr(event, 'Context'):
+                event_dict["context"] = event.Context
+            if hasattr(event, 'Adobe_Analytics_Name'):
+                event_dict["adobe_analytics_name"] = event.Adobe_Analytics_Name
+            if hasattr(event, 'Status'):
+                event_dict["status"] = event.Status
+            if hasattr(event, 'Platforms'):
+                event_dict["platforms"] = event.Platforms
+            if hasattr(event, 'Description'):
+                event_dict["description"] = event.Description
+            if hasattr(event, 'WhereWhenToSet'):
+                event_dict["where_when_to_set"] = event.WhereWhenToSet
+            if hasattr(event, 'SetExample'):
+                event_dict["set_example"] = event.SetExample
+            if hasattr(event, 'KeyNotes'):
+                event_dict["key_notes"] = event.KeyNotes
+            if hasattr(event, 'Type'):
+                event_dict["type"] = event.Type
+                
+            event_list.append(event_dict)
         
-        metric_result.append({
-            "metric_id": metric.id,
-            "metric_name": metric.name,
-            "is_active": metric.is_active,
-            "events": {
-                "count": len(event_list),
-                "data": event_list
-            }
-        })
+        # Include all columns from the metric table
+        metric_dict = {
+            "id": metric.id,
+            "name": metric.name,
+            "is_active": metric.is_active
+        }
+        
+        metric_dict["events"] = {
+            "count": len(event_list),
+            "data": event_list
+        }
+        
+        metric_result.append(metric_dict)
     
     # 2. Get dimensions for this KPI
     dimension_mappings = db.query(MapKpiDimensionDB).filter(
@@ -586,11 +649,37 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
         evar_ids = [mapping.evar_id_bigint for mapping in evar_mappings]
         evars = db.query(EvarDB).filter(EvarDB.id.in_(evar_ids)).all()
         
-        evar_list = [{
-            "evar_id": evar.id,
-            "evar_name": evar.name,
-            "is_active": evar.is_active
-        } for evar in evars]
+        # Include all columns from evars
+        evar_list = []
+        for evar in evars:
+            evar_dict = {}
+            
+            # Manual mapping to ensure we get all columns and handle case-sensitivity
+            evar_dict["id"] = evar.id
+            evar_dict["name"] = evar.name
+            evar_dict["is_active"] = evar.is_active
+            
+            # Additional properties from database (using exact column names from schema)
+            if hasattr(evar, 'Context'):
+                evar_dict["context"] = evar.Context
+            if hasattr(evar, 'Adobe_Analytics_Name'):
+                evar_dict["adobe_analytics_name"] = evar.Adobe_Analytics_Name
+            if hasattr(evar, 'Status'):
+                evar_dict["status"] = evar.Status
+            if hasattr(evar, 'Expiration'):
+                evar_dict["expiration"] = evar.Expiration
+            if hasattr(evar, 'Platforms'):
+                evar_dict["platforms"] = evar.Platforms
+            if hasattr(evar, 'Description'):
+                evar_dict["description"] = evar.Description
+            if hasattr(evar, 'WhereWhenToSet'):
+                evar_dict["where_when_to_set"] = evar.WhereWhenToSet
+            if hasattr(evar, 'SetExample'):
+                evar_dict["set_example"] = evar.SetExample
+            if hasattr(evar, 'KeyNotes'):
+                evar_dict["key_notes"] = evar.KeyNotes
+            
+            evar_list.append(evar_dict)
         
         # Get properties for this dimension
         property_mappings = db.query(MapDimensionPropertyDB).filter(
@@ -604,39 +693,118 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
         property_ids = [mapping.property_id_bigint for mapping in property_mappings]
         properties = db.query(PropertyDB).filter(PropertyDB.id.in_(property_ids)).all()
         
-        property_list = [{
-            "property_id": prop.id,
-            "property_name": prop.name,
-            "is_active": prop.is_active
-        } for prop in properties]
+        # Include all columns from properties
+        property_list = []
+        for prop in properties:
+            prop_dict = {}
+            
+            # Manual mapping to ensure we get all columns and handle case-sensitivity
+            prop_dict["id"] = prop.id
+            prop_dict["name"] = prop.name
+            prop_dict["is_active"] = prop.is_active
+            
+            # Additional properties from database (using exact column names from schema)
+            if hasattr(prop, 'Context'):
+                prop_dict["context"] = prop.Context
+            if hasattr(prop, 'Adobe_Analytics_Name'):
+                prop_dict["adobe_analytics_name"] = prop.Adobe_Analytics_Name
+            if hasattr(prop, 'Status'):
+                prop_dict["status"] = prop.Status
+            if hasattr(prop, 'Platforms'):
+                prop_dict["platforms"] = prop.Platforms
+            if hasattr(prop, 'Description'):
+                prop_dict["description"] = prop.Description
+            if hasattr(prop, 'WhereWhenToSet'):
+                prop_dict["where_when_to_set"] = prop.WhereWhenToSet
+            if hasattr(prop, 'SetExample'):
+                prop_dict["set_example"] = prop.SetExample
+            if hasattr(prop, 'KeyNotes'):
+                prop_dict["key_notes"] = prop.KeyNotes
+            if hasattr(prop, 'ReportsAndAnalytics'):
+                prop_dict["reports_and_analytics"] = prop.ReportsAndAnalytics
+            if hasattr(prop, 'Path'):
+                prop_dict["path"] = prop.Path
+            
+            property_list.append(prop_dict)
         
-        dimension_result.append({
-            "dimension_id": dimension.id,
-            "dimension_name": dimension.name,
-            "is_active": dimension.is_active,
-            "evars": {
-                "count": len(evar_list),
-                "data": evar_list
-            },
-            "properties": {
-                "count": len(property_list),
-                "data": property_list
-            }
-        })
+        # Include all columns from the dimension table
+        dimension_dict = {
+            "id": dimension.id,
+            "name": dimension.name,
+            "is_active": dimension.is_active
+        }
+        
+        dimension_dict["evars"] = {
+            "count": len(evar_list),
+            "data": evar_list
+        }
+        dimension_dict["properties"] = {
+            "count": len(property_list),
+            "data": property_list
+        }
+        
+        dimension_result.append(dimension_dict)
     
-    # 3. Create the combined result
+    # 3. Create the combined result with the new fields you requested
     result = {
-        "kpi_id": kpi_id,
+        # KPI Details
+        "kpi_id": kpi.id,
         "kpi_name": kpi.name,
         "is_kpi_active": kpi.is_active,
-        "metrics": {
-            "count": len(metric_result),
-            "data": metric_result
-        },
-        "dimensions": {
-            "count": len(dimension_result),
-            "data": dimension_result
-        }
+        
+        # Project Details
+        "project_id": project.id
+    }
+    
+    # Add all project details
+    project_dict = {}
+    for column in project.__table__.columns:
+        column_name = column.name
+        value = getattr(project, column_name)
+        
+        # Convert datetime to string for JSON serialization
+        if isinstance(value, datetime):
+            value = value.isoformat()
+            
+        project_dict[column_name] = value
+    
+    result["project"] = project_dict
+    
+    # Add KPI categories
+    kpi_categories_list = []
+    for category in kpi_categories:
+        kpi_categories_list.append({
+            "id": category.id,
+            "name": category.name,
+            "is_active": category.is_active
+        })
+    
+    result["kpi_categories"] = {
+        "count": len(kpi_categories_list),
+        "data": kpi_categories_list
+    }
+    
+    # Add goals
+    goals_list = []
+    for goal in goals:
+        goals_list.append({
+            "id": goal.id,
+            "name": goal.name,
+            "is_active": goal.is_active
+        })
+    
+    result["goals"] = {
+        "count": len(goals_list),
+        "data": goals_list
+    }
+    
+    result["metrics"] = {
+        "count": len(metric_result),
+        "data": metric_result
+    }
+    result["dimensions"] = {
+        "count": len(dimension_result),
+        "data": dimension_result
     }
     
     # 4. Store the result in the structured table
@@ -651,12 +819,12 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
                     kpi_id=kpi_id,
                     kpi_name=kpi.name,
                     is_kpi_active=kpi.is_active,
-                    metric_id=metric_data["metric_id"],
-                    metric_name=metric_data["metric_name"],
+                    metric_id=metric_data["id"],
+                    metric_name=metric_data["name"],
                     is_metric_active=metric_data["is_active"],
                     events_count=metric_data["events"]["count"],
-                    dimension_id=dimension_data["dimension_id"],
-                    dimension_name=dimension_data["dimension_name"],
+                    dimension_id=dimension_data["id"],
+                    dimension_name=dimension_data["name"],
                     is_dimension_active=dimension_data["is_active"],
                     evars_count=dimension_data["evars"]["count"],
                     properties_count=dimension_data["properties"]["count"]
@@ -671,7 +839,6 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
         db.rollback()
     
     return result
-
 # Add this to mapping_routes.py after the get_complete_kpi_details function
 
 # Add these endpoints to mapping_routes.py
