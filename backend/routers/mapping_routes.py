@@ -56,71 +56,30 @@ def get_map_goal_kpi_categories(
 @router.post("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
 def add_kpi_categories_to_goal(
     goal_id: int, 
-    category_ids: List[int], 
     db: Session = Depends(get_db)
 ):
     """
-    Add multiple KPI categories to a goal at once.
+    Get KPI categories mapped to a goal.
     """
     # Verify that the goal exists
     goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
     if goal is None:
         raise HTTPException(status_code=404, detail="Goal not found")
     
-    # Verify that all KPI categories exist
-    existing_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(category_ids)).all()
-    found_category_ids = [cat.id for cat in existing_categories]
-    
-    missing_category_ids = [cat_id for cat_id in category_ids if cat_id not in found_category_ids]
-    if missing_category_ids:
-        raise HTTPException(
-            status_code=404, 
-            detail=f"The following KPI category IDs were not found: {missing_category_ids}"
-        )
-    
-    # Find existing mappings to avoid duplicates
+    # Get current mappings
     existing_mappings = db.query(MapGoalKpiCategoryDB).filter(
         MapGoalKpiCategoryDB.goal_id_bigint == goal_id,
-        MapGoalKpiCategoryDB.kpi_category_id_bigint.in_(category_ids)
+        MapGoalKpiCategoryDB.is_active == True
     ).all()
     
-    existing_category_mappings = [mapping.kpi_category_id_bigint for mapping in existing_mappings]
-    
-    # Create new mappings for categories that aren't already mapped
-    new_mappings = []
-    already_mapped = []
-    
-    for category_id in category_ids:
-        if category_id in existing_category_mappings:
-            already_mapped.append(category_id)
-        else:
-            mapping = MapGoalKpiCategoryDB(
-                goal_id_bigint=goal_id,
-                kpi_category_id_bigint=category_id,
-                is_active=True
-            )
-            db.add(mapping)
-            new_mappings.append(category_id)
-    
-    db.commit()
-    
-    # Get category names for more informative response
-    new_category_details = []
-    if new_mappings:
-        new_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(new_mappings)).all()
-        new_category_details = [{"id": cat.id, "name": cat.name} for cat in new_categories]
-    
-    already_mapped_details = []
-    if already_mapped:
-        already_mapped_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(already_mapped)).all()
-        already_mapped_details = [{"id": cat.id, "name": cat.name} for cat in already_mapped_categories]
+    category_ids = [mapping.kpi_category_id_bigint for mapping in existing_mappings]
+    categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(category_ids)).all()
     
     return {
-        "message": f"Added {len(new_mappings)} new KPI categories to goal",
+        "message": f"Found {len(categories)} KPI categories mapped to goal",
         "goal_id": goal_id,
         "goal_name": goal.name,
-        "new_mappings": new_category_details,
-        "already_mapped": already_mapped_details
+        "categories": [{"id": cat.id, "name": cat.name} for cat in categories]
     }
 
 @router.delete("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
