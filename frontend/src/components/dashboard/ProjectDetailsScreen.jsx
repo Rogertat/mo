@@ -19,8 +19,16 @@ const fetchGoals = async () => {
 
 const fetchKpiCategoriesByGoal = async (goalId) => {
   try {
-    const response = await fetch(`https://devxelera-api.xerago.com/api/goals/${goalId}/kpi-categories`);
+    const response = await fetch(`https://devxelera-api.xerago.com/api/goals/${goalId}/kpi-categories`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}) // You can modify this based on what the API expects
+    });
+
     const data = await response.json();
+    // Extract categories from the data array
     return data.data || [];
   } catch (error) {
     console.error(`Error fetching KPI categories for goal ${goalId}:`, error);
@@ -61,27 +69,6 @@ const fetchCompleteDetails = async (kpiId) => {
   } catch (error) {
     console.error(`Error fetching complete details for KPI ${kpiId}:`, error);
     return { metrics: { data: [] }, dimensions: { data: [] } };
-  }
-};
-
-// Helper functions for localStorage
-const STORAGE_KEY_PREFIX = 'kpi_mapping_';
-
-const saveToLocalStorage = (key, value) => {
-  try {
-    localStorage.setItem(`${STORAGE_KEY_PREFIX}${key}`, JSON.stringify(value));
-  } catch (error) {
-    console.error('Error saving to localStorage:', error);
-  }
-};
-
-const getFromLocalStorage = (key, defaultValue = []) => {
-  try {
-    const storedValue = localStorage.getItem(`${STORAGE_KEY_PREFIX}${key}`);
-    return storedValue ? JSON.parse(storedValue) : defaultValue;
-  } catch (error) {
-    console.error('Error retrieving from localStorage:', error);
-    return defaultValue;
   }
 };
 
@@ -885,15 +872,15 @@ const ProjectDetailsScreen = () => {
   const [metrics, setMetrics] = useState([]);
   const [dimensions, setDimensions] = useState([]);
   
-  // State for selections (with localStorage persistence)
-  const [selectedGoals, setSelectedGoals] = useState(() => getFromLocalStorage(`project_${projectId}_goals`, []));
-  const [selectedCategories, setSelectedCategories] = useState(() => getFromLocalStorage(`project_${projectId}_categories`, []));
-  const [selectedKPIs, setSelectedKPIs] = useState(() => getFromLocalStorage(`project_${projectId}_kpis`, []));
-  const [selectedMetrics, setSelectedMetrics] = useState(() => getFromLocalStorage(`project_${projectId}_metrics`, []));
-  const [selectedDimensions, setSelectedDimensions] = useState(() => getFromLocalStorage(`project_${projectId}_dimensions`, []));
-  const [selectedEvents, setSelectedEvents] = useState(() => getFromLocalStorage(`project_${projectId}_events`, []));
-  const [selectedEVars, setSelectedEVars] = useState(() => getFromLocalStorage(`project_${projectId}_evars`, []));
-  const [selectedProps, setSelectedProps] = useState(() => getFromLocalStorage(`project_${projectId}_props`, []));
+  // State for selections (without localStorage persistence)
+  const [selectedGoals, setSelectedGoals] = useState([]);
+  const [selectedCategories, setSelectedCategories] = useState([]);
+  const [selectedKPIs, setSelectedKPIs] = useState([]);
+  const [selectedMetrics, setSelectedMetrics] = useState([]);
+  const [selectedDimensions, setSelectedDimensions] = useState([]);
+  const [selectedEvents, setSelectedEvents] = useState([]);
+  const [selectedEVars, setSelectedEVars] = useState([]);
+  const [selectedProps, setSelectedProps] = useState([]);
 
   // Complete KPI data for summary view
   const [completeKpiData, setCompleteKpiData] = useState({});
@@ -950,7 +937,13 @@ const ProjectDetailsScreen = () => {
           const goalId = goal.id;
           if (goalId) {
             const categories = await fetchKpiCategoriesByGoal(goalId);
-            allCategories.push(...categories);
+            // Add parent goal reference to each category
+            const categoriesWithParent = categories.map(category => ({
+              ...category,
+              parentGoalId: goalId,
+              parentGoalIndex: selectedGoals.findIndex(g => g.id === goalId)
+            }));
+            allCategories.push(...categoriesWithParent);
           }
         }
         setKpiCategories(allCategories);
@@ -981,7 +974,13 @@ const ProjectDetailsScreen = () => {
           const categoryId = category.kpi_category_id;
           if (categoryId) {
             const fetchedKpis = await fetchKpisByCategory(categoryId);
-            allKpis.push(...fetchedKpis);
+            // Add parent category and goal reference to each KPI
+            const kpisWithParent = fetchedKpis.map(kpi => ({
+              ...kpi,
+              parentCategoryId: categoryId,
+              parentGoalIndex: category.parentGoalIndex
+            }));
+            allKpis.push(...kpisWithParent);
           }
         }
         setKpis(allKpis);
@@ -1016,16 +1015,24 @@ const ProjectDetailsScreen = () => {
             const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = 
               await fetchMetricsAndDimensions(kpiId);
             
-            // Add unique metrics and dimensions to the collections
+            // Add unique metrics and dimensions to the collections with parent references
             fetchedMetrics.forEach(metric => {
               if (!allMetrics.some(m => m.metric_id === metric.metric_id)) {
-                allMetrics.push(metric);
+                allMetrics.push({
+                  ...metric,
+                  parentKpiId: kpiId,
+                  parentGoalIndex: kpi.parentGoalIndex
+                });
               }
             });
             
             fetchedDimensions.forEach(dimension => {
               if (!allDimensions.some(d => d.dimension_id === dimension.dimension_id)) {
-                allDimensions.push(dimension);
+                allDimensions.push({
+                  ...dimension,
+                  parentKpiId: kpiId,
+                  parentGoalIndex: kpi.parentGoalIndex
+                });
               }
             });
           }
@@ -1039,10 +1046,6 @@ const ProjectDetailsScreen = () => {
         setSelectedMetrics(allMetrics);
         setSelectedDimensions(allDimensions);
         
-        // Save selections to localStorage
-        saveToLocalStorage(`project_${projectId}_metrics`, allMetrics);
-        saveToLocalStorage(`project_${projectId}_dimensions`, allDimensions);
-        
       } catch (error) {
         console.error('Error fetching metrics and dimensions:', error);
       }
@@ -1051,7 +1054,7 @@ const ProjectDetailsScreen = () => {
     };
 
     loadMetricsAndDimensions();
-  }, [selectedKPIs, projectId]);
+  }, [selectedKPIs]);
 
   // Extract events, eVars, and props from complete details
   const extractDetailsData = (completeData) => {
@@ -1123,12 +1126,6 @@ const ProjectDetailsScreen = () => {
       setSelectedEvents(allEvents);
       setSelectedEVars(allEVars);
       setSelectedProps(allProps);
-      
-      // Save to localStorage
-      saveToLocalStorage(`project_${projectId}_events`, allEvents);
-      saveToLocalStorage(`project_${projectId}_evars`, allEVars);
-      saveToLocalStorage(`project_${projectId}_props`, allProps);
-      
     } catch (error) {
       console.error('Error fetching complete details:', error);
     }
@@ -1146,7 +1143,6 @@ const ProjectDetailsScreen = () => {
       newSelectedGoals = [...selectedGoals, goal];
     }
     setSelectedGoals(newSelectedGoals);
-    saveToLocalStorage(`project_${projectId}_goals`, newSelectedGoals);
   };
 
   // Toggle category selection
@@ -1158,7 +1154,6 @@ const ProjectDetailsScreen = () => {
       newSelectedCategories = [...selectedCategories, category];
     }
     setSelectedCategories(newSelectedCategories);
-    saveToLocalStorage(`project_${projectId}_categories`, newSelectedCategories);
   };
 
   // Toggle KPI selection
@@ -1170,7 +1165,6 @@ const ProjectDetailsScreen = () => {
       newSelectedKPIs = [...selectedKPIs, kpi];
     }
     setSelectedKPIs(newSelectedKPIs);
-    saveToLocalStorage(`project_${projectId}_kpis`, newSelectedKPIs);
   };
 
   // Toggle metric selection
@@ -1182,7 +1176,6 @@ const ProjectDetailsScreen = () => {
       newSelectedMetrics = [...selectedMetrics, metric];
     }
     setSelectedMetrics(newSelectedMetrics);
-    saveToLocalStorage(`project_${projectId}_metrics`, newSelectedMetrics);
   };
 
   // Toggle dimension selection
@@ -1194,30 +1187,24 @@ const ProjectDetailsScreen = () => {
       newSelectedDimensions = [...selectedDimensions, dimension];
     }
     setSelectedDimensions(newSelectedDimensions);
-    saveToLocalStorage(`project_${projectId}_dimensions`, newSelectedDimensions);
   };
 
   // Update selections from summary view
   const handleUpdateSelections = (updates) => {
     if (updates.metrics) {
       setSelectedMetrics(updates.metrics);
-      saveToLocalStorage(`project_${projectId}_metrics`, updates.metrics);
     }
     if (updates.dimensions) {
       setSelectedDimensions(updates.dimensions);
-      saveToLocalStorage(`project_${projectId}_dimensions`, updates.dimensions);
     }
     if (updates.events) {
       setSelectedEvents(updates.events);
-      saveToLocalStorage(`project_${projectId}_events`, updates.events);
     }
     if (updates.eVars) {
       setSelectedEVars(updates.eVars);
-      saveToLocalStorage(`project_${projectId}_evars`, updates.eVars);
     }
     if (updates.props) {
       setSelectedProps(updates.props);
-      saveToLocalStorage(`project_${projectId}_props`, updates.props);
     }
   };
 
@@ -1559,7 +1546,11 @@ const ProjectDetailsScreen = () => {
                   {kpiCategories.map((category, index) => (
                     <div 
                       key={category.kpi_category_id} 
-                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                      className={`flex items-start bg-flow-norm ${
+                        category.parentGoalIndex !== undefined ? 
+                          (category.parentGoalIndex % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') 
+                        : ''
+                      }`}
                     >
                       <input
                         type="checkbox"
@@ -1589,7 +1580,11 @@ const ProjectDetailsScreen = () => {
                   {kpis.map((kpi, index) => (
                     <div 
                       key={kpi.kpi_id} 
-                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                      className={`flex items-start bg-flow-norm ${
+                        kpi.parentGoalIndex !== undefined ? 
+                          (kpi.parentGoalIndex % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') 
+                        : ''
+                      }`}
                     >
                       <input
                         type="checkbox"
@@ -1619,7 +1614,11 @@ const ProjectDetailsScreen = () => {
                   {metrics.map((metric, index) => (
                     <div 
                       key={metric.metric_id} 
-                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                      className={`flex items-start bg-flow-norm ${
+                        metric.parentGoalIndex !== undefined ? 
+                          (metric.parentGoalIndex % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') 
+                        : ''
+                      }`}
                     >
                       <input
                         type="checkbox"
@@ -1649,7 +1648,11 @@ const ProjectDetailsScreen = () => {
                   {dimensions.map((dimension, index) => (
                     <div 
                       key={dimension.dimension_id} 
-                      className={`flex items-start bg-flow-norm ${index % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd'}`}
+                      className={`flex items-start bg-flow-norm ${
+                        dimension.parentGoalIndex !== undefined ? 
+                          (dimension.parentGoalIndex % 2 === 0 ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') 
+                        : ''
+                      }`}
                     >
                       <input
                         type="checkbox"
