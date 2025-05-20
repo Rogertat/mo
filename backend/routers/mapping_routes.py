@@ -59,27 +59,54 @@ def add_kpi_categories_to_goal(
     db: Session = Depends(get_db)
 ):
     """
-    Get KPI categories mapped to a goal.
+    Add KPI categories to a goal.
+    
+    This endpoint adds KPI categories to the specified goal ID.
+    The goal ID is required and passed as a path parameter.
+    
+    Parameters:
+    - goal_id: The ID of the goal (path parameter)
+    
+    Returns:
+    - A dictionary with goal information and a list of KPI categories with their mapping details
     """
     # Verify that the goal exists
     goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
     if goal is None:
         raise HTTPException(status_code=404, detail="Goal not found")
     
-    # Get current mappings
-    existing_mappings = db.query(MapGoalKpiCategoryDB).filter(
-        MapGoalKpiCategoryDB.goal_id_bigint == goal_id,
-        MapGoalKpiCategoryDB.is_active == True
+    # Get all mappings for this goal
+    all_mappings = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.goal_id_bigint == goal_id
     ).all()
     
-    category_ids = [mapping.kpi_category_id_bigint for mapping in existing_mappings]
-    categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(category_ids)).all()
+    # Get the KPI categories for these mappings
+    all_category_ids = [mapping.kpi_category_id_bigint for mapping in all_mappings]
+    all_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(all_category_ids)).all()
+    
+    # Create a dictionary for quick lookup of KPI categories by id
+    all_kpi_category_dict = {cat.id: {"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in all_categories}
+    
+    # Create a more detailed response with both mapping and KPI category information
+    result = []
+    for mapping in all_mappings:
+        if mapping.kpi_category_id_bigint in all_kpi_category_dict:
+            cat_info = all_kpi_category_dict[mapping.kpi_category_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "kpi_category_id": cat_info["id"],
+                "kpi_category_name": cat_info["name"],
+                "is_kpi_category_active": cat_info["is_active"]
+            }
+            result.append(mapping_info)
     
     return {
-        "message": f"Found {len(categories)} KPI categories mapped to goal",
         "goal_id": goal_id,
         "goal_name": goal.name,
-        "categories": [{"id": cat.id, "name": cat.name} for cat in categories]
+        "count": len(result),
+        "data": result
     }
 
 @router.delete("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
