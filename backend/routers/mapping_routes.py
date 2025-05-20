@@ -512,6 +512,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
     Stores the details in a structured table with individual columns for each attribute.
     """
     from datetime import datetime
+    import traceback
     
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
@@ -807,34 +808,141 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         "data": dimension_result
     }
     
-    # 4. Store the result in the structured table
+    # Debug information
+    print(f"Data to be stored for KPI {kpi_id} and Project {project_id}:")
+    print(f"- Metrics count: {len(metric_result)}")
+    print(f"- Dimensions count: {len(dimension_result)}")
+    print(f"- KPI categories count: {len(kpi_categories_list)}")
+    print(f"- Goals count: {len(goals_list)}")
+    
+    # 4. Store a summary record instead of the entire hierarchy
     try:
-        # First, delete any existing records for this KPI to avoid duplicates
-        db.query(KpiStructuredDetailsDB).filter(KpiStructuredDetailsDB.kpi_id == kpi_id).delete()
-        
-        # Create a record for each metric-dimension combination
-        for metric_data in metric_result:
-            for dimension_data in dimension_result:
-                db_record = KpiStructuredDetailsDB(
-                    kpi_id=kpi_id,
-                    kpi_name=kpi.name,
-                    is_kpi_active=kpi.is_active,
-                    metric_id=metric_data["id"],
-                    metric_name=metric_data["name"],
-                    is_metric_active=metric_data["is_active"],
-                    events_count=metric_data["events"]["count"],
-                    dimension_id=dimension_data["id"],
-                    dimension_name=dimension_data["name"],
-                    is_dimension_active=dimension_data["is_active"],
-                    evars_count=dimension_data["evars"]["count"],
-                    properties_count=dimension_data["properties"]["count"]
-                )
-                db.add(db_record)
-        
-        db.commit()
+        # Delete any existing records for this KPI and project
+        try:
+            db.query(KpiStructuredDetailsDB).filter(
+                KpiStructuredDetailsDB.kpi_id == kpi_id,
+                KpiStructuredDetailsDB.project_id == project_id
+            ).delete()
+            db.commit()
+            print(f"Deleted existing records for KPI {kpi_id} and Project {project_id}")
+        except Exception as del_error:
+            db.rollback()
+            print(f"Error deleting records: {str(del_error)}")
+                
+        # Store just one record with summary information to avoid lock timeouts
+        if metric_result and dimension_result:
+            # Get first metric and dimension for summary
+            primary_metric = metric_result[0]
+            primary_dimension = dimension_result[0]
+            
+            # Get main event if available
+            event_id = None
+            event_name = None
+            event_type = None
+            if primary_metric["events"]["count"] > 0:
+                main_event = primary_metric["events"]["data"][0]
+                event_id = main_event["id"]
+                event_name = main_event["name"]
+                event_type = main_event.get("type", None)
+            
+            # Get main eVar if available
+            evar_id = None
+            evar_name = None
+            if primary_dimension["evars"]["count"] > 0:
+                main_evar = primary_dimension["evars"]["data"][0]
+                evar_id = main_evar["id"]
+                evar_name = main_evar["name"]
+            
+            # Get main property if available
+            property_id = None
+            property_name = None
+            if primary_dimension["properties"]["count"] > 0:
+                main_property = primary_dimension["properties"]["data"][0]
+                property_id = main_property["id"]
+                property_name = main_property["name"]
+            
+            # Get primary category and goal if available
+            kpi_category_id = None
+            kpi_category_name = None
+            if kpi_categories_list:
+                kpi_category_id = kpi_categories_list[0]["id"]
+                kpi_category_name = kpi_categories_list[0]["name"]
+                
+            goal_id = None
+            goal_name = None
+            if goals_list:
+                goal_id = goals_list[0]["id"]
+                goal_name = goals_list[0]["name"]
+            
+            # Create a new record using the ORM instead of raw SQL
+            # This is simpler and less error-prone
+            record = KpiStructuredDetailsDB(
+                # KPI details
+                kpi_id=kpi_id,
+                kpi_name=kpi.name,
+                is_kpi_active=kpi.is_active,
+                
+                # Project details
+                project_id=project_id,
+                project_title=project.title,
+                project_owner=project.owner,
+                project_type=project.project_type,
+                project_industry=project.project_industry,
+                project_platform=project.project_platform,
+                project_environment=project.project_environment,
+                project_analytics_tool=project.project_analytics_tool,
+                
+                # KPI Category mapping
+                kpi_category_id=kpi_category_id,
+                kpi_category_name=kpi_category_name,
+                
+                # Goal mapping
+                goal_id=goal_id,
+                goal_name=goal_name,
+                
+                # Metric details
+                metric_id=primary_metric["id"],
+                metric_name=primary_metric["name"],
+                is_metric_active=primary_metric["is_active"],
+                events_count=primary_metric["events"]["count"],
+                
+                # Dimension details
+                dimension_id=primary_dimension["id"],
+                dimension_name=primary_dimension["name"],
+                is_dimension_active=primary_dimension["is_active"],
+                evars_count=primary_dimension["evars"]["count"],
+                properties_count=primary_dimension["properties"]["count"],
+                
+                # Event details
+                event_id=event_id,
+                event_name=event_name,
+                event_type=event_type,
+                
+                # eVar details
+                evar_id=evar_id,
+                evar_name=evar_name,
+                
+                # Property details
+                property_id=property_id,
+                property_name=property_name
+            )
+            
+            # Add and commit in a single transaction
+            db.add(record)
+            db.commit()
+            print(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
+            
+            # Verify storage
+            verification_count = db.query(KpiStructuredDetailsDB).filter(
+                KpiStructuredDetailsDB.kpi_id == kpi_id,
+                KpiStructuredDetailsDB.project_id == project_id
+            ).count()
+            print(f"Verification count: {verification_count} records found")
+            
     except Exception as e:
         # Log error but don't fail the request
         print(f"Error saving KPI structured details to database: {str(e)}")
+        print(traceback.format_exc())
         # Roll back in case of error
         db.rollback()
     
