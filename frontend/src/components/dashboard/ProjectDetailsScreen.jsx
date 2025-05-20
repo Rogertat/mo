@@ -72,27 +72,46 @@ const fetchCompleteDetails = async (kpiId) => {
   }
 };
 
-// Tag Input component for custom entries
-const TagInput = ({ tags, setTags, placeholder, disabled }) => {
+// Fixed TagInput component with improved tag addition and removal
+const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
   const [inputValue, setInputValue] = useState('');
 
+  // Handle key down events (Enter, comma)
   const handleKeyDown = (e) => {
     if (disabled) return;
 
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      const value = inputValue.trim();
-
-      if (value && !tags.includes(value)) {
-        setTags([...tags, value]);
-        setInputValue('');
-      }
+      addTag();
     }
   };
 
+  // Add tag function - extracted to make it reusable
+  const addTag = () => {
+    if (disabled) return;
+    
+    const value = inputValue.trim();
+    if (value) {
+      // Check if the tag doesn't already exist
+      if (!tags.includes(value)) {
+        setTags([...tags, value]);
+      }
+      setInputValue('');
+    }
+  };
+
+  // Handle blur event to add tag when focus leaves the input
+  const handleBlur = () => {
+    if (!disabled && inputValue.trim()) {
+      addTag();
+    }
+  };
+
+  // Remove a tag
   const removeTag = (tagToRemove) => {
     if (disabled) return;
-    setTags(tags.filter(tag => tag !== tagToRemove));
+    const newTags = tags.filter(tag => tag !== tagToRemove);
+    setTags(newTags);
   };
 
   return (
@@ -106,6 +125,7 @@ const TagInput = ({ tags, setTags, placeholder, disabled }) => {
                 type="button"
                 onClick={() => removeTag(tag)}
                 className="ml-1 text-gray-500 hover:text-gray-700"
+                aria-label={`Remove ${tag}`}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
@@ -115,20 +135,23 @@ const TagInput = ({ tags, setTags, placeholder, disabled }) => {
           </div>
         ))}
       </div>
-      <input
-        type="text"
-        value={inputValue}
-        onChange={(e) => setInputValue(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder}
-        disabled={disabled}
-        className="w-full px-1 py-1 text-sm border-none focus:outline-none disabled:bg-transparent"
-      />
+      <div className="flex">
+        <input
+          type="text"
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onBlur={handleBlur}
+          placeholder={placeholder}
+          disabled={disabled}
+          className="w-full px-1 py-1 text-sm border-none focus:outline-none disabled:bg-transparent"
+        />
+      </div>
     </div>
   );
 };
 
-// Simplified SelectionPopup component using only TagInput for all selections
+// Improved SelectionPopup component with fixes for tag input and data display
 const SelectionPopup = ({
   isOpen,
   onClose,
@@ -143,29 +166,29 @@ const SelectionPopup = ({
   onUpdateProps,
   popupType
 }) => {
-  // Improved convert function to handle all object types properly
+  // Convert complex objects to simple strings for TagInput display
   const extractNames = (items) => {
     return items.map(item => {
       if (typeof item === 'string') return item;
-      return item.name || item.metric_name || item.dimension_name ||
-        (item.is_custom ? item.name : JSON.stringify(item));
+      return item.name || item.metric_name || item.dimension_name || 
+             (item.is_custom ? item.name : JSON.stringify(item));
     });
   };
 
-  // Convert strings back to objects for saving, preserving original objects
+  // Convert strings back to objects for saving, preserving original objects where possible
   const convertToObjects = (names, originalItems) => {
     // Create a map of original items by name for easy lookup
     const originalItemMap = {};
-
+    
     // First populate the map with original items
     originalItems.forEach(item => {
-      const name = typeof item === 'string' ? item :
-        (item.name || item.metric_name || item.dimension_name || '');
+      const name = typeof item === 'string' ? item : 
+                  (item.name || item.metric_name || item.dimension_name || '');
       if (name) {
         originalItemMap[name] = item;
       }
     });
-
+    
     // Now map each name to its original object or create a new one
     return names.map(name => {
       if (originalItemMap[name]) {
@@ -177,7 +200,7 @@ const SelectionPopup = ({
 
   // Extract names for UI display
   const namesFromSelectedItems = extractNames(selectedItems);
-
+  
   // Initialize state with extracted names
   const [selectedNames, setSelectedNames] = useState(namesFromSelectedItems);
   const [selectedEvents, setSelectedEvents] = useState([...events]);
@@ -186,24 +209,30 @@ const SelectionPopup = ({
 
   // Re-initialize state when props change (when popup opens with new data)
   useEffect(() => {
+    // Only update state when the popup opens
     if (isOpen) {
-      setSelectedNames(extractNames(selectedItems));
-      setSelectedEvents([...events]);
-      setSelectedEVars([...eVars]);
-      setSelectedProps([...props]);
+      // Extract names from objects for display
+      const names = extractNames(selectedItems);
+      
+      // Initialize state with current values
+      setSelectedNames(names);
+      setSelectedEvents(events || []);
+      setSelectedEVars(eVars || []);
+      setSelectedProps(props || []);
     }
-  }, [isOpen, selectedItems, events, eVars, props]);
+  }, [isOpen]); // Only depend on isOpen to prevent infinite loops
 
   if (!isOpen) return null;
 
   const handleSave = () => {
     // Convert names back to objects before saving, preserving original objects
-    onSave(convertToObjects(selectedNames, selectedItems));
-
+    const updatedItems = convertToObjects(selectedNames, selectedItems);
+    onSave(updatedItems);
+    
     if (onUpdateEvents) onUpdateEvents(selectedEvents);
     if (onUpdateEVars) onUpdateEVars(selectedEVars);
     if (onUpdateProps) onUpdateProps(selectedProps);
-
+    
     onClose();
   };
 
@@ -330,7 +359,7 @@ const SelectionSummary = ({
   // Helper functions to extract data from complete KPI details
   const extractEvents = (kpiData) => {
     if (!kpiData || !kpiData.metrics || !kpiData.metrics.data) return [];
-
+    
     const allEvents = [];
     kpiData.metrics.data.forEach(metric => {
       if (metric.events && metric.events.data) {
@@ -346,7 +375,7 @@ const SelectionSummary = ({
 
   const extractEVars = (kpiData) => {
     if (!kpiData || !kpiData.dimensions || !kpiData.dimensions.data) return [];
-
+    
     const allEVars = [];
     kpiData.dimensions.data.forEach(dimension => {
       if (dimension.evars && dimension.evars.data) {
@@ -362,7 +391,7 @@ const SelectionSummary = ({
 
   const extractProps = (kpiData) => {
     if (!kpiData || !kpiData.dimensions || !kpiData.dimensions.data) return [];
-
+    
     const allProps = [];
     kpiData.dimensions.data.forEach(dimension => {
       if (dimension.properties && dimension.properties.data) {
@@ -379,22 +408,22 @@ const SelectionSummary = ({
   // Initialize card data when component mounts or when completeData changes
   useEffect(() => {
     const initialCardData = {};
-
+    
     goals.forEach((goal, goalIndex) => {
       categories.forEach((category, catIndex) => {
         kpis.forEach((kpi, kpiIndex) => {
           const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
           const kpiId = kpi.kpi_id;
-
+          
           // Check if we have complete data for this KPI
           const kpiCompleteData = kpiId && completeData[kpiId];
-
+          
           if (kpiCompleteData) {
             // For each KPI, extract metrics, dimensions, events, eVars, and props
             const extractedEvents = extractEvents(kpiCompleteData);
             const extractedEVars = extractEVars(kpiCompleteData);
             const extractedProps = extractProps(kpiCompleteData);
-
+            
             // Use the complete data for metrics and dimensions
             initialCardData[cardId] = {
               metrics: kpiCompleteData.metrics?.data || [],
@@ -416,9 +445,22 @@ const SelectionSummary = ({
         });
       });
     });
-
+    
     setCardData(initialCardData);
   }, [goals, categories, kpis, completeData]);
+
+  // Debug function - logs card data for debugging
+  const debugCardData = (cardId) => {
+    if (!cardId || !cardData[cardId]) return;
+    
+    console.log('Card data for', cardId, ':', {
+      metrics: cardData[cardId].metrics,
+      dimensions: cardData[cardId].dimensions,
+      events: cardData[cardId].events,
+      eVars: cardData[cardId].eVars,
+      props: cardData[cardId].props
+    });
+  };
 
   // Toggle edit mode for a specific card
   const toggleEditMode = (cardId) => {
@@ -439,18 +481,6 @@ const SelectionSummary = ({
     }));
   };
 
-  const debugCardData = (cardId) => {
-    if (!cardId || !cardData[cardId]) return;
-
-    console.log('Card data for', cardId, ':', {
-      metrics: cardData[cardId].metrics,
-      dimensions: cardData[cardId].dimensions,
-      events: cardData[cardId].events,
-      eVars: cardData[cardId].eVars,
-      props: cardData[cardId].props
-    });
-  };
-
   // Open metrics popup
   const openMetricsPopup = (cardId) => {
     setCurrentCardId(cardId);
@@ -459,6 +489,7 @@ const SelectionSummary = ({
     setMetricsPopupOpen(true);
   };
 
+  // Open dimensions popup
   const openDimensionsPopup = (cardId) => {
     setCurrentCardId(cardId);
     setPopupType('dimensions');
@@ -756,7 +787,7 @@ const ProjectDetailsScreen = () => {
   const [kpis, setKpis] = useState([]);
   const [metrics, setMetrics] = useState([]);
   const [dimensions, setDimensions] = useState([]);
-
+  
   // State for selections (without localStorage persistence)
   const [selectedGoals, setSelectedGoals] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
@@ -776,14 +807,14 @@ const ProjectDetailsScreen = () => {
 
   // Complete KPI data for summary view
   const [completeKpiData, setCompleteKpiData] = useState({});
-
+  
   // Loading states
   const [isLoadingGoals, setIsLoadingGoals] = useState(false);
   const [isLoadingCategories, setIsLoadingCategories] = useState(false);
   const [isLoadingKpis, setIsLoadingKpis] = useState(false);
   const [isLoadingMetricsAndDimensions, setIsLoadingMetricsAndDimensions] = useState(false);
   const [isLoadingCompleteDetails, setIsLoadingCompleteDetails] = useState(false);
-
+  
   // Export state
   const [isExporting, setIsExporting] = useState(false);
   // Show summary state
@@ -804,7 +835,7 @@ const ProjectDetailsScreen = () => {
       try {
         const fetchedGoals = await fetchGoals();
         setGoals(fetchedGoals);
-
+        
         // Initialize color map for goals
         const colorMap = {};
         fetchedGoals.forEach((goal, index) => {
@@ -837,12 +868,12 @@ const ProjectDetailsScreen = () => {
           const goalId = goal.id;
           if (goalId) {
             const categories = await fetchKpiCategoriesByGoal(goalId);
-
+            
             // Map each category to its parent goal
             categories.forEach(category => {
               categoryToGoalMap[category.kpi_category_id] = goalId;
             });
-
+            
             allCategories.push(...categories);
           }
         }
@@ -876,12 +907,12 @@ const ProjectDetailsScreen = () => {
           const categoryId = category.kpi_category_id;
           if (categoryId) {
             const fetchedKpis = await fetchKpisByCategory(categoryId);
-
+            
             // Map each KPI to its parent category
             fetchedKpis.forEach(kpi => {
               kpiToCategoryMap[kpi.kpi_id] = categoryId;
             });
-
+            
             allKpis.push(...fetchedKpis);
           }
         }
@@ -917,9 +948,9 @@ const ProjectDetailsScreen = () => {
         for (const kpi of selectedKPIs) {
           const kpiId = kpi.kpi_id;
           if (kpiId) {
-            const { metrics: fetchedMetrics, dimensions: fetchedDimensions } =
+            const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = 
               await fetchMetricsAndDimensions(kpiId);
-
+            
             // Add unique metrics and dimensions to the collections
             fetchedMetrics.forEach(metric => {
               if (!allMetrics.some(m => m.metric_id === metric.metric_id)) {
@@ -927,7 +958,7 @@ const ProjectDetailsScreen = () => {
                 metricToKpiMap[metric.metric_id] = kpiId;
               }
             });
-
+            
             fetchedDimensions.forEach(dimension => {
               if (!allDimensions.some(d => d.dimension_id === dimension.dimension_id)) {
                 allDimensions.push(dimension);
@@ -936,17 +967,17 @@ const ProjectDetailsScreen = () => {
             });
           }
         }
-
+        
         // Update state with unique collections
         setMetrics(allMetrics);
         setDimensions(allDimensions);
         setMetricKpiMap(metricToKpiMap);
         setDimensionKpiMap(dimensionToKpiMap);
-
+        
         // Automatically select all metrics and dimensions when fetched
         setSelectedMetrics(allMetrics);
         setSelectedDimensions(allDimensions);
-
+        
       } catch (error) {
         console.error('Error fetching metrics and dimensions:', error);
       }
@@ -962,7 +993,7 @@ const ProjectDetailsScreen = () => {
     const allEvents = [];
     const allEVars = [];
     const allProps = [];
-
+    
     Object.values(completeData).forEach(kpiData => {
       // Extract events from metrics
       if (kpiData.metrics && kpiData.metrics.data) {
@@ -976,7 +1007,7 @@ const ProjectDetailsScreen = () => {
           }
         });
       }
-
+      
       // Extract eVars and props from dimensions
       if (kpiData.dimensions && kpiData.dimensions.data) {
         kpiData.dimensions.data.forEach(dimension => {
@@ -988,7 +1019,7 @@ const ProjectDetailsScreen = () => {
               }
             });
           }
-
+          
           // Extract props
           if (dimension.properties && dimension.properties.data) {
             dimension.properties.data.forEach(property => {
@@ -1000,7 +1031,7 @@ const ProjectDetailsScreen = () => {
         });
       }
     });
-
+    
     return { allEvents, allEVars, allProps };
   };
 
@@ -1019,10 +1050,10 @@ const ProjectDetailsScreen = () => {
           detailsData[kpiId] = details;
         }
       }
-
+      
       // Extract events, eVars, and props from complete details
       const { allEvents, allEVars, allProps } = extractDetailsData(detailsData);
-
+      
       // Update state with extracted data
       setSelectedEvents(allEvents);
       setSelectedEVars(allEVars);
@@ -1038,7 +1069,7 @@ const ProjectDetailsScreen = () => {
   // Get background color class based on the goal
   const getBackgroundColorClass = (itemId, itemType) => {
     let goalId;
-
+    
     // Determine the parent goal based on the item type
     if (itemType === 'goal') {
       goalId = itemId;
@@ -1048,12 +1079,12 @@ const ProjectDetailsScreen = () => {
       const categoryId = kpiCategoryMap[itemId];
       goalId = categoryGoalMap[categoryId];
     }
-
+    
     // Return the appropriate color class
     if (goalId && goalColorMap[goalId]) {
       return goalColorMap[goalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
     }
-
+    
     return '';
   };
 
@@ -1131,7 +1162,7 @@ const ProjectDetailsScreen = () => {
     }
   };
 
-  // Export to Excel functionality
+  // Export to Excel functionality - with Type column removed
   const handleExport = () => {
     setIsExporting(true);
 
@@ -1139,12 +1170,12 @@ const ProjectDetailsScreen = () => {
       // Create workbook
       const wb = XLSX.utils.book_new();
 
-      // Create headers for the Excel file
+      // Create headers for the Excel file - removed "Type" column
       const headers = [
         "Goal",
         "KPI Category",
         "KPI",
-        "Type",
+        // "Type", - Removed
         "Metric",
         "Dimension",
         "Event",
@@ -1164,16 +1195,16 @@ const ProjectDetailsScreen = () => {
             const goalName = goal.name || goal;
             const categoryName = category.kpi_category_name || category;
             const kpiName = kpi.kpi_name || kpi;
-
+            
             // Process metrics
             for (const metric of selectedMetrics) {
               const metricName = metric.metric_name || metric;
-              // Add a row for each metric
+              // Add a row for each metric - without Type column
               mappingData.push([
                 goalName,
                 categoryName,
                 kpiName,
-                "Metrics",
+                // "Metrics", - Removed
                 metricName,
                 "", // No dimension
                 "", // No event
@@ -1190,7 +1221,7 @@ const ProjectDetailsScreen = () => {
                 goalName,
                 categoryName,
                 kpiName,
-                "Metrics",
+                // "Metrics", - Removed
                 "",
                 "", // No dimension
                 event,
@@ -1204,12 +1235,12 @@ const ProjectDetailsScreen = () => {
             // Process dimensions
             for (const dimension of selectedDimensions) {
               const dimensionName = dimension.dimension_name || dimension;
-              // Add a row for each dimension
+              // Add a row for each dimension - without Type column
               mappingData.push([
                 goalName,
                 categoryName,
                 kpiName,
-                "Dimension",
+                // "Dimension", - Removed
                 "", // No metric
                 dimensionName,
                 "", // No event
@@ -1226,7 +1257,7 @@ const ProjectDetailsScreen = () => {
                 goalName,
                 categoryName,
                 kpiName,
-                "Dimension",
+                // "Dimension", - Removed
                 "", // No metric
                 "",
                 "", // No event
@@ -1243,7 +1274,7 @@ const ProjectDetailsScreen = () => {
                 goalName,
                 categoryName,
                 kpiName,
-                "Dimension",
+                // "Dimension", - Removed
                 "", // No metric
                 "",
                 "", // No event
@@ -1270,7 +1301,7 @@ const ProjectDetailsScreen = () => {
         { wch: 25 }, // Goal
         { wch: 20 }, // KPI Category
         { wch: 25 }, // KPI
-        { wch: 15 }, // Type
+        // { wch: 15 }, // Type - Removed
         { wch: 15 }, // Metric
         { wch: 25 }, // Dimension
         { wch: 15 }, // Event
@@ -1310,7 +1341,7 @@ const ProjectDetailsScreen = () => {
       setCompleteKpiData(detailsData);
       setIsLoadingCompleteDetails(false);
     }
-
+    
     setShowSummary(!showSummary);
   };
 
@@ -1361,7 +1392,7 @@ const ProjectDetailsScreen = () => {
         </div>
       );
     }
-
+    
     return (
       <SelectionSummary
         goals={selectedGoals}
@@ -1435,10 +1466,10 @@ const ProjectDetailsScreen = () => {
                 {goals.map((goal, index) => {
                   const isSelected = selectedGoals.some(g => g.id === goal.id);
                   const bgColorClass = goalColorMap[goal.id] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
-
+                  
                   return (
-                    <div
-                      key={goal.id}
+                    <div 
+                      key={goal.id} 
                       className={`flex items-start bg-flow-norm ${bgColorClass}`}
                     >
                       <input
@@ -1469,12 +1500,12 @@ const ProjectDetailsScreen = () => {
                   {kpiCategories.map((category) => {
                     const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
                     const parentGoalId = categoryGoalMap[category.kpi_category_id];
-                    const bgColorClass = parentGoalId ?
+                    const bgColorClass = parentGoalId ? 
                       (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-
+                    
                     return (
-                      <div
-                        key={category.kpi_category_id}
+                      <div 
+                        key={category.kpi_category_id} 
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1507,12 +1538,12 @@ const ProjectDetailsScreen = () => {
                     const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
                     const categoryId = kpiCategoryMap[kpi.kpi_id];
                     const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-                    const bgColorClass = parentGoalId ?
+                    const bgColorClass = parentGoalId ? 
                       (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-
+                    
                     return (
-                      <div
-                        key={kpi.kpi_id}
+                      <div 
+                        key={kpi.kpi_id} 
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1543,10 +1574,10 @@ const ProjectDetailsScreen = () => {
                 <div className="space-y-2">
                   {metrics.map((metric) => {
                     const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
-
+                    
                     // Get the parent KPI ID directly from our mapping
                     const kpiId = metricKpiMap[metric.metric_id];
-
+                    
                     // Get the color based on the KPI's parent goal
                     let bgColorClass = '';
                     if (kpiId) {
@@ -1556,10 +1587,10 @@ const ProjectDetailsScreen = () => {
                         bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
                       }
                     }
-
+                    
                     return (
-                      <div
-                        key={metric.metric_id}
+                      <div 
+                        key={metric.metric_id} 
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1590,10 +1621,10 @@ const ProjectDetailsScreen = () => {
                 <div className="space-y-2">
                   {dimensions.map((dimension) => {
                     const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
-
+                    
                     // Get the parent KPI ID directly from our mapping
                     const kpiId = dimensionKpiMap[dimension.dimension_id];
-
+                    
                     // Get the color based on the KPI's parent goal
                     let bgColorClass = '';
                     if (kpiId) {
@@ -1603,10 +1634,10 @@ const ProjectDetailsScreen = () => {
                         bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
                       }
                     }
-
+                    
                     return (
-                      <div
-                        key={dimension.dimension_id}
+                      <div 
+                        key={dimension.dimension_id} 
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
