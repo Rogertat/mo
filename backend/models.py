@@ -83,19 +83,47 @@ class EvarDB(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
+    Context = Column(String(255), nullable=True)
+    Adobe_Analytics_Name = Column(String(255), nullable=True)
+    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
+    Expiration = Column(String(255), nullable=True)
+    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
+    Description = Column(String(1000), nullable=True)
+    WhereWhenToSet = Column(String(1000), nullable=True)
+    SetExample = Column(String(1000), nullable=True)
+    KeyNotes = Column(String(1000), nullable=True)
+
 
 class PropertyDB(Base):
     __tablename__ = "properties"
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, unique=True)
     is_active = Column(Boolean, default=True)
-
+    Context = Column(String(255), nullable=True)
+    Adobe_Analytics_Name = Column(String(255), nullable=True)
+    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
+    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
+    Description = Column(String(1000), nullable=True)
+    WhereWhenToSet = Column(String(1000), nullable=True)
+    SetExample = Column(String(1000), nullable=True)
+    KeyNotes = Column(String(1000), nullable=True)
+    ReportsAndAnalytics = Column(String(1000), nullable=True)
+    Path = Column(String(50), nullable=True)
 # Event Database Model
 class EventDB(Base):
     __tablename__ = "events"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
+    name = Column(String(255), nullable=True)
     is_active = Column(Boolean, default=True)
+    Context = Column(String(255), nullable=True)
+    Adobe_Analytics_Name = Column(String(255), nullable=True)
+    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
+    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
+    Description = Column(String(1000), nullable=True)
+    WhereWhenToSet = Column(String(1000), nullable=True)
+    SetExample = Column(String(1000), nullable=True)
+    KeyNotes = Column(String(1000), nullable=True)
+    Type = Column(String(255), nullable=True)
 
 class MapGoalKpiCategoryDB(Base):
     __tablename__ = "map_goal_kpi_category"
