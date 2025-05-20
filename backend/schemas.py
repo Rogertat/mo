@@ -20,7 +20,7 @@ class User(UserBase):
     created_date: datetime
 
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Metadata models
 class Platform(BaseModel):
@@ -55,7 +55,7 @@ class Event(EventBase):
     id: int
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Project Pydantic models
 class ProjectBase(BaseModel):
@@ -94,7 +94,7 @@ class Project(ProjectBase):
     created_date: str
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Base model for common category items
 class CategoryBase(BaseModel):
@@ -139,20 +139,20 @@ class MapGoalKpiCategory(MapGoalKpiCategoryBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 class MapGoalKpi(MapGoalKpiBase):
     id: int
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 class Category(CategoryBase):
     id: int
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 class MapKpiCategoryKpiBase(BaseModel):
     kpi_category_id_bigint: int
@@ -172,7 +172,7 @@ class MapKpiCategoryKpi(MapKpiCategoryKpiBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # KPI to Metric models
 class MapKpiMetricBase(BaseModel):
@@ -193,7 +193,7 @@ class MapKpiMetric(MapKpiMetricBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # KPI to Dimension models
 class MapKpiDimensionBase(BaseModel):
@@ -214,7 +214,7 @@ class MapKpiDimension(MapKpiDimensionBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Metric to Event models
 class MapMetricEventBase(BaseModel):
@@ -235,7 +235,7 @@ class MapMetricEvent(MapMetricEventBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Dimension to eVar models
 class MapDimensionEvarBase(BaseModel):
@@ -256,7 +256,7 @@ class MapDimensionEvar(MapDimensionEvarBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
 
 # Dimension to Property models
 class MapDimensionPropertyBase(BaseModel):
@@ -277,4 +277,29 @@ class MapDimensionProperty(MapDimensionPropertyBase):
     created_date: Optional[datetime] = None
     
     class Config:
-        orm_mode = True
+        from_attributes = True
+
+class KpiStructuredDetailsBase(BaseModel):
+    kpi_id: int
+    kpi_name: str
+    is_kpi_active: bool
+    metric_id: int
+    metric_name: str
+    is_metric_active: bool
+    events_count: int
+    dimension_id: int
+    dimension_name: str
+    is_dimension_active: bool
+    evars_count: int
+    properties_count: int
+
+class KpiStructuredDetailsCreate(KpiStructuredDetailsBase):
+    pass
+
+class KpiStructuredDetails(KpiStructuredDetailsBase):
+    id: int
+    created_date: Optional[datetime] = None
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True

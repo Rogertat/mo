@@ -7,7 +7,7 @@ from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, MetricDB, DimensionDB, 
     EvarDB, PropertyDB, EventDB, MapGoalKpiDB, MapGoalKpiCategoryDB, 
     MapKpiCategoryKpiDB, MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB, 
-    MapDimensionEvarDB, MapDimensionPropertyDB
+    MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB  # Removed KpiDetailsDB, only using KpiStructuredDetailsDB
 )
 
 # SQLAdmin Authentication
@@ -191,5 +191,43 @@ def setup_admin(app):
     admin.add_view(EvarAdmin)
     admin.add_view(PropertyAdmin)
     admin.add_view(EventAdmin)
+    
+    return admin
+
+class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
+    column_searchable_list = [KpiStructuredDetailsDB.kpi_name, KpiStructuredDetailsDB.metric_name, KpiStructuredDetailsDB.dimension_name]
+    column_sortable_list = [
+        KpiStructuredDetailsDB.id, KpiStructuredDetailsDB.kpi_id, KpiStructuredDetailsDB.metric_id, 
+        KpiStructuredDetailsDB.dimension_id, KpiStructuredDetailsDB.created_date, KpiStructuredDetailsDB.updated_date
+    ]
+    column_default_sort = ("kpi_id", True)
+
+# Update the setup_admin function to add the new admin view
+def setup_admin(app):
+    # Setup SQLAdmin
+    authentication_backend = AdminAuth(secret_key="supersecretkey")
+    admin = Admin(app, engine, authentication_backend=authentication_backend)
+    
+    # Add views
+    admin.add_view(ProjectAdmin)
+    admin.add_view(MapGoalKpiCategoryAdmin)
+    admin.add_view(MapKpiCategoryKpiAdmin)
+    admin.add_view(MapKpiMetricAdmin)
+    admin.add_view(MapKpiDimensionAdmin)
+    admin.add_view(MapMetricEventAdmin)
+    admin.add_view(MapDimensionEvarAdmin)
+    admin.add_view(MapDimensionPropertyAdmin)
+    
+    # Add new admin views
+    admin.add_view(GoalAdmin)
+    admin.add_view(KpiCategoryAdmin)
+    admin.add_view(KpiAdmin)
+    admin.add_view(TypeAdmin)
+    admin.add_view(MetricAdmin)
+    admin.add_view(DimensionAdmin)
+    admin.add_view(EvarAdmin)
+    admin.add_view(PropertyAdmin)
+    admin.add_view(EventAdmin)
+    admin.add_view(KpiStructuredDetailsAdmin)  # Removed KpiDetailsAdmin
     
     return admin
