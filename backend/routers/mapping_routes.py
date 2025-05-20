@@ -5,9 +5,10 @@ from database import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
-    MapDimensionEvarDB, MapDimensionPropertyDB, 
+    MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB
 )
+import json
 from schemas import (
     MapGoalKpiCreate, MapGoalKpiUpdate,
     MapGoalKpiCategoryCreate, MapGoalKpiCategoryUpdate,
@@ -506,6 +507,7 @@ def assign_metric_and_dimension_to_kpi(
 def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
     """
     Get complete details for a KPI including metrics with events, and dimensions with eVars and properties.
+    Stores the details in a structured table with individual columns for each attribute.
     """
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
@@ -637,4 +639,151 @@ def get_complete_kpi_details(kpi_id: int, is_active: Optional[bool] = True, db: 
         }
     }
     
+    # 4. Store the result in the structured table
+    try:
+        # First, delete any existing records for this KPI to avoid duplicates
+        db.query(KpiStructuredDetailsDB).filter(KpiStructuredDetailsDB.kpi_id == kpi_id).delete()
+        
+        # Create a record for each metric-dimension combination
+        for metric_data in metric_result:
+            for dimension_data in dimension_result:
+                db_record = KpiStructuredDetailsDB(
+                    kpi_id=kpi_id,
+                    kpi_name=kpi.name,
+                    is_kpi_active=kpi.is_active,
+                    metric_id=metric_data["metric_id"],
+                    metric_name=metric_data["metric_name"],
+                    is_metric_active=metric_data["is_active"],
+                    events_count=metric_data["events"]["count"],
+                    dimension_id=dimension_data["dimension_id"],
+                    dimension_name=dimension_data["dimension_name"],
+                    is_dimension_active=dimension_data["is_active"],
+                    evars_count=dimension_data["evars"]["count"],
+                    properties_count=dimension_data["properties"]["count"]
+                )
+                db.add(db_record)
+        
+        db.commit()
+    except Exception as e:
+        # Log error but don't fail the request
+        print(f"Error saving KPI structured details to database: {str(e)}")
+        # Roll back in case of error
+        db.rollback()
+    
     return result
+
+# Add this to mapping_routes.py after the get_complete_kpi_details function
+
+# Add these endpoints to mapping_routes.py
+
+@router.get("/api/kpi-structured-details", response_model=Dict)
+def get_all_structured_kpi_details(
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all stored structured KPI details with pagination.
+    """
+    # Get total count
+    total_count = db.query(KpiStructuredDetailsDB).count()
+    
+    # Get records with pagination
+    records = db.query(KpiStructuredDetailsDB).order_by(
+        KpiStructuredDetailsDB.kpi_id, 
+        KpiStructuredDetailsDB.metric_id, 
+        KpiStructuredDetailsDB.dimension_id
+    ).offset(skip).limit(limit).all()
+    
+    # Format the results
+    results = []
+    for record in records:
+        results.append({
+            "id": record.id,
+            "kpi_id": record.kpi_id,
+            "kpi_name": record.kpi_name,
+            "is_kpi_active": record.is_kpi_active,
+            "metric_id": record.metric_id,
+            "metric_name": record.metric_name,
+            "is_metric_active": record.is_metric_active,
+            "events_count": record.events_count,
+            "dimension_id": record.dimension_id,
+            "dimension_name": record.dimension_name,
+            "is_dimension_active": record.is_dimension_active,
+            "evars_count": record.evars_count,
+            "properties_count": record.properties_count,
+            "created_date": record.created_date.isoformat() if record.created_date else None,
+            "updated_date": record.updated_date.isoformat() if record.updated_date else None
+        })
+    
+    return {
+        "count": total_count,
+        "data": results
+    }
+
+@router.get("/api/kpi-structured-details/{kpi_id}", response_model=Dict)
+def get_structured_kpi_details_by_kpi(
+    kpi_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Get stored structured KPI details for a specific KPI ID.
+    """
+    # Get records for this KPI
+    records = db.query(KpiStructuredDetailsDB).filter(
+        KpiStructuredDetailsDB.kpi_id == kpi_id
+    ).order_by(
+        KpiStructuredDetailsDB.metric_id, 
+        KpiStructuredDetailsDB.dimension_id
+    ).all()
+    
+    if not records:
+        raise HTTPException(status_code=404, detail="No structured details found for this KPI")
+    
+    # Format the results
+    results = []
+    for record in records:
+        results.append({
+            "id": record.id,
+            "kpi_id": record.kpi_id,
+            "kpi_name": record.kpi_name,
+            "is_kpi_active": record.is_kpi_active,
+            "metric_id": record.metric_id,
+            "metric_name": record.metric_name,
+            "is_metric_active": record.is_metric_active,
+            "events_count": record.events_count,
+            "dimension_id": record.dimension_id,
+            "dimension_name": record.dimension_name,
+            "is_dimension_active": record.is_dimension_active,
+            "evars_count": record.evars_count,
+            "properties_count": record.properties_count,
+            "created_date": record.created_date.isoformat() if record.created_date else None,
+            "updated_date": record.updated_date.isoformat() if record.updated_date else None
+        })
+    
+    return {
+        "kpi_id": kpi_id,
+        "kpi_name": records[0].kpi_name if records else None,
+        "count": len(results),
+        "data": results
+    }
+
+@router.delete("/api/kpi-structured-details/{kpi_id}", response_model=Dict)
+def delete_structured_kpi_details(
+    kpi_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Delete stored structured KPI details for a specific KPI ID.
+    """
+    # Find and delete records
+    deleted_count = db.query(KpiStructuredDetailsDB).filter(
+        KpiStructuredDetailsDB.kpi_id == kpi_id
+    ).delete()
+    
+    if deleted_count == 0:
+        raise HTTPException(status_code=404, detail="No structured details found for this KPI")
+    
+    db.commit()
+    
+    return {"message": f"Deleted {deleted_count} structured detail records for KPI ID {kpi_id}"}
