@@ -1,0 +1,166 @@
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, desc
+from datetime import datetime
+from database import Base
+
+# User model
+class UserDB(Base):
+    __tablename__ = "users"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), unique=True, nullable=False)
+    role = Column(String(50), nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Define SQLAlchemy models for Projects
+class ProjectDB(Base):
+    __tablename__ = "projects"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    owner = Column(String(100), default="Ganesh")
+    created_date = Column(DateTime, default=datetime.utcnow)
+    xdr_status = Column(Integer, default=50)  # Percentage value from 0-100
+    tagxpert_status = Column(Integer, default=50)  # Percentage value from 0-100
+    project_type = Column(String(50), nullable=False)
+    project_name = Column(String(255), nullable=True)
+    project_description = Column(String(1000), nullable=True)
+    project_industry = Column(String(100), nullable=True)
+    project_platform = Column(String(100), nullable=True)
+    project_domain_url = Column(String(255), nullable=True)
+    project_environment = Column(String(50), nullable=True)
+    project_analytics_tool = Column(String(100), nullable=True)
+
+# New model classes for additional tables
+class GoalDB(Base):
+    __tablename__ = "goals"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class KpiCategoryDB(Base):
+    __tablename__ = "kpi_categories"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class KpiDB(Base):
+    __tablename__ = "kpis"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class MapGoalKpiDB(Base):
+    __tablename__ = "map_goal_kpi"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    goal_id_bigint = Column(Integer, nullable=False)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+class TypeDB(Base):
+    __tablename__ = "types"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class MetricDB(Base):
+    __tablename__ = "metrics"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class DimensionDB(Base):
+    __tablename__ = "dimensions"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class EvarDB(Base):
+    __tablename__ = "evars"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class PropertyDB(Base):
+    __tablename__ = "properties"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+# Event Database Model
+class EventDB(Base):
+    __tablename__ = "events"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False, unique=True)
+    is_active = Column(Boolean, default=True)
+
+class MapGoalKpiCategoryDB(Base):
+    __tablename__ = "map_goal_kpi_category"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    goal_id_bigint = Column(Integer, nullable=False)
+    kpi_category_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+class MapKpiCategoryKpiDB(Base):
+    __tablename__ = "map_kpi_category_kpi"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_category_id_bigint = Column(Integer, nullable=False)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# KPI to Metric mapping table
+class MapKpiMetricDB(Base):
+    __tablename__ = "map_kpi_metric"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    metric_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# KPI to Dimension mapping table
+class MapKpiDimensionDB(Base):
+    __tablename__ = "map_kpi_dimension"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    kpi_id_bigint = Column(Integer, nullable=False)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Metric to Event mapping table
+class MapMetricEventDB(Base):
+    __tablename__ = "map_metric_event"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    metric_id_bigint = Column(Integer, nullable=False)
+    event_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Dimension to eVar mapping table
+class MapDimensionEvarDB(Base):
+    __tablename__ = "map_dimension_evar"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    evar_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)
+
+# Dimension to Property mapping table
+class MapDimensionPropertyDB(Base):
+    __tablename__ = "map_dimension_property"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    dimension_id_bigint = Column(Integer, nullable=False)
+    property_id_bigint = Column(Integer, nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_date = Column(DateTime, default=datetime.utcnow)

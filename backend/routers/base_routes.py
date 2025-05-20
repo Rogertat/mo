@@ -1,0 +1,859 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import desc
+from datetime import datetime
+from typing import List, Optional, Dict
+from database import get_db
+from models import (
+    ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
+    MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
+    UserDB
+)
+from schemas import (
+    Project, ProjectCreate, ProjectUpdate,
+    CategoryCreate, CategoryUpdate, Platform, Industry,
+    Environment, AnalyticsTool, User, UserCreate, UserLogin,
+    EventCreate, EventUpdate, Category
+)
+from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+
+router = APIRouter()
+
+# Sample data for metadata
+SAMPLE_METADATA = {
+    "industries": [
+        {"id": 1, "name": "Banking"},
+        {"id": 2, "name": "Retail"},
+        {"id": 3, "name": "Travel"},
+        {"id": 4, "name": "Healthcare"},
+        {"id": 5, "name": "Aviation"},
+        {"id": 6, "name": "Technology"},
+        {"id": 7, "name": "Other"}
+    ],
+    "platforms": [
+        {"id": 1, "name": "iOS"},
+        {"id": 2, "name": "Android"},
+        {"id": 3, "name": "Web"}
+    ],
+    "environments": [
+        {"id": 1, "name": "Dev"},
+        {"id": 2, "name": "QA"},
+        {"id": 3, "name": "Prod"}
+    ],
+    "analytics_tools": [
+        {"id": 1, "name": "Google Analytics"},
+        {"id": 2, "name": "Adobe Analytics"},
+        {"id": 3, "name": "AEP"},
+        {"id": 4, "name": "Matomo"},
+        {"id": 5, "name": "Other"}
+    ]
+}
+
+# Sample data for entity tables
+SAMPLE_ENTITY_DATA = {
+  "goals": [
+    "Boost customer signups",
+    "Increase form submissions",
+    "Enhance lead conversions",
+    "Improve application rates",
+    "Drive user engagement",
+    "Maximize lead quality",
+    "Reduce form abandonment",
+    "Accelerate onboarding",
+    "Increase checkout completions",
+    "Capture high-intent traffic"
+  ],
+  "kpi_categories": [
+    "Conversion",
+    "Acquisition",
+    "Engagement",
+    "Retention",
+    "Performance",
+    "Quality",
+    "Funnel Progression",
+    "Lead Management",
+    "User Behavior",
+    "Form Efficiency"
+  ],
+  "kpis": [
+    "Form Completion Rate",
+    "Lead Conversion Rate",
+    "Click-through Rate",
+    "Signup Rate",
+    "Abandonment Rate",
+    "Return Visitor Rate",
+    "Time to Complete",
+    "Field Drop-off Rate",
+    "Page Interaction Rate",
+    "Checkout Completion Rate"
+  ],
+  "type": [
+    "metrics",
+    "dimension"
+  ],
+  "metrics": [
+    "Form Started",
+    "Form Submitted",
+    "Page View",
+    "Click",
+    "Field Focus",
+    "Field Blur",
+    "Validation Error",
+    "Form Success",
+    "Form Error",
+    "Session Start"
+  ],
+  "dimension": [
+    "eVar",
+    "property"
+  ],
+  "eVar": [
+    "eVar41",
+    "eVar42",
+    "eVar43",
+    "eVar44",
+    "eVar45",
+    "eVar46",
+    "eVar47",
+    "eVar48",
+    "eVar49",
+    "eVar50"
+  ],
+  "property": [
+    "Form Type",
+    "Source",
+    "Page Name",
+    "Error Type",
+    "Campaign",
+    "Device Type",
+    "Field Name",
+    "User Type",
+    "Segment",
+    "Browser"
+  ]
+}
+
+# Init sample data helper
+def init_sample_data(db: Session):
+    # Check if projects already exist
+    if db.query(ProjectDB).count() == 0:
+        sample_projects = [
+            ProjectDB(
+                title='Aircraft Traffic Analytics',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 12),
+                xdr_status=40,
+                tagxpert_status=40,
+                project_type='analytics',
+                project_name='Aircraft Traffic Analytics'
+            ),
+            ProjectDB(
+                title='Retail Heatmap Tracker',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 10),
+                xdr_status=40,
+                tagxpert_status=40,
+                project_type='tracker',
+                project_name='Retail Heatmap Tracker'
+            ),
+            ProjectDB(
+                title='Banking App Optimization',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 11),
+                xdr_status=60,
+                tagxpert_status=60,
+                project_type='optimization',
+                project_name='Banking App Optimization'
+            ),
+            ProjectDB(
+                title='Travel Deals Dashboard',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 12),
+                xdr_status=40,
+                tagxpert_status=40,
+                project_type='dashboard',
+                project_name='Travel Deals Dashboard'
+            ),
+            ProjectDB(
+                title='Healthcare Patient Portal',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 9),
+                xdr_status=40,
+                tagxpert_status=40,
+                project_type='portal',
+                project_name='Healthcare Patient Portal'
+            ),
+            ProjectDB(
+                title='University Admissions Tracker',
+                owner='Ganesh',
+                created_date=datetime(2025, 5, 8),
+                xdr_status=60,
+                tagxpert_status=60,
+                project_type='tracker',
+                project_name='University Admissions Tracker'
+            )
+        ]
+        
+        db.add_all(sample_projects)
+        db.commit()
+    
+    # Initialize sample data for new entity tables
+    # Goals
+    if db.query(GoalDB).count() == 0:
+        goals = [GoalDB(name=goal) for goal in SAMPLE_ENTITY_DATA["goals"]]
+        db.add_all(goals)
+        db.commit()
+    
+    # KPI Categories
+    if db.query(KpiCategoryDB).count() == 0:
+        categories = [KpiCategoryDB(name=cat) for cat in SAMPLE_ENTITY_DATA["kpi_categories"]]
+        db.add_all(categories)
+        db.commit()
+    
+    # KPIs
+    if db.query(KpiDB).count() == 0:
+        kpis = [KpiDB(name=kpi) for kpi in SAMPLE_ENTITY_DATA["kpis"]]
+        db.add_all(kpis)
+        db.commit()
+    
+    # Types
+    if db.query(TypeDB).count() == 0:
+        types = [TypeDB(name=t) for t in SAMPLE_ENTITY_DATA["type"]]
+        db.add_all(types)
+        db.commit()
+    
+    # Metrics
+    if db.query(MetricDB).count() == 0:
+        metrics = [MetricDB(name=metric) for metric in SAMPLE_ENTITY_DATA["metrics"]]
+        db.add_all(metrics)
+        db.commit()
+    
+    # Dimensions
+    if db.query(DimensionDB).count() == 0:
+        dimensions = [DimensionDB(name=dim) for dim in SAMPLE_ENTITY_DATA["dimension"]]
+        db.add_all(dimensions)
+        db.commit()
+    
+    # eVars
+    if db.query(EvarDB).count() == 0:
+        evars = [EvarDB(name=evar) for evar in SAMPLE_ENTITY_DATA["eVar"]]
+        db.add_all(evars)
+        db.commit()
+    
+    # Properties
+    if db.query(PropertyDB).count() == 0:
+        properties = [PropertyDB(name=prop) for prop in SAMPLE_ENTITY_DATA["property"]]
+        db.add_all(properties)
+        db.commit()
+    
+    # Create a sample admin user if no users exist
+    if db.query(UserDB).count() == 0:
+        admin_user = UserDB(
+            name="Admin User",
+            email="admin@example.com",
+            role="admin",
+            hashed_password=get_password_hash("admin123")
+        )
+        db.add(admin_user)
+        db.commit()
+
+# API endpoints for metadata
+@router.get("/api/industries", response_model=Dict)
+def get_industries():
+    return {"data": SAMPLE_METADATA["industries"]}
+
+@router.post("/api/industries", response_model=Industry, status_code=201)
+def create_industry(industry: Industry):
+    """Create a new industry"""
+    if any(ind["name"] == industry.name for ind in SAMPLE_METADATA["industries"]):
+        raise HTTPException(status_code=400, detail="Industry already exists")
+    
+    new_id = len(SAMPLE_METADATA["industries"]) + 1
+    new_industry = {"id": new_id, "name": industry.name}
+    SAMPLE_METADATA["industries"].append(new_industry)
+    
+    return new_industry
+
+@router.delete("/api/industries/{industry_id}", response_model=Dict)
+def delete_industry(industry_id: int):
+    """Delete an industry by ID"""
+    global SAMPLE_METADATA
+    industry_to_delete = next((ind for ind in SAMPLE_METADATA["industries"] if ind["id"] == industry_id), None)
+    
+    if industry_to_delete is None:
+        raise HTTPException(status_code=404, detail="Industry not found")
+    
+    SAMPLE_METADATA["industries"].remove(industry_to_delete)
+    
+    return {"message": "Industry deleted successfully"}
+
+@router.get("/api/platforms", response_model=Dict)
+def get_platforms():
+    return {"data": SAMPLE_METADATA["platforms"]}
+
+@router.post("/api/platforms", response_model=Platform, status_code=201)
+def create_platform(platform: Platform):
+    """Create a new platform"""
+    if any(pl["name"] == platform.name for pl in SAMPLE_METADATA["platforms"]):
+        raise HTTPException(status_code=400, detail="Platform already exists")
+    
+    new_id = len(SAMPLE_METADATA["platforms"]) + 1
+    new_platform = {"id": new_id, "name": platform.name}
+    SAMPLE_METADATA["platforms"].append(new_platform)
+    
+    return new_platform
+
+@router.delete("/api/platforms/{platform_id}", response_model=Dict)
+def delete_platform(platform_id: int):
+    """Delete a platform by ID"""
+    global SAMPLE_METADATA
+    platform_to_delete = next((pl for pl in SAMPLE_METADATA["platforms"] if pl["id"] == platform_id), None)
+    
+    if platform_to_delete is None:
+        raise HTTPException(status_code=404, detail="Platform not found")
+    
+    SAMPLE_METADATA["platforms"].remove(platform_to_delete)
+    
+    return {"message": "Platform deleted successfully"}
+
+@router.get("/api/environments", response_model=Dict)
+def get_environments():
+    return {"data": SAMPLE_METADATA["environments"]}
+
+@router.post("/api/environments", response_model=Environment, status_code=201)
+def create_environment(environment: Environment):
+    """Create a new environment"""
+    if any(env["name"] == environment.name for env in SAMPLE_METADATA["environments"]):
+        raise HTTPException(status_code=400, detail="Environment already exists")
+    
+    new_id = len(SAMPLE_METADATA["environments"]) + 1
+    new_environment = {"id": new_id, "name": environment.name}
+    SAMPLE_METADATA["environments"].append(new_environment)
+    
+    return new_environment
+
+@router.delete("/api/environments/{environment_id}", response_model=Dict)
+def delete_environment(environment_id: int):
+    """Delete an environment by ID"""
+    global SAMPLE_METADATA
+    environment_to_delete = next((env for env in SAMPLE_METADATA["environments"] if env["id"] == environment_id), None)
+    
+    if environment_to_delete is None:
+        raise HTTPException(status_code=404, detail="Environment not found")
+    
+    SAMPLE_METADATA["environments"].remove(environment_to_delete)
+    
+    return {"message": "Environment deleted successfully"}
+
+@router.get("/api/analytics-tools", response_model=Dict)
+def get_analytics_tools():
+    return {"data": SAMPLE_METADATA["analytics_tools"]}
+
+@router.post("/api/analytics-tools", response_model=AnalyticsTool, status_code=201)
+def create_analytics_tool(analytics_tool: AnalyticsTool):
+    """Create a new analytics tool"""
+    if any(tool["name"] == analytics_tool.name for tool in SAMPLE_METADATA["analytics_tools"]):
+        raise HTTPException(status_code=400, detail="Analytics tool already exists")
+    
+    new_id = len(SAMPLE_METADATA["analytics_tools"]) + 1
+    new_analytics_tool = {"id": new_id, "name": analytics_tool.name}
+    SAMPLE_METADATA["analytics_tools"].append(new_analytics_tool)
+    
+    return new_analytics_tool
+
+@router.delete("/api/analytics-tools/{analytics_tool_id}", response_model=Dict)
+def delete_analytics_tool(analytics_tool_id: int):
+    """Delete an analytics tool by ID"""
+    global SAMPLE_METADATA
+    analytics_tool_to_delete = next((tool for tool in SAMPLE_METADATA["analytics_tools"] if tool["id"] == analytics_tool_id), None)
+    
+    if analytics_tool_to_delete is None:
+        raise HTTPException(status_code=404, detail="Analytics tool not found")
+    
+    SAMPLE_METADATA["analytics_tools"].remove(analytics_tool_to_delete)
+    
+    return {"message": "Analytics tool deleted successfully"}
+
+# Project API Routes
+@router.get("/api/projects", response_model=Dict)
+def get_projects(
+    owner: Optional[str] = None,
+    project_type: Optional[str] = Query(None, alias="type"),
+    industry: Optional[str] = None,
+    platform: Optional[str] = None,
+    environment: Optional[str] = None,
+    analytics_tool: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """Get all projects or filter by query parameters"""
+    query = db.query(ProjectDB)
+    
+    if owner:
+        query = query.filter(ProjectDB.owner == owner)
+    
+    if project_type:
+        query = query.filter(ProjectDB.project_type == project_type)
+    
+    if industry:
+        query = query.filter(ProjectDB.project_industry == industry)
+
+    if platform:
+        query = query.filter(ProjectDB.project_platform == platform)
+
+    if environment:
+        query = query.filter(ProjectDB.project_environment == environment)
+
+    if analytics_tool:
+        query = query.filter(ProjectDB.project_analytics_tool == analytics_tool)
+
+    # Sort by creation date descending by default
+    query = query.order_by(desc(ProjectDB.created_date))
+    
+    projects = query.all()
+    
+    # Convert datetime to string format for response
+    result = []
+    for project in projects:
+        project_dict = {
+            'id': project.id,
+            'title': project.title,
+            'owner': project.owner,
+            'created_date': project.created_date.strftime('%B %d, %Y'),
+            'xdr_status': project.xdr_status,
+            'tagxpert_status': project.tagxpert_status,
+            'project_type': project.project_type,
+            'project_name': project.project_name,
+            'project_description': project.project_description,
+            'project_industry': project.project_industry,
+            'project_platform': project.project_platform,
+            'project_domain_url': project.project_domain_url,
+            'project_environment': project.project_environment,
+            'project_analytics_tool': project.project_analytics_tool
+        }
+        result.append(project_dict)
+    
+    return {
+        'count': len(result),
+        'projects': result
+    }
+
+@router.get("/api/projects/{project_id}", response_model=Dict)
+def get_project(project_id: int, db: Session = Depends(get_db)):
+    """Get a specific project by ID"""
+    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {
+        'id': project.id,
+        'title': project.title,
+        'owner': project.owner,
+        'created_date': project.created_date.strftime('%B %d, %Y'),
+        'xdr_status': project.xdr_status,
+        'tagxpert_status': project.tagxpert_status,
+        'project_type': project.project_type,
+        'project_name': project.project_name,
+        'project_description': project.project_description,
+        'project_industry': project.project_industry,
+        'project_platform': project.project_platform,
+        'project_domain_url': project.project_domain_url,
+        'project_environment': project.project_environment,
+        'project_analytics_tool': project.project_analytics_tool
+    }
+
+@router.post("/api/projects", response_model=Dict, status_code=201)
+def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
+    """Create a new project"""
+    db_project = ProjectDB(
+        title=project.title,
+        owner=project.owner,
+        xdr_status=project.xdr_status,
+        tagxpert_status=project.tagxpert_status,
+        project_type=project.project_type,
+        project_name=project.project_name,
+        project_description=project.project_description,
+        project_industry=project.project_industry,
+        project_platform=project.project_platform,
+        project_domain_url=project.project_domain_url,
+        project_environment=project.project_environment,
+        project_analytics_tool=project.project_analytics_tool
+    )
+    
+    db.add(db_project)
+    db.commit()
+    db.refresh(db_project)
+    
+    return {
+        'id': db_project.id,
+        'title': db_project.title,
+        'owner': db_project.owner,
+        'created_date': db_project.created_date.strftime('%B %d, %Y'),
+        'xdr_status': db_project.xdr_status,
+        'tagxpert_status': db_project.tagxpert_status,
+        'project_type': db_project.project_type,
+        'project_name': db_project.project_name,
+        'project_description': db_project.project_description,
+        'project_industry': db_project.project_industry,
+        'project_platform': db_project.project_platform,
+        'project_domain_url': db_project.project_domain_url,
+        'project_environment': db_project.project_environment,
+        'project_analytics_tool': db_project.project_analytics_tool
+    }
+
+@router.put("/api/projects/{project_id}", response_model=Dict)
+def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
+    """Update an existing project"""
+    db_project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if db_project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Update fields if provided
+    if project_update.title is not None:
+        db_project.title = project_update.title
+    if project_update.owner is not None:
+        db_project.owner = project_update.owner
+    if project_update.xdr_status is not None:
+        db_project.xdr_status = project_update.xdr_status
+    if project_update.tagxpert_status is not None:
+        db_project.tagxpert_status = project_update.tagxpert_status
+    if project_update.project_type is not None:
+        db_project.project_type = project_update.project_type
+    if project_update.project_name is not None:
+        db_project.project_name = project_update.project_name
+    if project_update.project_description is not None:
+        db_project.project_description = project_update.project_description
+    if project_update.project_industry is not None:
+        db_project.project_industry = project_update.project_industry
+    if project_update.project_platform is not None:
+        db_project.project_platform = project_update.project_platform
+    if project_update.project_domain_url is not None:
+        db_project.project_domain_url = project_update.project_domain_url
+    if project_update.project_environment is not None:
+        db_project.project_environment = project_update.project_environment
+    if project_update.project_analytics_tool is not None:
+        db_project.project_analytics_tool = project_update.project_analytics_tool
+    
+    db.commit()
+    db.refresh(db_project)
+    
+    return {
+        'id': db_project.id,
+        'title': db_project.title,
+        'owner': db_project.owner,
+        'created_date': db_project.created_date.strftime('%B %d, %Y'),
+        'xdr_status': db_project.xdr_status,
+        'tagxpert_status': db_project.tagxpert_status,
+        'project_type': db_project.project_type,
+        'project_name': db_project.project_name,
+        'project_description': db_project.project_description,
+        'project_industry': db_project.project_industry,
+        'project_platform': db_project.project_platform,
+        'project_domain_url': db_project.project_domain_url,
+        'project_environment': db_project.project_environment,
+        'project_analytics_tool': db_project.project_analytics_tool
+    }
+
+@router.delete("/api/projects/{project_id}", response_model=Dict)
+def delete_project(project_id: int, db: Session = Depends(get_db)):
+    """Delete a project"""
+    db_project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if db_project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    db.delete(db_project)
+    db.commit()
+    
+    return {"message": "Project deleted successfully"}
+
+# User registration endpoint
+@router.post("/api/register", response_model=User)
+def register_user(user: UserCreate, db: Session = Depends(get_db)):
+    """Register a new user"""
+    # Check if user with email already exists
+    db_user = db.query(UserDB).filter(UserDB.email == user.email).first()
+    if db_user:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    # Create new user
+    return create_user(db, user)
+
+# Login endpoint
+@router.post("/api/login", response_model=User)
+def login(user_login: UserLogin, db: Session = Depends(get_db)):
+    """Login user"""
+    user = authenticate_user(db, user_login.email, user_login.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    return user
+
+@router.get("/api/users", response_model=List[User])
+def list_users(
+    role: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """
+    List all registered users with optional filtering by role.
+    Supports pagination with skip and limit parameters.
+    """
+    return get_users(db, skip, limit, role)
+
+# Event API endpoints
+@router.get("/api/events", response_model=Dict)
+def get_events(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all events with optional filtering"""
+    query = db.query(EventDB)
+    
+    if is_active is not None:
+        query = query.filter(EventDB.is_active == is_active)
+    
+    total_count = query.count()
+    events = query.offset(skip).limit(limit).all()
+    
+    return {
+        "count": total_count,
+        "data": [{"id": event.id, "name": event.name, "is_active": event.is_active} for event in events]
+    }
+
+@router.get("/api/events/{event_id}", response_model=Dict)
+def get_event(event_id: int, db: Session = Depends(get_db)):
+    """Get a specific event by ID"""
+    event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    return {"id": event.id, "name": event.name, "is_active": event.is_active}
+
+@router.post("/api/events", response_model=Dict, status_code=201)
+def create_event(event: EventCreate, db: Session = Depends(get_db)):
+    """Create a new event"""
+    existing_event = db.query(EventDB).filter(EventDB.name == event.name).first()
+    if existing_event:
+        raise HTTPException(status_code=400, detail="Event with this name already exists")
+    
+    db_event = EventDB(name=event.name, is_active=event.is_active)
+    db.add(db_event)
+    db.commit()
+    db.refresh(db_event)
+    
+    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+
+@router.put("/api/events/{event_id}", response_model=Dict)
+def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
+    """Update an existing event"""
+    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if db_event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    if event_update.name is not None and event_update.name != db_event.name:
+        existing_event = db.query(EventDB).filter(EventDB.name == event_update.name).first()
+        if existing_event:
+            raise HTTPException(status_code=400, detail="Event with this name already exists")
+        db_event.name = event_update.name
+    
+    if event_update.is_active is not None:
+        db_event.is_active = event_update.is_active
+    
+    db.commit()
+    db.refresh(db_event)
+    
+    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+
+@router.delete("/api/events/{event_id}", response_model=Dict)
+def delete_event(event_id: int, db: Session = Depends(get_db)):
+    """Delete an event"""
+    db_event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if db_event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    db.delete(db_event)
+    db.commit()
+    
+    return {"message": "Event deleted successfully"}
+
+# GOALS API
+@router.get("/api/goals", response_model=Dict)
+def get_goals(db: Session = Depends(get_db)):
+    """Get all goals"""
+    goals = db.query(GoalDB).all()
+    return {
+        "count": len(goals),
+        "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
+    }
+
+@router.get("/api/goals/{goal_id}", response_model=Dict)
+def get_goal(goal_id: int, db: Session = Depends(get_db)):
+    """Get a specific goal by ID"""
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
+
+@router.post("/api/goals", response_model=Dict, status_code=201)
+def create_goal(goal: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new goal"""
+    db_goal = GoalDB(name=goal.name, is_active=goal.is_active)
+    
+    db.add(db_goal)
+    db.commit()
+    db.refresh(db_goal)
+    
+    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+
+@router.put("/api/goals/{goal_id}", response_model=Dict)
+def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing goal"""
+    db_goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if db_goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Update fields if provided
+    if goal_update.name is not None:
+        db_goal.name = goal_update.name
+    if goal_update.is_active is not None:
+        db_goal.is_active = goal_update.is_active
+    
+    db.commit()
+    db.refresh(db_goal)
+    
+    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+
+@router.delete("/api/goals/{goal_id}", response_model=Dict)
+def delete_goal(goal_id: int, db: Session = Depends(get_db)):
+    """Delete a goal"""
+    db_goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if db_goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    db.delete(db_goal)
+    db.commit()
+    
+    return {"message": "Goal deleted successfully"}
+
+# KPI CATEGORIES API
+@router.get("/api/kpi-categories", response_model=Dict)
+def get_kpi_categories(db: Session = Depends(get_db)):
+    """Get all KPI categories"""
+    categories = db.query(KpiCategoryDB).all()
+    return {
+        "count": len(categories),
+        "data": [{"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in categories]
+    }
+
+@router.get("/api/kpi-categories/{category_id}", response_model=Dict)
+def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
+    """Get a specific KPI category by ID"""
+    category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    return {"id": category.id, "name": category.name, "is_active": category.is_active}
+
+@router.post("/api/kpi-categories", response_model=Dict, status_code=201)
+def create_kpi_category(category: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new KPI category"""
+    db_category = KpiCategoryDB(name=category.name, is_active=category.is_active)
+    
+    db.add(db_category)
+    db.commit()
+    db.refresh(db_category)
+    
+    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+
+@router.put("/api/kpi-categories/{category_id}", response_model=Dict)
+def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing KPI category"""
+    db_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if db_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Update fields if provided
+    if category_update.name is not None:
+        db_category.name = category_update.name
+    if category_update.is_active is not None:
+        db_category.is_active = category_update.is_active
+    
+    db.commit()
+    db.refresh(db_category)
+    
+    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+
+@router.delete("/api/kpi-categories/{category_id}", response_model=Dict)
+def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
+    """Delete a KPI category"""
+    db_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == category_id).first()
+    if db_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    db.delete(db_category)
+    db.commit()
+    
+    return {"message": "KPI category deleted successfully"}
+
+# KPIS API
+@router.get("/api/kpis", response_model=Dict)
+def get_kpis(db: Session = Depends(get_db)):
+    """Get all KPIs"""
+    kpis = db.query(KpiDB).all()
+    return {
+        "count": len(kpis),
+        "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
+    }
+
+@router.get("/api/kpis/{kpi_id}", response_model=Dict)
+def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
+    """Get a specific KPI by ID"""
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
+
+@router.post("/api/kpis", response_model=Dict, status_code=201)
+def create_kpi(kpi: CategoryCreate, db: Session = Depends(get_db)):
+    """Create a new KPI"""
+    db_kpi = KpiDB(name=kpi.name, is_active=kpi.is_active)
+    
+    db.add(db_kpi)
+    db.commit()
+    db.refresh(db_kpi)
+    
+    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+
+@router.put("/api/kpis/{kpi_id}", response_model=Dict)
+def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(get_db)):
+    """Update an existing KPI"""
+    db_kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if db_kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    # Update fields if provided
+    if kpi_update.name is not None:
+        db_kpi.name = kpi_update.name
+    if kpi_update.is_active is not None:
+        db_kpi.is_active = kpi_update.is_active
+    
+    db.commit()
+    db.refresh(db_kpi)
+    
+    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+
+@router.delete("/api/kpis/{kpi_id}", response_model=Dict)
+def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
+    """Delete a KPI"""
+    db_kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if db_kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
+    
+    db.delete(db_kpi)
+    db.commit()
+    
+    return {"message": "KPI deleted successfully"}

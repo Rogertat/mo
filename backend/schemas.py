@@ -1,0 +1,280 @@
+from typing import List, Optional, Dict
+from pydantic import BaseModel, EmailStr
+from datetime import datetime
+
+# User Pydantic models
+class UserBase(BaseModel):
+    name: str
+    email: EmailStr
+    role: str
+
+class UserCreate(UserBase):
+    password: str
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class User(UserBase):
+    id: int
+    created_date: datetime
+
+    class Config:
+        orm_mode = True
+
+# Metadata models
+class Platform(BaseModel):
+    id: int
+    name: str
+
+class Industry(BaseModel):
+    id: int
+    name: str
+
+class Environment(BaseModel):
+    id: int
+    name: str
+
+class AnalyticsTool(BaseModel):
+    id: int
+    name: str
+
+# Event Pydantic Models for API
+class EventBase(BaseModel):
+    name: str
+    is_active: Optional[bool] = True
+
+class EventCreate(EventBase):
+    pass
+
+class EventUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class Event(EventBase):
+    id: int
+    
+    class Config:
+        orm_mode = True
+
+# Project Pydantic models
+class ProjectBase(BaseModel):
+    title: str
+    owner: Optional[str] = "Ganesh"
+    xdr_status: Optional[int] = 0
+    tagxpert_status: Optional[int] = 0
+    project_type: Optional[str] = "general"
+    project_name: Optional[str] = None
+    project_description: Optional[str] = None
+    project_industry: Optional[str] = None
+    project_platform: Optional[str] = None
+    project_domain_url: Optional[str] = None
+    project_environment: Optional[str] = None
+    project_analytics_tool: Optional[str] = None
+
+class ProjectCreate(ProjectBase):
+    pass
+
+class ProjectUpdate(BaseModel):
+    title: Optional[str] = None
+    owner: Optional[str] = None
+    xdr_status: Optional[int] = None
+    tagxpert_status: Optional[int] = None
+    project_type: Optional[str] = None
+    project_name: Optional[str] = None
+    project_description: Optional[str] = None
+    project_industry: Optional[str] = None
+    project_platform: Optional[str] = None
+    project_domain_url: Optional[str] = None
+    project_environment: Optional[str] = None
+    project_analytics_tool: Optional[str] = None
+
+class Project(ProjectBase):
+    id: int
+    created_date: str
+    
+    class Config:
+        orm_mode = True
+
+# Base model for common category items
+class CategoryBase(BaseModel):
+    name: str
+    is_active: Optional[bool] = True
+
+class CategoryCreate(CategoryBase):
+    pass
+
+class CategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class MapGoalKpiBase(BaseModel):
+    goal_id_bigint: int
+    kpi_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapGoalKpiCreate(MapGoalKpiBase):
+    pass
+
+class MapGoalKpiUpdate(BaseModel):
+    goal_id_bigint: Optional[int] = None
+    kpi_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapGoalKpiCategoryBase(BaseModel):
+    goal_id_bigint: int
+    kpi_category_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapGoalKpiCategoryCreate(MapGoalKpiCategoryBase):
+    pass
+
+class MapGoalKpiCategoryUpdate(BaseModel):
+    goal_id_bigint: Optional[int] = None
+    kpi_category_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapGoalKpiCategory(MapGoalKpiCategoryBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+class MapGoalKpi(MapGoalKpiBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+class Category(CategoryBase):
+    id: int
+    
+    class Config:
+        orm_mode = True
+
+class MapKpiCategoryKpiBase(BaseModel):
+    kpi_category_id_bigint: int
+    kpi_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiCategoryKpiCreate(MapKpiCategoryKpiBase):
+    pass
+
+class MapKpiCategoryKpiUpdate(BaseModel):
+    kpi_category_id_bigint: Optional[int] = None
+    kpi_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiCategoryKpi(MapKpiCategoryKpiBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# KPI to Metric models
+class MapKpiMetricBase(BaseModel):
+    kpi_id_bigint: int
+    metric_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiMetricCreate(MapKpiMetricBase):
+    pass
+
+class MapKpiMetricUpdate(BaseModel):
+    kpi_id_bigint: Optional[int] = None
+    metric_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiMetric(MapKpiMetricBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# KPI to Dimension models
+class MapKpiDimensionBase(BaseModel):
+    kpi_id_bigint: int
+    dimension_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapKpiDimensionCreate(MapKpiDimensionBase):
+    pass
+
+class MapKpiDimensionUpdate(BaseModel):
+    kpi_id_bigint: Optional[int] = None
+    dimension_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapKpiDimension(MapKpiDimensionBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Metric to Event models
+class MapMetricEventBase(BaseModel):
+    metric_id_bigint: int
+    event_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapMetricEventCreate(MapMetricEventBase):
+    pass
+
+class MapMetricEventUpdate(BaseModel):
+    metric_id_bigint: Optional[int] = None
+    event_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapMetricEvent(MapMetricEventBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Dimension to eVar models
+class MapDimensionEvarBase(BaseModel):
+    dimension_id_bigint: int
+    evar_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapDimensionEvarCreate(MapDimensionEvarBase):
+    pass
+
+class MapDimensionEvarUpdate(BaseModel):
+    dimension_id_bigint: Optional[int] = None
+    evar_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapDimensionEvar(MapDimensionEvarBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
+
+# Dimension to Property models
+class MapDimensionPropertyBase(BaseModel):
+    dimension_id_bigint: int
+    property_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapDimensionPropertyCreate(MapDimensionPropertyBase):
+    pass
+
+class MapDimensionPropertyUpdate(BaseModel):
+    dimension_id_bigint: Optional[int] = None
+    property_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapDimensionProperty(MapDimensionPropertyBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        orm_mode = True
