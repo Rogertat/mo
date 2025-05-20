@@ -195,26 +195,66 @@ class MapDimensionPropertyDB(Base):
 
 # Add this to your models.py file after all the other models
 
+# First, let's update the KpiStructuredDetailsDB model in models.py to include all the necessary columns
+
 class KpiStructuredDetailsDB(Base):
     __tablename__ = "kpi_structured_details"
     
     id = Column(Integer, primary_key=True, index=True)
+    
+    # KPI details
     kpi_id = Column(Integer, nullable=False)
     kpi_name = Column(String(255), nullable=False)
     is_kpi_active = Column(Boolean, default=True)
+    
+    # Project details
+    project_id = Column(Integer, nullable=False)
+    project_title = Column(String(255), nullable=True)
+    project_owner = Column(String(100), nullable=True)
+    project_type = Column(String(50), nullable=True)
+    project_industry = Column(String(100), nullable=True)
+    project_platform = Column(String(100), nullable=True)
+    project_environment = Column(String(50), nullable=True)
+    project_analytics_tool = Column(String(100), nullable=True)
+    
+    # KPI Category mapping
+    kpi_category_id = Column(Integer, nullable=True)
+    kpi_category_name = Column(String(255), nullable=True)
+    
+    # Goal mapping
+    goal_id = Column(Integer, nullable=True)
+    goal_name = Column(String(255), nullable=True)
+    
+    # Metric details
     metric_id = Column(Integer, nullable=False)
     metric_name = Column(String(255), nullable=False)
     is_metric_active = Column(Boolean, default=True)
     events_count = Column(Integer, default=0)
+    
+    # Dimension details
     dimension_id = Column(Integer, nullable=False)
     dimension_name = Column(String(255), nullable=False)
     is_dimension_active = Column(Boolean, default=True)
     evars_count = Column(Integer, default=0)
     properties_count = Column(Integer, default=0)
+    
+    # Event details (main event for the metric)
+    event_id = Column(Integer, nullable=True)
+    event_name = Column(String(255), nullable=True)
+    event_type = Column(String(100), nullable=True)
+    
+    # eVar details (main eVar for the dimension)
+    evar_id = Column(Integer, nullable=True)
+    evar_name = Column(String(255), nullable=True)
+    
+    # Property details (main property for the dimension)
+    property_id = Column(Integer, nullable=True)
+    property_name = Column(String(255), nullable=True)
+    
     created_date = Column(DateTime, default=datetime.utcnow)
     updated_date = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
     # Composite index for faster lookups
     __table_args__ = (
-        Index('idx_kpi_metric_dimension', 'kpi_id', 'metric_id', 'dimension_id'),
+        Index('idx_kpi_project_metric_dimension', 'kpi_id', 'project_id', 'metric_id', 'dimension_id'),
     )
