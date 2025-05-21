@@ -76,7 +76,7 @@ const fetchCompleteDetails = async (kpiId, projectId) => {
 
 const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
   const [inputValue, setInputValue] = useState('');
-
+  const ensuredTags = Array.isArray(tags) ? tags : [];
   // Handle key down events (Enter, comma)
   const handleKeyDown = (e) => {
     if (disabled) return;
@@ -90,12 +90,12 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
   // Add tag function - extracted to make it reusable
   const addTag = () => {
     if (disabled) return;
-    
+
     const value = inputValue.trim();
     if (value) {
       // Check if the tag doesn't already exist
-      if (!tags.includes(value)) {
-        setTags([...tags, value]);
+      if (!ensuredTags.includes(value)) {
+        setTags([...ensuredTags, value]);
       }
       setInputValue('');
     }
@@ -111,14 +111,14 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
   // Remove a tag
   const removeTag = (tagToRemove) => {
     if (disabled) return;
-    const newTags = tags.filter(tag => tag !== tagToRemove);
+    const newTags = ensuredTags.filter(tag => tag !== tagToRemove);
     setTags(newTags);
   };
 
   return (
     <div className="border rounded p-2 bg-white w-full">
       <div className="flex flex-wrap gap-1 mb-2">
-        {tags.map((tag, index) => (
+        {ensuredTags.map((tag, index) => (
           <div key={`${tag}-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center">
             {tag}
             {!disabled && (
@@ -169,27 +169,39 @@ const SelectionPopup = ({
 }) => {
   // Convert complex objects to simple strings for TagInput display
   const extractNames = (items) => {
+    if (!Array.isArray(items)) {
+      console.warn('Expected array for items, received:', items);
+      return [];
+    }
+
     return items.map(item => {
       if (typeof item === 'string') return item;
-      return item.name || item.metric_name || item.dimension_name || 
-             (item.is_custom ? item.name : JSON.stringify(item));
+      return item.name || item.metric_name || item.dimension_name ||
+        (item.is_custom ? item.name : JSON.stringify(item));
     });
   };
 
   // Convert strings back to objects for saving, preserving original objects where possible
   const convertToObjects = (names, originalItems) => {
+    if (!Array.isArray(names) || !Array.isArray(originalItems)) {
+      console.warn('Expected arrays for names and originalItems');
+      return [];
+    }
+
     // Create a map of original items by name for easy lookup
     const originalItemMap = {};
-    
+
     // First populate the map with original items
     originalItems.forEach(item => {
-      const name = typeof item === 'string' ? item : 
-                  (item.name || item.metric_name || item.dimension_name || '');
+      if (!item) return; // Skip null/undefined items
+
+      const name = typeof item === 'string' ? item :
+        (item.name || item.metric_name || item.dimension_name || '');
       if (name) {
         originalItemMap[name] = item;
       }
     });
-    
+
     // Now map each name to its original object or create a new one
     return names.map(name => {
       if (originalItemMap[name]) {
@@ -201,39 +213,46 @@ const SelectionPopup = ({
 
   // Extract names for UI display
   const namesFromSelectedItems = extractNames(selectedItems);
-  
+
   // Initialize state with extracted names
   const [selectedNames, setSelectedNames] = useState(namesFromSelectedItems);
-  const [selectedEvents, setSelectedEvents] = useState([...events]);
-  const [selectedEVars, setSelectedEVars] = useState([...eVars]);
-  const [selectedProps, setSelectedProps] = useState([...props]);
+  const [selectedEvents, setSelectedEvents] = useState(Array.isArray(events) ? [...events] : []);
+  const [selectedEVars, setSelectedEVars] = useState(Array.isArray(eVars) ? [...eVars] : []);
+  const [selectedProps, setSelectedProps] = useState(Array.isArray(props) ? [...props] : []);
 
   // Re-initialize state when props change (when popup opens with new data)
   useEffect(() => {
     // Only update state when the popup opens
     if (isOpen) {
+      console.log('Popup opened with data:', { selectedItems, events, eVars, props });
       // Extract names from objects for display
       const names = extractNames(selectedItems);
-      
+
       // Initialize state with current values
       setSelectedNames(names);
-      setSelectedEvents(events || []);
-      setSelectedEVars(eVars || []);
-      setSelectedProps(props || []);
+      setSelectedEvents(Array.isArray(events) ? [...events] : []);
+      setSelectedEVars(Array.isArray(eVars) ? [...eVars] : []);
+      setSelectedProps(Array.isArray(props) ? [...props] : []);
     }
-  }, [isOpen]); // Only depend on isOpen to prevent infinite loops
+  }, [isOpen, selectedItems, events, eVars, props]); // Updated to include relevant props
 
   if (!isOpen) return null;
 
   const handleSave = () => {
+    console.log('Saving popup data:', {
+      selectedNames,
+      selectedEvents,
+      selectedEVars,
+      selectedProps
+    });
     // Convert names back to objects before saving, preserving original objects
     const updatedItems = convertToObjects(selectedNames, selectedItems);
     onSave(updatedItems);
-    
+
     if (onUpdateEvents) onUpdateEvents(selectedEvents);
     if (onUpdateEVars) onUpdateEVars(selectedEVars);
     if (onUpdateProps) onUpdateProps(selectedProps);
-    
+
     onClose();
   };
 
@@ -360,13 +379,14 @@ const SelectionSummary = ({
   // Helper functions to extract data from complete KPI details
   const extractEvents = (kpiData) => {
     if (!kpiData || !kpiData.metrics || !kpiData.metrics.data) return [];
-    
+
     const allEvents = [];
     kpiData.metrics.data.forEach(metric => {
       if (metric.events && metric.events.data) {
         metric.events.data.forEach(event => {
-          if (event.event_name && !allEvents.includes(event.event_name)) {
-            allEvents.push(event.event_name);
+          const eventName = event.event_name || event.name || '';
+          if (eventName && !allEvents.includes(eventName)) {
+            allEvents.push(eventName);
           }
         });
       }
@@ -376,13 +396,14 @@ const SelectionSummary = ({
 
   const extractEVars = (kpiData) => {
     if (!kpiData || !kpiData.dimensions || !kpiData.dimensions.data) return [];
-    
+
     const allEVars = [];
     kpiData.dimensions.data.forEach(dimension => {
       if (dimension.evars && dimension.evars.data) {
         dimension.evars.data.forEach(evar => {
-          if (evar.evar_name && !allEVars.includes(evar.evar_name)) {
-            allEVars.push(evar.evar_name);
+          const evarName = evar.evar_name || evar.name || '';
+          if (evarName && !allEVars.includes(evarName)) {
+            allEVars.push(evarName);
           }
         });
       }
@@ -392,13 +413,14 @@ const SelectionSummary = ({
 
   const extractProps = (kpiData) => {
     if (!kpiData || !kpiData.dimensions || !kpiData.dimensions.data) return [];
-    
+
     const allProps = [];
     kpiData.dimensions.data.forEach(dimension => {
       if (dimension.properties && dimension.properties.data) {
         dimension.properties.data.forEach(property => {
-          if (property.property_name && !allProps.includes(property.property_name)) {
-            allProps.push(property.property_name);
+          const propName = property.property_name || property.name || '';
+          if (propName && !allProps.includes(propName)) {
+            allProps.push(propName);
           }
         });
       }
@@ -409,57 +431,96 @@ const SelectionSummary = ({
   // Initialize card data when component mounts or when completeData changes
   useEffect(() => {
     const initialCardData = {};
-    
+
+    // First extract all events, eVars, and props from complete data
+    let defaultEvents = [...events];
+    let defaultEVars = [...eVars];
+    let defaultProps = [...props];
+
+    // Add any additional items from completeData
+    Object.values(completeData).forEach(kpiData => {
+      const extractedEvents = extractEvents(kpiData);
+      const extractedEVars = extractEVars(kpiData);
+      const extractedProps = extractProps(kpiData);
+
+      // Merge with existing defaults ensuring uniqueness
+      extractedEvents.forEach(event => {
+        if (!defaultEvents.includes(event)) {
+          defaultEvents.push(event);
+        }
+      });
+
+      extractedEVars.forEach(evar => {
+        if (!defaultEVars.includes(evar)) {
+          defaultEVars.push(evar);
+        }
+      });
+
+      extractedProps.forEach(prop => {
+        if (!defaultProps.includes(prop)) {
+          defaultProps.push(prop);
+        }
+      });
+    });
+
     goals.forEach((goal, goalIndex) => {
       categories.forEach((category, catIndex) => {
         kpis.forEach((kpi, kpiIndex) => {
           const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
           const kpiId = kpi.kpi_id;
-          
+
           // Check if we have complete data for this KPI
           const kpiCompleteData = kpiId && completeData[kpiId];
-          
+
           if (kpiCompleteData) {
             // For each KPI, extract metrics, dimensions, events, eVars, and props
             const extractedEvents = extractEvents(kpiCompleteData);
             const extractedEVars = extractEVars(kpiCompleteData);
             const extractedProps = extractProps(kpiCompleteData);
-            
+
             // Use the complete data for metrics and dimensions
             initialCardData[cardId] = {
               metrics: kpiCompleteData.metrics?.data || [],
               dimensions: kpiCompleteData.dimensions?.data || [],
-              events: extractedEvents,
-              eVars: extractedEVars,
-              props: extractedProps
+              events: extractedEvents.length > 0 ? extractedEvents : defaultEvents,
+              eVars: extractedEVars.length > 0 ? extractedEVars : defaultEVars,
+              props: extractedProps.length > 0 ? extractedProps : defaultProps
             };
           } else {
             // Fall back to the passed in data if no complete data available
             initialCardData[cardId] = {
               metrics: metrics.length > 0 ? [...metrics] : [],
               dimensions: dimensions.length > 0 ? [...dimensions] : [],
-              events: events.length > 0 ? [...events] : [],
-              eVars: eVars.length > 0 ? [...eVars] : [],
-              props: props.length > 0 ? [...props] : []
+              events: defaultEvents,
+              eVars: defaultEVars,
+              props: defaultProps
             };
           }
+          // Ensure all arrays exist even if empty
+          if (!initialCardData[cardId].events) initialCardData[cardId].events = [];
+          if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = [];
+          if (!initialCardData[cardId].props) initialCardData[cardId].props = [];
         });
       });
     });
-    
+
     setCardData(initialCardData);
-  }, [goals, categories, kpis, completeData]);
+  }, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData])
 
   // Debug function - logs card data for debugging
   const debugCardData = (cardId) => {
-    if (!cardId || !cardData[cardId]) return;
-    
+    console.log('Card ID:', cardId);
+    if (!cardId || !cardData[cardId]) {
+      console.log('Card data not found for this ID');
+      return;
+    }
+
     console.log('Card data for', cardId, ':', {
-      metrics: cardData[cardId].metrics,
-      dimensions: cardData[cardId].dimensions,
-      events: cardData[cardId].events,
-      eVars: cardData[cardId].eVars,
-      props: cardData[cardId].props
+      metrics: cardData[cardId].metrics || [],
+      dimensions: cardData[cardId].dimensions || [],
+      events: cardData[cardId].events || [],
+      eVars: cardData[cardId].eVars || [],
+      props: cardData[cardId].props || []
     });
   };
 
@@ -473,13 +534,23 @@ const SelectionSummary = ({
 
   // Update card data for a specific field
   const updateCardData = (cardId, field, value) => {
-    setCardData(prev => ({
-      ...prev,
-      [cardId]: {
-        ...prev[cardId],
-        [field]: value
+    setCardData(prev => {
+      // Make sure the card exists
+      if (!prev[cardId]) {
+        console.warn(`Card ID ${cardId} not found in cardData`);
+        return prev;
       }
-    }));
+      console.log(`Updating ${field} for card ${cardId}:`, value);
+      // Create updated state
+      const updated = {
+        ...prev,
+        [cardId]: {
+          ...prev[cardId],
+          [field]: value
+        }
+      };
+      return updated;
+    });
   };
 
   // Open metrics popup
@@ -536,11 +607,11 @@ const SelectionSummary = ({
     // Call the parent function to update the selections
     if (onUpdateSelections) {
       onUpdateSelections({
-        metrics: [...currentCardData.metrics],
-        dimensions: [...currentCardData.dimensions],
-        events: [...currentCardData.events],
-        eVars: [...currentCardData.eVars],
-        props: [...currentCardData.props]
+        metrics: [...(currentCardData.metrics || [])],
+        dimensions: [...(currentCardData.dimensions || [])],
+        events: [...(currentCardData.events || [])],
+        eVars: [...(currentCardData.eVars || [])],
+        props: [...(currentCardData.props || [])]
       });
     }
 
@@ -549,7 +620,8 @@ const SelectionSummary = ({
   };
 
   const getDisplayName = (item) => {
-    return item.name || item.metric_name || item.dimension_name || item;
+    if (!item) return '';
+    return typeof item === 'string' ? item : (item.name || item.metric_name || item.dimension_name || JSON.stringify(item));
   };
 
   return (
@@ -595,15 +667,15 @@ const SelectionSummary = ({
                 <div className="grid grid-cols-[40%,20%,20%,20%] gap-4 mb-4 border-b pb-4">
                   <div className='flex'>
                     <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
-                    <p className="text-black text-sm ml-1">{goal.name || goal}</p>
+                    <p className="text-black text-sm ml-1">{getDisplayName(goal)}</p>
                   </div>
                   <div className='flex'>
                     <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
-                    <p className="text-black text-sm ml-1">{category.kpi_category_name || category}</p>
+                    <p className="text-black text-sm ml-1">{category.kpi_category_name || getDisplayName(category)}</p>
                   </div>
                   <div className='flex'>
                     <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
-                    <p className="text-black text-sm ml-1">{kpi.kpi_name || kpi}</p>
+                    <p className="text-black text-sm ml-1">{kpi.kpi_name || getDisplayName(kpi)}</p>
                   </div>
                   <div className='flex flex-col items-center self-start space-y-2'>
                     {isEditing ? (
@@ -656,7 +728,7 @@ const SelectionSummary = ({
                           {cardEvents.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
                               {cardEvents.map((event, index) => (
-                                <div key={index} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                                <div key={`event-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
                                   {event}
                                 </div>
                               ))}
@@ -703,7 +775,7 @@ const SelectionSummary = ({
                           {cardEVars.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
                               {cardEVars.map((eVar, index) => (
-                                <div key={index} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                                <div key={`evar-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
                                   {eVar}
                                 </div>
                               ))}
@@ -717,7 +789,7 @@ const SelectionSummary = ({
                           {cardProps.length > 0 ? (
                             <div className="flex flex-wrap gap-1">
                               {cardProps.map((prop, index) => (
-                                <div key={index} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                                <div key={`prop-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
                                   {prop}
                                 </div>
                               ))}
@@ -788,7 +860,7 @@ const ProjectDetailsScreen = () => {
   const [kpis, setKpis] = useState([]);
   const [metrics, setMetrics] = useState([]);
   const [dimensions, setDimensions] = useState([]);
-  
+
   // State for selections (without localStorage persistence)
   const [selectedGoals, setSelectedGoals] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
@@ -808,14 +880,14 @@ const ProjectDetailsScreen = () => {
 
   // Complete KPI data for summary view
   const [completeKpiData, setCompleteKpiData] = useState({});
-  
+
   // Loading states
   const [isLoadingGoals, setIsLoadingGoals] = useState(false);
   const [isLoadingCategories, setIsLoadingCategories] = useState(false);
   const [isLoadingKpis, setIsLoadingKpis] = useState(false);
   const [isLoadingMetricsAndDimensions, setIsLoadingMetricsAndDimensions] = useState(false);
   const [isLoadingCompleteDetails, setIsLoadingCompleteDetails] = useState(false);
-  
+
   // Export state
   const [isExporting, setIsExporting] = useState(false);
   // Show summary state
@@ -836,7 +908,7 @@ const ProjectDetailsScreen = () => {
       try {
         const fetchedGoals = await fetchGoals();
         setGoals(fetchedGoals);
-        
+
         // Initialize color map for goals
         const colorMap = {};
         fetchedGoals.forEach((goal, index) => {
@@ -869,12 +941,12 @@ const ProjectDetailsScreen = () => {
           const goalId = goal.id;
           if (goalId) {
             const categories = await fetchKpiCategoriesByGoal(goalId);
-            
+
             // Map each category to its parent goal
             categories.forEach(category => {
               categoryToGoalMap[category.kpi_category_id] = goalId;
             });
-            
+
             allCategories.push(...categories);
           }
         }
@@ -908,12 +980,12 @@ const ProjectDetailsScreen = () => {
           const categoryId = category.kpi_category_id;
           if (categoryId) {
             const fetchedKpis = await fetchKpisByCategory(categoryId);
-            
+
             // Map each KPI to its parent category
             fetchedKpis.forEach(kpi => {
               kpiToCategoryMap[kpi.kpi_id] = categoryId;
             });
-            
+
             allKpis.push(...fetchedKpis);
           }
         }
@@ -949,9 +1021,9 @@ const ProjectDetailsScreen = () => {
         for (const kpi of selectedKPIs) {
           const kpiId = kpi.kpi_id;
           if (kpiId) {
-            const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = 
+            const { metrics: fetchedMetrics, dimensions: fetchedDimensions } =
               await fetchMetricsAndDimensions(kpiId);
-            
+
             // Add unique metrics and dimensions to the collections
             fetchedMetrics.forEach(metric => {
               if (!allMetrics.some(m => m.metric_id === metric.metric_id)) {
@@ -959,7 +1031,7 @@ const ProjectDetailsScreen = () => {
                 metricToKpiMap[metric.metric_id] = kpiId;
               }
             });
-            
+
             fetchedDimensions.forEach(dimension => {
               if (!allDimensions.some(d => d.dimension_id === dimension.dimension_id)) {
                 allDimensions.push(dimension);
@@ -968,17 +1040,17 @@ const ProjectDetailsScreen = () => {
             });
           }
         }
-        
+
         // Update state with unique collections
         setMetrics(allMetrics);
         setDimensions(allDimensions);
         setMetricKpiMap(metricToKpiMap);
         setDimensionKpiMap(dimensionToKpiMap);
-        
+
         // Automatically select all metrics and dimensions when fetched
         setSelectedMetrics(allMetrics);
         setSelectedDimensions(allDimensions);
-        
+
       } catch (error) {
         console.error('Error fetching metrics and dimensions:', error);
       }
@@ -994,45 +1066,48 @@ const ProjectDetailsScreen = () => {
     const allEvents = [];
     const allEVars = [];
     const allProps = [];
-    
+
     Object.values(completeData).forEach(kpiData => {
       // Extract events from metrics
       if (kpiData.metrics && kpiData.metrics.data) {
         kpiData.metrics.data.forEach(metric => {
           if (metric.events && metric.events.data) {
             metric.events.data.forEach(event => {
-              if (event.event_name && !allEvents.includes(event.event_name)) {
-                allEvents.push(event.event_name);
+              const eventName = event.event_name || event.name || '';
+              if (eventName && !allEvents.includes(eventName)) {
+                allEvents.push(eventName);
               }
             });
           }
         });
       }
-      
+
       // Extract eVars and props from dimensions
       if (kpiData.dimensions && kpiData.dimensions.data) {
         kpiData.dimensions.data.forEach(dimension => {
           // Extract eVars
           if (dimension.evars && dimension.evars.data) {
             dimension.evars.data.forEach(evar => {
-              if (evar.evar_name && !allEVars.includes(evar.evar_name)) {
-                allEVars.push(evar.evar_name);
+              const evarName = evar.evar_name || evar.name || '';
+              if (evarName && !allEVars.includes(evarName)) {
+                allEVars.push(evarName);
               }
             });
           }
-          
+
           // Extract props
           if (dimension.properties && dimension.properties.data) {
             dimension.properties.data.forEach(property => {
-              if (property.property_name && !allProps.includes(property.property_name)) {
-                allProps.push(property.property_name);
+              const propName = property.property_name || property.name || '';
+              if (propName && !allProps.includes(propName)) {
+                allProps.push(propName);
               }
             });
           }
         });
       }
     });
-    
+
     return { allEvents, allEVars, allProps };
   };
 
@@ -1047,20 +1122,30 @@ const ProjectDetailsScreen = () => {
       for (const kpi of selectedKPIs) {
         const kpiId = kpi.kpi_id;
         if (kpiId) {
-          const details = await fetchCompleteDetails(kpiId, projectId);
-          detailsData[kpiId] = details;
+          try {
+            const details = await fetchCompleteDetails(kpiId, projectId);
+            if (details) {
+              console.log(`Loaded complete details for KPI ${kpiId}:`, details);
+              detailsData[kpiId] = details;
+            }
+          } catch (error) {
+            console.error(`Error fetching complete details for KPI ${kpiId}:`, error);
+          }
         }
       }
-      
       // Extract events, eVars, and props from complete details
       const { allEvents, allEVars, allProps } = extractDetailsData(detailsData);
-      
+      console.log("Extracted data from complete details:", {
+        events: allEvents,
+        eVars: allEVars,
+        props: allProps
+      });
       // Update state with extracted data
       setSelectedEvents(allEvents);
       setSelectedEVars(allEVars);
       setSelectedProps(allProps);
     } catch (error) {
-      console.error('Error fetching complete details:', error);
+      console.error('Error in loadCompleteDetails:', error);
     }
 
     setIsLoadingCompleteDetails(false);
@@ -1070,7 +1155,7 @@ const ProjectDetailsScreen = () => {
   // Get background color class based on the goal
   const getBackgroundColorClass = (itemId, itemType) => {
     let goalId;
-    
+
     // Determine the parent goal based on the item type
     if (itemType === 'goal') {
       goalId = itemId;
@@ -1080,12 +1165,12 @@ const ProjectDetailsScreen = () => {
       const categoryId = kpiCategoryMap[itemId];
       goalId = categoryGoalMap[categoryId];
     }
-    
+
     // Return the appropriate color class
     if (goalId && goalColorMap[goalId]) {
       return goalColorMap[goalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
     }
-    
+
     return '';
   };
 
@@ -1171,154 +1256,13 @@ const ProjectDetailsScreen = () => {
       // Create workbook
       const wb = XLSX.utils.book_new();
 
-      // Create headers for the Excel file - removed "Type" column
-      const headers = [
-        "Goal",
-        "KPI Category",
-        "KPI",
-        // "Type", - Removed
-        "Metric",
-        "Dimension",
-        "Event",
-        "eVar",
-        "Prop",
-        "Context",
-        "Analytics Name"
-      ];
-
-      // Set up initial data with headers
-      const mappingData = [headers];
-
-      // Process all possible combinations of selections
-      for (const goal of selectedGoals) {
-        for (const category of selectedCategories) {
-          for (const kpi of selectedKPIs) {
-            const goalName = goal.name || goal;
-            const categoryName = category.kpi_category_name || category;
-            const kpiName = kpi.kpi_name || kpi;
-            
-            // Process metrics
-            for (const metric of selectedMetrics) {
-              const metricName = metric.metric_name || metric;
-              // Add a row for each metric - without Type column
-              mappingData.push([
-                goalName,
-                categoryName,
-                kpiName,
-                // "Metrics", - Removed
-                metricName,
-                "", // No dimension
-                "", // No event
-                "", // No eVar
-                "", // No prop
-                "", // Context (empty)
-                ""  // Analytics Name (empty)
-              ]);
-            }
-
-            // Add events if any
-            for (const event of selectedEvents) {
-              mappingData.push([
-                goalName,
-                categoryName,
-                kpiName,
-                // "Metrics", - Removed
-                "",
-                "", // No dimension
-                event,
-                "", // No eVar
-                "", // No prop
-                "", // Context (empty)
-                ""  // Analytics Name (empty)
-              ]);
-            }
-
-            // Process dimensions
-            for (const dimension of selectedDimensions) {
-              const dimensionName = dimension.dimension_name || dimension;
-              // Add a row for each dimension - without Type column
-              mappingData.push([
-                goalName,
-                categoryName,
-                kpiName,
-                // "Dimension", - Removed
-                "", // No metric
-                dimensionName,
-                "", // No event
-                "", // No eVar
-                "", // No prop
-                "", // Context (empty)
-                ""  // Analytics Name (empty)
-              ]);
-            }
-
-            // Add eVars if any
-            for (const eVar of selectedEVars) {
-              mappingData.push([
-                goalName,
-                categoryName,
-                kpiName,
-                // "Dimension", - Removed
-                "", // No metric
-                "",
-                "", // No event
-                eVar,
-                "", // No prop
-                "", // Context (empty)
-                ""  // Analytics Name (empty)
-              ]);
-            }
-
-            // Add props if any
-            for (const prop of selectedProps) {
-              mappingData.push([
-                goalName,
-                categoryName,
-                kpiName,
-                // "Dimension", - Removed
-                "", // No metric
-                "",
-                "", // No event
-                "", // No eVar
-                prop,
-                "", // Context (empty)
-                ""  // Analytics Name (empty)
-              ]);
-            }
-          }
-        }
-      }
-
-      // If no rows were added, add an empty row
-      if (mappingData.length === 1) {
-        mappingData.push(Array(headers.length).fill(""));
-      }
-
-      // Create worksheet from the data
-      const ws = XLSX.utils.aoa_to_sheet(mappingData);
-
-      // Add column widths for better readability
-      const colWidths = [
-        { wch: 25 }, // Goal
-        { wch: 20 }, // KPI Category
-        { wch: 25 }, // KPI
-        // { wch: 15 }, // Type - Removed
-        { wch: 15 }, // Metric
-        { wch: 25 }, // Dimension
-        { wch: 15 }, // Event
-        { wch: 15 }, // eVar
-        { wch: 15 }, // Prop
-        { wch: 15 }, // Context
-        { wch: 20 }, // Analytics Name
-      ];
-
-      ws['!cols'] = colWidths;
-
-      // Add the sheet to the workbook
-      XLSX.utils.book_append_sheet(wb, ws, 'KPI Mapping');
+      // Create the three specific sheets based on required Adobe Analytics format
+      createEvarsSheet(wb);
+      createPropsSheet(wb);
+      createEventsSheet(wb);
 
       // Generate filename
-      const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_KPI_Mapping_${new Date().toISOString().split('T')[0]}.xlsx`;
+      const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_Adobe_Analytics_Mapping_${new Date().toISOString().split('T')[0]}.xlsx`;
 
       // Write and download the file
       XLSX.writeFile(wb, fileName);
@@ -1332,7 +1276,545 @@ const ProjectDetailsScreen = () => {
       alert('Failed to export to Excel. Please try again.');
     }
   };
+  // Create eVars sheet with complete details data
+  const createEvarsSheet = (wb) => {
+    // Headers for eVars sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "eVar",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Expiration",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Key Notes"
+    ];
 
+    // Set up initial data with headers
+    const data = [headers];
+
+    // Track which eVars we've already processed to avoid duplicates
+    const processedEVars = new Set();
+
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Get the goals from complete data
+      const goals = kpiCompleteData.goals?.data || [];
+
+      // Process dimensions for eVars
+      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+        kpiCompleteData.dimensions.data.forEach(dimension => {
+          const dimensionName = dimension.name || '';
+
+          // For each dimension, process its eVars
+          if (dimension.evars && dimension.evars.data) {
+            dimension.evars.data.forEach(evar => {
+              const evarName = evar.name || '';
+
+              if (evarName && !processedEVars.has(evarName)) {
+                processedEVars.add(evarName);
+
+                // For each eVar, create a row for each goal+category combination
+                kpiCategories.forEach(category => {
+                  goals.forEach(goal => {
+                    data.push([
+                      goal.name || '',
+                      category.name || '',
+                      kpiName,
+                      '',  // Metric (eVars don't directly relate to metrics)
+                      dimensionName,
+                      evarName,
+                      evar.context || '',
+                      evar.adobe_analytics_name || '',
+                      evar.status || '',
+                      evar.expiration || '',
+                      kpiCompleteData.project?.project_platform || '',  // Platforms
+                      evar.description || '',
+                      evar.where_when_to_set || '',
+                      evar.set_example || '',
+                      evar.key_notes || ''
+                    ]);
+                  });
+                });
+              }
+            });
+          }
+        });
+      }
+    }
+
+    // Add manually added eVars
+    selectedEVars.forEach(evarName => {
+      if (!processedEVars.has(evarName)) {
+        processedEVars.add(evarName);
+
+        // For custom eVars, add one row with project details
+        if (project) {
+          data.push([
+            '',  // Goal
+            '',  // KPI Category
+            '',  // KPI
+            '',  // Metric
+            '',  // Dimension
+            evarName,
+            '',  // Context
+            '',  // Adobe Analytics Name
+            '',  // Status
+            '',  // Expiration
+            project.project_platform || '',  // Platforms
+            '',  // Description
+            '',  // Where & When to Set
+            '',  // Set Example
+            ''   // Key Notes
+          ]);
+        }
+      }
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // eVar
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Expiration
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply styles to the worksheet
+    applyWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'eVars');
+  };
+
+  // Create props sheet with complete details data
+  const createPropsSheet = (wb) => {
+    // Headers for props sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "prop",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Path",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Reports & Analytics",
+      "Key Notes"
+    ];
+
+    // Set up initial data with headers
+    const data = [headers];
+
+    // Track which props we've already processed
+    const processedProps = new Set();
+
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Get the goals from complete data
+      const goals = kpiCompleteData.goals?.data || [];
+
+      // Process dimensions for props
+      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+        kpiCompleteData.dimensions.data.forEach(dimension => {
+          const dimensionName = dimension.name || '';
+
+          // For each dimension, process its properties
+          if (dimension.properties && dimension.properties.data) {
+            dimension.properties.data.forEach(prop => {
+              const propName = prop.property_name || prop.name || '';
+
+              if (propName && !processedProps.has(propName)) {
+                processedProps.add(propName);
+
+                // For each prop, create a row for each goal+category combination
+                kpiCategories.forEach(category => {
+                  goals.forEach(goal => {
+                    data.push([
+                      goal.name || '',
+                      category.name || '',
+                      kpiName,
+                      '',  // Metric (props don't directly relate to metrics)
+                      dimensionName,
+                      propName,
+                      prop.context || '',
+                      prop.adobe_analytics_name || '',
+                      prop.status || '',
+                      prop.path || '',
+                      kpiCompleteData.project?.project_platform || '',  // Platforms
+                      prop.description || '',
+                      prop.where_when_to_set || '',
+                      prop.set_example || '',
+                      prop.reports_and_analytics || '',
+                      prop.key_notes || ''
+                    ]);
+                  });
+                });
+              }
+            });
+          }
+        });
+      }
+    }
+
+    // Add manually added props
+    selectedProps.forEach(propName => {
+      if (!processedProps.has(propName)) {
+        processedProps.add(propName);
+
+        // For custom props, add one row with project details
+        if (project) {
+          data.push([
+            '',  // Goal
+            '',  // KPI Category
+            '',  // KPI
+            '',  // Metric
+            '',  // Dimension
+            propName,
+            '',  // Context
+            '',  // Adobe Analytics Name
+            '',  // Status
+            '',  // Path
+            project.project_platform || '',  // Platforms
+            '',  // Description
+            '',  // Where & When to Set
+            '',  // Set Example
+            '',  // Reports & Analytics
+            ''   // Key Notes
+          ]);
+        }
+      }
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // prop
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Path
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Reports & Analytics
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply styles to the worksheet
+    applyWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'props');
+  };
+
+  // Create events sheet with complete details data
+  const createEventsSheet = (wb) => {
+    // Headers for events sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "Event",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Type",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Key Notes"
+    ];
+
+    // Set up initial data with headers
+    const data = [headers];
+
+    // Track which events we've already processed
+    const processedEvents = new Set();
+
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Get the goals from complete data
+      const goals = kpiCompleteData.goals?.data || [];
+
+      // Process metrics for events
+      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+        kpiCompleteData.metrics.data.forEach(metric => {
+          const metricName = metric.name || '';
+
+          // For each metric, process its events
+          if (metric.events && metric.events.data) {
+            metric.events.data.forEach(event => {
+              const eventName = event.event_name || event.name || '';
+
+              if (eventName && !processedEvents.has(eventName)) {
+                processedEvents.add(eventName);
+
+                // For each event, create a row for each goal+category combination
+                kpiCategories.forEach(category => {
+                  goals.forEach(goal => {
+                    data.push([
+                      goal.name || '',
+                      category.name || '',
+                      kpiName,
+                      metricName,
+                      '',  // Dimension (events don't directly relate to dimensions)
+                      eventName,
+                      event.context || '',
+                      event.adobe_analytics_name || '',
+                      event.status || '',
+                      event.type || '',
+                      kpiCompleteData.project?.project_platform || '',  // Platforms
+                      event.description || '',
+                      event.where_when_to_set || '',
+                      event.set_example || '',
+                      event.key_notes || ''
+                    ]);
+                  });
+                });
+              }
+            });
+          }
+        });
+      }
+    }
+
+    // Add manually added events
+    selectedEvents.forEach(eventName => {
+      if (!processedEvents.has(eventName)) {
+        processedEvents.add(eventName);
+
+        // For custom events, add one row with project details
+        if (project) {
+          data.push([
+            '',  // Goal
+            '',  // KPI Category
+            '',  // KPI
+            '',  // Metric 
+            '',  // Dimension
+            eventName,
+            '',  // Context
+            '',  // Adobe Analytics Name
+            '',  // Status
+            '',  // Type
+            project.project_platform || '',  // Platforms
+            '',  // Description
+            '',  // Where & When to Set
+            '',  // Set Example
+            ''   // Key Notes
+          ]);
+        }
+      }
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // Event
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Type
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply styles to the worksheet
+    applyWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'events');
+  };
+
+  // Enhanced function to apply styles to worksheet cells
+  const applyWorksheetStyles = (ws, rowCount) => {
+    if (!ws['!rows']) ws['!rows'] = [];
+
+    // Set header row height
+    ws['!rows'][0] = { hpt: 24 }; // Header row height (24pt)
+
+    // Get the range of cells in the worksheet
+    const range = XLSX.utils.decode_range(ws['!ref']);
+
+    // Style all cells in the worksheet
+    for (let R = 0; R <= range.e.r; ++R) {
+      // Add row height for data rows
+      if (R > 0) {
+        ws['!rows'][R] = { hpt: 18 }; // Data row height (18pt)
+      }
+
+      for (let C = 0; C <= range.e.c; ++C) {
+        const cell_address = { c: C, r: R };
+        const cell_ref = XLSX.utils.encode_cell(cell_address);
+
+        if (!ws[cell_ref]) continue;
+
+        // Create style object if it doesn't exist
+        if (!ws[cell_ref].s) ws[cell_ref].s = {};
+
+        // Apply default cell styling
+        ws[cell_ref].s = {
+          ...ws[cell_ref].s,
+          border: {
+            top: { style: 'thin', color: { rgb: "D3D3D3" } },
+            bottom: { style: 'thin', color: { rgb: "D3D3D3" } },
+            left: { style: 'thin', color: { rgb: "D3D3D3" } },
+            right: { style: 'thin', color: { rgb: "D3D3D3" } }
+          },
+          alignment: {
+            vertical: 'center',
+            wrapText: true
+          },
+          font: { name: 'Calibri', sz: 11 }
+        };
+
+        // Header row - Apply special styling
+        if (R === 0) {
+          ws[cell_ref].s = {
+            ...ws[cell_ref].s,
+            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+            font: {
+              name: 'Calibri',
+              sz: 12,
+              bold: true,
+              color: { rgb: "FFFFFF" } // White text
+            },
+            alignment: {
+              horizontal: 'center',
+              vertical: 'center'
+            }
+          };
+        }
+        // Alternating row colors for better readability
+        else if (R % 2 === 1) {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } }; // Light blue for odd rows
+        } else {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } }; // White for even rows
+        }
+      }
+    }
+  };
+
+  // Helper function to check if a value is empty/null
+  const isEmpty = (value) => {
+    return value === undefined || value === null || value === '';
+  };
+
+  // Style header row
+  const styleHeaderRow = (ws) => {
+    if (!ws['!rows']) ws['!rows'] = [];
+    ws['!rows'][0] = { hpt: 20 }; // Set header row height
+
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    for (let C = range.s.c; C <= range.e.c; ++C) {
+      const cell_address = { c: C, r: 0 };
+      const cell_ref = XLSX.utils.encode_cell(cell_address);
+      if (!ws[cell_ref]) continue;
+      ws[cell_ref].s = {
+        fill: { fgColor: { rgb: "EAEAEA" } },
+        font: { bold: true },
+        alignment: { horizontal: "center", vertical: "center" }
+      };
+    }
+  };
   // Toggle summary view
   const toggleSummary = async () => {
     // If going to summary view, fetch complete KPI details
@@ -1342,7 +1824,7 @@ const ProjectDetailsScreen = () => {
       setCompleteKpiData(detailsData);
       setIsLoadingCompleteDetails(false);
     }
-    
+
     setShowSummary(!showSummary);
   };
 
@@ -1393,7 +1875,7 @@ const ProjectDetailsScreen = () => {
         </div>
       );
     }
-    
+
     return (
       <SelectionSummary
         goals={selectedGoals}
@@ -1467,10 +1949,10 @@ const ProjectDetailsScreen = () => {
                 {goals.map((goal, index) => {
                   const isSelected = selectedGoals.some(g => g.id === goal.id);
                   const bgColorClass = goalColorMap[goal.id] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
-                  
+
                   return (
-                    <div 
-                      key={goal.id} 
+                    <div
+                      key={goal.id}
                       className={`flex items-start bg-flow-norm ${bgColorClass}`}
                     >
                       <input
@@ -1501,12 +1983,12 @@ const ProjectDetailsScreen = () => {
                   {kpiCategories.map((category) => {
                     const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
                     const parentGoalId = categoryGoalMap[category.kpi_category_id];
-                    const bgColorClass = parentGoalId ? 
+                    const bgColorClass = parentGoalId ?
                       (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-                    
+
                     return (
-                      <div 
-                        key={category.kpi_category_id} 
+                      <div
+                        key={category.kpi_category_id}
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1539,12 +2021,12 @@ const ProjectDetailsScreen = () => {
                     const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
                     const categoryId = kpiCategoryMap[kpi.kpi_id];
                     const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-                    const bgColorClass = parentGoalId ? 
+                    const bgColorClass = parentGoalId ?
                       (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-                    
+
                     return (
-                      <div 
-                        key={kpi.kpi_id} 
+                      <div
+                        key={kpi.kpi_id}
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1575,10 +2057,10 @@ const ProjectDetailsScreen = () => {
                 <div className="space-y-2">
                   {metrics.map((metric) => {
                     const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
-                    
+
                     // Get the parent KPI ID directly from our mapping
                     const kpiId = metricKpiMap[metric.metric_id];
-                    
+
                     // Get the color based on the KPI's parent goal
                     let bgColorClass = '';
                     if (kpiId) {
@@ -1588,10 +2070,10 @@ const ProjectDetailsScreen = () => {
                         bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
                       }
                     }
-                    
+
                     return (
-                      <div 
-                        key={metric.metric_id} 
+                      <div
+                        key={metric.metric_id}
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
@@ -1622,10 +2104,10 @@ const ProjectDetailsScreen = () => {
                 <div className="space-y-2">
                   {dimensions.map((dimension) => {
                     const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
-                    
+
                     // Get the parent KPI ID directly from our mapping
                     const kpiId = dimensionKpiMap[dimension.dimension_id];
-                    
+
                     // Get the color based on the KPI's parent goal
                     let bgColorClass = '';
                     if (kpiId) {
@@ -1635,10 +2117,10 @@ const ProjectDetailsScreen = () => {
                         bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
                       }
                     }
-                    
+
                     return (
-                      <div 
-                        key={dimension.dimension_id} 
+                      <div
+                        key={dimension.dimension_id}
                         className={`flex items-start bg-flow-norm ${bgColorClass}`}
                       >
                         <input
