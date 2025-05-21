@@ -1177,37 +1177,145 @@ const ProjectDetailsScreen = () => {
   };
 
   // Toggle goal selection
-  const handleGoalToggle = (goal) => {
-    let newSelectedGoals;
-    if (selectedGoals.some(g => g.id === goal.id)) {
-      newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
-    } else {
-      newSelectedGoals = [...selectedGoals, goal];
-    }
-    setSelectedGoals(newSelectedGoals);
-  };
+  // Toggle goal selection with cascading uncheck
+const handleGoalToggle = (goal) => {
+  let newSelectedGoals;
+  
+  // Check if we're unchecking
+  const isUnchecking = selectedGoals.some(g => g.id === goal.id);
+  
+  if (isUnchecking) {
+    // Remove this goal
+    newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
+    
+    // Find categories that belong to this goal and filter them out
+    const newSelectedCategories = selectedCategories.filter(category => {
+      const categoryGoalId = categoryGoalMap[category.kpi_category_id];
+      return categoryGoalId !== goal.id;
+    });
+    
+    // Find KPIs that belong to the removed categories and filter them out
+    const newSelectedKPIs = selectedKPIs.filter(kpi => {
+      const categoryId = kpiCategoryMap[kpi.kpi_id];
+      const categoryGoalId = categoryGoalMap[categoryId];
+      return categoryGoalId !== goal.id;
+    });
+    
+    // Find metrics that belong to the removed KPIs and filter them out
+    const newSelectedMetrics = selectedMetrics.filter(metric => {
+      const kpiId = metricKpiMap[metric.metric_id];
+      if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+      
+      const categoryId = kpiCategoryMap[kpiId];
+      if (!categoryId) return true; // Keep metrics whose KPI doesn't have a mapped category
+      
+      const categoryGoalId = categoryGoalMap[categoryId];
+      return categoryGoalId !== goal.id;
+    });
+    
+    // Find dimensions that belong to the removed KPIs and filter them out
+    const newSelectedDimensions = selectedDimensions.filter(dimension => {
+      const kpiId = dimensionKpiMap[dimension.dimension_id];
+      if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+      
+      const categoryId = kpiCategoryMap[kpiId];
+      if (!categoryId) return true; // Keep dimensions whose KPI doesn't have a mapped category
+      
+      const categoryGoalId = categoryGoalMap[categoryId];
+      return categoryGoalId !== goal.id;
+    });
+    
+    // Update all states
+    setSelectedCategories(newSelectedCategories);
+    setSelectedKPIs(newSelectedKPIs);
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
+  } else {
+    // Just add this goal to selection
+    newSelectedGoals = [...selectedGoals, goal];
+  }
+  
+  // Update goals selection
+  setSelectedGoals(newSelectedGoals);
+};
 
   // Toggle category selection
-  const handleCategoryToggle = (category) => {
-    let newSelectedCategories;
-    if (selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id)) {
-      newSelectedCategories = selectedCategories.filter(c => c.kpi_category_id !== category.kpi_category_id);
-    } else {
-      newSelectedCategories = [...selectedCategories, category];
-    }
-    setSelectedCategories(newSelectedCategories);
-  };
+const handleCategoryToggle = (category) => {
+  let newSelectedCategories;
+  
+  // Check if we're unchecking
+  const isUnchecking = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
+  
+  if (isUnchecking) {
+    // Remove this category
+    newSelectedCategories = selectedCategories.filter(c => c.kpi_category_id !== category.kpi_category_id);
+    
+    // Find KPIs that belong to this category and filter them out
+    const newSelectedKPIs = selectedKPIs.filter(kpi => {
+      return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id;
+    });
+    
+    // Find metrics that belong to the removed KPIs and filter them out
+    const newSelectedMetrics = selectedMetrics.filter(metric => {
+      const kpiId = metricKpiMap[metric.metric_id];
+      if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+      
+      return kpiCategoryMap[kpiId] !== category.kpi_category_id;
+    });
+    
+    // Find dimensions that belong to the removed KPIs and filter them out
+    const newSelectedDimensions = selectedDimensions.filter(dimension => {
+      const kpiId = dimensionKpiMap[dimension.dimension_id];
+      if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+      
+      return kpiCategoryMap[kpiId] !== category.kpi_category_id;
+    });
+    
+    // Update all states
+    setSelectedKPIs(newSelectedKPIs);
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
+  } else {
+    // Just add this category to selection
+    newSelectedCategories = [...selectedCategories, category];
+  }
+  
+  // Update categories selection
+  setSelectedCategories(newSelectedCategories);
+};
 
   // Toggle KPI selection
-  const handleKPIToggle = (kpi) => {
-    let newSelectedKPIs;
-    if (selectedKPIs.some(k => k.kpi_id === kpi.kpi_id)) {
-      newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
-    } else {
-      newSelectedKPIs = [...selectedKPIs, kpi];
-    }
-    setSelectedKPIs(newSelectedKPIs);
-  };
+const handleKPIToggle = (kpi) => {
+  let newSelectedKPIs;
+  
+  // Check if we're unchecking
+  const isUnchecking = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
+  
+  if (isUnchecking) {
+    // Remove this KPI
+    newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
+    
+    // Find metrics that belong to this KPI and filter them out
+    const newSelectedMetrics = selectedMetrics.filter(metric => {
+      return metricKpiMap[metric.metric_id] !== kpi.kpi_id;
+    });
+    
+    // Find dimensions that belong to this KPI and filter them out
+    const newSelectedDimensions = selectedDimensions.filter(dimension => {
+      return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id;
+    });
+    
+    // Update metric and dimension states
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
+  } else {
+    // Just add this KPI to selection
+    newSelectedKPIs = [...selectedKPIs, kpi];
+  }
+  
+  // Update KPIs selection
+  setSelectedKPIs(newSelectedKPIs);
+};
 
   // Toggle metric selection
   const handleMetricToggle = (metric) => {
@@ -2259,7 +2367,8 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
           {isLoadingGoals ? (
             <p className="text-gray-500 text-sm">Loading goals...</p>
           ) : (
-            <div className="space-y-2 flex-1 overflow-y-auto cst-scroll-thin">
+            <div className="flex-1 overflow-y-auto cst-scroll-thin">
+              <div className="space-y-2 py-1">
               {goals.map((goal, index) => {
                 const isSelected = selectedGoals.some(g => g.id === goal.id);
                 const bgColorClass = goalColorMap[goal.id] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
@@ -2282,6 +2391,7 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
@@ -2293,7 +2403,8 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
             {isLoadingCategories ? (
               <p className="text-gray-500 text-sm">Loading categories...</p>
             ) : (
-              <div className="space-y-2 flex-1 overflow-y-auto cst-scroll-thin">
+              <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                <div className="space-y-2 py-1">
                 {kpiCategories.map((category) => {
                   const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
                   const parentGoalId = categoryGoalMap[category.kpi_category_id];
@@ -2318,6 +2429,7 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
           </div>
@@ -2330,7 +2442,8 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
             {isLoadingKpis ? (
               <p className="text-gray-500 text-sm">Loading KPIs...</p>
             ) : (
-              <div className="space-y-2 flex-1 overflow-y-auto cst-scroll-thin">
+              <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                <div className="space-y-2 py-1">
                 {kpis.map((kpi) => {
                   const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
                   const categoryId = kpiCategoryMap[kpi.kpi_id];
@@ -2356,13 +2469,14 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
                     </div>
                   );
                 })}
+                </div>
               </div>
             )}
           </div>
         )}
 
         {/* Show Metrics once KPIs are selected */}
-        {showMetricsAndDimensions && (
+       {showMetricsAndDimensions && (
   <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
     <h3 className="font-medium mb-2 flex-none">Metrics</h3>
     {isLoadingMetricsAndDimensions ? (
@@ -2371,50 +2485,52 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
       <p className="text-gray-500 text-sm">No metrics available</p>
     ) : (
       <div className="flex-1 overflow-y-auto cst-scroll-thin">
-        {metrics.map((metric) => {
-          const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
-          
-          // Get the parent KPI ID directly from our mapping
-          const kpiId = metricKpiMap[metric.metric_id];
-          
-          // Get the color based on the KPI's parent goal
-          let bgColorClass = '';
-          if (kpiId) {
-            const categoryId = kpiCategoryMap[kpiId];
-            const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-            if (parentGoalId) {
-              bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
+        <div className="space-y-2 py-1">
+          {metrics.map((metric) => {
+            const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
+            
+            // Get the parent KPI ID directly from our mapping
+            const kpiId = metricKpiMap[metric.metric_id];
+            
+            // Get the color based on the KPI's parent goal
+            let bgColorClass = '';
+            if (kpiId) {
+              const categoryId = kpiCategoryMap[kpiId];
+              const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
+              if (parentGoalId) {
+                bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
+              }
             }
-          }
-          
-          return (
-            <div 
-              key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`} 
-              className={`flex items-start bg-flow-norm ${bgColorClass} py-1`}
-            >
-              <input
-                type="checkbox"
-                id={`metric-${metric.metric_id || metric.metric_name}`}
-                checked={isSelected}
-                onChange={() => handleMetricToggle(metric)}
-                className="mt-[2px] mr-2"
-              />
-              <label 
-                htmlFor={`metric-${metric.metric_id || metric.metric_name}`} 
-                className="cursor-pointer text-xs"
+            
+            return (
+              <div 
+                key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`} 
+                className={`flex items-start bg-flow-norm ${bgColorClass}`}
               >
-                {metric.metric_name}
-              </label>
-            </div>
-          );
-        })}
+                <input
+                  type="checkbox"
+                  id={`metric-${metric.metric_id || metric.metric_name}`}
+                  checked={isSelected}
+                  onChange={() => handleMetricToggle(metric)}
+                  className="mt-[2px] mr-2"
+                />
+                <label 
+                  htmlFor={`metric-${metric.metric_id || metric.metric_name}`} 
+                  className="cursor-pointer text-xs"
+                >
+                  {metric.metric_name}
+                </label>
+              </div>
+            );
+          })}
+        </div>
       </div>
     )}
   </div>
 )}
 
         {/* Show Dimensions once KPIs are selected */}
-        {showMetricsAndDimensions && (
+{showMetricsAndDimensions && (
   <div className="md:col-span-1 flex flex-col min-h-0">
     <h3 className="font-medium mb-2 flex-none">Dimensions</h3>
     {isLoadingMetricsAndDimensions ? (
@@ -2423,43 +2539,45 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
       <p className="text-gray-500 text-sm">No dimensions available</p>
     ) : (
       <div className="flex-1 overflow-y-auto cst-scroll-thin">
-        {dimensions.map((dimension) => {
-          const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
-          
-          // Get the parent KPI ID directly from our mapping
-          const kpiId = dimensionKpiMap[dimension.dimension_id];
-          
-          // Get the color based on the KPI's parent goal
-          let bgColorClass = '';
-          if (kpiId) {
-            const categoryId = kpiCategoryMap[kpiId];
-            const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-            if (parentGoalId) {
-              bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
+        <div className="space-y-2 py-1">
+          {dimensions.map((dimension) => {
+            const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
+            
+            // Get the parent KPI ID directly from our mapping
+            const kpiId = dimensionKpiMap[dimension.dimension_id];
+            
+            // Get the color based on the KPI's parent goal
+            let bgColorClass = '';
+            if (kpiId) {
+              const categoryId = kpiCategoryMap[kpiId];
+              const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
+              if (parentGoalId) {
+                bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
+              }
             }
-          }
-          
-          return (
-            <div 
-              key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`} 
-              className={`flex items-start bg-flow-norm ${bgColorClass} py-1`}
-            >
-              <input
-                type="checkbox"
-                id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
-                checked={isSelected}
-                onChange={() => handleDimensionToggle(dimension)}
-                className="mt-[2px] mr-2"
-              />
-              <label 
-                htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`} 
-                className="cursor-pointer text-xs"
+            
+            return (
+              <div 
+                key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`} 
+                className={`flex items-start bg-flow-norm ${bgColorClass}`}
               >
-                {dimension.dimension_name}
-              </label>
-            </div>
-          );
-        })}
+                <input
+                  type="checkbox"
+                  id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
+                  checked={isSelected}
+                  onChange={() => handleDimensionToggle(dimension)}
+                  className="mt-[2px] mr-2"
+                />
+                <label 
+                  htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`} 
+                  className="cursor-pointer text-xs"
+                >
+                  {dimension.dimension_name}
+                </label>
+              </div>
+            );
+          })}
+        </div>
       </div>
     )}
   </div>
