@@ -61,9 +61,9 @@ const fetchMetricsAndDimensions = async (kpiId) => {
   }
 };
 
-const fetchCompleteDetails = async (kpiId) => {
+const fetchCompleteDetails = async (kpiId, projectId) => {
   try {
-    const response = await fetch(`https://devxelera-api.xerago.com/api/kpis/${kpiId}/complete-details`);
+    const response = await fetch(`https://devxelera-api.xerago.com/api/kpis/${kpiId}/${projectId}/complete-details`);
     const data = await response.json();
     return data;
   } catch (error) {
@@ -1046,7 +1046,7 @@ const ProjectDetailsScreen = () => {
       for (const kpi of selectedKPIs) {
         const kpiId = kpi.kpi_id;
         if (kpiId) {
-          const details = await fetchCompleteDetails(kpiId);
+          const details = await fetchCompleteDetails(kpiId, projectId);
           detailsData[kpiId] = details;
         }
       }
