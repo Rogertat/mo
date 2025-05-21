@@ -45,3 +45,22 @@ code {
 .bg-flow-clr-odd{
   background: #f2f2f2;
 }
+
+.cst-scroll-thin {
+  scrollbar-width: thin; /* For Firefox */
+  scrollbar-color: rgba(0, 0, 0, 0.3) transparent; /* For Firefox */
+}
+
+.cst-scroll-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cst-scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cst-scroll-thin::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.3);
+  border-radius: 10px;
+}
