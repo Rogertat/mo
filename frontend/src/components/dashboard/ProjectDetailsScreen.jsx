@@ -73,6 +73,7 @@ const fetchCompleteDetails = async (kpiId, projectId) => {
 };
 
 // Fixed TagInput component with improved tag addition and removal
+
 const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
   const [inputValue, setInputValue] = useState('');
 
