@@ -1312,7 +1312,7 @@ const handleKPIToggle = (kpi) => {
     // Just add this KPI to selection
     newSelectedKPIs = [...selectedKPIs, kpi];
   }
-  
+   
   // Update KPIs selection
   setSelectedKPIs(newSelectedKPIs);
 };
