@@ -10,7 +10,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL; // Added API base URL from .e
 // API functions for KPI-related data
 const fetchGoals = async () => {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/goals`);
+    const response = await fetch(`${API_BASE_URL}/goals`);
     const data = await response.json();
     return data.data || [];
   } catch (error) {
@@ -21,7 +21,7 @@ const fetchGoals = async () => {
 
 const fetchKpiCategoriesByGoal = async (goalId) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/goals/${goalId}/kpi-categories`, {
+    const response = await fetch(`${API_BASE_URL}/goals/${goalId}/kpi-categories`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -40,7 +40,7 @@ const fetchKpiCategoriesByGoal = async (goalId) => {
 
 const fetchKpisByCategory = async (categoryId) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/kpi-categories/${categoryId}/kpis`);
+    const response = await fetch(`${API_BASE_URL}/kpi-categories/${categoryId}/kpis`);
     const data = await response.json();
     return data.data || [];
   } catch (error) {
@@ -51,7 +51,7 @@ const fetchKpisByCategory = async (categoryId) => {
 
 const fetchMetricsAndDimensions = async (kpiId) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/kpis/${kpiId}/metrics-and-dimensions`);
+    const response = await fetch(`${API_BASE_URL}/kpis/${kpiId}/metrics-and-dimensions`);
     const data = await response.json();
     return {
       metrics: data.metrics?.data || [],
@@ -65,7 +65,7 @@ const fetchMetricsAndDimensions = async (kpiId) => {
 
 const fetchCompleteDetails = async (kpiId, projectId) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/kpis/${kpiId}/${projectId}/complete-details`);
+    const response = await fetch(`${API_BASE_URL}/kpis/${kpiId}/${projectId}/complete-details`);
     const data = await response.json();
     return data;
   } catch (error) {
