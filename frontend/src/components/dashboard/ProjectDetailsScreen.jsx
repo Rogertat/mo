@@ -1235,7 +1235,7 @@ useEffect(() => {
           disabled={isExporting}
           className="bg-[#000000] text-white px-4 py-2 rounded-md"
         >
-          {isExporting ? 'Exporting...' : 'Download Excel'}
+          {isExporting ? 'Exporting...' : 'Download XDR'}
         </button>
       </div>
 
@@ -2097,7 +2097,15 @@ const ProjectDetailsScreen = () => {
       createEventsSheet(wb);
 
       // Generate filename
-      const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_Adobe_Analytics_Mapping_${new Date().toISOString().split('T')[0]}.xlsx`;
+      const now = new Date();
+const formattedDate = now.getFullYear() +
+  '_' + String(now.getMonth() + 1).padStart(2, '0') +
+  '_' + String(now.getDate()).padStart(2, '0') +
+  '_' + String(now.getHours()).padStart(2, '0') +
+  '_' + String(now.getMinutes()).padStart(2, '0');
+
+const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_XDR_${formattedDate}.xlsx`;
+
 
       // Write and download the file
       XLSX.writeFile(wb, fileName);
@@ -2119,7 +2127,7 @@ const ProjectDetailsScreen = () => {
       "Goal",
       "KPI Category",
       "KPI",
-      "Metric",
+      // "Metric",
       "Dimension",
       "eVar",
       "Context",
@@ -2279,7 +2287,7 @@ const ProjectDetailsScreen = () => {
       prevKpi = row.kpi;
 
       // Metric (always empty for eVars)
-      rowArray.push('');
+      // rowArray.push('');
 
       // Dimension (only print if different from previous or if kpi changed)
       rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
@@ -2317,7 +2325,7 @@ const ProjectDetailsScreen = () => {
       { wch: 25 },  // Goal
       { wch: 20 },  // KPI Category
       { wch: 25 },  // KPI
-      { wch: 15 },  // Metric
+      // { wch: 15 },  // Metric
       { wch: 20 },  // Dimension
       { wch: 15 },  // eVar
       { wch: 20 },  // Context
@@ -2345,7 +2353,7 @@ const ProjectDetailsScreen = () => {
       "Goal",
       "KPI Category",
       "KPI",
-      "Metric",
+      // "Metric",
       "Dimension",
       "prop",
       "Context",
@@ -2507,7 +2515,7 @@ const ProjectDetailsScreen = () => {
       prevKpi = row.kpi;
 
       // Metric (always empty for props)
-      rowArray.push('');
+      // rowArray.push('');
 
       // Dimension (only print if different from previous or if kpi changed)
       rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
@@ -2546,7 +2554,7 @@ const ProjectDetailsScreen = () => {
       { wch: 25 },  // Goal
       { wch: 20 },  // KPI Category
       { wch: 25 },  // KPI
-      { wch: 15 },  // Metric
+      // { wch: 15 },  // Metric
       { wch: 20 },  // Dimension
       { wch: 15 },  // prop
       { wch: 20 },  // Context
@@ -2576,7 +2584,7 @@ const ProjectDetailsScreen = () => {
       "KPI Category",
       "KPI",
       "Metric",
-      "Dimension",
+      // "Dimension",
       "Event",
       "Context",
       "Adobe Analytics Name",
@@ -2649,7 +2657,7 @@ const ProjectDetailsScreen = () => {
                       category: categoryName,
                       kpi: kpiName,
                       metric: metricName,
-                      dimension: '',
+                      // dimension: '',
                       event: eventName,
                       context: event.context || '',
                       adobe_analytics_name: event.adobe_analytics_name || '',
@@ -2738,7 +2746,7 @@ const ProjectDetailsScreen = () => {
       prevMetric = row.metric;
 
       // Dimension (always empty for events)
-      rowArray.push('');
+      // rowArray.push('');
 
       // Event (always print)
       rowArray.push(row.event);
@@ -2773,7 +2781,7 @@ const ProjectDetailsScreen = () => {
       { wch: 20 },  // KPI Category
       { wch: 25 },  // KPI
       { wch: 15 },  // Metric
-      { wch: 20 },  // Dimension
+      // { wch: 20 },  // Dimension
       { wch: 15 },  // Event
       { wch: 20 },  // Context
       { wch: 25 },  // Adobe Analytics Name
