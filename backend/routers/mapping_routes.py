@@ -1062,3 +1062,321 @@ def delete_structured_kpi_details(
     db.commit()
     
     return {"message": f"Deleted {deleted_count} structured detail records for KPI ID {kpi_id}"}
+
+
+# Add these imports if not already present at the top of the file
+# from fastapi import APIRouter, Depends, HTTPException, Query
+# from sqlalchemy.orm import Session
+# from typing import List, Optional, Dict
+# from database import get_db
+# from models import MetricDB, EventDB, MapMetricEventDB
+
+# Metric-Event Mapping Routes
+@router.get("/api/map-metric-event", response_model=Dict)
+def get_map_metric_events(
+    metric_id: Optional[int] = None,
+    event_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all metric to event mappings with optional filtering.
+    """
+    query = db.query(MapMetricEventDB)
+    
+    # Apply filters if provided
+    if metric_id is not None:
+        query = query.filter(MapMetricEventDB.metric_id_bigint == metric_id)
+    if event_id is not None:
+        query = query.filter(MapMetricEventDB.event_id_bigint == event_id)
+    if is_active is not None:
+        query = query.filter(MapMetricEventDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    return {
+        "count": len(mappings),
+        "data": [{
+            "id": mapping.id,
+            "metric_id_bigint": mapping.metric_id_bigint,
+            "event_id_bigint": mapping.event_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@router.get("/api/metrics/{metric_id}/events", response_model=Dict)
+def get_events_by_metric(
+    metric_id: int, 
+    is_active: Optional[bool] = None, 
+    db: Session = Depends(get_db)
+):
+    """
+    Get all events associated with a specific metric.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Query for mappings with this metric
+    query = db.query(MapMetricEventDB).filter(MapMetricEventDB.metric_id_bigint == metric_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapMetricEventDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    # Get the events for these mappings
+    event_ids = [mapping.event_id_bigint for mapping in mappings]
+    events = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
+    
+    # Create a dictionary for quick lookup of events by id
+    event_dict = {event.id: {"id": event.id, "name": event.name, "is_active": event.is_active} for event in events}
+    
+    # Create a more detailed response with both mapping and event information
+    result = []
+    for mapping in mappings:
+        if mapping.event_id_bigint in event_dict:
+            event_info = event_dict[mapping.event_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "event_id": event_info["id"],
+                "event_name": event_info["name"],
+                "is_event_active": event_info["is_active"]
+            }
+            result.append(mapping_info)
+    
+    return {
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "count": len(result),
+        "data": result
+    }
+
+@router.post("/api/metrics/{metric_id}/events", response_model=Dict)
+def add_events_to_metric(
+    metric_id: int, 
+    event_ids: List[int], 
+    db: Session = Depends(get_db)
+):
+    """
+    Add multiple events to a metric at once.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Verify that all events exist
+    existing_events = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
+    found_event_ids = [event.id for event in existing_events]
+    
+    missing_event_ids = [event_id for event_id in event_ids if event_id not in found_event_ids]
+    if missing_event_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following event IDs were not found: {missing_event_ids}"
+        )
+    
+    # Find existing mappings to avoid duplicates
+    existing_mappings = db.query(MapMetricEventDB).filter(
+        MapMetricEventDB.metric_id_bigint == metric_id,
+        MapMetricEventDB.event_id_bigint.in_(event_ids)
+    ).all()
+    
+    existing_event_mappings = [mapping.event_id_bigint for mapping in existing_mappings]
+    
+    # Create new mappings for events that aren't already mapped
+    new_mappings = []
+    already_mapped = []
+    
+    for event_id in event_ids:
+        if event_id in existing_event_mappings:
+            already_mapped.append(event_id)
+        else:
+            mapping = MapMetricEventDB(
+                metric_id_bigint=metric_id,
+                event_id_bigint=event_id,
+                is_active=True
+            )
+            db.add(mapping)
+            new_mappings.append(event_id)
+    
+    db.commit()
+    
+    # Get event names for more informative response
+    new_event_details = []
+    if new_mappings:
+        new_events = db.query(EventDB).filter(EventDB.id.in_(new_mappings)).all()
+        new_event_details = [{"id": event.id, "name": event.name} for event in new_events]
+    
+    already_mapped_details = []
+    if already_mapped:
+        already_mapped_events = db.query(EventDB).filter(EventDB.id.in_(already_mapped)).all()
+        already_mapped_details = [{"id": event.id, "name": event.name} for event in already_mapped_events]
+    
+    return {
+        "message": f"Added {len(new_mappings)} new events to metric",
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "new_mappings": new_event_details,
+        "already_mapped": already_mapped_details
+    }
+
+@router.delete("/api/metrics/{metric_id}/events", response_model=Dict)
+def remove_events_from_metric(
+    metric_id: int, 
+    event_ids: List[int], 
+    db: Session = Depends(get_db)
+):
+    """
+    Remove multiple events from a metric at once.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Find existing mappings
+    existing_mappings = db.query(MapMetricEventDB).filter(
+        MapMetricEventDB.metric_id_bigint == metric_id,
+        MapMetricEventDB.event_id_bigint.in_(event_ids)
+    ).all()
+    
+    if not existing_mappings:
+        return {
+            "message": "No mappings found to delete",
+            "deleted_count": 0
+        }
+    
+    deleted_event_ids = [mapping.event_id_bigint for mapping in existing_mappings]
+    
+    # Delete the mappings
+    for mapping in existing_mappings:
+        db.delete(mapping)
+    
+    db.commit()
+    
+    # Get event names for more informative response
+    deleted_events = db.query(EventDB).filter(EventDB.id.in_(deleted_event_ids)).all()
+    deleted_event_details = [{"id": event.id, "name": event.name} for event in deleted_events]
+    
+    not_found_event_ids = [event_id for event_id in event_ids if event_id not in deleted_event_ids]
+    
+    return {
+        "message": f"Removed {len(deleted_event_ids)} events from metric",
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "deleted_mappings": deleted_event_details,
+        "not_found": not_found_event_ids
+    }
+
+@router.post("/api/metrics/{metric_id}/events/{event_id}", response_model=Dict)
+def add_event_to_metric(
+    metric_id: int,
+    event_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Add a single event to a metric.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Verify that the event exists
+    event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    
+    # Check if the mapping already exists
+    existing_mapping = db.query(MapMetricEventDB).filter(
+        MapMetricEventDB.metric_id_bigint == metric_id,
+        MapMetricEventDB.event_id_bigint == event_id
+    ).first()
+    
+    if existing_mapping:
+        # If already exists but not active, activate it
+        if not existing_mapping.is_active:
+            existing_mapping.is_active = True
+            db.commit()
+            return {
+                "message": "Mapping reactivated",
+                "metric_id": metric_id,
+                "metric_name": metric.name,
+                "event_id": event_id,
+                "event_name": event.name,
+                "mapping_id": existing_mapping.id
+            }
+        else:
+            return {
+                "message": "Mapping already exists",
+                "metric_id": metric_id,
+                "metric_name": metric.name,
+                "event_id": event_id,
+                "event_name": event.name,
+                "mapping_id": existing_mapping.id
+            }
+    
+    # Create new mapping
+    new_mapping = MapMetricEventDB(
+        metric_id_bigint=metric_id,
+        event_id_bigint=event_id,
+        is_active=True
+    )
+    
+    db.add(new_mapping)
+    db.commit()
+    db.refresh(new_mapping)
+    
+    return {
+        "message": "Event added to metric successfully",
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "event_id": event_id,
+        "event_name": event.name,
+        "mapping_id": new_mapping.id
+    }
+
+@router.delete("/api/metrics/{metric_id}/events/{event_id}", response_model=Dict)
+def remove_event_from_metric(
+    metric_id: int,
+    event_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Remove a single event from a metric.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Find the mapping
+    mapping = db.query(MapMetricEventDB).filter(
+        MapMetricEventDB.metric_id_bigint == metric_id,
+        MapMetricEventDB.event_id_bigint == event_id
+    ).first()
+    
+    if mapping is None:
+        raise HTTPException(status_code=404, detail="Mapping not found")
+    
+    # Get event info for response
+    event = db.query(EventDB).filter(EventDB.id == event_id).first()
+    
+    # Delete the mapping
+    db.delete(mapping)
+    db.commit()
+    
+    return {
+        "message": "Event removed from metric successfully",
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "event_id": event_id,
+        "event_name": event.name if event else "Unknown"
+    }
