@@ -904,48 +904,48 @@ const ProjectDetailsScreen = () => {
   const project = projects.find(p => p.id?.toString() === projectId);
 
   // Fetch goals on component mount
- useEffect(() => {
-  const loadGoals = async () => {
-    setIsLoadingGoals(true);
-    try {
-      const fetchedGoals = await fetchGoals();
-      setGoals(fetchedGoals);
+  useEffect(() => {
+    const loadGoals = async () => {
+      setIsLoadingGoals(true);
+      try {
+        const fetchedGoals = await fetchGoals();
+        setGoals(fetchedGoals);
 
-      // Define professional colors for left border indicators
-      const colorClasses = [
-        'blue',
-        'indigo',
-        'purple',
-        'pink',
-        'rose',
-        'orange',
-        'amber',
-        'yellow',
-        'lime',
-        'green',
-        'emerald',
-        'teal',
-        'cyan',
-        'sky',
-        'violet'
-      ];
-      
-      // Initialize color map for goals with rotating colors
-      const colorMap = {};
-      fetchedGoals.forEach((goal, index) => {
-        // Use modulo to cycle through the colors for unlimited goals
-        const colorIndex = index % colorClasses.length;
-        colorMap[goal.id] = colorClasses[colorIndex];
-      });
-      
-      setGoalColorMap(colorMap);
-    } catch (error) {
-      console.error('Error fetching goals:', error);
-    }
-    setIsLoadingGoals(false);
-  };
-  loadGoals();
-}, []);
+        // Define professional colors for left border indicators
+        const colorClasses = [
+          'blue',
+          'indigo',
+          'purple',
+          'pink',
+          'rose',
+          'orange',
+          'amber',
+          'yellow',
+          'lime',
+          'green',
+          'emerald',
+          'teal',
+          'cyan',
+          'sky',
+          'violet'
+        ];
+
+        // Initialize color map for goals with rotating colors
+        const colorMap = {};
+        fetchedGoals.forEach((goal, index) => {
+          // Use modulo to cycle through the colors for unlimited goals
+          const colorIndex = index % colorClasses.length;
+          colorMap[goal.id] = colorClasses[colorIndex];
+        });
+
+        setGoalColorMap(colorMap);
+      } catch (error) {
+        console.error('Error fetching goals:', error);
+      }
+      setIsLoadingGoals(false);
+    };
+    loadGoals();
+  }, []);
 
   // Fetch KPI categories when goals are selected
   useEffect(() => {
@@ -1177,217 +1177,224 @@ const ProjectDetailsScreen = () => {
   };
 
   // Get background color class based on the goal
-const getLeftBorderClass = (itemId, itemType) => {
-  let goalId;
+  const getLeftBorderClass = (itemId, itemType) => {
+    let goalId;
 
-  // Determine the parent goal based on the item type
-  if (itemType === 'goal') {
-    goalId = itemId;
-  } else if (itemType === 'category') {
-    goalId = categoryGoalMap[itemId];
-  } else if (itemType === 'kpi') {
-    const categoryId = kpiCategoryMap[itemId];
-    goalId = categoryGoalMap[categoryId];
-  } else if (itemType === 'metric') {
-    const kpiId = metricKpiMap[itemId];
-    if (kpiId) {
-      const categoryId = kpiCategoryMap[kpiId];
+    // Determine the parent goal based on the item type
+    if (itemType === 'goal') {
+      goalId = itemId;
+    } else if (itemType === 'category') {
+      goalId = categoryGoalMap[itemId];
+    } else if (itemType === 'kpi') {
+      const categoryId = kpiCategoryMap[itemId];
       goalId = categoryGoalMap[categoryId];
+    } else if (itemType === 'metric') {
+      const kpiId = metricKpiMap[itemId];
+      if (kpiId) {
+        const categoryId = kpiCategoryMap[kpiId];
+        goalId = categoryGoalMap[categoryId];
+      }
+    } else if (itemType === 'dimension') {
+      const kpiId = dimensionKpiMap[itemId];
+      if (kpiId) {
+        const categoryId = kpiCategoryMap[kpiId];
+        goalId = categoryGoalMap[categoryId];
+      }
     }
-  } else if (itemType === 'dimension') {
-    const kpiId = dimensionKpiMap[itemId];
-    if (kpiId) {
-      const categoryId = kpiCategoryMap[kpiId];
-      goalId = categoryGoalMap[categoryId];
-    }
-  }
 
-  // If we found a valid goalId and it has a color in the map
-  if (goalId && goalColorMap[goalId]) {
-    // Get the color class
-    const colorName = goalColorMap[goalId];
-    
-    // Use a switch statement to return hardcoded Tailwind classes
-    // Including both the border and a very subtle background
-    switch (colorName) {
-      case 'blue':
-        return 'border-l-4 border-blue-500 bg-blue-50 pl-2';
-      case 'indigo':
-        return 'border-l-4 border-indigo-500 bg-indigo-50 pl-2';
-      case 'purple':
-        return 'border-l-4 border-purple-500 bg-purple-50 pl-2';
-      case 'pink':
-        return 'border-l-4 border-pink-500 bg-pink-50 pl-2';
-      case 'rose':
-        return 'border-l-4 border-rose-500 bg-rose-50 pl-2';
-      case 'orange':
-        return 'border-l-4 border-orange-500 bg-orange-50 pl-2';
-      case 'amber':
-        return 'border-l-4 border-amber-500 bg-amber-50 pl-2';
-      case 'yellow':
-        return 'border-l-4 border-yellow-500 bg-yellow-50 pl-2';
-      case 'lime':
-        return 'border-l-4 border-lime-500 bg-lime-50 pl-2';
-      case 'green':
-        return 'border-l-4 border-green-500 bg-green-50 pl-2';
-      case 'emerald':
-        return 'border-l-4 border-emerald-500 bg-emerald-50 pl-2';
-      case 'teal':
-        return 'border-l-4 border-teal-500 bg-teal-50 pl-2';
-      case 'cyan':
-        return 'border-l-4 border-cyan-500 bg-cyan-50 pl-2';
-      case 'sky':
-        return 'border-l-4 border-sky-500 bg-sky-50 pl-2';
-      case 'violet':
-        return 'border-l-4 border-violet-500 bg-violet-50 pl-2';
-      default:
-        return 'border-l-4 border-gray-500 bg-gray-50 pl-2'; // Fallback color
-    }
-  }
+    // If we found a valid goalId and it has a color in the map
+    if (goalId && goalColorMap[goalId]) {
+      // Get the color class
+      const colorName = goalColorMap[goalId];
 
-  return 'border-l-4 border-transparent pl-2'; // Default border
-}
+      // Use a switch statement to return hardcoded Tailwind classes
+      // Including both the border and a very subtle background
+      switch (colorName) {
+        case 'blue':
+          return 'border-l-4 border-blue-500 bg-blue-50 pl-2';
+        case 'indigo':
+          return 'border-l-4 border-indigo-500 bg-indigo-50 pl-2';
+        case 'purple':
+          return 'border-l-4 border-purple-500 bg-purple-50 pl-2';
+        case 'pink':
+          return 'border-l-4 border-pink-500 bg-pink-50 pl-2';
+        case 'rose':
+          return 'border-l-4 border-rose-500 bg-rose-50 pl-2';
+        case 'orange':
+          return 'border-l-4 border-orange-500 bg-orange-50 pl-2';
+        case 'amber':
+          return 'border-l-4 border-amber-500 bg-amber-50 pl-2';
+        case 'yellow':
+          return 'border-l-4 border-yellow-500 bg-yellow-50 pl-2';
+        case 'lime':
+          return 'border-l-4 border-lime-500 bg-lime-50 pl-2';
+        case 'green':
+          return 'border-l-4 border-green-500 bg-green-50 pl-2';
+        case 'emerald':
+          return 'border-l-4 border-emerald-500 bg-emerald-50 pl-2';
+        case 'teal':
+          return 'border-l-4 border-teal-500 bg-teal-50 pl-2';
+        case 'cyan':
+          return 'border-l-4 border-cyan-500 bg-cyan-50 pl-2';
+        case 'sky':
+          return 'border-l-4 border-sky-500 bg-sky-50 pl-2';
+        case 'violet':
+          return 'border-l-4 border-violet-500 bg-violet-50 pl-2';
+        default:
+          return 'border-l-4 border-gray-500 bg-gray-50 pl-2'; // Fallback color
+      }
+    }
+
+    return 'border-l-4 border-transparent pl-2'; // Default border
+  }
 
   // Toggle goal selection
-  // Toggle goal selection with cascading uncheck
-const handleGoalToggle = (goal) => {
-  let newSelectedGoals;
-  
-  // Check if we're unchecking
-  const isUnchecking = selectedGoals.some(g => g.id === goal.id);
-  
-  if (isUnchecking) {
-    // Remove this goal
-    newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
-    
-    // Find categories that belong to this goal and filter them out
-    const newSelectedCategories = selectedCategories.filter(category => {
-      const categoryGoalId = categoryGoalMap[category.kpi_category_id];
-      return categoryGoalId !== goal.id;
-    });
-    
-    // Find KPIs that belong to the removed categories and filter them out
-    const newSelectedKPIs = selectedKPIs.filter(kpi => {
-      const categoryId = kpiCategoryMap[kpi.kpi_id];
-      const categoryGoalId = categoryGoalMap[categoryId];
-      return categoryGoalId !== goal.id;
-    });
-    
-    // Find metrics that belong to the removed KPIs and filter them out
-    const newSelectedMetrics = selectedMetrics.filter(metric => {
-      const kpiId = metricKpiMap[metric.metric_id];
-      if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
-      
-      const categoryId = kpiCategoryMap[kpiId];
-      if (!categoryId) return true; // Keep metrics whose KPI doesn't have a mapped category
-      
-      const categoryGoalId = categoryGoalMap[categoryId];
-      return categoryGoalId !== goal.id;
-    });
-    
-    // Find dimensions that belong to the removed KPIs and filter them out
-    const newSelectedDimensions = selectedDimensions.filter(dimension => {
-      const kpiId = dimensionKpiMap[dimension.dimension_id];
-      if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
-      
-      const categoryId = kpiCategoryMap[kpiId];
-      if (!categoryId) return true; // Keep dimensions whose KPI doesn't have a mapped category
-      
-      const categoryGoalId = categoryGoalMap[categoryId];
-      return categoryGoalId !== goal.id;
-    });
-    
-    // Update all states
-    setSelectedCategories(newSelectedCategories);
-    setSelectedKPIs(newSelectedKPIs);
-    setSelectedMetrics(newSelectedMetrics);
-    setSelectedDimensions(newSelectedDimensions);
-  } else {
-    // Just add this goal to selection
-    newSelectedGoals = [...selectedGoals, goal];
-  }
-  
-  // Update goals selection
-  setSelectedGoals(newSelectedGoals);
-};
+  const handleGoalToggle = (goal) => {
+    let newSelectedGoals;
+
+    // Check if we're unchecking
+    const isUnchecking = selectedGoals.some(g => g.id === goal.id);
+
+    if (isUnchecking) {
+      // Remove this goal
+      newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
+
+      // Find categories that belong to this goal and filter them out
+      const newSelectedCategories = selectedCategories.filter(category => {
+        const categoryGoalId = categoryGoalMap[category.kpi_category_id];
+        return categoryGoalId !== goal.id;
+      });
+
+      // Find KPIs that belong to the removed categories and filter them out
+      const newSelectedKPIs = selectedKPIs.filter(kpi => {
+        const categoryId = kpiCategoryMap[kpi.kpi_id];
+        const categoryGoalId = categoryGoalMap[categoryId];
+        return categoryGoalId !== goal.id;
+      });
+
+      // Find metrics that belong to the removed KPIs and filter them out
+      const newSelectedMetrics = selectedMetrics.filter(metric => {
+        const kpiId = metricKpiMap[metric.metric_id];
+        if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+
+        const categoryId = kpiCategoryMap[kpiId];
+        if (!categoryId) return true; // Keep metrics whose KPI doesn't have a mapped category
+
+        const categoryGoalId = categoryGoalMap[categoryId];
+        return categoryGoalId !== goal.id;
+      });
+
+      // Find dimensions that belong to the removed KPIs and filter them out
+      const newSelectedDimensions = selectedDimensions.filter(dimension => {
+        const kpiId = dimensionKpiMap[dimension.dimension_id];
+        if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+
+        const categoryId = kpiCategoryMap[kpiId];
+        if (!categoryId) return true; // Keep dimensions whose KPI doesn't have a mapped category
+
+        const categoryGoalId = categoryGoalMap[categoryId];
+        return categoryGoalId !== goal.id;
+      });
+
+      // Update all states
+      setSelectedCategories(newSelectedCategories);
+      setSelectedKPIs(newSelectedKPIs);
+      setSelectedMetrics(newSelectedMetrics);
+      setSelectedDimensions(newSelectedDimensions);
+    } else {
+      // Just add this goal to selection
+      newSelectedGoals = [...selectedGoals, goal];
+    }
+
+    // Update goals selection
+    setSelectedGoals(newSelectedGoals);
+
+    // Store selected goals in localStorage
+    try {
+      localStorage.setItem('selectedGoals', JSON.stringify(newSelectedGoals));
+      console.log('Goals saved to localStorage:', newSelectedGoals);
+    } catch (error) {
+      console.error('Error storing goals in localStorage:', error);
+    }
+  };
 
   // Toggle category selection
-const handleCategoryToggle = (category) => {
-  let newSelectedCategories;
-  
-  // Check if we're unchecking
-  const isUnchecking = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
-  
-  if (isUnchecking) {
-    // Remove this category
-    newSelectedCategories = selectedCategories.filter(c => c.kpi_category_id !== category.kpi_category_id);
-    
-    // Find KPIs that belong to this category and filter them out
-    const newSelectedKPIs = selectedKPIs.filter(kpi => {
-      return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id;
-    });
-    
-    // Find metrics that belong to the removed KPIs and filter them out
-    const newSelectedMetrics = selectedMetrics.filter(metric => {
-      const kpiId = metricKpiMap[metric.metric_id];
-      if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
-      
-      return kpiCategoryMap[kpiId] !== category.kpi_category_id;
-    });
-    
-    // Find dimensions that belong to the removed KPIs and filter them out
-    const newSelectedDimensions = selectedDimensions.filter(dimension => {
-      const kpiId = dimensionKpiMap[dimension.dimension_id];
-      if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
-      
-      return kpiCategoryMap[kpiId] !== category.kpi_category_id;
-    });
-    
-    // Update all states
-    setSelectedKPIs(newSelectedKPIs);
-    setSelectedMetrics(newSelectedMetrics);
-    setSelectedDimensions(newSelectedDimensions);
-  } else {
-    // Just add this category to selection
-    newSelectedCategories = [...selectedCategories, category];
-  }
-  
-  // Update categories selection
-  setSelectedCategories(newSelectedCategories);
-};
+  const handleCategoryToggle = (category) => {
+    let newSelectedCategories;
+
+    // Check if we're unchecking
+    const isUnchecking = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
+
+    if (isUnchecking) {
+      // Remove this category
+      newSelectedCategories = selectedCategories.filter(c => c.kpi_category_id !== category.kpi_category_id);
+
+      // Find KPIs that belong to this category and filter them out
+      const newSelectedKPIs = selectedKPIs.filter(kpi => {
+        return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id;
+      });
+
+      // Find metrics that belong to the removed KPIs and filter them out
+      const newSelectedMetrics = selectedMetrics.filter(metric => {
+        const kpiId = metricKpiMap[metric.metric_id];
+        if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+
+        return kpiCategoryMap[kpiId] !== category.kpi_category_id;
+      });
+
+      // Find dimensions that belong to the removed KPIs and filter them out
+      const newSelectedDimensions = selectedDimensions.filter(dimension => {
+        const kpiId = dimensionKpiMap[dimension.dimension_id];
+        if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+
+        return kpiCategoryMap[kpiId] !== category.kpi_category_id;
+      });
+
+      // Update all states
+      setSelectedKPIs(newSelectedKPIs);
+      setSelectedMetrics(newSelectedMetrics);
+      setSelectedDimensions(newSelectedDimensions);
+    } else {
+      // Just add this category to selection
+      newSelectedCategories = [...selectedCategories, category];
+    }
+
+    // Update categories selection
+    setSelectedCategories(newSelectedCategories);
+  };
 
   // Toggle KPI selection
-const handleKPIToggle = (kpi) => {
-  let newSelectedKPIs;
-  
-  // Check if we're unchecking
-  const isUnchecking = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
-  
-  if (isUnchecking) {
-    // Remove this KPI
-    newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
-    
-    // Find metrics that belong to this KPI and filter them out
-    const newSelectedMetrics = selectedMetrics.filter(metric => {
-      return metricKpiMap[metric.metric_id] !== kpi.kpi_id;
-    });
-    
-    // Find dimensions that belong to this KPI and filter them out
-    const newSelectedDimensions = selectedDimensions.filter(dimension => {
-      return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id;
-    });
-    
-    // Update metric and dimension states
-    setSelectedMetrics(newSelectedMetrics);
-    setSelectedDimensions(newSelectedDimensions);
-  } else {
-    // Just add this KPI to selection
-    newSelectedKPIs = [...selectedKPIs, kpi];
-  }
-   
-  // Update KPIs selection
-  setSelectedKPIs(newSelectedKPIs);
-};
+  const handleKPIToggle = (kpi) => {
+    let newSelectedKPIs;
+
+    // Check if we're unchecking
+    const isUnchecking = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
+
+    if (isUnchecking) {
+      // Remove this KPI
+      newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
+
+      // Find metrics that belong to this KPI and filter them out
+      const newSelectedMetrics = selectedMetrics.filter(metric => {
+        return metricKpiMap[metric.metric_id] !== kpi.kpi_id;
+      });
+
+      // Find dimensions that belong to this KPI and filter them out
+      const newSelectedDimensions = selectedDimensions.filter(dimension => {
+        return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id;
+      });
+
+      // Update metric and dimension states
+      setSelectedMetrics(newSelectedMetrics);
+      setSelectedDimensions(newSelectedDimensions);
+    } else {
+      // Just add this KPI to selection
+      newSelectedKPIs = [...selectedKPIs, kpi];
+    }
+
+    // Update KPIs selection
+    setSelectedKPIs(newSelectedKPIs);
+  };
 
   // Toggle metric selection
   const handleMetricToggle = (metric) => {
@@ -1431,792 +1438,828 @@ const handleKPIToggle = (kpi) => {
   };
 
   // Enhanced Excel export function with improved formatting and rowspan approach
-const handleExport = () => {
-  setIsExporting(true);
+  const handleExport = () => {
+    setIsExporting(true);
 
-  try {
-    // Create workbook
-    const wb = XLSX.utils.book_new();
+    try {
+      // Create workbook
+      const wb = XLSX.utils.book_new();
 
-    // Create the three specific sheets based on required Adobe Analytics format
-    createEvarsSheet(wb);
-    createPropsSheet(wb);
-    createEventsSheet(wb);
+      // Create the three specific sheets based on required Adobe Analytics format
+      createEvarsSheet(wb);
+      createPropsSheet(wb);
+      createEventsSheet(wb);
 
-    // Generate filename
-    const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_Adobe_Analytics_Mapping_${new Date().toISOString().split('T')[0]}.xlsx`;
+      // Generate filename
+      const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_Adobe_Analytics_Mapping_${new Date().toISOString().split('T')[0]}.xlsx`;
 
-    // Write and download the file
-    XLSX.writeFile(wb, fileName);
+      // Write and download the file
+      XLSX.writeFile(wb, fileName);
 
-    setTimeout(() => {
+      setTimeout(() => {
+        setIsExporting(false);
+      }, 500);
+    } catch (error) {
+      console.error('Error exporting to Excel:', error);
       setIsExporting(false);
-    }, 500);
-  } catch (error) {
-    console.error('Error exporting to Excel:', error);
-    setIsExporting(false);
-    alert('Failed to export to Excel. Please try again.');
-  }
-};
+      alert('Failed to export to Excel. Please try again.');
+    }
+  };
 
-// Create eVars sheet with complete details data and rowspan approach
-const createEvarsSheet = (wb) => {
-  // Headers for eVars sheet
-  const headers = [
-    "Goal",
-    "KPI Category",
-    "KPI",
-    "Metric",
-    "Dimension",
-    "eVar",
-    "Context",
-    "Adobe Analytics Name",
-    "Status",
-    "Expiration",
-    "Platforms",
-    "Description",
-    "Where & When to Set",
-    "Set Example",
-    "Key Notes"
-  ];
+  // Create eVars sheet with complete details data and rowspan approach
+  const createEvarsSheet = (wb) => {
+    // Headers for eVars sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "eVar",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Expiration",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Key Notes"
+    ];
 
-  // Create a data structure to hold all rows
-  let allRows = [];
+    // Create a data structure to hold all rows
+    let allRows = [];
 
-  // Track which eVars we've already processed to avoid duplicates
-  const processedEVars = new Set();
+    // Track which eVars we've already processed to avoid duplicates
+    const processedEVars = new Set();
 
-  // Process each KPI with complete data and prepare rows
-  for (const kpi of selectedKPIs) {
-    const kpiId = kpi.kpi_id;
-    if (!kpiId || !completeKpiData[kpiId]) continue;
-    
-    // Get complete data for this KPI
-    const kpiCompleteData = completeKpiData[kpiId];
-    
-    // Use KPI name from complete data if available, otherwise from selection
-    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
-    
-    // Get the KPI categories from complete data
-    const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
-    
-    // Get the goals from complete data
-    const goals = kpiCompleteData.goals?.data || [];
-    
-    // Process dimensions for eVars
-    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-      kpiCompleteData.dimensions.data.forEach(dimension => {
-        const dimensionName = dimension.name || '';
-        
-        // For each dimension, process its eVars
-        if (dimension.evars && dimension.evars.data) {
-          dimension.evars.data.forEach(evar => {
-            const evarName = evar.evar_name || evar.name || '';
-            
-            if (evarName && !processedEVars.has(evarName)) {
-              processedEVars.add(evarName);
-              
-              // For each eVar, create rows for goal+category combinations
-              // We'll structure this to facilitate rowspan
-              goals.forEach(goal => {
-                const goalName = goal.name || '';
-                
-                kpiCategories.forEach(category => {
-                  const categoryName = category.name || '';
-                  
-                  allRows.push({
-                    goal: goalName,
-                    category: categoryName,
-                    kpi: kpiName,
-                    metric: '',
-                    dimension: dimensionName,
-                    eVar: evarName,
-                    context: evar.context || '',
-                    adobe_analytics_name: evar.adobe_analytics_name || '',
-                    status: evar.status || '',
-                    expiration: evar.expiration || '',
-                    platforms: kpiCompleteData.project?.project_platform || '',
-                    description: evar.description || '',
-                    whereWhenToSet: evar.where_when_to_set || '',
-                    setExample: evar.set_example || '',
-                    keyNotes: evar.key_notes || ''
+    // Get selected goals from localStorage first, fall back to state if not available
+    let storedGoals = [];
+    try {
+      const storedGoalsString = localStorage.getItem('selectedGoals');
+      if (storedGoalsString) {
+        storedGoals = JSON.parse(storedGoalsString);
+        console.log('Retrieved goals from localStorage for eVars sheet:', storedGoals);
+      }
+    } catch (error) {
+      console.error('Error retrieving goals from localStorage:', error);
+    }
+
+    // Use localStorage goals if available, otherwise use state
+    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals;
+
+    // Process each KPI with complete data and prepare rows
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Process dimensions for eVars
+      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+        kpiCompleteData.dimensions.data.forEach(dimension => {
+          const dimensionName = dimension.name || '';
+
+          // For each dimension, process its eVars
+          if (dimension.evars && dimension.evars.data) {
+            dimension.evars.data.forEach(evar => {
+              const evarName = evar.evar_name || evar.name || '';
+
+              if (evarName && !processedEVars.has(evarName)) {
+                processedEVars.add(evarName);
+
+                // For each eVar, create rows for goal+category combinations
+                // We'll structure this to facilitate rowspan
+                goalsToUse.forEach(goal => {
+                  const goalName = goal.name || '';
+
+                  kpiCategories.forEach(category => {
+                    const categoryName = category.name || '';
+
+                    allRows.push({
+                      goal: goalName,
+                      category: categoryName,
+                      kpi: kpiName,
+                      metric: '',
+                      dimension: dimensionName,
+                      eVar: evarName,
+                      context: evar.context || '',
+                      adobe_analytics_name: evar.adobe_analytics_name || '',
+                      status: evar.status || '',
+                      expiration: evar.expiration || '',
+                      platforms: kpiCompleteData.project?.project_platform || '',
+                      description: evar.description || '',
+                      whereWhenToSet: evar.where_when_to_set || '',
+                      setExample: evar.set_example || '',
+                      keyNotes: evar.key_notes || ''
+                    });
                   });
                 });
-              });
-            }
-          });
-        }
-      });
-    }
-  }
-
-  // Add manually added eVars
-  selectedEVars.forEach(evarName => {
-    if (!processedEVars.has(evarName)) {
-      processedEVars.add(evarName);
-      
-      // For custom eVars, add one row with project details
-      if (project) {
-        allRows.push({
-          goal: '',
-          category: '',
-          kpi: '',
-          metric: '',
-          dimension: '',
-          eVar: evarName,
-          context: '',
-          adobe_analytics_name: '',
-          status: '',
-          expiration: '',
-          platforms: project.project_platform || '',
-          description: '',
-          whereWhenToSet: '',
-          setExample: '',
-          keyNotes: ''
+              }
+            });
+          }
         });
       }
     }
-  });
 
-  // Sort the rows for better grouping
-  allRows.sort((a, b) => {
-    // Sort by goal, category, kpi, dimension, eVar
-    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
-    if (a.category !== b.category) return a.category.localeCompare(b.category);
-    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
-    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension);
-    return a.eVar.localeCompare(b.eVar);
-  });
+    // Add manually added eVars
+    selectedEVars.forEach(evarName => {
+      if (!processedEVars.has(evarName)) {
+        processedEVars.add(evarName);
 
-  // Set up initial data with headers
-  const data = [headers];
-  
-  // Track previous values for rowspan
-  let prevGoal = null;
-  let prevCategory = null;
-  let prevKpi = null;
-  let prevDimension = null;
-  
-  // Convert structured data to array format
-  allRows.forEach(row => {
-    const rowArray = [];
-    
-    // Goal (only print if different from previous)
-    rowArray.push(row.goal !== prevGoal ? row.goal : '');
-    prevGoal = row.goal;
-    
-    // KPI Category (only print if different from previous or if goal changed)
-    rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
-    prevCategory = row.category;
-    
-    // KPI (only print if different from previous or if category changed)
-    rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
-    prevKpi = row.kpi;
-    
-    // Metric (always empty for eVars)
-    rowArray.push('');
-    
-    // Dimension (only print if different from previous or if kpi changed)
-    rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
-    prevDimension = row.dimension;
-    
-    // eVar (always print)
-    rowArray.push(row.eVar);
-    
-    // Add the rest of the fields
-    rowArray.push(
-      row.context,
-      row.adobe_analytics_name,
-      row.status,
-      row.expiration,
-      row.platforms,
-      row.description,
-      row.whereWhenToSet,
-      row.setExample,
-      row.keyNotes
-    );
-    
-    data.push(rowArray);
-  });
-
-  // If no data, add an empty row
-  if (data.length === 1) {
-    data.push(Array(headers.length).fill(''));
-  }
-
-  // Create worksheet
-  const ws = XLSX.utils.aoa_to_sheet(data);
-
-  // Set column widths
-  ws['!cols'] = [
-    { wch: 25 },  // Goal
-    { wch: 20 },  // KPI Category
-    { wch: 25 },  // KPI
-    { wch: 15 },  // Metric
-    { wch: 20 },  // Dimension
-    { wch: 15 },  // eVar
-    { wch: 20 },  // Context
-    { wch: 25 },  // Adobe Analytics Name
-    { wch: 15 },  // Status
-    { wch: 15 },  // Expiration
-    { wch: 15 },  // Platforms
-    { wch: 30 },  // Description
-    { wch: 30 },  // Where & When to Set
-    { wch: 20 },  // Set Example
-    { wch: 25 },  // Key Notes
-  ];
-
-  // Apply enhanced styles to the worksheet with visual rowspan effect
-  applyEnhancedWorksheetStyles(ws, data.length);
-
-  // Add the sheet to the workbook
-  XLSX.utils.book_append_sheet(wb, ws, 'eVars');
-};
-
-// Create props sheet with complete details data and rowspan approach
-const createPropsSheet = (wb) => {
-  // Headers for props sheet
-  const headers = [
-    "Goal",
-    "KPI Category",
-    "KPI",
-    "Metric",
-    "Dimension",
-    "prop",
-    "Context",
-    "Adobe Analytics Name",
-    "Status",
-    "Path",
-    "Platforms",
-    "Description",
-    "Where & When to Set",
-    "Set Example",
-    "Reports & Analytics",
-    "Key Notes"
-  ];
-
-  // Create a data structure to hold all rows
-  let allRows = [];
-
-  // Track which props we've already processed
-  const processedProps = new Set();
-
-  // Process each KPI with complete data
-  for (const kpi of selectedKPIs) {
-    const kpiId = kpi.kpi_id;
-    if (!kpiId || !completeKpiData[kpiId]) continue;
-    
-    // Get complete data for this KPI
-    const kpiCompleteData = completeKpiData[kpiId];
-    
-    // Use KPI name from complete data if available, otherwise from selection
-    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
-    
-    // Get the KPI categories from complete data
-    const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
-    
-    // Get the goals from complete data
-    const goals = kpiCompleteData.goals?.data || [];
-    
-    // Process dimensions for props
-    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-      kpiCompleteData.dimensions.data.forEach(dimension => {
-        const dimensionName = dimension.name || '';
-        
-        // For each dimension, process its properties
-        if (dimension.properties && dimension.properties.data) {
-          dimension.properties.data.forEach(prop => {
-            const propName = prop.property_name || prop.name || '';
-            
-            if (propName && !processedProps.has(propName)) {
-              processedProps.add(propName);
-              
-              // For each prop, create rows for goal+category combinations
-              goals.forEach(goal => {
-                const goalName = goal.name || '';
-                
-                kpiCategories.forEach(category => {
-                  const categoryName = category.name || '';
-                  
-                  allRows.push({
-                    goal: goalName,
-                    category: categoryName,
-                    kpi: kpiName,
-                    metric: '',
-                    dimension: dimensionName,
-                    prop: propName,
-                    context: prop.context || '',
-                    adobe_analytics_name: prop.adobe_analytics_name || '',
-                    status: prop.status || '',
-                    path: prop.path || '',
-                    platforms: kpiCompleteData.project?.project_platform || '',
-                    description: prop.description || '',
-                    whereWhenToSet: prop.where_when_to_set || '',
-                    setExample: prop.set_example || '',
-                    reportsAnalytics: prop.reports_and_analytics || '',
-                    keyNotes: prop.key_notes || ''
-                  });
-                });
-              });
-            }
+        // For custom eVars, add one row with project details
+        if (project) {
+          allRows.push({
+            goal: '',
+            category: '',
+            kpi: '',
+            metric: '',
+            dimension: '',
+            eVar: evarName,
+            context: '',
+            adobe_analytics_name: '',
+            status: '',
+            expiration: '',
+            platforms: project.project_platform || '',
+            description: '',
+            whereWhenToSet: '',
+            setExample: '',
+            keyNotes: ''
           });
         }
-      });
-    }
-  }
+      }
+    });
 
-  // Add manually added props
-  selectedProps.forEach(propName => {
-    if (!processedProps.has(propName)) {
-      processedProps.add(propName);
-      
-      // For custom props, add one row with project details
-      if (project) {
-        allRows.push({
-          goal: '',
-          category: '',
-          kpi: '',
-          metric: '',
-          dimension: '',
-          prop: propName,
-          context: '',
-          adobe_analytics_name: '',
-          status: '',
-          path: '',
-          platforms: project.project_platform || '',
-          description: '',
-          whereWhenToSet: '',
-          setExample: '',
-          reportsAnalytics: '',
-          keyNotes: ''
+    // Sort the rows for better grouping
+    allRows.sort((a, b) => {
+      // Sort by goal, category, kpi, dimension, eVar
+      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
+      if (a.category !== b.category) return a.category.localeCompare(b.category);
+      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
+      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension);
+      return a.eVar.localeCompare(b.eVar);
+    });
+
+    // Set up initial data with headers
+    const data = [headers];
+
+    // Track previous values for rowspan
+    let prevGoal = null;
+    let prevCategory = null;
+    let prevKpi = null;
+    let prevDimension = null;
+
+    // Convert structured data to array format
+    allRows.forEach(row => {
+      const rowArray = [];
+
+      // Goal (only print if different from previous)
+      rowArray.push(row.goal !== prevGoal ? row.goal : '');
+      prevGoal = row.goal;
+
+      // KPI Category (only print if different from previous or if goal changed)
+      rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
+      prevCategory = row.category;
+
+      // KPI (only print if different from previous or if category changed)
+      rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
+      prevKpi = row.kpi;
+
+      // Metric (always empty for eVars)
+      rowArray.push('');
+
+      // Dimension (only print if different from previous or if kpi changed)
+      rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
+      prevDimension = row.dimension;
+
+      // eVar (always print)
+      rowArray.push(row.eVar);
+
+      // Add the rest of the fields
+      rowArray.push(
+        row.context,
+        row.adobe_analytics_name,
+        row.status,
+        row.expiration,
+        row.platforms,
+        row.description,
+        row.whereWhenToSet,
+        row.setExample,
+        row.keyNotes
+      );
+
+      data.push(rowArray);
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // eVar
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Expiration
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply enhanced styles to the worksheet with visual rowspan effect
+    applyEnhancedWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'eVars');
+  };
+
+  // Modified createPropsSheet function to use localStorage goals
+  const createPropsSheet = (wb) => {
+    // Headers for props sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "prop",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Path",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Reports & Analytics",
+      "Key Notes"
+    ];
+
+    // Create a data structure to hold all rows
+    let allRows = [];
+
+    // Track which props we've already processed
+    const processedProps = new Set();
+
+    // Get selected goals from localStorage first, fall back to state if not available
+    let storedGoals = [];
+    try {
+      const storedGoalsString = localStorage.getItem('selectedGoals');
+      if (storedGoalsString) {
+        storedGoals = JSON.parse(storedGoalsString);
+        console.log('Retrieved goals from localStorage for props sheet:', storedGoals);
+      }
+    } catch (error) {
+      console.error('Error retrieving goals from localStorage:', error);
+    }
+
+    // Use localStorage goals if available, otherwise use state
+    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals;
+
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Process dimensions for props
+      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+        kpiCompleteData.dimensions.data.forEach(dimension => {
+          const dimensionName = dimension.name || '';
+
+          // For each dimension, process its properties
+          if (dimension.properties && dimension.properties.data) {
+            dimension.properties.data.forEach(prop => {
+              const propName = prop.property_name || prop.name || '';
+
+              if (propName && !processedProps.has(propName)) {
+                processedProps.add(propName);
+
+                // For each prop, create rows for goal+category combinations
+                goalsToUse.forEach(goal => {
+                  const goalName = goal.name || '';
+
+                  kpiCategories.forEach(category => {
+                    const categoryName = category.name || '';
+
+                    allRows.push({
+                      goal: goalName,
+                      category: categoryName,
+                      kpi: kpiName,
+                      metric: '',
+                      dimension: dimensionName,
+                      prop: propName,
+                      context: prop.context || '',
+                      adobe_analytics_name: prop.adobe_analytics_name || '',
+                      status: prop.status || '',
+                      path: prop.path || '',
+                      platforms: kpiCompleteData.project?.project_platform || '',
+                      description: prop.description || '',
+                      whereWhenToSet: prop.where_when_to_set || '',
+                      setExample: prop.set_example || '',
+                      reportsAnalytics: prop.reports_and_analytics || '',
+                      keyNotes: prop.key_notes || ''
+                    });
+                  });
+                });
+              }
+            });
+          }
         });
       }
     }
-  });
 
-  // Sort the rows for better grouping
-  allRows.sort((a, b) => {
-    // Sort by goal, category, kpi, dimension, prop
-    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
-    if (a.category !== b.category) return a.category.localeCompare(b.category);
-    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
-    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension);
-    return a.prop.localeCompare(b.prop);
-  });
+    // Add manually added props
+    selectedProps.forEach(propName => {
+      if (!processedProps.has(propName)) {
+        processedProps.add(propName);
 
-  // Set up initial data with headers
-  const data = [headers];
-  
-  // Track previous values for rowspan
-  let prevGoal = null;
-  let prevCategory = null;
-  let prevKpi = null;
-  let prevDimension = null;
-  
-  // Convert structured data to array format
-  allRows.forEach(row => {
-    const rowArray = [];
-    
-    // Goal (only print if different from previous)
-    rowArray.push(row.goal !== prevGoal ? row.goal : '');
-    prevGoal = row.goal;
-    
-    // KPI Category (only print if different from previous or if goal changed)
-    rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
-    prevCategory = row.category;
-    
-    // KPI (only print if different from previous or if category changed)
-    rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
-    prevKpi = row.kpi;
-    
-    // Metric (always empty for props)
-    rowArray.push('');
-    
-    // Dimension (only print if different from previous or if kpi changed)
-    rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
-    prevDimension = row.dimension;
-    
-    // prop (always print)
-    rowArray.push(row.prop);
-    
-    // Add the rest of the fields
-    rowArray.push(
-      row.context,
-      row.adobe_analytics_name,
-      row.status,
-      row.path,
-      row.platforms,
-      row.description,
-      row.whereWhenToSet,
-      row.setExample,
-      row.reportsAnalytics,
-      row.keyNotes
-    );
-    
-    data.push(rowArray);
-  });
-
-  // If no data, add an empty row
-  if (data.length === 1) {
-    data.push(Array(headers.length).fill(''));
-  }
-
-  // Create worksheet
-  const ws = XLSX.utils.aoa_to_sheet(data);
-
-  // Set column widths
-  ws['!cols'] = [
-    { wch: 25 },  // Goal
-    { wch: 20 },  // KPI Category
-    { wch: 25 },  // KPI
-    { wch: 15 },  // Metric
-    { wch: 20 },  // Dimension
-    { wch: 15 },  // prop
-    { wch: 20 },  // Context
-    { wch: 25 },  // Adobe Analytics Name
-    { wch: 15 },  // Status
-    { wch: 15 },  // Path
-    { wch: 15 },  // Platforms
-    { wch: 30 },  // Description
-    { wch: 30 },  // Where & When to Set
-    { wch: 20 },  // Set Example
-    { wch: 25 },  // Reports & Analytics
-    { wch: 25 },  // Key Notes
-  ];
-
-  // Apply enhanced styles to the worksheet with visual rowspan effect
-  applyEnhancedWorksheetStyles(ws, data.length);
-
-  // Add the sheet to the workbook
-  XLSX.utils.book_append_sheet(wb, ws, 'props');
-};
-
-// Create events sheet with complete details data and rowspan approach
-const createEventsSheet = (wb) => {
-  // Headers for events sheet
-  const headers = [
-    "Goal",
-    "KPI Category",
-    "KPI",
-    "Metric",
-    "Dimension",
-    "Event",
-    "Context",
-    "Adobe Analytics Name",
-    "Status",
-    "Type",
-    "Platforms",
-    "Description",
-    "Where & When to Set",
-    "Set Example",
-    "Key Notes"
-  ];
-
-  // Create a data structure to hold all rows
-  let allRows = [];
-
-  // Track which events we've already processed
-  const processedEvents = new Set();
-
-  // Process each KPI with complete data
-  for (const kpi of selectedKPIs) {
-    const kpiId = kpi.kpi_id;
-    if (!kpiId || !completeKpiData[kpiId]) continue;
-    
-    // Get complete data for this KPI
-    const kpiCompleteData = completeKpiData[kpiId];
-    
-    // Use KPI name from complete data if available, otherwise from selection
-    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
-    
-    // Get the KPI categories from complete data
-    const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
-    
-    // Get the goals from complete data
-    const goals = kpiCompleteData.goals?.data || [];
-    
-    // Process metrics for events
-    if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-      kpiCompleteData.metrics.data.forEach(metric => {
-        const metricName = metric.name || metric.metric_name || '';
-        
-        // For each metric, process its events
-        if (metric.events && metric.events.data) {
-          metric.events.data.forEach(event => {
-            const eventName = event.event_name || event.name || '';
-            
-            if (eventName && !processedEvents.has(eventName)) {
-              processedEvents.add(eventName);
-              
-              // For each event, create rows for goal+category combinations
-              goals.forEach(goal => {
-                const goalName = goal.name || '';
-                
-                kpiCategories.forEach(category => {
-                  const categoryName = category.name || '';
-                  
-                  allRows.push({
-                    goal: goalName,
-                    category: categoryName,
-                    kpi: kpiName,
-                    metric: metricName,
-                    dimension: '',
-                    event: eventName,
-                    context: event.context || '',
-                    adobe_analytics_name: event.adobe_analytics_name || '',
-                    status: event.status || '',
-                    type: event.type || '',
-                    platforms: kpiCompleteData.project?.project_platform || '',
-                    description: event.description || '',
-                    whereWhenToSet: event.where_when_to_set || '',
-                    setExample: event.set_example || '',
-                    keyNotes: event.key_notes || ''
-                  });
-                });
-              });
-            }
+        // For custom props, add one row with project details
+        if (project) {
+          allRows.push({
+            goal: '',
+            category: '',
+            kpi: '',
+            metric: '',
+            dimension: '',
+            prop: propName,
+            context: '',
+            adobe_analytics_name: '',
+            status: '',
+            path: '',
+            platforms: project.project_platform || '',
+            description: '',
+            whereWhenToSet: '',
+            setExample: '',
+            reportsAnalytics: '',
+            keyNotes: ''
           });
         }
-      });
-    }
-  }
+      }
+    });
 
-  // Add manually added events
-  selectedEvents.forEach(eventName => {
-    if (!processedEvents.has(eventName)) {
-      processedEvents.add(eventName);
-      
-      // For custom events, add one row with project details
-      if (project) {
-        allRows.push({
-          goal: '',
-          category: '',
-          kpi: '',
-          metric: '',
-          dimension: '',
-          event: eventName,
-          context: '',
-          adobe_analytics_name: '',
-          status: '',
-          type: '',
-          platforms: project.project_platform || '',
-          description: '',
-          whereWhenToSet: '',
-          setExample: '',
-          keyNotes: ''
+    // Sort the rows for better grouping
+    allRows.sort((a, b) => {
+      // Sort by goal, category, kpi, dimension, prop
+      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
+      if (a.category !== b.category) return a.category.localeCompare(b.category);
+      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
+      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension);
+      return a.prop.localeCompare(b.prop);
+    });
+
+    // Set up initial data with headers
+    const data = [headers];
+
+    // Track previous values for rowspan
+    let prevGoal = null;
+    let prevCategory = null;
+    let prevKpi = null;
+    let prevDimension = null;
+
+    // Convert structured data to array format
+    allRows.forEach(row => {
+      const rowArray = [];
+
+      // Goal (only print if different from previous)
+      rowArray.push(row.goal !== prevGoal ? row.goal : '');
+      prevGoal = row.goal;
+
+      // KPI Category (only print if different from previous or if goal changed)
+      rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
+      prevCategory = row.category;
+
+      // KPI (only print if different from previous or if category changed)
+      rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
+      prevKpi = row.kpi;
+
+      // Metric (always empty for props)
+      rowArray.push('');
+
+      // Dimension (only print if different from previous or if kpi changed)
+      rowArray.push((row.dimension !== prevDimension || row.kpi !== prevKpi) ? row.dimension : '');
+      prevDimension = row.dimension;
+
+      // prop (always print)
+      rowArray.push(row.prop);
+
+      // Add the rest of the fields
+      rowArray.push(
+        row.context,
+        row.adobe_analytics_name,
+        row.status,
+        row.path,
+        row.platforms,
+        row.description,
+        row.whereWhenToSet,
+        row.setExample,
+        row.reportsAnalytics,
+        row.keyNotes
+      );
+
+      data.push(rowArray);
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // prop
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Path
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Reports & Analytics
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply enhanced styles to the worksheet with visual rowspan effect
+    applyEnhancedWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'props');
+  };
+
+  // Modified createEventsSheet function to use localStorage goals
+  const createEventsSheet = (wb) => {
+    // Headers for events sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Dimension",
+      "Event",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Type",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Key Notes"
+    ];
+
+    // Create a data structure to hold all rows
+    let allRows = [];
+
+    // Track which events we've already processed
+    const processedEvents = new Set();
+
+    // Get selected goals from localStorage first, fall back to state if not available
+    let storedGoals = [];
+    try {
+      const storedGoalsString = localStorage.getItem('selectedGoals');
+      if (storedGoalsString) {
+        storedGoals = JSON.parse(storedGoalsString);
+        console.log('Retrieved goals from localStorage for events sheet:', storedGoals);
+      }
+    } catch (error) {
+      console.error('Error retrieving goals from localStorage:', error);
+    }
+
+    // Use localStorage goals if available, otherwise use state
+    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals;
+
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id;
+      if (!kpiId || !completeKpiData[kpiId]) continue;
+
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId];
+
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || '';
+
+      // Get the KPI categories from complete data
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || [];
+
+      // Process metrics for events
+      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+        kpiCompleteData.metrics.data.forEach(metric => {
+          const metricName = metric.name || metric.metric_name || '';
+
+          // For each metric, process its events
+          if (metric.events && metric.events.data) {
+            metric.events.data.forEach(event => {
+              const eventName = event.event_name || event.name || '';
+
+              if (eventName && !processedEvents.has(eventName)) {
+                processedEvents.add(eventName);
+
+                // For each event, create rows for goal+category combinations
+                goalsToUse.forEach(goal => {
+                  const goalName = goal.name || '';
+
+                  kpiCategories.forEach(category => {
+                    const categoryName = category.name || '';
+
+                    allRows.push({
+                      goal: goalName,
+                      category: categoryName,
+                      kpi: kpiName,
+                      metric: metricName,
+                      dimension: '',
+                      event: eventName,
+                      context: event.context || '',
+                      adobe_analytics_name: event.adobe_analytics_name || '',
+                      status: event.status || '',
+                      type: event.type || '',
+                      platforms: kpiCompleteData.project?.project_platform || '',
+                      description: event.description || '',
+                      whereWhenToSet: event.where_when_to_set || '',
+                      setExample: event.set_example || '',
+                      keyNotes: event.key_notes || ''
+                    });
+                  });
+                });
+              }
+            });
+          }
         });
       }
     }
-  });
 
-  // Sort the rows for better grouping
-  allRows.sort((a, b) => {
-    // Sort by goal, category, kpi, metric, event
-    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
-    if (a.category !== b.category) return a.category.localeCompare(b.category);
-    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
-    if (a.metric !== b.metric) return a.metric.localeCompare(b.metric);
-    return a.event.localeCompare(b.event);
-  });
+    // Add manually added events
+    selectedEvents.forEach(eventName => {
+      if (!processedEvents.has(eventName)) {
+        processedEvents.add(eventName);
 
-  // Set up initial data with headers
-  const data = [headers];
-  
-  // Track previous values for rowspan
-  let prevGoal = null;
-  let prevCategory = null;
-  let prevKpi = null;
-  let prevMetric = null;
-  
-  // Convert structured data to array format
-  allRows.forEach(row => {
-    const rowArray = [];
-    
-    // Goal (only print if different from previous)
-    rowArray.push(row.goal !== prevGoal ? row.goal : '');
-    prevGoal = row.goal;
-    
-    // KPI Category (only print if different from previous or if goal changed)
-    rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
-    prevCategory = row.category;
-    
-    // KPI (only print if different from previous or if category changed)
-    rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
-    prevKpi = row.kpi;
-    
-    // Metric (only print if different from previous or if kpi changed)
-    rowArray.push((row.metric !== prevMetric || row.kpi !== prevKpi) ? row.metric : '');
-    prevMetric = row.metric;
-    
-    // Dimension (always empty for events)
-    rowArray.push('');
-    
-    // Event (always print)
-    rowArray.push(row.event);
-    
-    // Add the rest of the fields
-    rowArray.push(
-      row.context,
-      row.adobe_analytics_name,
-      row.status,
-      row.type,
-      row.platforms,
-      row.description,
-      row.whereWhenToSet,
-      row.setExample,
-      row.keyNotes
-    );
-    
-    data.push(rowArray);
-  });
+        // For custom events, add one row with project details
+        if (project) {
+          allRows.push({
+            goal: '',
+            category: '',
+            kpi: '',
+            metric: '',
+            dimension: '',
+            event: eventName,
+            context: '',
+            adobe_analytics_name: '',
+            status: '',
+            type: '',
+            platforms: project.project_platform || '',
+            description: '',
+            whereWhenToSet: '',
+            setExample: '',
+            keyNotes: ''
+          });
+        }
+      }
+    });
 
-  // If no data, add an empty row
-  if (data.length === 1) {
-    data.push(Array(headers.length).fill(''));
-  }
+    // Sort the rows for better grouping
+    allRows.sort((a, b) => {
+      // Sort by goal, category, kpi, metric, event
+      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
+      if (a.category !== b.category) return a.category.localeCompare(b.category);
+      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
+      if (a.metric !== b.metric) return a.metric.localeCompare(b.metric);
+      return a.event.localeCompare(b.event);
+    });
 
-  // Create worksheet
-  const ws = XLSX.utils.aoa_to_sheet(data);
+    // Set up initial data with headers
+    const data = [headers];
 
-  // Set column widths
-  ws['!cols'] = [
-    { wch: 25 },  // Goal
-    { wch: 20 },  // KPI Category
-    { wch: 25 },  // KPI
-    { wch: 15 },  // Metric
-    { wch: 20 },  // Dimension
-    { wch: 15 },  // Event
-    { wch: 20 },  // Context
-    { wch: 25 },  // Adobe Analytics Name
-    { wch: 15 },  // Status
-    { wch: 15 },  // Type
-    { wch: 15 },  // Platforms
-    { wch: 30 },  // Description
-    { wch: 30 },  // Where & When to Set
-    { wch: 20 },  // Set Example
-    { wch: 25 },  // Key Notes
-  ];
+    // Track previous values for rowspan
+    let prevGoal = null;
+    let prevCategory = null;
+    let prevKpi = null;
+    let prevMetric = null;
 
-  // Apply enhanced styles to the worksheet with visual rowspan effect
-  applyEnhancedWorksheetStyles(ws, data.length);
+    // Convert structured data to array format
+    allRows.forEach(row => {
+      const rowArray = [];
 
-  // Add the sheet to the workbook
-  XLSX.utils.book_append_sheet(wb, ws, 'events');
-};
+      // Goal (only print if different from previous)
+      rowArray.push(row.goal !== prevGoal ? row.goal : '');
+      prevGoal = row.goal;
 
-// Enhanced function to apply styles to worksheet cells with visual rowspan effect
-const applyEnhancedWorksheetStyles = (ws, rowCount) => {
-  if (!ws['!rows']) ws['!rows'] = [];
-  
-  // Set header row height
-  ws['!rows'][0] = { hpt: 24 }; // Header row height (24pt)
-  
-  // Get the range of cells in the worksheet
-  const range = XLSX.utils.decode_range(ws['!ref']);
-  
-  // We need to track the cell content to determine rowspan visually
-  const cellContent = {};
-  const isEmptyCell = {};
-  
-  // First pass: capture cell content for first 5 columns (the grouping columns)
-  for (let R = 1; R <= range.e.r; ++R) {
-    for (let C = 0; C <= 4; ++C) { // 0-4 are the rowspan columns
-      const cell_address = { c: C, r: R };
-      const cell_ref = XLSX.utils.encode_cell(cell_address);
-      
-      if (ws[cell_ref]) {
-        // Store cell content
-        cellContent[cell_ref] = ws[cell_ref].v || '';
-        isEmptyCell[cell_ref] = !cellContent[cell_ref];
-      } else {
-        isEmptyCell[cell_ref] = true;
+      // KPI Category (only print if different from previous or if goal changed)
+      rowArray.push((row.category !== prevCategory || row.goal !== prevGoal) ? row.category : '');
+      prevCategory = row.category;
+
+      // KPI (only print if different from previous or if category changed)
+      rowArray.push((row.kpi !== prevKpi || row.category !== prevCategory) ? row.kpi : '');
+      prevKpi = row.kpi;
+
+      // Metric (only print if different from previous or if kpi changed)
+      rowArray.push((row.metric !== prevMetric || row.kpi !== prevKpi) ? row.metric : '');
+      prevMetric = row.metric;
+
+      // Dimension (always empty for events)
+      rowArray.push('');
+
+      // Event (always print)
+      rowArray.push(row.event);
+
+      // Add the rest of the fields
+      rowArray.push(
+        row.context,
+        row.adobe_analytics_name,
+        row.status,
+        row.type,
+        row.platforms,
+        row.description,
+        row.whereWhenToSet,
+        row.setExample,
+        row.keyNotes
+      );
+
+      data.push(rowArray);
+    });
+
+    // If no data, add an empty row
+    if (data.length === 1) {
+      data.push(Array(headers.length).fill(''));
+    }
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    // Set column widths
+    ws['!cols'] = [
+      { wch: 25 },  // Goal
+      { wch: 20 },  // KPI Category
+      { wch: 25 },  // KPI
+      { wch: 15 },  // Metric
+      { wch: 20 },  // Dimension
+      { wch: 15 },  // Event
+      { wch: 20 },  // Context
+      { wch: 25 },  // Adobe Analytics Name
+      { wch: 15 },  // Status
+      { wch: 15 },  // Type
+      { wch: 15 },  // Platforms
+      { wch: 30 },  // Description
+      { wch: 30 },  // Where & When to Set
+      { wch: 20 },  // Set Example
+      { wch: 25 },  // Key Notes
+    ];
+
+    // Apply enhanced styles to the worksheet with visual rowspan effect
+    applyEnhancedWorksheetStyles(ws, data.length);
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, 'events');
+  };
+
+  // Enhanced function to apply styles to worksheet cells with visual rowspan effect
+  const applyEnhancedWorksheetStyles = (ws, rowCount) => {
+    if (!ws['!rows']) ws['!rows'] = [];
+
+    // Set header row height
+    ws['!rows'][0] = { hpt: 24 }; // Header row height (24pt)
+
+    // Get the range of cells in the worksheet
+    const range = XLSX.utils.decode_range(ws['!ref']);
+
+    // We need to track the cell content to determine rowspan visually
+    const cellContent = {};
+    const isEmptyCell = {};
+
+    // First pass: capture cell content for first 5 columns (the grouping columns)
+    for (let R = 1; R <= range.e.r; ++R) {
+      for (let C = 0; C <= 4; ++C) { // 0-4 are the rowspan columns
+        const cell_address = { c: C, r: R };
+        const cell_ref = XLSX.utils.encode_cell(cell_address);
+
+        if (ws[cell_ref]) {
+          // Store cell content
+          cellContent[cell_ref] = ws[cell_ref].v || '';
+          isEmptyCell[cell_ref] = !cellContent[cell_ref];
+        } else {
+          isEmptyCell[cell_ref] = true;
+        }
       }
     }
-  }
-  
-  // Style all cells in the worksheet
-  for (let R = 0; R <= range.e.r; ++R) {
-    // Add row height for data rows
-    if (R > 0) {
-      ws['!rows'][R] = { hpt: 18 }; // Data row height (18pt)
-    }
-    
-    for (let C = 0; C <= range.e.c; ++C) {
-      const cell_address = { c: C, r: R };
-      const cell_ref = XLSX.utils.encode_cell(cell_address);
-      
-      if (!ws[cell_ref]) {
-        ws[cell_ref] = { v: '', t: 's' };
+
+    // Style all cells in the worksheet
+    for (let R = 0; R <= range.e.r; ++R) {
+      // Add row height for data rows
+      if (R > 0) {
+        ws['!rows'][R] = { hpt: 18 }; // Data row height (18pt)
       }
-      
-      // Create style object if it doesn't exist
-      if (!ws[cell_ref].s) ws[cell_ref].s = {};
-      
-      // Apply default cell styling
-      ws[cell_ref].s = {
-        ...ws[cell_ref].s,
-        border: {
-          top: { style: 'thin', color: { rgb: "D3D3D3" } },
-          bottom: { style: 'thin', color: { rgb: "D3D3D3" } },
-          left: { style: 'thin', color: { rgb: "D3D3D3" } },
-          right: { style: 'thin', color: { rgb: "D3D3D3" } }
-        },
-        alignment: {
-          vertical: 'center',
-          wrapText: true
-        },
-        font: { name: 'Calibri', sz: 11 }
-      };
-      
-      // Header row - Apply special styling
-      if (R === 0) {
+
+      for (let C = 0; C <= range.e.c; ++C) {
+        const cell_address = { c: C, r: R };
+        const cell_ref = XLSX.utils.encode_cell(cell_address);
+
+        if (!ws[cell_ref]) {
+          ws[cell_ref] = { v: '', t: 's' };
+        }
+
+        // Create style object if it doesn't exist
+        if (!ws[cell_ref].s) ws[cell_ref].s = {};
+
+        // Apply default cell styling
         ws[cell_ref].s = {
           ...ws[cell_ref].s,
-          fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-          font: { 
-            name: 'Calibri', 
-            sz: 12, 
-            bold: true, 
-            color: { rgb: "FFFFFF" } // White text
+          border: {
+            top: { style: 'thin', color: { rgb: "D3D3D3" } },
+            bottom: { style: 'thin', color: { rgb: "D3D3D3" } },
+            left: { style: 'thin', color: { rgb: "D3D3D3" } },
+            right: { style: 'thin', color: { rgb: "D3D3D3" } }
           },
-          alignment: { 
-            horizontal: 'center', 
-            vertical: 'center' 
-          }
+          alignment: {
+            vertical: 'center',
+            wrapText: true
+          },
+          font: { name: 'Calibri', sz: 11 }
         };
-      }
-      // For rowspan columns (0-4)
-      else if (C <= 4 && R > 0) {
-        // For empty cells that are part of rowspan
-        if (isEmptyCell[cell_ref]) {
-          // Make them visually part of the previous cell with same value
-          ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } }; // Light gray for rowspanned cells
-          
-          // Add subtle middle border to show continuity
-          ws[cell_ref].s.border.top = { style: 'none' };
-          if (R < range.e.r) {
-            const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 });
-            if (isEmptyCell[cell_ref_below]) {
-              ws[cell_ref].s.border.bottom = { style: 'none' };
+
+        // Header row - Apply special styling
+        if (R === 0) {
+          ws[cell_ref].s = {
+            ...ws[cell_ref].s,
+            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+            font: {
+              name: 'Calibri',
+              sz: 12,
+              bold: true,
+              color: { rgb: "FFFFFF" } // White text
+            },
+            alignment: {
+              horizontal: 'center',
+              vertical: 'center'
+            }
+          };
+        }
+        // For rowspan columns (0-4)
+        else if (C <= 4 && R > 0) {
+          // For empty cells that are part of rowspan
+          if (isEmptyCell[cell_ref]) {
+            // Make them visually part of the previous cell with same value
+            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } }; // Light gray for rowspanned cells
+
+            // Add subtle middle border to show continuity
+            ws[cell_ref].s.border.top = { style: 'none' };
+            if (R < range.e.r) {
+              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 });
+              if (isEmptyCell[cell_ref_below]) {
+                ws[cell_ref].s.border.bottom = { style: 'none' };
+              }
             }
           }
-        } 
-        // For cells that contain values
-        else {
-          // Highlight the grouped headers
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } }; // Light blue for group headers
-          ws[cell_ref].s.font = { name: 'Calibri', sz: 11, bold: true };
+          // For cells that contain values
+          else {
+            // Highlight the grouped headers
+            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } }; // Light blue for group headers
+            ws[cell_ref].s.font = { name: 'Calibri', sz: 11, bold: true };
+          }
+        }
+        // Alternating row colors for better readability (for non-rowspan columns)
+        else if (R % 2 === 1) {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } }; // Light blue for odd rows
+        } else {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } }; // White for even rows
         }
       }
-      // Alternating row colors for better readability (for non-rowspan columns)
-      else if (R % 2 === 1) {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } }; // Light blue for odd rows
-      } else {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } }; // White for even rows
-      }
     }
-  }
-};
+  };
 
   // Enhanced function to apply styles to worksheet cells
   const applyWorksheetStyles = (ws, rowCount) => {
@@ -2391,239 +2434,239 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
   }
 
   return (
-  <div className="p-6">
-    {/* Header with back button and project info */}
-    <div className="flex items-center justify-between mb-6">
-      <div className="flex items-center">
-        <button
-          onClick={handleBack}
-          className="mr-4 text-gray-500 hover:text-gray-700"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
-          </svg>
-        </button>
-        <div>
-          <h1 className="text-2xl font-bold">{project?.title || 'Project Details'}</h1>
-          <p className="text-gray-600">{project?.description}</p>
-          <div className="flex space-x-2 mt-1">
-            <span className="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded">
-              {project?.project_platform}
-            </span>
-            <span className="bg-purple-100 text-purple-800 text-xs px-2 py-1 rounded">
-              {project?.project_industry}
-            </span>
+    <div className="p-6">
+      {/* Header with back button and project info */}
+      <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center">
+          <button
+            onClick={handleBack}
+            className="mr-4 text-gray-500 hover:text-gray-700"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path fillRule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clipRule="evenodd" />
+            </svg>
+          </button>
+          <div>
+            <h1 className="text-2xl font-bold">{project?.title || 'Project Details'}</h1>
+            <p className="text-gray-600">{project?.description}</p>
+            <div className="flex space-x-2 mt-1">
+              <span className="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded">
+                {project?.project_platform}
+              </span>
+              <span className="bg-purple-100 text-purple-800 text-xs px-2 py-1 rounded">
+                {project?.project_industry}
+              </span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    {/* Selection Form - Using flex for proper height distribution */}
-    <div className="bg-white p-6 rounded-md shadow-sm mb-6 flex flex-col h-[75vh]">
-      <div className="flex items-center justify-between border-b pb-4 mb-6">
-        <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
-        <button
-          onClick={toggleSummary}
-          disabled={!hasSelections}
-          className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? 'opacity-50 cursor-not-allowed' : ''}`}
-        >
-          {showSummary ? 'Back' : 'View'}
-        </button>
-      </div>
-
-      {/* Grid layout for selection columns - using flex-1 to take remaining space */}
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
-        {/* Goal Selection - Properly constrained height */}
-        <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-          <h3 className="font-medium mb-2 flex-none">Goal</h3>
-          {isLoadingGoals ? (
-            <p className="text-gray-500 text-sm">Loading goals...</p>
-          ) : (
-            <div className="flex-1 overflow-y-auto cst-scroll-thin">
-  <div className="space-y-2 py-1">
-    {goals.map((goal) => {
-      const isSelected = selectedGoals.some(g => g.id === goal.id);
-      
-      return (
-        <div 
-          key={goal.id} 
-          className={`flex items-start ${getLeftBorderClass(goal.id, 'goal')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`goal-${goal.id}`}
-            checked={isSelected}
-            onChange={() => handleGoalToggle(goal)}
-            className="mt-[2px] mr-2"
-          />
-          <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
-            {goal.name}
-          </label>
+      {/* Selection Form - Using flex for proper height distribution */}
+      <div className="bg-white p-6 rounded-md shadow-sm mb-6 flex flex-col h-[75vh]">
+        <div className="flex items-center justify-between border-b pb-4 mb-6">
+          <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
+          <button
+            onClick={toggleSummary}
+            disabled={!hasSelections}
+            className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? 'opacity-50 cursor-not-allowed' : ''}`}
+          >
+            {showSummary ? 'Back' : 'View'}
+          </button>
         </div>
-      );
-    })}
-  </div>
-</div>
+
+        {/* Grid layout for selection columns - using flex-1 to take remaining space */}
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
+          {/* Goal Selection - Properly constrained height */}
+          <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+            <h3 className="font-medium mb-2 flex-none">Goal</h3>
+            {isLoadingGoals ? (
+              <p className="text-gray-500 text-sm">Loading goals...</p>
+            ) : (
+              <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                <div className="space-y-2 py-1">
+                  {goals.map((goal) => {
+                    const isSelected = selectedGoals.some(g => g.id === goal.id);
+
+                    return (
+                      <div
+                        key={goal.id}
+                        className={`flex items-start ${getLeftBorderClass(goal.id, 'goal')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                      >
+                        <input
+                          type="checkbox"
+                          id={`goal-${goal.id}`}
+                          checked={isSelected}
+                          onChange={() => handleGoalToggle(goal)}
+                          className="mt-[2px] mr-2"
+                        />
+                        <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
+                          {goal.name}
+                        </label>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* KPI Category Selection - only show if goals selected */}
+          {showKpiCategories && (
+            <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+              <h3 className="font-medium mb-2 flex-none">KPI Category</h3>
+              {isLoadingCategories ? (
+                <p className="text-gray-500 text-sm">Loading categories...</p>
+              ) : (
+                <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                  <div className="space-y-2 py-1">
+                    {kpiCategories.map((category) => {
+                      const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
+
+                      return (
+                        <div
+                          key={category.kpi_category_id}
+                          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, 'category')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                        >
+                          <input
+                            type="checkbox"
+                            id={`category-${category.kpi_category_id}`}
+                            checked={isSelected}
+                            onChange={() => handleCategoryToggle(category)}
+                            className="mt-[2px] mr-2"
+                          />
+                          <label htmlFor={`category-${category.kpi_category_id}`} className="cursor-pointer text-xs">
+                            {category.kpi_category_name}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* KPI Selection - only show if categories selected */}
+          {showKpis && (
+            <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+              <h3 className="font-medium mb-2 flex-none">KPI</h3>
+              {isLoadingKpis ? (
+                <p className="text-gray-500 text-sm">Loading KPIs...</p>
+              ) : (
+                <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                  <div className="space-y-2 py-1">
+                    {kpis.map((kpi) => {
+                      const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
+
+                      return (
+                        <div
+                          key={kpi.kpi_id}
+                          className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, 'kpi')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                        >
+                          <input
+                            type="checkbox"
+                            id={`kpi-${kpi.kpi_id}`}
+                            checked={isSelected}
+                            onChange={() => handleKPIToggle(kpi)}
+                            className="mt-[2px] mr-2"
+                          />
+                          <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
+                            {kpi.kpi_name}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Show Metrics once KPIs are selected */}
+          {showMetricsAndDimensions && (
+            <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
+              <h3 className="font-medium mb-2 flex-none">Metrics</h3>
+              {isLoadingMetricsAndDimensions ? (
+                <p className="text-gray-500 text-sm">Loading metrics...</p>
+              ) : metrics.length === 0 ? (
+                <p className="text-gray-500 text-sm">No metrics available</p>
+              ) : (
+                <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                  <div className="space-y-2 py-1">
+                    {metrics.map((metric) => {
+                      const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
+
+                      return (
+                        <div
+                          key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`}
+                          className={`flex items-start ${getLeftBorderClass(metric.metric_id, 'metric')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                        >
+                          <input
+                            type="checkbox"
+                            id={`metric-${metric.metric_id || metric.metric_name}`}
+                            checked={isSelected}
+                            onChange={() => handleMetricToggle(metric)}
+                            className="mt-[2px] mr-2"
+                          />
+                          <label
+                            htmlFor={`metric-${metric.metric_id || metric.metric_name}`}
+                            className="cursor-pointer text-xs"
+                          >
+                            {metric.metric_name}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Show Dimensions once KPIs are selected */}
+          {showMetricsAndDimensions && (
+            <div className="md:col-span-1 flex flex-col min-h-0">
+              <h3 className="font-medium mb-2 flex-none">Dimensions</h3>
+              {isLoadingMetricsAndDimensions ? (
+                <p className="text-gray-500 text-sm">Loading dimensions...</p>
+              ) : dimensions.length === 0 ? (
+                <p className="text-gray-500 text-sm">No dimensions available</p>
+              ) : (
+                <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                  <div className="space-y-2 py-1">
+                    {dimensions.map((dimension) => {
+                      const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
+
+                      return (
+                        <div
+                          key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`}
+                          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, 'dimension')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                        >
+                          <input
+                            type="checkbox"
+                            id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
+                            checked={isSelected}
+                            onChange={() => handleDimensionToggle(dimension)}
+                            className="mt-[2px] mr-2"
+                          />
+                          <label
+                            htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
+                            className="cursor-pointer text-xs"
+                          >
+                            {dimension.dimension_name}
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
-
-        {/* KPI Category Selection - only show if goals selected */}
-        {showKpiCategories && (
-          <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-            <h3 className="font-medium mb-2 flex-none">KPI Category</h3>
-            {isLoadingCategories ? (
-              <p className="text-gray-500 text-sm">Loading categories...</p>
-            ) : (
-              <div className="flex-1 overflow-y-auto cst-scroll-thin">
-  <div className="space-y-2 py-1">
-    {kpiCategories.map((category) => {
-      const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
-      
-      return (
-        <div 
-          key={category.kpi_category_id} 
-          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, 'category')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`category-${category.kpi_category_id}`}
-            checked={isSelected}
-            onChange={() => handleCategoryToggle(category)}
-            className="mt-[2px] mr-2"
-          />
-          <label htmlFor={`category-${category.kpi_category_id}`} className="cursor-pointer text-xs">
-            {category.kpi_category_name}
-          </label>
-        </div>
-      );
-    })}
-  </div>
-</div>
-            )}
-          </div>
-        )}
-
-        {/* KPI Selection - only show if categories selected */}
-        {showKpis && (
-          <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-            <h3 className="font-medium mb-2 flex-none">KPI</h3>
-            {isLoadingKpis ? (
-              <p className="text-gray-500 text-sm">Loading KPIs...</p>
-            ) : (
-              <div className="flex-1 overflow-y-auto cst-scroll-thin">
-  <div className="space-y-2 py-1">
-    {kpis.map((kpi) => {
-      const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
-      
-      return (
-        <div 
-          key={kpi.kpi_id} 
-          className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, 'kpi')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`kpi-${kpi.kpi_id}`}
-            checked={isSelected}
-            onChange={() => handleKPIToggle(kpi)}
-            className="mt-[2px] mr-2"
-          />
-          <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
-            {kpi.kpi_name}
-          </label>
-        </div>
-      );
-    })}
-  </div>
-</div>
-            )}
-          </div>
-        )}
-
-        {/* Show Metrics once KPIs are selected */}
-       {showMetricsAndDimensions && (
-  <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
-    <h3 className="font-medium mb-2 flex-none">Metrics</h3>
-    {isLoadingMetricsAndDimensions ? (
-      <p className="text-gray-500 text-sm">Loading metrics...</p>
-    ) : metrics.length === 0 ? (
-      <p className="text-gray-500 text-sm">No metrics available</p>
-    ) : (
-      <div className="flex-1 overflow-y-auto cst-scroll-thin">
-  <div className="space-y-2 py-1">
-    {metrics.map((metric) => {
-      const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
-      
-      return (
-        <div 
-          key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`} 
-          className={`flex items-start ${getLeftBorderClass(metric.metric_id, 'metric')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`metric-${metric.metric_id || metric.metric_name}`}
-            checked={isSelected}
-            onChange={() => handleMetricToggle(metric)}
-            className="mt-[2px] mr-2"
-          />
-          <label 
-            htmlFor={`metric-${metric.metric_id || metric.metric_name}`} 
-            className="cursor-pointer text-xs"
-          >
-            {metric.metric_name}
-          </label>
-        </div>
-      );
-    })}
-  </div>
-</div>
-    )}
-  </div>
-)}
-
-        {/* Show Dimensions once KPIs are selected */}
-{showMetricsAndDimensions && (
-  <div className="md:col-span-1 flex flex-col min-h-0">
-    <h3 className="font-medium mb-2 flex-none">Dimensions</h3>
-    {isLoadingMetricsAndDimensions ? (
-      <p className="text-gray-500 text-sm">Loading dimensions...</p>
-    ) : dimensions.length === 0 ? (
-      <p className="text-gray-500 text-sm">No dimensions available</p>
-    ) : (
-      <div className="flex-1 overflow-y-auto cst-scroll-thin">
-  <div className="space-y-2 py-1">
-    {dimensions.map((dimension) => {
-      const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
-      
-      return (
-        <div 
-          key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`} 
-          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, 'dimension')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
-            checked={isSelected}
-            onChange={() => handleDimensionToggle(dimension)}
-            className="mt-[2px] mr-2"
-          />
-          <label 
-            htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`} 
-            className="cursor-pointer text-xs"
-          >
-            {dimension.dimension_name}
-          </label>
-        </div>
-      );
-    })}
-  </div>
-</div>
-    )}
-  </div>
-)}
       </div>
     </div>
-  </div>
-);
+  );
 };
 
 export default ProjectDetailsScreen;
