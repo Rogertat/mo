@@ -904,26 +904,48 @@ const ProjectDetailsScreen = () => {
   const project = projects.find(p => p.id?.toString() === projectId);
 
   // Fetch goals on component mount
-  useEffect(() => {
-    const loadGoals = async () => {
-      setIsLoadingGoals(true);
-      try {
-        const fetchedGoals = await fetchGoals();
-        setGoals(fetchedGoals);
+ useEffect(() => {
+  const loadGoals = async () => {
+    setIsLoadingGoals(true);
+    try {
+      const fetchedGoals = await fetchGoals();
+      setGoals(fetchedGoals);
 
-        // Initialize color map for goals
-        const colorMap = {};
-        fetchedGoals.forEach((goal, index) => {
-          colorMap[goal.id] = index % 2 === 0 ? 'even' : 'odd';
-        });
-        setGoalColorMap(colorMap);
-      } catch (error) {
-        console.error('Error fetching goals:', error);
-      }
-      setIsLoadingGoals(false);
-    };
-    loadGoals();
-  }, []);
+      // Define professional colors for left border indicators
+      const colorClasses = [
+        'blue',
+        'indigo',
+        'purple',
+        'pink',
+        'rose',
+        'orange',
+        'amber',
+        'yellow',
+        'lime',
+        'green',
+        'emerald',
+        'teal',
+        'cyan',
+        'sky',
+        'violet'
+      ];
+      
+      // Initialize color map for goals with rotating colors
+      const colorMap = {};
+      fetchedGoals.forEach((goal, index) => {
+        // Use modulo to cycle through the colors for unlimited goals
+        const colorIndex = index % colorClasses.length;
+        colorMap[goal.id] = colorClasses[colorIndex];
+      });
+      
+      setGoalColorMap(colorMap);
+    } catch (error) {
+      console.error('Error fetching goals:', error);
+    }
+    setIsLoadingGoals(false);
+  };
+  loadGoals();
+}, []);
 
   // Fetch KPI categories when goals are selected
   useEffect(() => {
@@ -1155,26 +1177,76 @@ const ProjectDetailsScreen = () => {
   };
 
   // Get background color class based on the goal
-  const getBackgroundColorClass = (itemId, itemType) => {
-    let goalId;
+const getLeftBorderClass = (itemId, itemType) => {
+  let goalId;
 
-    // Determine the parent goal based on the item type
-    if (itemType === 'goal') {
-      goalId = itemId;
-    } else if (itemType === 'category') {
-      goalId = categoryGoalMap[itemId];
-    } else if (itemType === 'kpi') {
-      const categoryId = kpiCategoryMap[itemId];
+  // Determine the parent goal based on the item type
+  if (itemType === 'goal') {
+    goalId = itemId;
+  } else if (itemType === 'category') {
+    goalId = categoryGoalMap[itemId];
+  } else if (itemType === 'kpi') {
+    const categoryId = kpiCategoryMap[itemId];
+    goalId = categoryGoalMap[categoryId];
+  } else if (itemType === 'metric') {
+    const kpiId = metricKpiMap[itemId];
+    if (kpiId) {
+      const categoryId = kpiCategoryMap[kpiId];
       goalId = categoryGoalMap[categoryId];
     }
-
-    // Return the appropriate color class
-    if (goalId && goalColorMap[goalId]) {
-      return goalColorMap[goalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
+  } else if (itemType === 'dimension') {
+    const kpiId = dimensionKpiMap[itemId];
+    if (kpiId) {
+      const categoryId = kpiCategoryMap[kpiId];
+      goalId = categoryGoalMap[categoryId];
     }
+  }
 
-    return '';
-  };
+  // If we found a valid goalId and it has a color in the map
+  if (goalId && goalColorMap[goalId]) {
+    // Get the color class
+    const colorName = goalColorMap[goalId];
+    
+    // Use a switch statement to return hardcoded Tailwind classes
+    // Including both the border and a very subtle background
+    switch (colorName) {
+      case 'blue':
+        return 'border-l-4 border-blue-500 bg-blue-50 pl-2';
+      case 'indigo':
+        return 'border-l-4 border-indigo-500 bg-indigo-50 pl-2';
+      case 'purple':
+        return 'border-l-4 border-purple-500 bg-purple-50 pl-2';
+      case 'pink':
+        return 'border-l-4 border-pink-500 bg-pink-50 pl-2';
+      case 'rose':
+        return 'border-l-4 border-rose-500 bg-rose-50 pl-2';
+      case 'orange':
+        return 'border-l-4 border-orange-500 bg-orange-50 pl-2';
+      case 'amber':
+        return 'border-l-4 border-amber-500 bg-amber-50 pl-2';
+      case 'yellow':
+        return 'border-l-4 border-yellow-500 bg-yellow-50 pl-2';
+      case 'lime':
+        return 'border-l-4 border-lime-500 bg-lime-50 pl-2';
+      case 'green':
+        return 'border-l-4 border-green-500 bg-green-50 pl-2';
+      case 'emerald':
+        return 'border-l-4 border-emerald-500 bg-emerald-50 pl-2';
+      case 'teal':
+        return 'border-l-4 border-teal-500 bg-teal-50 pl-2';
+      case 'cyan':
+        return 'border-l-4 border-cyan-500 bg-cyan-50 pl-2';
+      case 'sky':
+        return 'border-l-4 border-sky-500 bg-sky-50 pl-2';
+      case 'violet':
+        return 'border-l-4 border-violet-500 bg-violet-50 pl-2';
+      default:
+        return 'border-l-4 border-gray-500 bg-gray-50 pl-2'; // Fallback color
+    }
+  }
+
+  return 'border-l-4 border-transparent pl-2'; // Default border
+}
 
   // Toggle goal selection
   // Toggle goal selection with cascading uncheck
@@ -2368,31 +2440,30 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
             <p className="text-gray-500 text-sm">Loading goals...</p>
           ) : (
             <div className="flex-1 overflow-y-auto cst-scroll-thin">
-              <div className="space-y-2 py-1">
-              {goals.map((goal, index) => {
-                const isSelected = selectedGoals.some(g => g.id === goal.id);
-                const bgColorClass = goalColorMap[goal.id] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
-                
-                return (
-                  <div 
-                    key={goal.id} 
-                    className={`flex items-start bg-flow-norm ${bgColorClass}`}
-                  >
-                    <input
-                      type="checkbox"
-                      id={`goal-${goal.id}`}
-                      checked={isSelected}
-                      onChange={() => handleGoalToggle(goal)}
-                      className="mt-[2px] mr-2"
-                    />
-                    <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
-                      {goal.name}
-                    </label>
-                  </div>
-                );
-              })}
-              </div>
-            </div>
+  <div className="space-y-2 py-1">
+    {goals.map((goal) => {
+      const isSelected = selectedGoals.some(g => g.id === goal.id);
+      
+      return (
+        <div 
+          key={goal.id} 
+          className={`flex items-start ${getLeftBorderClass(goal.id, 'goal')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+        >
+          <input
+            type="checkbox"
+            id={`goal-${goal.id}`}
+            checked={isSelected}
+            onChange={() => handleGoalToggle(goal)}
+            className="mt-[2px] mr-2"
+          />
+          <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
+            {goal.name}
+          </label>
+        </div>
+      );
+    })}
+  </div>
+</div>
           )}
         </div>
 
@@ -2404,33 +2475,30 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
               <p className="text-gray-500 text-sm">Loading categories...</p>
             ) : (
               <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                <div className="space-y-2 py-1">
-                {kpiCategories.map((category) => {
-                  const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
-                  const parentGoalId = categoryGoalMap[category.kpi_category_id];
-                  const bgColorClass = parentGoalId ? 
-                    (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-                  
-                  return (
-                    <div 
-                      key={category.kpi_category_id} 
-                      className={`flex items-start bg-flow-norm ${bgColorClass}`}
-                    >
-                      <input
-                        type="checkbox"
-                        id={`category-${category.kpi_category_id}`}
-                        checked={isSelected}
-                        onChange={() => handleCategoryToggle(category)}
-                        className="mt-[2px] mr-2"
-                      />
-                      <label htmlFor={`category-${category.kpi_category_id}`} className="cursor-pointer text-xs">
-                        {category.kpi_category_name}
-                      </label>
-                    </div>
-                  );
-                })}
-                </div>
-              </div>
+  <div className="space-y-2 py-1">
+    {kpiCategories.map((category) => {
+      const isSelected = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
+      
+      return (
+        <div 
+          key={category.kpi_category_id} 
+          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, 'category')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+        >
+          <input
+            type="checkbox"
+            id={`category-${category.kpi_category_id}`}
+            checked={isSelected}
+            onChange={() => handleCategoryToggle(category)}
+            className="mt-[2px] mr-2"
+          />
+          <label htmlFor={`category-${category.kpi_category_id}`} className="cursor-pointer text-xs">
+            {category.kpi_category_name}
+          </label>
+        </div>
+      );
+    })}
+  </div>
+</div>
             )}
           </div>
         )}
@@ -2443,34 +2511,30 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
               <p className="text-gray-500 text-sm">Loading KPIs...</p>
             ) : (
               <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                <div className="space-y-2 py-1">
-                {kpis.map((kpi) => {
-                  const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
-                  const categoryId = kpiCategoryMap[kpi.kpi_id];
-                  const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-                  const bgColorClass = parentGoalId ? 
-                    (goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd') : '';
-                  
-                  return (
-                    <div 
-                      key={kpi.kpi_id} 
-                      className={`flex items-start bg-flow-norm ${bgColorClass}`}
-                    >
-                      <input
-                        type="checkbox"
-                        id={`kpi-${kpi.kpi_id}`}
-                        checked={isSelected}
-                        onChange={() => handleKPIToggle(kpi)}
-                        className="mt-[2px] mr-2"
-                      />
-                      <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
-                        {kpi.kpi_name}
-                      </label>
-                    </div>
-                  );
-                })}
-                </div>
-              </div>
+  <div className="space-y-2 py-1">
+    {kpis.map((kpi) => {
+      const isSelected = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
+      
+      return (
+        <div 
+          key={kpi.kpi_id} 
+          className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, 'kpi')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+        >
+          <input
+            type="checkbox"
+            id={`kpi-${kpi.kpi_id}`}
+            checked={isSelected}
+            onChange={() => handleKPIToggle(kpi)}
+            className="mt-[2px] mr-2"
+          />
+          <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
+            {kpi.kpi_name}
+          </label>
+        </div>
+      );
+    })}
+  </div>
+</div>
             )}
           </div>
         )}
@@ -2485,46 +2549,33 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
       <p className="text-gray-500 text-sm">No metrics available</p>
     ) : (
       <div className="flex-1 overflow-y-auto cst-scroll-thin">
-        <div className="space-y-2 py-1">
-          {metrics.map((metric) => {
-            const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
-            
-            // Get the parent KPI ID directly from our mapping
-            const kpiId = metricKpiMap[metric.metric_id];
-            
-            // Get the color based on the KPI's parent goal
-            let bgColorClass = '';
-            if (kpiId) {
-              const categoryId = kpiCategoryMap[kpiId];
-              const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-              if (parentGoalId) {
-                bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
-              }
-            }
-            
-            return (
-              <div 
-                key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`} 
-                className={`flex items-start bg-flow-norm ${bgColorClass}`}
-              >
-                <input
-                  type="checkbox"
-                  id={`metric-${metric.metric_id || metric.metric_name}`}
-                  checked={isSelected}
-                  onChange={() => handleMetricToggle(metric)}
-                  className="mt-[2px] mr-2"
-                />
-                <label 
-                  htmlFor={`metric-${metric.metric_id || metric.metric_name}`} 
-                  className="cursor-pointer text-xs"
-                >
-                  {metric.metric_name}
-                </label>
-              </div>
-            );
-          })}
+  <div className="space-y-2 py-1">
+    {metrics.map((metric) => {
+      const isSelected = selectedMetrics.some(m => m.metric_id === metric.metric_id);
+      
+      return (
+        <div 
+          key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`} 
+          className={`flex items-start ${getLeftBorderClass(metric.metric_id, 'metric')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+        >
+          <input
+            type="checkbox"
+            id={`metric-${metric.metric_id || metric.metric_name}`}
+            checked={isSelected}
+            onChange={() => handleMetricToggle(metric)}
+            className="mt-[2px] mr-2"
+          />
+          <label 
+            htmlFor={`metric-${metric.metric_id || metric.metric_name}`} 
+            className="cursor-pointer text-xs"
+          >
+            {metric.metric_name}
+          </label>
         </div>
-      </div>
+      );
+    })}
+  </div>
+</div>
     )}
   </div>
 )}
@@ -2539,46 +2590,33 @@ const applyEnhancedWorksheetStyles = (ws, rowCount) => {
       <p className="text-gray-500 text-sm">No dimensions available</p>
     ) : (
       <div className="flex-1 overflow-y-auto cst-scroll-thin">
-        <div className="space-y-2 py-1">
-          {dimensions.map((dimension) => {
-            const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
-            
-            // Get the parent KPI ID directly from our mapping
-            const kpiId = dimensionKpiMap[dimension.dimension_id];
-            
-            // Get the color based on the KPI's parent goal
-            let bgColorClass = '';
-            if (kpiId) {
-              const categoryId = kpiCategoryMap[kpiId];
-              const parentGoalId = categoryId ? categoryGoalMap[categoryId] : null;
-              if (parentGoalId) {
-                bgColorClass = goalColorMap[parentGoalId] === 'even' ? 'bg-flow-clr-even' : 'bg-flow-clr-odd';
-              }
-            }
-            
-            return (
-              <div 
-                key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`} 
-                className={`flex items-start bg-flow-norm ${bgColorClass}`}
-              >
-                <input
-                  type="checkbox"
-                  id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
-                  checked={isSelected}
-                  onChange={() => handleDimensionToggle(dimension)}
-                  className="mt-[2px] mr-2"
-                />
-                <label 
-                  htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`} 
-                  className="cursor-pointer text-xs"
-                >
-                  {dimension.dimension_name}
-                </label>
-              </div>
-            );
-          })}
+  <div className="space-y-2 py-1">
+    {dimensions.map((dimension) => {
+      const isSelected = selectedDimensions.some(d => d.dimension_id === dimension.dimension_id);
+      
+      return (
+        <div 
+          key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`} 
+          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, 'dimension')} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+        >
+          <input
+            type="checkbox"
+            id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
+            checked={isSelected}
+            onChange={() => handleDimensionToggle(dimension)}
+            className="mt-[2px] mr-2"
+          />
+          <label 
+            htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`} 
+            className="cursor-pointer text-xs"
+          >
+            {dimension.dimension_name}
+          </label>
         </div>
-      </div>
+      );
+    })}
+  </div>
+</div>
     )}
   </div>
 )}
