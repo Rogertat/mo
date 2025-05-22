@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { fetchProjects } from '../../api/projectsApi';
@@ -74,11 +74,41 @@ const fetchCompleteDetails = async (kpiId, projectId) => {
   }
 };
 
-// Fixed TagInput component with improved tag addition and removal
-
-const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
+// Enhanced TagInput component with dropdown support
+const TagInput = ({
+  tags = [],
+  setTags,
+  placeholder,
+  disabled,
+  options = [], // List of available options for dropdown
+  useDropdown = false // Whether to use dropdown mode
+}) => {
   const [inputValue, setInputValue] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+  const inputRef = useRef(null);
   const ensuredTags = Array.isArray(tags) ? tags : [];
+
+  // Handle outside click to close dropdown
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target) &&
+        inputRef.current && !inputRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Filter options based on input value
+  const filteredOptions = options.filter(option => {
+    const optionValue = typeof option === 'string' ? option : option.name || option.metric_name || option.dimension_name || '';
+    return optionValue.toLowerCase().includes(inputValue.toLowerCase()) &&
+      !ensuredTags.includes(optionValue);
+  });
+
   // Handle key down events (Enter, comma)
   const handleKeyDown = (e) => {
     if (disabled) return;
@@ -86,6 +116,11 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
       addTag();
+    } else if (e.key === 'ArrowDown' && useDropdown) {
+      e.preventDefault();
+      setDropdownOpen(true);
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
     }
   };
 
@@ -100,6 +135,7 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
         setTags([...ensuredTags, value]);
       }
       setInputValue('');
+      setDropdownOpen(false);
     }
   };
 
@@ -117,8 +153,25 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
     setTags(newTags);
   };
 
+  // Select an option from dropdown
+  const selectOption = (option) => {
+    const value = typeof option === 'string' ? option : (option.name || option.metric_name || option.dimension_name || '');
+    if (!ensuredTags.includes(value)) {
+      setTags([...ensuredTags, value]);
+    }
+    setInputValue('');
+    setDropdownOpen(false);
+  };
+
+  // Focus input and open dropdown
+  const handleFocus = () => {
+    if (useDropdown && options.length > 0) {
+      setDropdownOpen(true);
+    }
+  };
+
   return (
-    <div className="border rounded p-2 bg-white w-full">
+    <div className="border rounded p-2 bg-white w-full relative">
       <div className="flex flex-wrap gap-1 mb-2">
         {ensuredTags.map((tag, index) => (
           <div key={`${tag}-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center">
@@ -145,16 +198,50 @@ const TagInput = ({ tags = [], setTags, placeholder, disabled }) => {
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
+          onFocus={handleFocus}
           placeholder={placeholder}
           disabled={disabled}
           className="w-full px-1 py-1 text-sm border-none focus:outline-none disabled:bg-transparent"
+          ref={inputRef}
         />
+        {useDropdown && (
+          <button
+            type="button"
+            onClick={() => setDropdownOpen(!dropdownOpen)}
+            className="text-gray-500 hover:text-gray-700"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+        )}
       </div>
+
+      {/* Dropdown options */}
+      {useDropdown && dropdownOpen && filteredOptions.length > 0 && (
+        <div
+          className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-y-auto"
+          ref={dropdownRef}
+        >
+          {filteredOptions.map((option, index) => {
+            const value = typeof option === 'string' ? option : (option.name || option.metric_name || option.dimension_name || '');
+            return (
+              <div
+                key={`option-${index}`}
+                className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer"
+                onClick={() => selectOption(option)}
+              >
+                {value}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
 
-// Improved SelectionPopup component with fixes for tag input and data display
+// Improved SelectionPopup component with multi-column layout
 const SelectionPopup = ({
   isOpen,
   onClose,
@@ -167,7 +254,12 @@ const SelectionPopup = ({
   onUpdateEvents,
   onUpdateEVars,
   onUpdateProps,
-  popupType
+  popupType,
+  allMetrics = [], // All available metrics for dropdown
+  allDimensions = [], // All available dimensions for dropdown
+  allEvents = [], // All available events for dropdown
+  allEVars = [], // All available eVars for dropdown
+  allProps = [] // All available props for dropdown
 }) => {
   // Convert complex objects to simple strings for TagInput display
   const extractNames = (items) => {
@@ -224,29 +316,30 @@ const SelectionPopup = ({
 
   // Re-initialize state when props change (when popup opens with new data)
   useEffect(() => {
-    // Only update state when the popup opens
-    if (isOpen) {
-      console.log('Popup opened with data:', { selectedItems, events, eVars, props });
-      // Extract names from objects for display
-      const names = extractNames(selectedItems);
+  if (isOpen) {
+    const names = extractNames(selectedItems);
 
-      // Initialize state with current values
+    // Only update if values are actually different
+    if (JSON.stringify(selectedNames) !== JSON.stringify(names)) {
       setSelectedNames(names);
+    }
+    if (JSON.stringify(selectedEvents) !== JSON.stringify(events)) {
       setSelectedEvents(Array.isArray(events) ? [...events] : []);
+    }
+    if (JSON.stringify(selectedEVars) !== JSON.stringify(eVars)) {
       setSelectedEVars(Array.isArray(eVars) ? [...eVars] : []);
+    }
+    if (JSON.stringify(selectedProps) !== JSON.stringify(props)) {
       setSelectedProps(Array.isArray(props) ? [...props] : []);
     }
-  }, [isOpen, selectedItems, events, eVars, props]); // Updated to include relevant props
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [isOpen, selectedItems, events, eVars, props]);
+
 
   if (!isOpen) return null;
 
   const handleSave = () => {
-    console.log('Saving popup data:', {
-      selectedNames,
-      selectedEvents,
-      selectedEVars,
-      selectedProps
-    });
     // Convert names back to objects before saving, preserving original objects
     const updatedItems = convertToObjects(selectedNames, selectedItems);
     onSave(updatedItems);
@@ -260,7 +353,7 @@ const SelectionPopup = ({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-[600px] max-h-[95vh] overflow-y-auto">
+      <div className="bg-white rounded-lg p-6 w-[800px] max-h-[95vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button onClick={onClose} className="text-gray-500 hover:text-gray-700">
@@ -270,63 +363,101 @@ const SelectionPopup = ({
           </button>
         </div>
 
-        <div className="mb-4">
-          <div className="flex justify-between items-center mb-2">
-            <label className="block text-gray-700 text-sm font-semibold">
-              {popupType === 'metrics' ? 'Metrics:' : 'Dimensions:'}
-            </label>
-          </div>
-          <TagInput
-            tags={selectedNames}
-            setTags={setSelectedNames}
-            placeholder={`Type and press Enter to add ${popupType}`}
-          />
-        </div>
-
-        {/* Additional inputs based on popup type */}
-        {popupType === 'metrics' && (
-          <div className="mt-6">
-            <div className="mb-4">
-              <div className="flex justify-between items-center mb-2">
-                <label className="block text-gray-700 text-sm font-semibold">
-                  Events:
-                </label>
+        {popupType === 'metrics' ? (
+          /* Metrics Popup - 2 Column Layout */
+          <div className="grid grid-cols-2 gap-6">
+            <div className="col-span-1">
+              <div className="mb-4">
+                <div className="flex justify-between items-center mb-2">
+                  <label className="block text-gray-700 text-sm font-semibold">
+                    Metrics:
+                  </label>
+                </div>
+                <TagInput
+                  tags={selectedNames}
+                  setTags={setSelectedNames}
+                  placeholder="Type and press Enter to add metrics"
+                  options={allMetrics}
+                  useDropdown={true}
+                />
               </div>
-              <TagInput
-                tags={selectedEvents}
-                setTags={setSelectedEvents}
-                placeholder="Type and press Enter to add events"
-              />
-            </div>
-          </div>
-        )}
-
-        {popupType === 'dimensions' && (
-          <div className="mt-6">
-            <div className="mb-4">
-              <div className="flex justify-between items-center mb-2">
-                <label className="block text-gray-700 text-sm font-semibold">
-                  eVars:
-                </label>
-              </div>
-              <TagInput
-                tags={selectedEVars}
-                setTags={setSelectedEVars}
-                placeholder="Type and press Enter to add eVars"
-              />
             </div>
 
-            <div className="mb-4">
-              <div className="flex justify-between items-center mb-2">
-                <label className="block text-gray-700 text-sm font-semibold">
-                  Props:
-                </label>
+            <div className="col-span-1">
+              <div className="mb-4">
+                <div className="flex justify-between items-center mb-2">
+                  <label className="block text-gray-700 text-sm font-semibold">
+                    Events:
+                  </label>
+                </div>
+                <TagInput
+                  tags={selectedEvents}
+                  setTags={setSelectedEvents}
+                  placeholder="Type and press Enter to add events"
+                  options={allEvents}
+                  useDropdown={true}
+                />
               </div>
-              <TagInput
-                tags={selectedProps}
-                setTags={setSelectedProps}
-                placeholder="Type and press Enter to add props"
-              />
+            </div>
+          </div>
+        ) : (
+          /* Dimensions Popup - 3 Column Layout */
+          <div>
+
+
+            <div className="grid grid-cols-3 gap-4">
+              <div className="col-span-1">
+                <div className="mb-4">
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="block text-gray-700 text-sm font-semibold">
+                      Dimensions:
+                    </label>
+                  </div>
+                  <TagInput
+                    tags={selectedNames}
+                    setTags={setSelectedNames}
+                    placeholder="Type and press Enter to add dimensions"
+                    options={allDimensions}
+                    useDropdown={true}
+                  />
+                </div>
+              </div>
+
+              <div className="col-span-1">
+                <div className="mb-4">
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="block text-gray-700 text-sm font-semibold">
+                      eVars:
+                    </label>
+                  </div>
+                  <TagInput
+                    tags={selectedEVars}
+                    setTags={setSelectedEVars}
+                    placeholder="Type and press Enter to add eVars"
+                    options={allEVars}
+                    useDropdown={true}
+                  />
+                </div>
+              </div>
+
+              <div className="col-span-1">
+                <div className="mb-4">
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="block text-gray-700 text-sm font-semibold">
+                      Props:
+                    </label>
+                  </div>
+                  <TagInput
+                    tags={selectedProps}
+                    setTags={setSelectedProps}
+                    placeholder="Type and press Enter to add props"
+                    options={allProps}
+                    useDropdown={true}
+                  />
+                </div>
+              </div>
+
+
             </div>
           </div>
         )}
@@ -679,7 +810,7 @@ const SelectionSummary = ({
                     <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
                     <p className="text-black text-sm ml-1">{kpi.kpi_name || getDisplayName(kpi)}</p>
                   </div>
-                  <div className='flex flex-col items-center self-start space-y-2'>
+                  <div className='flex flex-col items-end self-start mr-12 space-y-2'>
                     {isEditing ? (
                       <div className="flex space-x-2">
                         <button
@@ -743,7 +874,7 @@ const SelectionSummary = ({
                           {isEditing && (
                             <button
                               onClick={() => openMetricsPopup(cardId)}
-                              className="text-blue-500 hover:text-blue-700"
+                              className="text-red-500 hover:text-red-700"
                             >
                               <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
@@ -804,7 +935,7 @@ const SelectionSummary = ({
                           {isEditing && (
                             <button
                               onClick={() => openDimensionsPopup(cardId)}
-                              className="text-blue-500 hover:text-blue-700"
+                              className="text-red-500 hover:text-red-700"
                             >
                               <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
@@ -833,6 +964,8 @@ const SelectionSummary = ({
         onSave={handlePopupSave}
         onUpdateEvents={handleUpdateEvents}
         popupType="metrics"
+        allMetrics={metrics} // Pass all available metrics for dropdown
+        allEvents={events} // Pass all available events for dropdown
       />
 
       {/* Dimensions Popup */}
@@ -847,6 +980,9 @@ const SelectionSummary = ({
         onUpdateEVars={handleUpdateEVars}
         onUpdateProps={handleUpdateProps}
         popupType="dimensions"
+        allDimensions={dimensions} // Pass all available dimensions for dropdown
+        allEVars={eVars} // Pass all available eVars for dropdown
+        allProps={props} // Pass all available props for dropdown
       />
     </div>
   );
@@ -2470,7 +2606,7 @@ const ProjectDetailsScreen = () => {
             disabled={!hasSelections}
             className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
-            {showSummary ? 'Back' : 'View'}
+            {showSummary ? 'Back' : 'Preview'}
           </button>
         </div>
 
