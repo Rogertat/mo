@@ -1471,43 +1471,52 @@ const ProjectDetailsScreen = () => {
   }, []);
 
   // Fetch KPI categories when goals are selected
-  useEffect(() => {
-    const loadKpiCategories = async () => {
-      if (!selectedGoals.length) {
-        setKpiCategories([]);
-        return;
-      }
+  // Inside the loadKpiCategories function
+useEffect(() => {
+  const loadKpiCategories = async () => {
+    if (!selectedGoals.length) {
+      setKpiCategories([]);
+      return;
+    }
 
-      setIsLoadingCategories(true);
-      const allCategories = [];
-      const categoryToGoalMap = {};
+    setIsLoadingCategories(true);
+    const allCategories = [];
+    const categoryToGoalMap = {};
+    const processedCategoryIds = new Set(); // Track processed category IDs
 
-      try {
-        // Fetch categories for each selected goal
-        for (const goal of selectedGoals) {
-          const goalId = goal.id;
-          if (goalId) {
-            const categories = await fetchKpiCategoriesByGoal(goalId);
+    try {
+      // Fetch categories for each selected goal
+      for (const goal of selectedGoals) {
+        const goalId = goal.id;
+        if (goalId) {
+          const categories = await fetchKpiCategoriesByGoal(goalId);
 
+          // Only add unique categories
+          categories.forEach(category => {
+            const categoryId = category.kpi_category_id;
+            
             // Map each category to its parent goal
-            categories.forEach(category => {
-              categoryToGoalMap[category.kpi_category_id] = goalId;
-            });
-
-            allCategories.push(...categories);
-          }
+            categoryToGoalMap[categoryId] = goalId;
+            
+            // Only add the category if we haven't processed it yet
+            if (!processedCategoryIds.has(categoryId)) {
+              processedCategoryIds.add(categoryId);
+              allCategories.push(category);
+            }
+          });
         }
-        setKpiCategories(allCategories);
-        setCategoryGoalMap(categoryToGoalMap);
-      } catch (error) {
-        console.error('Error fetching KPI categories:', error);
       }
+      setKpiCategories(allCategories);
+      setCategoryGoalMap(categoryToGoalMap);
+    } catch (error) {
+      console.error('Error fetching KPI categories:', error);
+    }
 
-      setIsLoadingCategories(false);
-    };
+    setIsLoadingCategories(false);
+  };
 
-    loadKpiCategories();
-  }, [selectedGoals]);
+  loadKpiCategories();
+}, [selectedGoals]);
 
   // Fetch KPIs when categories are selected
   useEffect(() => {
