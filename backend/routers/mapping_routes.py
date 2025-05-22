@@ -580,32 +580,43 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         # Include all DB columns for events
         event_list = []
         for event in events:
-            event_dict = {}
+            # FIXED VERSION: Use a more reliable approach to build the event dictionary
+            event_dict = {
+                "id": event.id,
+                "name": event.name,  # Fixed: Use lowercase "name" property
+                "is_active": event.is_active
+            }
             
-            # Manual mapping to ensure we get all columns and handle case-sensitivity
-            event_dict["id"] = event.id
-            event_dict["name"] = event.Name if hasattr(event, 'Name') else "Unknown"
-            event_dict["is_active"] = event.is_active
-            
-            # Additional properties from database (using exact column names from schema)
-            if hasattr(event, 'Context'):
-                event_dict["context"] = event.Context
-            if hasattr(event, 'Adobe_Analytics_Name'):
-                event_dict["adobe_analytics_name"] = event.Adobe_Analytics_Name
-            if hasattr(event, 'Status'):
-                event_dict["status"] = event.Status
-            if hasattr(event, 'Platforms'):
-                event_dict["platforms"] = event.Platforms
-            if hasattr(event, 'Description'):
-                event_dict["description"] = event.Description
-            if hasattr(event, 'WhereWhenToSet'):
-                event_dict["where_when_to_set"] = event.WhereWhenToSet
-            if hasattr(event, 'SetExample'):
-                event_dict["set_example"] = event.SetExample
-            if hasattr(event, 'KeyNotes'):
-                event_dict["key_notes"] = event.KeyNotes
-            if hasattr(event, 'Type'):
-                event_dict["type"] = event.Type
+            try:
+                # Add additional properties - use proper case as defined in the model
+                if hasattr(event, 'Context') and event.Context is not None:
+                    event_dict["context"] = event.Context
+                
+                if hasattr(event, 'Adobe_Analytics_Name') and event.Adobe_Analytics_Name is not None:
+                    event_dict["adobe_analytics_name"] = event.Adobe_Analytics_Name
+                
+                if hasattr(event, 'Status') and event.Status is not None:
+                    event_dict["status"] = event.Status
+                
+                if hasattr(event, 'Platforms') and event.Platforms is not None:
+                    event_dict["platforms"] = event.Platforms
+                
+                if hasattr(event, 'Description') and event.Description is not None:
+                    event_dict["description"] = event.Description
+                
+                if hasattr(event, 'WhereWhenToSet') and event.WhereWhenToSet is not None:
+                    event_dict["where_when_to_set"] = event.WhereWhenToSet
+                
+                if hasattr(event, 'SetExample') and event.SetExample is not None:
+                    event_dict["set_example"] = event.SetExample
+                
+                if hasattr(event, 'KeyNotes') and event.KeyNotes is not None:
+                    event_dict["key_notes"] = event.KeyNotes
+                
+                if hasattr(event, 'Type') and event.Type is not None:
+                    event_dict["type"] = event.Type
+            except Exception as e:
+                print(f"Error processing event properties for event {event.id}: {str(e)}")
                 
             event_list.append(event_dict)
         
@@ -653,32 +664,43 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         # Include all columns from evars
         evar_list = []
         for evar in evars:
-            evar_dict = {}
+            # FIXED VERSION: Use a more reliable approach to build the evar dictionary
+            evar_dict = {
+                "id": evar.id,
+                "name": evar.name,
+                "is_active": evar.is_active
+            }
             
-            # Manual mapping to ensure we get all columns and handle case-sensitivity
-            evar_dict["id"] = evar.id
-            evar_dict["name"] = evar.name
-            evar_dict["is_active"] = evar.is_active
-            
-            # Additional properties from database (using exact column names from schema)
-            if hasattr(evar, 'Context'):
-                evar_dict["context"] = evar.Context
-            if hasattr(evar, 'Adobe_Analytics_Name'):
-                evar_dict["adobe_analytics_name"] = evar.Adobe_Analytics_Name
-            if hasattr(evar, 'Status'):
-                evar_dict["status"] = evar.Status
-            if hasattr(evar, 'Expiration'):
-                evar_dict["expiration"] = evar.Expiration
-            if hasattr(evar, 'Platforms'):
-                evar_dict["platforms"] = evar.Platforms
-            if hasattr(evar, 'Description'):
-                evar_dict["description"] = evar.Description
-            if hasattr(evar, 'WhereWhenToSet'):
-                evar_dict["where_when_to_set"] = evar.WhereWhenToSet
-            if hasattr(evar, 'SetExample'):
-                evar_dict["set_example"] = evar.SetExample
-            if hasattr(evar, 'KeyNotes'):
-                evar_dict["key_notes"] = evar.KeyNotes
+            try:
+                # Add additional properties - use proper case as defined in the model
+                if hasattr(evar, 'Context') and evar.Context is not None:
+                    evar_dict["context"] = evar.Context
+                
+                if hasattr(evar, 'Adobe_Analytics_Name') and evar.Adobe_Analytics_Name is not None:
+                    evar_dict["adobe_analytics_name"] = evar.Adobe_Analytics_Name
+                
+                if hasattr(evar, 'Status') and evar.Status is not None:
+                    evar_dict["status"] = evar.Status
+                
+                if hasattr(evar, 'Expiration') and evar.Expiration is not None:
+                    evar_dict["expiration"] = evar.Expiration
+                
+                if hasattr(evar, 'Platforms') and evar.Platforms is not None:
+                    evar_dict["platforms"] = evar.Platforms
+                
+                if hasattr(evar, 'Description') and evar.Description is not None:
+                    evar_dict["description"] = evar.Description
+                
+                if hasattr(evar, 'WhereWhenToSet') and evar.WhereWhenToSet is not None:
+                    evar_dict["where_when_to_set"] = evar.WhereWhenToSet
+                
+                if hasattr(evar, 'SetExample') and evar.SetExample is not None:
+                    evar_dict["set_example"] = evar.SetExample
+                
+                if hasattr(evar, 'KeyNotes') and evar.KeyNotes is not None:
+                    evar_dict["key_notes"] = evar.KeyNotes
+            except Exception as e:
+                print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
             evar_list.append(evar_dict)
         
@@ -697,34 +719,46 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         # Include all columns from properties
         property_list = []
         for prop in properties:
-            prop_dict = {}
+            # FIXED VERSION: Use a more reliable approach to build the property dictionary
+            prop_dict = {
+                "id": prop.id,
+                "name": prop.name,
+                "is_active": prop.is_active
+            }
             
-            # Manual mapping to ensure we get all columns and handle case-sensitivity
-            prop_dict["id"] = prop.id
-            prop_dict["name"] = prop.name
-            prop_dict["is_active"] = prop.is_active
-            
-            # Additional properties from database (using exact column names from schema)
-            if hasattr(prop, 'Context'):
-                prop_dict["context"] = prop.Context
-            if hasattr(prop, 'Adobe_Analytics_Name'):
-                prop_dict["adobe_analytics_name"] = prop.Adobe_Analytics_Name
-            if hasattr(prop, 'Status'):
-                prop_dict["status"] = prop.Status
-            if hasattr(prop, 'Platforms'):
-                prop_dict["platforms"] = prop.Platforms
-            if hasattr(prop, 'Description'):
-                prop_dict["description"] = prop.Description
-            if hasattr(prop, 'WhereWhenToSet'):
-                prop_dict["where_when_to_set"] = prop.WhereWhenToSet
-            if hasattr(prop, 'SetExample'):
-                prop_dict["set_example"] = prop.SetExample
-            if hasattr(prop, 'KeyNotes'):
-                prop_dict["key_notes"] = prop.KeyNotes
-            if hasattr(prop, 'ReportsAndAnalytics'):
-                prop_dict["reports_and_analytics"] = prop.ReportsAndAnalytics
-            if hasattr(prop, 'Path'):
-                prop_dict["path"] = prop.Path
+            try:
+                # Add additional properties - use proper case as defined in the model
+                if hasattr(prop, 'Context') and prop.Context is not None:
+                    prop_dict["context"] = prop.Context
+                
+                if hasattr(prop, 'Adobe_Analytics_Name') and prop.Adobe_Analytics_Name is not None:
+                    prop_dict["adobe_analytics_name"] = prop.Adobe_Analytics_Name
+                
+                if hasattr(prop, 'Status') and prop.Status is not None:
+                    prop_dict["status"] = prop.Status
+                
+                if hasattr(prop, 'Platforms') and prop.Platforms is not None:
+                    prop_dict["platforms"] = prop.Platforms
+                
+                if hasattr(prop, 'Description') and prop.Description is not None:
+                    prop_dict["description"] = prop.Description
+                
+                if hasattr(prop, 'WhereWhenToSet') and prop.WhereWhenToSet is not None:
+                    prop_dict["where_when_to_set"] = prop.WhereWhenToSet
+                
+                if hasattr(prop, 'SetExample') and prop.SetExample is not None:
+                    prop_dict["set_example"] = prop.SetExample
+                
+                if hasattr(prop, 'KeyNotes') and prop.KeyNotes is not None:
+                    prop_dict["key_notes"] = prop.KeyNotes
+                
+                if hasattr(prop, 'ReportsAndAnalytics') and prop.ReportsAndAnalytics is not None:
+                    prop_dict["reports_and_analytics"] = prop.ReportsAndAnalytics
+                
+                if hasattr(prop, 'Path') and prop.Path is not None:
+                    prop_dict["path"] = prop.Path
+            except Exception as e:
+                print(f"Error processing property properties for property {prop.id}: {str(e)}")
             
             property_list.append(prop_dict)
         
@@ -1103,6 +1137,61 @@ def get_map_metric_events(
             "is_active": mapping.is_active,
             "created_date": mapping.created_date.isoformat() if mapping.created_date else None
         } for mapping in mappings]
+    }
+
+# The get_events_by_metric function has serious indentation issues.
+# Here's the correct version:
+
+
+def get_events_by_metric(
+    metric_id: int, 
+    is_active: Optional[bool] = None, 
+    db: Session = Depends(get_db)
+):
+    """
+    Get all events associated with a specific metric.
+    """
+    # Verify that the metric exists
+    metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
+    if metric is None:
+        raise HTTPException(status_code=404, detail="Metric not found")
+    
+    # Query for mappings with this metric
+    query = db.query(MapMetricEventDB).filter(MapMetricEventDB.metric_id_bigint == metric_id)
+    
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapMetricEventDB.is_active == is_active)
+    
+    mappings = query.all()
+    
+    # Get the events for these mappings
+    event_ids = [mapping.event_id_bigint for mapping in mappings]
+    events = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
+    
+    # Create a dictionary for quick lookup of events by id
+    event_dict = {event.id: {"id": event.id, "name": event.name, "is_active": event.is_active} for event in events}
+    
+    # Create a more detailed response with both mapping and event information
+    result = []
+    for mapping in mappings:
+        if mapping.event_id_bigint in event_dict:
+            event_info = event_dict[mapping.event_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "event_id": event_info["id"],
+                "event_name": event_info["name"],
+                "is_event_active": event_info["is_active"]
+            }
+            result.append(mapping_info)
+    
+    return {
+        "metric_id": metric_id,
+        "metric_name": metric.name,
+        "count": len(result),
+        "data": result
     }
 
 @router.get("/api/metrics/{metric_id}/events", response_model=Dict)
