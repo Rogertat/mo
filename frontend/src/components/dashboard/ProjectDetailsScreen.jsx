@@ -1302,15 +1302,26 @@ useEffect(() => {
       <div>
         <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Metrics:</h4>
       </div>
-      <div>
+      <div className="flex justify-between items-center">
         <h4 className="text-sm font-semibold text-gray-700 mb-1">Events:</h4>
+        {/* Single edit button for entire metrics section */}
+        {isEditing && (
+          <button
+            onClick={() => openMetricsPopup(cardId)}
+            className="text-red-500 hover:text-red-700 mb-1 mr-[30px]"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+            </svg>
+          </button>
+        )}
       </div>
       
       {cardMetrics.length > 0 ? (
         cardMetrics.map((metric, index) => (
           <React.Fragment key={metric.metric_id || `metric-${index}`}>
             {/* Metric column - with bullet point */}
-            <div className=" text-sm list-item list-disc">
+            <div className="text-sm list-item list-disc">
               {getDisplayName(metric)}
             </div>
             
@@ -1319,9 +1330,7 @@ useEffect(() => {
               {/* Filter events to show only those related to this metric */}
               {cardEvents
                 .filter(event => {
-                  // If we have the relationship data from completeKpiData
                   if (metric.events && Array.isArray(metric.events)) {
-                    // Check if this event belongs to this metric
                     return metric.events.some(metricEvent => 
                       (typeof metricEvent === 'object' && metricEvent.name === event) ||
                       (typeof metricEvent === 'string' && metricEvent === event) ||
@@ -1329,7 +1338,6 @@ useEffect(() => {
                        metricEvent.id === event.id)
                     );
                   }
-                  // Fallback - if we don't have relationship data
                   return false;
                 })
                 .map((event, eventIndex) => (
@@ -1363,26 +1371,34 @@ useEffect(() => {
       <div>
         <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
       </div>
-      <div>
+      <div className="flex justify-between items-center">
         <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
+        {/* Single edit button for entire dimensions section */}
+        {isEditing && (
+          <button
+            onClick={() => openDimensionsPopup(cardId)}
+            className="text-red-500 hover:text-red-700 mb-1 mr-[30px]"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+            </svg>
+          </button>
+        )}
       </div>
       
       {cardDimensions.length > 0 ? (
         cardDimensions.map((dimension, index) => (
           <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
             {/* Dimension column - with bullet point */}
-            <div className=" text-sm list-item list-disc">
+            <div className="text-sm list-item list-disc">
               {getDisplayName(dimension)}
             </div>
             
             {/* eVars column - for this specific dimension */}
             <div className="flex flex-wrap gap-1">
-              {/* Filter eVars to show only those related to this dimension */}
               {cardEVars
                 .filter(eVar => {
-                  // If we have the relationship data from completeKpiData
                   if (dimension.evars && Array.isArray(dimension.evars)) {
-                    // Check if this eVar belongs to this dimension
                     return dimension.evars.some(dimEVar => 
                       (typeof dimEVar === 'object' && dimEVar.name === eVar) ||
                       (typeof dimEVar === 'string' && dimEVar === eVar) ||
@@ -1390,7 +1406,6 @@ useEffect(() => {
                        dimEVar.id === eVar.id)
                     );
                   }
-                  // Fallback - if we don't have relationship data
                   return false;
                 })
                 .map((eVar, eVarIndex) => (
@@ -1402,12 +1417,9 @@ useEffect(() => {
             
             {/* Props column - for this specific dimension */}
             <div className="flex flex-wrap gap-1">
-              {/* Filter props to show only those related to this dimension */}
               {cardProps
                 .filter(prop => {
-                  // If we have the relationship data from completeKpiData
                   if (dimension.properties && Array.isArray(dimension.properties)) {
-                    // Check if this prop belongs to this dimension
                     return dimension.properties.some(dimProp => 
                       (typeof dimProp === 'object' && dimProp.name === prop) ||
                       (typeof dimProp === 'string' && dimProp === prop) ||
@@ -1415,7 +1427,6 @@ useEffect(() => {
                        dimProp.id === prop.id)
                     );
                   }
-                  // Fallback - if we don't have relationship data
                   return false;
                 })
                 .map((prop, propIndex) => (
