@@ -946,88 +946,157 @@ const SelectionSummary = ({
   };
 
   // Initialize card data when component mounts or when completeData changes
-  useEffect(() => {
-    const initialCardData = {};
+  // Initialize card data when component mounts or when completeData changes
+useEffect(() => {
+  const initialCardData = {};
 
-    // First extract all events, eVars, and props from complete data
-    let defaultEvents = [...events];
-    let defaultEVars = [...eVars];
-    let defaultProps = [...props];
+  // First extract all events, eVars, and props from complete data
+  let defaultEvents = [...events];
+  let defaultEVars = [...eVars];
+  let defaultProps = [...props];
 
-    // Add any additional items from completeData
-    Object.values(completeData).forEach(kpiData => {
-      const extractedEvents = extractEvents(kpiData);
-      const extractedEVars = extractEVars(kpiData);
-      const extractedProps = extractProps(kpiData);
-
-      // Merge with existing defaults ensuring uniqueness
-      extractedEvents.forEach(event => {
-        if (!defaultEvents.includes(event)) {
-          defaultEvents.push(event);
+  // Add any additional items from completeData
+  Object.values(completeData).forEach(kpiData => {
+    // Extract events from metrics
+    if (kpiData.metrics && kpiData.metrics.data) {
+      kpiData.metrics.data.forEach(metric => {
+        if (metric.events && metric.events.data) {
+          metric.events.data.forEach(event => {
+            const eventName = event.event_name || event.name || '';
+            if (eventName && !defaultEvents.includes(eventName)) {
+              defaultEvents.push(eventName);
+            }
+          });
         }
       });
+    }
 
-      extractedEVars.forEach(evar => {
-        if (!defaultEVars.includes(evar)) {
-          defaultEVars.push(evar);
+    // Extract eVars and props from dimensions
+    if (kpiData.dimensions && kpiData.dimensions.data) {
+      kpiData.dimensions.data.forEach(dimension => {
+        // Extract eVars
+        if (dimension.evars && dimension.evars.data) {
+          dimension.evars.data.forEach(evar => {
+            const evarName = evar.evar_name || evar.name || '';
+            if (evarName && !defaultEVars.includes(evarName)) {
+              defaultEVars.push(evarName);
+            }
+          });
+        }
+
+        // Extract props
+        if (dimension.properties && dimension.properties.data) {
+          dimension.properties.data.forEach(property => {
+            const propName = property.property_name || property.name || '';
+            if (propName && !defaultProps.includes(propName)) {
+              defaultProps.push(propName);
+            }
+          });
         }
       });
+    }
+  });
 
-      extractedProps.forEach(prop => {
-        if (!defaultProps.includes(prop)) {
-          defaultProps.push(prop);
+  // Also update our available items for dropdowns
+  setAvailableEvents(defaultEvents);
+  setAvailableEVars(defaultEVars);
+  setAvailableProps(defaultProps);
+
+  goals.forEach((goal, goalIndex) => {
+    categories.forEach((category, catIndex) => {
+      kpis.forEach((kpi, kpiIndex) => {
+        const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
+        const kpiId = kpi.kpi_id;
+
+        // Check if we have complete data for this KPI
+        const kpiCompleteData = kpiId && completeData[kpiId];
+
+        if (kpiCompleteData) {
+          // For each KPI, preserve metrics with their associated events
+          const metricsWithEvents = kpiCompleteData.metrics?.data?.map(metric => {
+            // Copy the metric and include its events
+            return {
+              ...metric,
+              events: metric.events?.data || []
+            };
+          }) || [];
+
+          // For each KPI, preserve dimensions with their associated eVars and props
+          const dimensionsWithDetails = kpiCompleteData.dimensions?.data?.map(dimension => {
+            // Copy the dimension and include its eVars and props
+            return {
+              ...dimension,
+              evars: dimension.evars?.data || [],
+              properties: dimension.properties?.data || []
+            };
+          }) || [];
+
+          // Extract events from all metrics for this KPI
+          const extractedEvents = [];
+          metricsWithEvents.forEach(metric => {
+            if (metric.events && Array.isArray(metric.events)) {
+              metric.events.forEach(event => {
+                const eventName = event.name || event.event_name || '';
+                if (eventName && !extractedEvents.includes(eventName)) {
+                  extractedEvents.push(eventName);
+                }
+              });
+            }
+          });
+
+          // Extract eVars and props from all dimensions for this KPI
+          const extractedEVars = [];
+          const extractedProps = [];
+          dimensionsWithDetails.forEach(dimension => {
+            // Extract eVars
+            if (dimension.evars && Array.isArray(dimension.evars)) {
+              dimension.evars.forEach(evar => {
+                const evarName = evar.name || evar.evar_name || '';
+                if (evarName && !extractedEVars.includes(evarName)) {
+                  extractedEVars.push(evarName);
+                }
+              });
+            }
+
+            // Extract props
+            if (dimension.properties && Array.isArray(dimension.properties)) {
+              dimension.properties.forEach(prop => {
+                const propName = prop.name || prop.property_name || '';
+                if (propName && !extractedProps.includes(propName)) {
+                  extractedProps.push(propName);
+                }
+              });
+            }
+          });
+
+          // Use the complete data with preserved relationships
+          initialCardData[cardId] = {
+            metrics: metricsWithEvents,
+            dimensions: dimensionsWithDetails,
+            events: extractedEvents.length > 0 ? extractedEvents : defaultEvents,
+            eVars: extractedEVars.length > 0 ? extractedEVars : defaultEVars,
+            props: extractedProps.length > 0 ? extractedProps : defaultProps
+          };
+        } else {
+          // Fall back to the passed in data if no complete data available
+          initialCardData[cardId] = {
+            metrics: metrics.length > 0 ? [...metrics] : [],
+            dimensions: dimensions.length > 0 ? [...dimensions] : [],
+            events: defaultEvents,
+            eVars: defaultEVars,
+            props: defaultProps
+          };
         }
+        // Ensure all arrays exist even if empty
+        if (!initialCardData[cardId].events) initialCardData[cardId].events = [];
+        if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = [];
+        if (!initialCardData[cardId].props) initialCardData[cardId].props = [];
       });
     });
+  });
 
-    // Also update our available items for dropdowns
-    setAvailableEvents(defaultEvents);
-    setAvailableEVars(defaultEVars);
-    setAvailableProps(defaultProps);
-
-    goals.forEach((goal, goalIndex) => {
-      categories.forEach((category, catIndex) => {
-        kpis.forEach((kpi, kpiIndex) => {
-          const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`;
-          const kpiId = kpi.kpi_id;
-
-          // Check if we have complete data for this KPI
-          const kpiCompleteData = kpiId && completeData[kpiId];
-
-          if (kpiCompleteData) {
-            // For each KPI, extract metrics, dimensions, events, eVars, and props
-            const extractedEvents = extractEvents(kpiCompleteData);
-            const extractedEVars = extractEVars(kpiCompleteData);
-            const extractedProps = extractProps(kpiCompleteData);
-
-            // Use the complete data for metrics and dimensions
-            initialCardData[cardId] = {
-              metrics: kpiCompleteData.metrics?.data || [],
-              dimensions: kpiCompleteData.dimensions?.data || [],
-              events: extractedEvents.length > 0 ? extractedEvents : defaultEvents,
-              eVars: extractedEVars.length > 0 ? extractedEVars : defaultEVars,
-              props: extractedProps.length > 0 ? extractedProps : defaultProps
-            };
-          } else {
-            // Fall back to the passed in data if no complete data available
-            initialCardData[cardId] = {
-              metrics: metrics.length > 0 ? [...metrics] : [],
-              dimensions: dimensions.length > 0 ? [...dimensions] : [],
-              events: defaultEvents,
-              eVars: defaultEVars,
-              props: defaultProps
-            };
-          }
-          // Ensure all arrays exist even if empty
-          if (!initialCardData[cardId].events) initialCardData[cardId].events = [];
-          if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = [];
-          if (!initialCardData[cardId].props) initialCardData[cardId].props = [];
-        });
-      });
-    });
-
-    setCardData(initialCardData);
-  }, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData]);
+  setCardData(initialCardData);
+}, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData]);
 
   // Debug function - logs card data for debugging
   const debugCardData = (cardId) => {
@@ -1226,113 +1295,153 @@ const SelectionSummary = ({
 
                 <div className="flex justify-between gap-8">
 
-                  <div className="flex flex-col w-1/2 border-r pr-4">
-                    <div className="mb-4">
-                      <div className="grid grid-cols-[50%,25%,25%] items-start gap-4 pb-4">
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Metrics:</h4>
-                          {cardMetrics.length > 0 ? (
-                            <ul className="list-disc pl-5 text-sm">
-                              {cardMetrics.map((metric, index) => (
-                                <li key={metric.metric_id || `metric-${index}`}>
-                                  {getDisplayName(metric)}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic">No metrics selected</p>
-                          )}
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Events:</h4>
-                          {cardEvents.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {cardEvents.map((event, index) => (
-                                <div key={`event-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {typeof event === 'object' && event.name ? event.name : event}
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic">No events added</p>
-                          )}
-                        </div>
-                        <div className="flex justify-center">
-                          {isEditing && (
-                            <button
-                              onClick={() => openMetricsPopup(cardId)}
-                              className="text-red-500 hover:text-red-700"
-                            >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                 
+<div className="flex flex-col w-1/2 border-r pr-4">
+  <div className="mb-4 pl-[20px]">
+    <div className="grid grid-cols-[50%,50%] items-start gap-2">
+      <div>
+        <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Metrics:</h4>
+      </div>
+      <div>
+        <h4 className="text-sm font-semibold text-gray-700 mb-1">Events:</h4>
+      </div>
+      
+      {cardMetrics.length > 0 ? (
+        cardMetrics.map((metric, index) => (
+          <React.Fragment key={metric.metric_id || `metric-${index}`}>
+            {/* Metric column - with bullet point */}
+            <div className=" text-sm list-item list-disc">
+              {getDisplayName(metric)}
+            </div>
+            
+            {/* Events column - for this specific metric */}
+            <div className="flex flex-wrap gap-1">
+              {/* Filter events to show only those related to this metric */}
+              {cardEvents
+                .filter(event => {
+                  // If we have the relationship data from completeKpiData
+                  if (metric.events && Array.isArray(metric.events)) {
+                    // Check if this event belongs to this metric
+                    return metric.events.some(metricEvent => 
+                      (typeof metricEvent === 'object' && metricEvent.name === event) ||
+                      (typeof metricEvent === 'string' && metricEvent === event) ||
+                      (typeof event === 'object' && typeof metricEvent === 'object' && 
+                       metricEvent.id === event.id)
+                    );
+                  }
+                  // Fallback - if we don't have relationship data
+                  return false;
+                })
+                .map((event, eventIndex) => (
+                  <div key={`event-${eventIndex}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                    {typeof event === 'object' && event.name ? event.name : event}
                   </div>
+                ))}
+            </div>
+          </React.Fragment>
+        ))
+      ) : (
+        <React.Fragment>
+          <div>
+            <p className="text-gray-500 text-sm italic">No metrics selected</p>
+          </div>
+          <div>
+            <p className="text-gray-500 text-sm italic">No events added</p>
+          </div>
+        </React.Fragment>
+      )}
+    </div>
+  </div>
+</div>
 
                   <div className="flex flex-col w-1/2">
-                    <div className="mb-4">
-                      <div className="grid grid-cols-[40%,20%,20%,20%] items-start gap-4 pb-4">
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Dimensions:</h4>
-                          {cardDimensions.length > 0 ? (
-                            <ul className="list-disc pl-5 text-sm">
-                              {cardDimensions.map((dimension, index) => (
-                                <li key={dimension.dimension_id || `dimension-${index}`}>
-                                  {getDisplayName(dimension)}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic">No dimensions selected</p>
-                          )}
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
-                          {cardEVars.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {cardEVars.map((eVar, index) => (
-                                <div key={`evar-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {typeof eVar === 'object' && eVar.name ? eVar.name : eVar}
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic">No eVars added</p>
-                          )}
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
-                          {cardProps.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {cardProps.map((prop, index) => (
-                                <div key={`prop-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {typeof prop === 'object' && prop.name ? prop.name : prop}
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-gray-500 text-sm italic">No props added</p>
-                          )}
-                        </div>
-                        <div className="flex justify-center">
-                          {isEditing && (
-                            <button
-                              onClick={() => openDimensionsPopup(cardId)}
-                              className="text-red-500 hover:text-red-700"
-                            >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+  <div className="mb-4 pl-[20px]">
+    <div className="grid grid-cols-[40%,30%,30%] items-start gap-2">
+      <div>
+        <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Dimensions:</h4>
+      </div>
+      <div>
+        <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
+      </div>
+      <div>
+        <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
+      </div>
+      
+      {cardDimensions.length > 0 ? (
+        cardDimensions.map((dimension, index) => (
+          <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
+            {/* Dimension column - with bullet point */}
+            <div className=" text-sm list-item list-disc">
+              {getDisplayName(dimension)}
+            </div>
+            
+            {/* eVars column - for this specific dimension */}
+            <div className="flex flex-wrap gap-1">
+              {/* Filter eVars to show only those related to this dimension */}
+              {cardEVars
+                .filter(eVar => {
+                  // If we have the relationship data from completeKpiData
+                  if (dimension.evars && Array.isArray(dimension.evars)) {
+                    // Check if this eVar belongs to this dimension
+                    return dimension.evars.some(dimEVar => 
+                      (typeof dimEVar === 'object' && dimEVar.name === eVar) ||
+                      (typeof dimEVar === 'string' && dimEVar === eVar) ||
+                      (typeof eVar === 'object' && typeof dimEVar === 'object' && 
+                       dimEVar.id === eVar.id)
+                    );
+                  }
+                  // Fallback - if we don't have relationship data
+                  return false;
+                })
+                .map((eVar, eVarIndex) => (
+                  <div key={`evar-${eVarIndex}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                    {typeof eVar === 'object' && eVar.name ? eVar.name : eVar}
                   </div>
+                ))}
+            </div>
+            
+            {/* Props column - for this specific dimension */}
+            <div className="flex flex-wrap gap-1">
+              {/* Filter props to show only those related to this dimension */}
+              {cardProps
+                .filter(prop => {
+                  // If we have the relationship data from completeKpiData
+                  if (dimension.properties && Array.isArray(dimension.properties)) {
+                    // Check if this prop belongs to this dimension
+                    return dimension.properties.some(dimProp => 
+                      (typeof dimProp === 'object' && dimProp.name === prop) ||
+                      (typeof dimProp === 'string' && dimProp === prop) ||
+                      (typeof prop === 'object' && typeof dimProp === 'object' && 
+                       dimProp.id === prop.id)
+                    );
+                  }
+                  // Fallback - if we don't have relationship data
+                  return false;
+                })
+                .map((prop, propIndex) => (
+                  <div key={`prop-${propIndex}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
+                    {typeof prop === 'object' && prop.name ? prop.name : prop}
+                  </div>
+                ))}
+            </div>
+          </React.Fragment>
+        ))
+      ) : (
+        <React.Fragment>
+          <div>
+            <p className="text-gray-500 text-sm italic">No dimensions selected</p>
+          </div>
+          <div>
+            <p className="text-gray-500 text-sm italic">No eVars added</p>
+          </div>
+          <div>
+            <p className="text-gray-500 text-sm italic">No props added</p>
+          </div>
+        </React.Fragment>
+      )}
+    </div>
+  </div>
+</div>
 
                 </div>
               </div>
@@ -1472,51 +1581,51 @@ const ProjectDetailsScreen = () => {
 
   // Fetch KPI categories when goals are selected
   // Inside the loadKpiCategories function
-useEffect(() => {
-  const loadKpiCategories = async () => {
-    if (!selectedGoals.length) {
-      setKpiCategories([]);
-      return;
-    }
-
-    setIsLoadingCategories(true);
-    const allCategories = [];
-    const categoryToGoalMap = {};
-    const processedCategoryIds = new Set(); // Track processed category IDs
-
-    try {
-      // Fetch categories for each selected goal
-      for (const goal of selectedGoals) {
-        const goalId = goal.id;
-        if (goalId) {
-          const categories = await fetchKpiCategoriesByGoal(goalId);
-
-          // Only add unique categories
-          categories.forEach(category => {
-            const categoryId = category.kpi_category_id;
-            
-            // Map each category to its parent goal
-            categoryToGoalMap[categoryId] = goalId;
-            
-            // Only add the category if we haven't processed it yet
-            if (!processedCategoryIds.has(categoryId)) {
-              processedCategoryIds.add(categoryId);
-              allCategories.push(category);
-            }
-          });
-        }
+  useEffect(() => {
+    const loadKpiCategories = async () => {
+      if (!selectedGoals.length) {
+        setKpiCategories([]);
+        return;
       }
-      setKpiCategories(allCategories);
-      setCategoryGoalMap(categoryToGoalMap);
-    } catch (error) {
-      console.error('Error fetching KPI categories:', error);
-    }
 
-    setIsLoadingCategories(false);
-  };
+      setIsLoadingCategories(true);
+      const allCategories = [];
+      const categoryToGoalMap = {};
+      const processedCategoryIds = new Set(); // Track processed category IDs
 
-  loadKpiCategories();
-}, [selectedGoals]);
+      try {
+        // Fetch categories for each selected goal
+        for (const goal of selectedGoals) {
+          const goalId = goal.id;
+          if (goalId) {
+            const categories = await fetchKpiCategoriesByGoal(goalId);
+
+            // Only add unique categories
+            categories.forEach(category => {
+              const categoryId = category.kpi_category_id;
+
+              // Map each category to its parent goal
+              categoryToGoalMap[categoryId] = goalId;
+
+              // Only add the category if we haven't processed it yet
+              if (!processedCategoryIds.has(categoryId)) {
+                processedCategoryIds.add(categoryId);
+                allCategories.push(category);
+              }
+            });
+          }
+        }
+        setKpiCategories(allCategories);
+        setCategoryGoalMap(categoryToGoalMap);
+      } catch (error) {
+        console.error('Error fetching KPI categories:', error);
+      }
+
+      setIsLoadingCategories(false);
+    };
+
+    loadKpiCategories();
+  }, [selectedGoals]);
 
   // Fetch KPIs when categories are selected
   useEffect(() => {
