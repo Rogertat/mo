@@ -810,7 +810,7 @@ const SelectionSummary = ({
                     <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
                     <p className="text-black text-sm ml-1">{kpi.kpi_name || getDisplayName(kpi)}</p>
                   </div>
-                  <div className='flex flex-col items-center self-start space-y-2'>
+                  <div className='flex flex-col items-end self-start mr-12 space-y-2'>
                     {isEditing ? (
                       <div className="flex space-x-2">
                         <button
@@ -2606,7 +2606,7 @@ const ProjectDetailsScreen = () => {
             disabled={!hasSelections}
             className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
-            {showSummary ? 'Back' : 'View'}
+            {showSummary ? 'Back' : 'Preview'}
           </button>
         </div>
 
