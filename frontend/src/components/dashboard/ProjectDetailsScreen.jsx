@@ -74,14 +74,16 @@ const fetchCompleteDetails = async (kpiId, projectId) => {
   }
 };
 
-// Enhanced TagInput component with dropdown support
+// Enhanced TagInput component with dropdown support and synchronized deletion
 const TagInput = ({
   tags = [],
   setTags,
   placeholder,
   disabled,
   options = [], // List of available options for dropdown
-  useDropdown = false // Whether to use dropdown mode
+  useDropdown = false, // Whether to use dropdown mode
+  onDeleteTag = null, // Callback for tag deletion with index
+  dataType = '', // Type of data (metrics, dimensions, events, etc.)
 }) => {
   const [inputValue, setInputValue] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -105,8 +107,14 @@ const TagInput = ({
   // Filter options based on input value
   const filteredOptions = options.filter(option => {
     const optionValue = typeof option === 'string' ? option : option.name || option.metric_name || option.dimension_name || '';
-    return optionValue.toLowerCase().includes(inputValue.toLowerCase()) &&
-      !ensuredTags.includes(optionValue);
+
+    // Check if this option already exists in the tags
+    const alreadyExists = ensuredTags.some(tag => {
+      if (typeof tag === 'string') return tag === optionValue;
+      return (tag.name === optionValue || tag.metric_name === optionValue || tag.dimension_name === optionValue);
+    });
+
+    return optionValue.toLowerCase().includes(inputValue.toLowerCase()) && !alreadyExists;
   });
 
   // Handle key down events (Enter, comma)
@@ -124,15 +132,26 @@ const TagInput = ({
     }
   };
 
-  // Add tag function - extracted to make it reusable
+  // Add tag function - properly handling custom data
   const addTag = () => {
     if (disabled) return;
 
     const value = inputValue.trim();
     if (value) {
       // Check if the tag doesn't already exist
-      if (!ensuredTags.includes(value)) {
-        setTags([...ensuredTags, value]);
+      const tagExists = ensuredTags.some(tag => {
+        if (typeof tag === 'string') return tag === value;
+        return (tag.name === value || tag.metric_name === value || tag.dimension_name === value);
+      });
+
+      if (!tagExists) {
+        // Create a new custom tag object with is_custom flag
+        const newTag = { name: value, is_custom: true };
+
+        // Use immutable update pattern
+        const updatedTags = [...ensuredTags, newTag];
+        setTags(updatedTags);
+        console.log(`Added custom tag: ${value}`, newTag);
       }
       setInputValue('');
       setDropdownOpen(false);
@@ -146,19 +165,45 @@ const TagInput = ({
     }
   };
 
-  // Remove a tag
-  const removeTag = (tagToRemove) => {
+  // Remove a tag with synchronization
+  const removeTag = (tagToRemove, index) => {
     if (disabled) return;
-    const newTags = ensuredTags.filter(tag => tag !== tagToRemove);
-    setTags(newTags);
+
+    // Call the parent callback if provided
+    if (onDeleteTag && typeof onDeleteTag === 'function') {
+      onDeleteTag(index, dataType);
+    } else {
+      // Default behavior if no callback is provided
+      const newTags = ensuredTags.filter((_, i) => i !== index);
+      setTags(newTags);
+    }
   };
 
   // Select an option from dropdown
   const selectOption = (option) => {
-    const value = typeof option === 'string' ? option : (option.name || option.metric_name || option.dimension_name || '');
-    if (!ensuredTags.includes(value)) {
-      setTags([...ensuredTags, value]);
+    // For objects, use them directly; for strings, create custom objects
+    const newTag = typeof option === 'string'
+      ? { name: option, is_custom: true }
+      : { ...option }; // Create a copy to avoid reference issues
+
+    // Check if tag already exists
+    const tagExists = ensuredTags.some(tag => {
+      if (typeof tag === 'string') return tag === (typeof option === 'string' ? option : option.name);
+      if (typeof option === 'string') return tag.name === option;
+      return (
+        (tag.name && option.name && tag.name === option.name) ||
+        (tag.metric_id && option.metric_id && tag.metric_id === option.metric_id) ||
+        (tag.dimension_id && option.dimension_id && tag.dimension_id === option.dimension_id)
+      );
+    });
+
+    if (!tagExists) {
+      // Use immutable update pattern
+      const updatedTags = [...ensuredTags, newTag];
+      setTags(updatedTags);
+      console.log(`Selected option:`, newTag);
     }
+
     setInputValue('');
     setDropdownOpen(false);
   };
@@ -170,18 +215,33 @@ const TagInput = ({
     }
   };
 
+
+
+  // Helper function
+  function getDisplayName(tag) {
+    if (typeof tag === 'string') return tag;
+    return tag.name || tag.metric_name || tag.dimension_name || JSON.stringify(tag);
+  }
+
   return (
     <div className="border rounded p-2 bg-white w-full relative">
       <div className="flex flex-wrap gap-1 mb-2">
         {ensuredTags.map((tag, index) => (
-          <div key={`${tag}-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center">
-            {tag}
+          <div
+            key={`${dataType}-${index}`}
+            className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center"
+            data-index={index}
+            data-type={dataType}
+          >
+            {getDisplayName(tag)}
             {!disabled && (
               <button
                 type="button"
-                onClick={() => removeTag(tag)}
+                onClick={() => removeTag(tag, index)}
                 className="ml-1 text-gray-500 hover:text-gray-700"
-                aria-label={`Remove ${tag}`}
+                aria-label={`Remove ${getDisplayName(tag)}`}
+                data-index={index}
+                data-type={dataType}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
@@ -241,7 +301,228 @@ const TagInput = ({
   );
 };
 
-// Improved SelectionPopup component with multi-column layout
+const EnhancedTagInput = ({
+  tags = [],
+  setTags,
+  placeholder,
+  disabled,
+  options = [],
+  useDropdown = false,
+  onDeleteTag = null,
+  dataType = '',
+}) => {
+  const [inputValue, setInputValue] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+  const inputRef = useRef(null);
+  const ensuredTags = Array.isArray(tags) ? tags : [];
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target) &&
+        inputRef.current && !inputRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Filter options based on input value
+  const filteredOptions = options.filter(option => {
+    const optionValue = typeof option === 'string' ? option : option.name || option.metric_name || option.dimension_name || '';
+
+    // Check if this option already exists in the tags
+    const alreadyExists = ensuredTags.some(tag => {
+      if (typeof tag === 'string') return tag === optionValue;
+      return (tag.name === optionValue || tag.metric_name === optionValue || tag.dimension_name === optionValue);
+    });
+
+    return optionValue.toLowerCase().includes(inputValue.toLowerCase()) && !alreadyExists;
+  });
+
+  // Improved addTag function with better state update
+  const addTag = () => {
+    if (disabled) return;
+
+    const value = inputValue.trim();
+    if (value) {
+      // Check if the tag doesn't already exist
+      const tagExists = ensuredTags.some(tag => {
+        if (typeof tag === 'string') return tag === value;
+        return (tag.name === value || tag.metric_name === value || tag.dimension_name === value);
+      });
+
+      if (!tagExists) {
+        // Create a new custom tag object with is_custom flag
+        const newTag = { name: value, is_custom: true };
+        console.log(`Adding custom tag: ${value}`, newTag);
+
+        // Create a new array and call the parent setTags function
+        const newTags = [...ensuredTags, newTag];
+        setTags(newTags);
+      }
+      setInputValue('');
+      setDropdownOpen(false);
+    }
+  };
+
+  // Improved handleKeyDown function
+  const handleKeyDown = (e) => {
+    if (disabled) return;
+
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addTag();
+    } else if (e.key === 'ArrowDown' && useDropdown) {
+      e.preventDefault();
+      setDropdownOpen(true);
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
+    }
+  };
+
+  // Improved handleBlur function
+  const handleBlur = () => {
+    if (!disabled && inputValue.trim()) {
+      addTag();
+    }
+  };
+
+  // Improved removeTag function
+  const removeTag = (tagToRemove, index) => {
+    if (disabled) return;
+
+    console.log(`Removing tag at index ${index}, type: ${dataType}`);
+
+    // Call the parent callback if provided
+    if (onDeleteTag && typeof onDeleteTag === 'function') {
+      onDeleteTag(index, dataType);
+    } else {
+      // Default behavior if no callback is provided
+      const newTags = ensuredTags.filter((_, i) => i !== index);
+      setTags(newTags);
+    }
+  };
+
+  // Improved selectOption function
+  const selectOption = (option) => {
+    // For objects, create a deep copy; for strings, create custom objects
+    const newTag = typeof option === 'string'
+      ? { name: option, is_custom: true }
+      : JSON.parse(JSON.stringify(option)); // Deep copy
+
+    // Check if tag already exists
+    const tagExists = ensuredTags.some(tag => {
+      if (typeof tag === 'string') return tag === (typeof option === 'string' ? option : option.name);
+      if (typeof option === 'string') return tag.name === option;
+      return (
+        (tag.name && option.name && tag.name === option.name) ||
+        (tag.metric_id && option.metric_id && tag.metric_id === option.metric_id) ||
+        (tag.dimension_id && option.dimension_id && tag.dimension_id === option.dimension_id)
+      );
+    });
+
+    if (!tagExists) {
+      console.log(`Selected option:`, newTag);
+      const newTags = [...ensuredTags, newTag];
+      setTags(newTags);
+    }
+
+    setInputValue('');
+    setDropdownOpen(false);
+  };
+
+  // The rest of the component remains the same...
+  // Helper function
+  function getDisplayName(tag) {
+    if (typeof tag === 'string') return tag;
+    return tag.name || tag.metric_name || tag.dimension_name || JSON.stringify(tag);
+  }
+  return (
+    <div className="border rounded p-2 bg-white w-full relative">
+      {/* Tags display */}
+      <div className="flex flex-wrap gap-1 mb-2">
+        {ensuredTags.map((tag, index) => (
+          <div
+            key={`${dataType}-${index}`}
+            className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center"
+            data-index={index}
+            data-type={dataType}
+          >
+            {getDisplayName(tag)}
+            {!disabled && (
+              <button
+                type="button"
+                onClick={() => removeTag(tag, index)}
+                className="ml-1 text-gray-500 hover:text-gray-700"
+                aria-label={`Remove ${getDisplayName(tag)}`}
+                data-index={index}
+                data-type={dataType}
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                </svg>
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Input field */}
+      <div className="flex">
+        <input
+          type="text"
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onBlur={handleBlur}
+          onFocus={() => useDropdown && options.length > 0 && setDropdownOpen(true)}
+          placeholder={placeholder}
+          disabled={disabled}
+          className="w-full px-1 py-1 text-sm border-none focus:outline-none disabled:bg-transparent"
+          ref={inputRef}
+        />
+        {useDropdown && (
+          <button
+            type="button"
+            onClick={() => setDropdownOpen(!dropdownOpen)}
+            className="text-gray-500 hover:text-gray-700"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {/* Dropdown options */}
+      {useDropdown && dropdownOpen && filteredOptions.length > 0 && (
+        <div
+          className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-y-auto"
+          ref={dropdownRef}
+        >
+          {filteredOptions.map((option, index) => {
+            const value = typeof option === 'string' ? option : (option.name || option.metric_name || option.dimension_name || '');
+            return (
+              <div
+                key={`option-${index}`}
+                className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer"
+                onClick={() => selectOption(option)}
+              >
+                {value}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Improved SelectionPopup component with multi-column layout and synchronized deletion
 const SelectionPopup = ({
   isOpen,
   onClose,
@@ -255,105 +536,170 @@ const SelectionPopup = ({
   onUpdateEVars,
   onUpdateProps,
   popupType,
-  allMetrics = [], // All available metrics for dropdown
-  allDimensions = [], // All available dimensions for dropdown
-  allEvents = [], // All available events for dropdown
-  allEVars = [], // All available eVars for dropdown
-  allProps = [] // All available props for dropdown
+  allMetrics = [],
+  allDimensions = [],
+  allEvents = [],
+  allEVars = [],
+  allProps = []
 }) => {
-  // Convert complex objects to simple strings for TagInput display
-  const extractNames = (items) => {
-    if (!Array.isArray(items)) {
-      console.warn('Expected array for items, received:', items);
-      return [];
-    }
+  // Use refs to track initial data loading
+  const initializedRef = React.useRef(false);
+  const [selectedNames, setSelectedNames] = useState([]);
+  const [selectedEvents, setSelectedEvents] = useState([]);
+  const [selectedEVars, setSelectedEVars] = useState([]);
+  const [selectedProps, setSelectedProps] = useState([]);
 
-    return items.map(item => {
-      if (typeof item === 'string') return item;
-      return item.name || item.metric_name || item.dimension_name ||
-        (item.is_custom ? item.name : JSON.stringify(item));
-    });
-  };
-
-  // Convert strings back to objects for saving, preserving original objects where possible
-  const convertToObjects = (names, originalItems) => {
-    if (!Array.isArray(names) || !Array.isArray(originalItems)) {
-      console.warn('Expected arrays for names and originalItems');
-      return [];
-    }
-
-    // Create a map of original items by name for easy lookup
-    const originalItemMap = {};
-
-    // First populate the map with original items
-    originalItems.forEach(item => {
-      if (!item) return; // Skip null/undefined items
-
-      const name = typeof item === 'string' ? item :
-        (item.name || item.metric_name || item.dimension_name || '');
-      if (name) {
-        originalItemMap[name] = item;
-      }
-    });
-
-    // Now map each name to its original object or create a new one
-    return names.map(name => {
-      if (originalItemMap[name]) {
-        return originalItemMap[name]; // Return original object to preserve all properties
-      }
-      return { name: name, is_custom: true }; // Create new object for custom entries
-    });
-  };
-
-  // Extract names for UI display
-  const namesFromSelectedItems = extractNames(selectedItems);
-
-  // Initialize state with extracted names
-  const [selectedNames, setSelectedNames] = useState(namesFromSelectedItems);
-  const [selectedEvents, setSelectedEvents] = useState(Array.isArray(events) ? [...events] : []);
-  const [selectedEVars, setSelectedEVars] = useState(Array.isArray(eVars) ? [...eVars] : []);
-  const [selectedProps, setSelectedProps] = useState(Array.isArray(props) ? [...props] : []);
-
-  // Re-initialize state when props change (when popup opens with new data)
+  // Initialize data when popup opens
   useEffect(() => {
-  if (isOpen) {
-    const names = extractNames(selectedItems);
+    if (isOpen && !initializedRef.current) {
+      // Deep copy arrays to avoid reference issues
+      setSelectedNames(JSON.parse(JSON.stringify(selectedItems || [])));
+      setSelectedEvents(JSON.parse(JSON.stringify(events || [])));
+      setSelectedEVars(JSON.parse(JSON.stringify(eVars || [])));
+      setSelectedProps(JSON.parse(JSON.stringify(props || [])));
 
-    // Only update if values are actually different
-    if (JSON.stringify(selectedNames) !== JSON.stringify(names)) {
-      setSelectedNames(names);
+      initializedRef.current = true;
     }
-    if (JSON.stringify(selectedEvents) !== JSON.stringify(events)) {
-      setSelectedEvents(Array.isArray(events) ? [...events] : []);
-    }
-    if (JSON.stringify(selectedEVars) !== JSON.stringify(eVars)) {
-      setSelectedEVars(Array.isArray(eVars) ? [...eVars] : []);
-    }
-    if (JSON.stringify(selectedProps) !== JSON.stringify(props)) {
-      setSelectedProps(Array.isArray(props) ? [...props] : []);
-    }
-  }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [isOpen, selectedItems, events, eVars, props]);
 
+    // Reset the initialization flag when popup closes
+    if (!isOpen) {
+      initializedRef.current = false;
+    }
+  }, [isOpen]);
+
+  // Simplified handleDeleteTag function with better logging
+  const handleDeleteTag = (index, type) => {
+    console.log(`Attempting to delete ${type} at index ${index}`);
+
+    // Get the tag being deleted to check if it's custom
+    let tagToDelete;
+
+    if (type === 'metrics') {
+      tagToDelete = selectedNames[index];
+    } else if (type === 'events') {
+      tagToDelete = selectedEvents[index];
+    } else if (type === 'dimensions') {
+      tagToDelete = selectedNames[index];
+    } else if (type === 'eVars') {
+      tagToDelete = selectedEVars[index];
+    } else if (type === 'props') {
+      tagToDelete = selectedProps[index];
+    }
+
+    const isCustom = tagToDelete && typeof tagToDelete === 'object' && tagToDelete.is_custom;
+    console.log('Tag to delete:', tagToDelete, 'Is custom:', isCustom);
+
+    // Handle different tag types
+    if (type === 'metrics') {
+      setSelectedNames(prev => {
+        const newArray = [...prev];
+        newArray.splice(index, 1);
+        console.log('New metrics array after deletion:', newArray);
+        return newArray;
+      });
+
+      // Only delete the corresponding event if it exists and this isn't a custom tag
+      if (!isCustom && selectedEvents.length > index) {
+        setSelectedEvents(prev => {
+          const newArray = [...prev];
+          newArray.splice(index, 1);
+          console.log('New events array after deletion:', newArray);
+          return newArray;
+        });
+      }
+    }
+    else if (type === 'events') {
+      setSelectedEvents(prev => {
+        const newArray = [...prev];
+        newArray.splice(index, 1);
+        console.log('New events array after deletion:', newArray);
+        return newArray;
+      });
+    }
+    else if (type === 'dimensions') {
+      setSelectedNames(prev => {
+        const newArray = [...prev];
+        newArray.splice(index, 1);
+        console.log('New dimensions array after deletion:', newArray);
+        return newArray;
+      });
+
+      // Only delete corresponding eVars and props if this isn't a custom tag
+      if (!isCustom) {
+        if (selectedEVars.length > index) {
+          setSelectedEVars(prev => {
+            const newArray = [...prev];
+            newArray.splice(index, 1);
+            return newArray;
+          });
+        }
+
+        if (selectedProps.length > index) {
+          setSelectedProps(prev => {
+            const newArray = [...prev];
+            newArray.splice(index, 1);
+            return newArray;
+          });
+        }
+      }
+    }
+    else if (type === 'eVars') {
+      setSelectedEVars(prev => {
+        const newArray = [...prev];
+        newArray.splice(index, 1);
+        console.log('New eVars array after deletion:', newArray);
+        return newArray;
+      });
+    }
+    else if (type === 'props') {
+      setSelectedProps(prev => {
+        const newArray = [...prev];
+        newArray.splice(index, 1);
+        return newArray;
+      });
+    }
+  };
+
+  // Simplified handleSave with proper error handling
+  const handleSave = () => {
+    try {
+      // Create deep copies to avoid reference issues
+      const namesCopy = JSON.parse(JSON.stringify(selectedNames));
+
+      // Handle events, eVars, and props - convert to strings if needed
+      const eventsCopy = selectedEvents.map(event =>
+        typeof event === 'object' ? event.name || JSON.stringify(event) : event
+      );
+
+      const eVarsCopy = selectedEVars.map(eVar =>
+        typeof eVar === 'object' ? eVar.name || JSON.stringify(eVar) : eVar
+      );
+
+      const propsCopy = selectedProps.map(prop =>
+        typeof prop === 'object' ? prop.name || JSON.stringify(prop) : prop
+      );
+
+      // Save the data with the processed arrays
+      onSave(namesCopy);
+      if (onUpdateEvents) onUpdateEvents(eventsCopy);
+      if (onUpdateEVars) onUpdateEVars(eVarsCopy);
+      if (onUpdateProps) onUpdateProps(propsCopy);
+
+      onClose();
+    } catch (error) {
+      console.error('Error saving popup data:', error);
+    }
+  };
 
   if (!isOpen) return null;
 
-  const handleSave = () => {
-    // Convert names back to objects before saving, preserving original objects
-    const updatedItems = convertToObjects(selectedNames, selectedItems);
-    onSave(updatedItems);
+  // The rest of the component remains the same...
 
-    if (onUpdateEvents) onUpdateEvents(selectedEvents);
-    if (onUpdateEVars) onUpdateEVars(selectedEVars);
-    if (onUpdateProps) onUpdateProps(selectedProps);
-
-    onClose();
-  };
-
+  // But the TagInput component needs to be updated too - pass better handlers
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
       <div className="bg-white rounded-lg p-6 w-[800px] max-h-[95vh] overflow-y-auto">
+        {/* Header */}
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button onClick={onClose} className="text-gray-500 hover:text-gray-700">
@@ -373,12 +719,17 @@ const SelectionPopup = ({
                     Metrics:
                   </label>
                 </div>
-                <TagInput
+                <EnhancedTagInput
                   tags={selectedNames}
-                  setTags={setSelectedNames}
+                  setTags={(newTags) => {
+                    console.log('Setting new metrics:', newTags);
+                    setSelectedNames(newTags);
+                  }}
                   placeholder="Type and press Enter to add metrics"
                   options={allMetrics}
                   useDropdown={true}
+                  onDeleteTag={handleDeleteTag}
+                  dataType="metrics"
                 />
               </div>
             </div>
@@ -390,21 +741,23 @@ const SelectionPopup = ({
                     Events:
                   </label>
                 </div>
-                <TagInput
+                <EnhancedTagInput
                   tags={selectedEvents}
-                  setTags={setSelectedEvents}
+                  setTags={(newTags) => {
+                    console.log('Setting new events:', newTags);
+                    setSelectedEvents(newTags);
+                  }}
                   placeholder="Type and press Enter to add events"
                   options={allEvents}
                   useDropdown={true}
+                  onDeleteTag={handleDeleteTag}
+                  dataType="events"
                 />
               </div>
             </div>
           </div>
         ) : (
-          /* Dimensions Popup - 3 Column Layout */
           <div>
-
-
             <div className="grid grid-cols-3 gap-4">
               <div className="col-span-1">
                 <div className="mb-4">
@@ -413,12 +766,17 @@ const SelectionPopup = ({
                       Dimensions:
                     </label>
                   </div>
-                  <TagInput
+                  <EnhancedTagInput
                     tags={selectedNames}
-                    setTags={setSelectedNames}
+                    setTags={(newTags) => {
+                      console.log('Setting new dimensions:', newTags);
+                      setSelectedNames(newTags);
+                    }}
                     placeholder="Type and press Enter to add dimensions"
                     options={allDimensions}
                     useDropdown={true}
+                    onDeleteTag={handleDeleteTag}
+                    dataType="dimensions"
                   />
                 </div>
               </div>
@@ -430,12 +788,17 @@ const SelectionPopup = ({
                       eVars:
                     </label>
                   </div>
-                  <TagInput
+                  <EnhancedTagInput
                     tags={selectedEVars}
-                    setTags={setSelectedEVars}
+                    setTags={(newTags) => {
+                      console.log('Setting new eVars:', newTags);
+                      setSelectedEVars(newTags);
+                    }}
                     placeholder="Type and press Enter to add eVars"
                     options={allEVars}
                     useDropdown={true}
+                    onDeleteTag={handleDeleteTag}
+                    dataType="eVars"
                   />
                 </div>
               </div>
@@ -447,17 +810,20 @@ const SelectionPopup = ({
                       Props:
                     </label>
                   </div>
-                  <TagInput
+                  <EnhancedTagInput
                     tags={selectedProps}
-                    setTags={setSelectedProps}
+                    setTags={(newTags) => {
+                      console.log('Setting new props:', newTags);
+                      setSelectedProps(newTags);
+                    }}
                     placeholder="Type and press Enter to add props"
                     options={allProps}
                     useDropdown={true}
+                    onDeleteTag={handleDeleteTag}
+                    dataType="props"
                   />
                 </div>
               </div>
-
-
             </div>
           </div>
         )}
@@ -481,6 +847,7 @@ const SelectionPopup = ({
   );
 };
 
+// Selection Summary component with fixed reference issues
 const SelectionSummary = ({
   goals,
   categories,
@@ -508,6 +875,23 @@ const SelectionSummary = ({
   const [dimensionsPopupOpen, setDimensionsPopupOpen] = useState(false);
   const [currentCardId, setCurrentCardId] = useState(null);
   const [popupType, setPopupType] = useState(null);
+
+  // Create local copies of available items for dropdowns
+  // This ensures we always have these variables defined
+  const [availableMetrics, setAvailableMetrics] = useState([]);
+  const [availableDimensions, setAvailableDimensions] = useState([]);
+  const [availableEvents, setAvailableEvents] = useState([]);
+  const [availableEVars, setAvailableEVars] = useState([]);
+  const [availableProps, setAvailableProps] = useState([]);
+
+  // Initialize available items for dropdowns
+  useEffect(() => {
+    setAvailableMetrics(metrics || []);
+    setAvailableDimensions(dimensions || []);
+    setAvailableEvents(events || []);
+    setAvailableEVars(eVars || []);
+    setAvailableProps(props || []);
+  }, [metrics, dimensions, events, eVars, props]);
 
   // Helper functions to extract data from complete KPI details
   const extractEvents = (kpiData) => {
@@ -596,6 +980,11 @@ const SelectionSummary = ({
       });
     });
 
+    // Also update our available items for dropdowns
+    setAvailableEvents(defaultEvents);
+    setAvailableEVars(defaultEVars);
+    setAvailableProps(defaultProps);
+
     goals.forEach((goal, goalIndex) => {
       categories.forEach((category, catIndex) => {
         kpis.forEach((kpi, kpiIndex) => {
@@ -638,11 +1027,10 @@ const SelectionSummary = ({
     });
 
     setCardData(initialCardData);
-  }, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData])
+  }, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData]);
 
   // Debug function - logs card data for debugging
   const debugCardData = (cardId) => {
-    console.log('Card ID:', cardId);
     if (!cardId || !cardData[cardId]) {
       console.log('Card data not found for this ID');
       return;
@@ -673,7 +1061,6 @@ const SelectionSummary = ({
         console.warn(`Card ID ${cardId} not found in cardData`);
         return prev;
       }
-      console.log(`Updating ${field} for card ${cardId}:`, value);
       // Create updated state
       const updated = {
         ...prev,
@@ -862,7 +1249,7 @@ const SelectionSummary = ({
                             <div className="flex flex-wrap gap-1">
                               {cardEvents.map((event, index) => (
                                 <div key={`event-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {event}
+                                  {typeof event === 'object' && event.name ? event.name : event}
                                 </div>
                               ))}
                             </div>
@@ -909,7 +1296,7 @@ const SelectionSummary = ({
                             <div className="flex flex-wrap gap-1">
                               {cardEVars.map((eVar, index) => (
                                 <div key={`evar-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {eVar}
+                                  {typeof eVar === 'object' && eVar.name ? eVar.name : eVar}
                                 </div>
                               ))}
                             </div>
@@ -923,7 +1310,7 @@ const SelectionSummary = ({
                             <div className="flex flex-wrap gap-1">
                               {cardProps.map((prop, index) => (
                                 <div key={`prop-${index}`} className="bg-gray-100 rounded px-2 py-1 text-xs">
-                                  {prop}
+                                  {typeof prop === 'object' && prop.name ? prop.name : prop}
                                 </div>
                               ))}
                             </div>
@@ -954,7 +1341,7 @@ const SelectionSummary = ({
         ))
       ))}
 
-      {/* Metrics Popup */}
+      {/* Updated Metrics Popup */}
       <SelectionPopup
         isOpen={metricsPopupOpen}
         onClose={() => setMetricsPopupOpen(false)}
@@ -964,11 +1351,11 @@ const SelectionSummary = ({
         onSave={handlePopupSave}
         onUpdateEvents={handleUpdateEvents}
         popupType="metrics"
-        allMetrics={metrics} // Pass all available metrics for dropdown
-        allEvents={events} // Pass all available events for dropdown
+        allMetrics={availableMetrics} // Use our local state variable
+        allEvents={availableEvents} // Use our local state variable
       />
 
-      {/* Dimensions Popup */}
+      {/* Updated Dimensions Popup */}
       <SelectionPopup
         isOpen={dimensionsPopupOpen}
         onClose={() => setDimensionsPopupOpen(false)}
@@ -980,9 +1367,9 @@ const SelectionSummary = ({
         onUpdateEVars={handleUpdateEVars}
         onUpdateProps={handleUpdateProps}
         popupType="dimensions"
-        allDimensions={dimensions} // Pass all available dimensions for dropdown
-        allEVars={eVars} // Pass all available eVars for dropdown
-        allProps={props} // Pass all available props for dropdown
+        allDimensions={availableDimensions} // Use our local state variable
+        allEVars={availableEVars} // Use our local state variable
+        allProps={availableProps} // Use our local state variable
       />
     </div>
   );
@@ -1285,7 +1672,6 @@ const ProjectDetailsScreen = () => {
           try {
             const details = await fetchCompleteDetails(kpiId, projectId);
             if (details) {
-              console.log(`Loaded complete details for KPI ${kpiId}:`, details);
               detailsData[kpiId] = details;
             }
           } catch (error) {
@@ -1295,11 +1681,6 @@ const ProjectDetailsScreen = () => {
       }
       // Extract events, eVars, and props from complete details
       const { allEvents, allEVars, allProps } = extractDetailsData(detailsData);
-      console.log("Extracted data from complete details:", {
-        events: allEvents,
-        eVars: allEVars,
-        props: allProps
-      });
       // Update state with extracted data
       setSelectedEvents(allEvents);
       setSelectedEVars(allEVars);
