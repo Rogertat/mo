@@ -1530,24 +1530,38 @@ const SelectionSummary = ({
                                 {isEditing && editingMetricIndex === index ? (
                                   <>
                                     {customEventIndex === index ? (
-                                      <input
-                                        type="text"
-                                        value={customEventValue}
-                                        onChange={(e) => setCustomEventValue(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            saveCustomEvent(index);
-                                          }
-                                          if (e.key === 'Escape') {
+                                      <div className="flex items-center">
+                                        <input
+                                          type="text"
+                                          value={customEventValue}
+                                          onChange={(e) => setCustomEventValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              saveCustomEvent(index);
+                                            }
+                                            if (e.key === 'Escape') {
+                                              setCustomEventIndex(null);
+                                              setCustomEventValue("");
+                                            }
+                                          }}
+                                          placeholder="Enter custom event"
+                                          className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
+                                          autoFocus
+                                        />
+                                        <button
+                                          onClick={() => {
                                             setCustomEventIndex(null);
                                             setCustomEventValue("");
-                                          }
-                                        }}
-                                        placeholder="Enter custom event"
-                                        className="border rounded px-2 py-1 text-sm w-[130px]"
-                                        autoFocus
-                                      />
+                                          }}
+                                          className="text-gray-400 hover:text-gray-600"
+                                          title="Back to dropdown"
+                                        >
+                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                          </svg>
+                                        </button>
+                                      </div>
                                     ) : (
                                       <select
                                         value={getCurrentEvent(metric)}
@@ -1568,7 +1582,12 @@ const SelectionSummary = ({
                                     )}
                                     <div className="flex items-center ml-2">
                                       <button
-                                        onClick={() => saveMetricEdit(index)}
+                                        onClick={() => {
+                                          if (customEventIndex === index) {
+                                            saveCustomEvent(index);
+                                          }
+                                          saveMetricEdit(index);
+                                        }}
                                         className="text-green-500 hover:text-green-700 mr-1"
                                         title="Save"
                                       >
@@ -1577,7 +1596,11 @@ const SelectionSummary = ({
                                         </svg>
                                       </button>
                                       <button
-                                        onClick={cancelMetricEdit}
+                                        onClick={() => {
+                                          cancelMetricEdit();
+                                          setCustomEventIndex(null);
+                                          setCustomEventValue("");
+                                        }}
                                         className="text-red-500 hover:text-red-700"
                                         title="Cancel"
                                       >
@@ -1665,24 +1688,38 @@ const SelectionSummary = ({
                                 </div>
                                 <div className="text-sm flex items-center">
                                   {newCustomEvent ? (
-                                    <input
-                                      type="text"
-                                      value={newCustomEventValue}
-                                      onChange={(e) => setNewCustomEventValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && newMetricValue.trim() && newCustomEventValue.trim()) {
-                                          e.preventDefault();
-                                          addNewMetric();
-                                        }
-                                        if (e.key === 'Escape') {
+                                    <>
+                                      <input
+                                        type="text"
+                                        value={newCustomEventValue}
+                                        onChange={(e) => setNewCustomEventValue(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' && newMetricValue.trim() && newCustomEventValue.trim()) {
+                                            e.preventDefault();
+                                            addNewMetric();
+                                          }
+                                          if (e.key === 'Escape') {
+                                            setNewCustomEvent(false);
+                                            setNewCustomEventValue("");
+                                          }
+                                        }}
+                                        placeholder="Enter custom event"
+                                        className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
+                                        autoFocus
+                                      />
+                                      <button
+                                        onClick={() => {
                                           setNewCustomEvent(false);
                                           setNewCustomEventValue("");
-                                        }
-                                      }}
-                                      placeholder="Enter custom event"
-                                      className="border rounded px-2 py-1 text-sm w-[130px] mr-2"
-                                      autoFocus
-                                    />
+                                        }}
+                                        className="text-gray-400 hover:text-gray-600 mr-2"
+                                        title="Back to dropdown"
+                                      >
+                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                        </svg>
+                                      </button>
+                                    </>
                                   ) : (
                                     <select
                                       value={newEventValue}
@@ -1798,43 +1835,59 @@ const SelectionSummary = ({
                               {/* eVars column */}
                               <div className="flex justify-between items-center">
                                 {isEditing && editingDimensionIndex === index ? (
-                                  customEVarIndex === index ? (
-                                    <input
-                                      type="text"
-                                      value={customEVarValue}
-                                      onChange={(e) => setCustomEVarValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          saveCustomEVar(index);
-                                        }
-                                        if (e.key === 'Escape') {
-                                          setCustomEVarIndex(null);
-                                          setCustomEVarValue("");
-                                        }
-                                      }}
-                                      placeholder="Enter custom eVar"
-                                      className="border rounded px-2 py-1 text-sm w-[100px]"
-                                      autoFocus
-                                    />
-                                  ) : (
-                                    <select
-                                      value={getCurrentEVar(dimension)}
-                                      onChange={(e) => updateDimensionEVar(index, e.target.value)}
-                                      className="border rounded px-2 py-1 text-sm w-[120px]"
-                                    >
-                                      <option value="" disabled>Select eVar</option>
-                                      {availableEVars.map((eVar, eVarIdx) => (
-                                        <option
-                                          key={`evar-option-${eVarIdx}`}
-                                          value={typeof eVar === "object" ? eVar.name : eVar}
+                                  <>
+                                    {customEVarIndex === index ? (
+                                      <div className="flex items-center">
+                                        <input
+                                          type="text"
+                                          value={customEVarValue}
+                                          onChange={(e) => setCustomEVarValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              saveCustomEVar(index);
+                                            }
+                                            if (e.key === 'Escape') {
+                                              setCustomEVarIndex(null);
+                                              setCustomEVarValue("");
+                                            }
+                                          }}
+                                          placeholder="Enter custom eVar"
+                                          className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
+                                          autoFocus
+                                        />
+                                        <button
+                                          onClick={() => {
+                                            setCustomEVarIndex(null);
+                                            setCustomEVarValue("");
+                                          }}
+                                          className="text-gray-400 hover:text-gray-600"
+                                          title="Back to dropdown"
                                         >
-                                          {typeof eVar === "object" ? eVar.name : eVar}
-                                        </option>
-                                      ))}
-                                      <option value="custom">+ Custom</option>
-                                    </select>
-                                  )
+                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                          </svg>
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <select
+                                        value={getCurrentEVar(dimension)}
+                                        onChange={(e) => updateDimensionEVar(index, e.target.value)}
+                                        className="border rounded px-2 py-1 text-sm w-[120px]"
+                                      >
+                                        <option value="" disabled>Select eVar</option>
+                                        {availableEVars.map((eVar, eVarIdx) => (
+                                          <option
+                                            key={`evar-option-${eVarIdx}`}
+                                            value={typeof eVar === "object" ? eVar.name : eVar}
+                                          >
+                                            {typeof eVar === "object" ? eVar.name : eVar}
+                                          </option>
+                                        ))}
+                                        <option value="custom">+ Custom</option>
+                                      </select>
+                                    )}
+                                  </>
                                 ) : (
                                   <div className="flex flex-wrap gap-1">
                                     {dimension.evars && dimension.evars.length > 0 ? (
@@ -1858,24 +1911,38 @@ const SelectionSummary = ({
                                 {isEditing && editingDimensionIndex === index ? (
                                   <>
                                     {customPropIndex === index ? (
-                                      <input
-                                        type="text"
-                                        value={customPropValue}
-                                        onChange={(e) => setCustomPropValue(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            saveCustomProp(index);
-                                          }
-                                          if (e.key === 'Escape') {
+                                      <div className="flex items-center">
+                                        <input
+                                          type="text"
+                                          value={customPropValue}
+                                          onChange={(e) => setCustomPropValue(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              saveCustomProp(index);
+                                            }
+                                            if (e.key === 'Escape') {
+                                              setCustomPropIndex(null);
+                                              setCustomPropValue("");
+                                            }
+                                          }}
+                                          placeholder="Enter custom prop"
+                                          className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
+                                          autoFocus
+                                        />
+                                        <button
+                                          onClick={() => {
                                             setCustomPropIndex(null);
                                             setCustomPropValue("");
-                                          }
-                                        }}
-                                        placeholder="Enter custom prop"
-                                        className="border rounded px-2 py-1 text-sm w-[100px]"
-                                        autoFocus
-                                      />
+                                          }}
+                                          className="text-gray-400 hover:text-gray-600"
+                                          title="Back to dropdown"
+                                        >
+                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                          </svg>
+                                        </button>
+                                      </div>
                                     ) : (
                                       <select
                                         value={getCurrentProp(dimension)}
@@ -1896,7 +1963,15 @@ const SelectionSummary = ({
                                     )}
                                     <div className="flex items-center ml-2">
                                       <button
-                                        onClick={() => saveDimensionEdit(index)}
+                                        onClick={() => {
+                                          if (customEVarIndex === index) {
+                                            saveCustomEVar(index);
+                                          }
+                                          if (customPropIndex === index) {
+                                            saveCustomProp(index);
+                                          }
+                                          saveDimensionEdit(index);
+                                        }}
                                         className="text-green-500 hover:text-green-700 mr-1"
                                         title="Save"
                                       >
@@ -1905,7 +1980,13 @@ const SelectionSummary = ({
                                         </svg>
                                       </button>
                                       <button
-                                        onClick={cancelDimensionEdit}
+                                        onClick={() => {
+                                          cancelDimensionEdit();
+                                          setCustomEVarIndex(null);
+                                          setCustomEVarValue("");
+                                          setCustomPropIndex(null);
+                                          setCustomPropValue("");
+                                        }}
                                         className="text-red-500 hover:text-red-700"
                                         title="Cancel"
                                       >
