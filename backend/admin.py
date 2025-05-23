@@ -149,13 +149,25 @@ class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
     name = "KPI Category-KPI Mapping"
     icon_type = "fa"
     icon = "fa-sitemap"
-    column_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                  MapKpiCategoryKpiDB.kpi_id_bigint, MapKpiCategoryKpiDB.is_active,
-                  MapKpiCategoryKpiDB.created_date]
-    column_searchable_list = [MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                             MapKpiCategoryKpiDB.kpi_id_bigint]
-    column_sortable_list = [MapKpiCategoryKpiDB.id, MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-                           MapKpiCategoryKpiDB.kpi_id_bigint]
+    column_list = [
+        MapKpiCategoryKpiDB.id, 
+        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+        MapKpiCategoryKpiDB.kpi_id_bigint, 
+        MapKpiCategoryKpiDB.kpi_goal_id,  # Add new column
+        MapKpiCategoryKpiDB.is_active,
+        MapKpiCategoryKpiDB.created_date
+    ]
+    column_searchable_list = [
+        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+        MapKpiCategoryKpiDB.kpi_id_bigint,
+        MapKpiCategoryKpiDB.kpi_goal_id  # Add to searchable list
+    ]
+    column_sortable_list = [
+        MapKpiCategoryKpiDB.id, 
+        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
+        MapKpiCategoryKpiDB.kpi_id_bigint,
+        MapKpiCategoryKpiDB.kpi_goal_id  # Add to sortable list
+    ]
     column_default_sort = ("created_date", True)
 
 class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):

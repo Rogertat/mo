@@ -164,6 +164,7 @@ def remove_kpi_categories_from_goal(
 def get_map_kpi_category_kpis(
     kpi_category_id: Optional[int] = None,
     kpi_id: Optional[int] = None,
+    kpi_goal_id: Optional[int] = None,  # New optional parameter
     is_active: Optional[bool] = None,
     db: Session = Depends(get_db)
 ):
@@ -177,6 +178,8 @@ def get_map_kpi_category_kpis(
         query = query.filter(MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id)
     if kpi_id is not None:
         query = query.filter(MapKpiCategoryKpiDB.kpi_id_bigint == kpi_id)
+    if kpi_goal_id is not None:  # New filter
+        query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == kpi_goal_id)
     if is_active is not None:
         query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
     
@@ -188,6 +191,7 @@ def get_map_kpi_category_kpis(
             "id": mapping.id,
             "kpi_category_id_bigint": mapping.kpi_category_id_bigint,
             "kpi_id_bigint": mapping.kpi_id_bigint,
+            "kpi_goal_id": mapping.kpi_goal_id,  # Include in response
             "is_active": mapping.is_active,
             "created_date": mapping.created_date.isoformat() if mapping.created_date else None
         } for mapping in mappings]
@@ -245,6 +249,7 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
 def add_kpis_to_category(
     kpi_category_id: int, 
     kpi_ids: List[int], 
+    kpi_goal_id: Optional[int] = None,  # New optional parameter
     db: Session = Depends(get_db)
 ):
     """
@@ -285,6 +290,7 @@ def add_kpis_to_category(
             mapping = MapKpiCategoryKpiDB(
                 kpi_category_id_bigint=kpi_category_id,
                 kpi_id_bigint=kpi_id,
+                kpi_goal_id=kpi_goal_id,  # Set the new goal ID
                 is_active=True
             )
             db.add(mapping)
@@ -307,6 +313,7 @@ def add_kpis_to_category(
         "message": f"Added {len(new_mappings)} new KPIs to KPI category",
         "kpi_category_id": kpi_category_id,
         "kpi_category_name": kpi_category.name,
+        "kpi_goal_id": kpi_goal_id,  # Include in response
         "new_mappings": new_kpi_details,
         "already_mapped": already_mapped_details
     }

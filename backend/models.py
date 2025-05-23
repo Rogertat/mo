@@ -140,6 +140,7 @@ class MapKpiCategoryKpiDB(Base):
     id = Column(Integer, primary_key=True, index=True)
     kpi_category_id_bigint = Column(Integer, nullable=False)
     kpi_id_bigint = Column(Integer, nullable=False)
+    kpi_goal_id = Column(Integer, nullable=True)  # New column
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
 
