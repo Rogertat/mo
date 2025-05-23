@@ -2064,6 +2064,28 @@ const ProjectDetailsScreen = () => {
     setSelectedDimensions(newSelectedDimensions);
   };
 
+  // Toggle all metrics selection
+  const handleToggleAllMetrics = () => {
+    if (allMetricsSelected) {
+      // Unselect all metrics
+      setSelectedMetrics([]);
+    } else {
+      // Select all metrics
+      setSelectedMetrics([...metrics]);
+    }
+  };
+
+  // Toggle all dimensions selection
+  const handleToggleAllDimensions = () => {
+    if (allDimensionsSelected) {
+      // Unselect all dimensions
+      setSelectedDimensions([]);
+    } else {
+      // Select all dimensions
+      setSelectedDimensions([...dimensions]);
+    }
+  };
+
   // Update selections from summary view
   const handleUpdateSelections = (updates) => {
     if (updates.metrics) {
@@ -3044,12 +3066,16 @@ const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_XDR_${for
     );
   }
 
-  // Check if any selections have been made
+  // Check if ALL metrics and dimensions are selected (not just some)
+  const allMetricsSelected = metrics.length > 0 && selectedMetrics.length === metrics.length;
+  const allDimensionsSelected = dimensions.length > 0 && selectedDimensions.length === dimensions.length;
+  
+  // Check if preview should be enabled (all metrics and dimensions must be selected)
   const hasSelections = selectedGoals.length > 0 &&
     selectedCategories.length > 0 &&
     selectedKPIs.length > 0 &&
-    (selectedMetrics.length > 0 || selectedDimensions.length > 0 ||
-      selectedEvents.length > 0 || selectedEVars.length > 0 || selectedProps.length > 0);
+    allMetricsSelected &&
+    allDimensionsSelected;
 
   // Determine which sections to show based on current selections
   const showKpiCategories = selectedGoals.length > 0;
@@ -3239,7 +3265,32 @@ const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_XDR_${for
           {/* Show Metrics once KPIs are selected */}
           {showMetricsAndDimensions && (
             <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
-              <h3 className="font-medium mb-2 flex-none">Metrics</h3>
+              <div className="flex items-center justify-between mb-2 flex-none">
+                <h3 className="font-medium">Metrics</h3>
+                {metrics.length > 0 && (
+                  <button
+                    onClick={handleToggleAllMetrics}
+                    className="flex items-center space-x-1 text-gray-500 hover:text-gray-700 transition-colors text-xs"
+                    title={allMetricsSelected ? "Uncheck all metrics" : "Check all metrics"}
+                  >
+                    {allMetricsSelected ? (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-green-600" viewBox="0 0 20 20" fill="currentColor">
+                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                        </svg>
+                        <span className="text-green-600">uncheck all</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <circle cx="12" cy="12" r="10" strokeWidth="2"/>
+                        </svg>
+                        <span>check all</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
               {isLoadingMetricsAndDimensions ? (
                 <p className="text-gray-500 text-sm">Loading metrics...</p>
               ) : metrics.length === 0 ? (
@@ -3280,7 +3331,32 @@ const fileName = `${project?.title?.replace(/\s+/g, '_') || 'Project'}_XDR_${for
           {/* Show Dimensions once KPIs are selected */}
           {showMetricsAndDimensions && (
             <div className="md:col-span-1 flex flex-col min-h-0">
-              <h3 className="font-medium mb-2 flex-none">Dimensions</h3>
+              <div className="flex items-center justify-between mb-2 flex-none">
+                <h3 className="font-medium">Dimensions</h3>
+                {dimensions.length > 0 && (
+                  <button
+                    onClick={handleToggleAllDimensions}
+                    className="flex items-center space-x-1 text-gray-500 hover:text-gray-700 transition-colors text-xs"
+                    title={allDimensionsSelected ? "Uncheck all dimensions" : "Check all dimensions"}
+                  >
+                    {allDimensionsSelected ? (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-green-600" viewBox="0 0 20 20" fill="currentColor">
+                          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                        </svg>
+                        <span className="text-green-600">uncheck all</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <circle cx="12" cy="12" r="10" strokeWidth="2"/>
+                        </svg>
+                        <span>check all</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
               {isLoadingMetricsAndDimensions ? (
                 <p className="text-gray-500 text-sm">Loading dimensions...</p>
               ) : dimensions.length === 0 ? (
