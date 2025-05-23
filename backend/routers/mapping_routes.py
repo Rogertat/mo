@@ -198,7 +198,12 @@ def get_map_kpi_category_kpis(
     }
 
 @router.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
-def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
+def get_kpis_by_category(
+    kpi_category_id: int, 
+    is_active: Optional[bool] = None, 
+    kpi_goal_id: Optional[int] = None,  # New optional parameter
+    db: Session = Depends(get_db)
+):
     """
     Get all KPIs associated with a specific KPI category.
     """
@@ -208,11 +213,16 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
         raise HTTPException(status_code=404, detail="KPI category not found")
     
     # Query for mappings with this KPI category
-    query = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id)
+    query = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id
+    )
     
     # Apply additional filters if provided
     if is_active is not None:
         query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    
+    if kpi_goal_id is not None:
+        query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == kpi_goal_id)
     
     mappings = query.all()
     
@@ -232,6 +242,7 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
                 "mapping_id": mapping.id,
                 "is_mapping_active": mapping.is_active,
                 "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "kpi_goal_id": mapping.kpi_goal_id,  # Include goal ID
                 "kpi_id": kpi_info["id"],
                 "kpi_name": kpi_info["name"],
                 "is_kpi_active": kpi_info["is_active"]
@@ -241,6 +252,7 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
     return {
         "kpi_category_id": kpi_category_id,
         "kpi_category_name": kpi_category.name,
+        "kpi_goal_id": kpi_goal_id,  # Include goal ID in response
         "count": len(result),
         "data": result
     }
@@ -248,8 +260,8 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
 @router.post("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
 def add_kpis_to_category(
     kpi_category_id: int, 
-    kpi_ids: List[int], 
-    kpi_goal_id: Optional[int] = None,  # New optional parameter
+    kpi_ids: List[int] = Body(...),  # Change to body parameter
+    kpi_goal_id: Optional[int] = None,  # Optional goal ID
     db: Session = Depends(get_db)
 ):
     """
