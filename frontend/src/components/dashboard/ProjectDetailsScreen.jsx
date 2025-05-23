@@ -1593,89 +1593,148 @@ const ProjectDetailsScreen = () => {
   // Fetch KPI categories when goals are selected
   // Inside the loadKpiCategories function
   useEffect(() => {
-    const loadKpiCategories = async () => {
-      if (!selectedGoals.length) {
-        setKpiCategories([]);
-        return;
-      }
+  const loadKpiCategories = async () => {
+    if (!selectedGoals.length) {
+      setKpiCategories([]);
+      setCategoryGoalMap({});
+      return;
+    }
 
-      setIsLoadingCategories(true);
-      const allCategories = [];
-      const categoryToGoalMap = {};
-      const processedCategoryIds = new Set(); // Track processed category IDs
+    setIsLoadingCategories(true);
+    const allCategories = [];
+    const categoryToGoalMap = {};
+    const processedCategoryIds = new Set();
 
-      try {
-        // Fetch categories for each selected goal
-        for (const goal of selectedGoals) {
-          const goalId = goal.id;
-          if (goalId) {
-            const categories = await fetchKpiCategoriesByGoal(goalId);
+    try {
+      // Fetch categories for each selected goal
+      for (const goal of selectedGoals) {
+        const goalId = goal.id;
+        if (goalId) {
+          const categories = await fetchKpiCategoriesByGoal(goalId);
 
-            // Only add unique categories
-            categories.forEach(category => {
-              const categoryId = category.kpi_category_id;
+          // Process each category and store goal relationship
+          categories.forEach(category => {
+            const categoryId = category.kpi_category_id;
 
-              // Map each category to its parent goal
-              categoryToGoalMap[categoryId] = goalId;
+            // Store the goal relationship for this category
+            if (!categoryToGoalMap[categoryId]) {
+              categoryToGoalMap[categoryId] = [];
+            }
+            categoryToGoalMap[categoryId].push(goalId);
 
-              // Only add the category if we haven't processed it yet
-              if (!processedCategoryIds.has(categoryId)) {
-                processedCategoryIds.add(categoryId);
-                allCategories.push(category);
+            // Only add unique categories to avoid duplicates
+            if (!processedCategoryIds.has(categoryId)) {
+              processedCategoryIds.add(categoryId);
+              // Add goal_ids array to category object for easy access
+              category.goal_ids = [goalId];
+              allCategories.push(category);
+            } else {
+              // If category already exists, add this goal to its goal_ids
+              const existingCategory = allCategories.find(cat => cat.kpi_category_id === categoryId);
+              if (existingCategory && !existingCategory.goal_ids.includes(goalId)) {
+                existingCategory.goal_ids.push(goalId);
               }
-            });
-          }
+            }
+          });
         }
-        setKpiCategories(allCategories);
-        setCategoryGoalMap(categoryToGoalMap);
-      } catch (error) {
-        console.error('Error fetching KPI categories:', error);
       }
 
-      setIsLoadingCategories(false);
-    };
+      // Sort categories by name for consistent display
+      allCategories.sort((a, b) => 
+        (a.kpi_category_name || '').localeCompare(b.kpi_category_name || '')
+      );
 
-    loadKpiCategories();
-  }, [selectedGoals]);
+      setKpiCategories(allCategories);
+      setCategoryGoalMap(categoryToGoalMap);
+      
+      console.log('Loaded categories with goal mapping:', {
+        categories: allCategories,
+        goalMapping: categoryToGoalMap
+      });
+
+    } catch (error) {
+      console.error('Error fetching KPI categories:', error);
+    }
+
+    setIsLoadingCategories(false);
+  };
+
+  loadKpiCategories();
+}, [selectedGoals]);
 
   // Fetch KPIs when categories are selected
-  useEffect(() => {
-    const loadKpis = async () => {
-      if (!selectedCategories.length) {
-        setKpis([]);
-        return;
-      }
+useEffect(() => {
+  const loadKpis = async () => {
+    if (!selectedCategories.length || !selectedGoals.length) {
+      setKpis([]);
+      setKpiCategoryMap({});
+      return;
+    }
 
-      setIsLoadingKpis(true);
-      const allKpis = [];
-      const kpiToCategoryMap = {};
+    setIsLoadingKpis(true);
+    const allKpis = [];
+    const kpiToCategoryMap = {};
+    const processedKpiIds = new Set();
 
-      try {
-        // Fetch KPIs for each selected category
-        for (const category of selectedCategories) {
-          const categoryId = category.kpi_category_id;
-          if (categoryId) {
-            const fetchedKpis = await fetchKpisByCategory(categoryId);
+    try {
+      // Get selected goal IDs for filtering
+      const selectedGoalIds = selectedGoals.map(goal => goal.id);
 
-            // Map each KPI to its parent category
-            fetchedKpis.forEach(kpi => {
-              kpiToCategoryMap[kpi.kpi_id] = categoryId;
-            });
+      // Fetch KPIs for each selected category
+      for (const category of selectedCategories) {
+        const categoryId = category.kpi_category_id;
+        
+        // Check if this category belongs to any of the selected goals
+        const categoryGoalIds = category.goal_ids || [];
+        const hasSelectedGoal = categoryGoalIds.some(goalId => 
+          selectedGoalIds.includes(goalId)
+        );
 
-            allKpis.push(...fetchedKpis);
-          }
+        if (categoryId && hasSelectedGoal) {
+          const fetchedKpis = await fetchKpisByCategory(categoryId);
+
+          // Process each KPI
+          fetchedKpis.forEach(kpi => {
+            const kpiId = kpi.kpi_id;
+
+            // Store the category relationship for this KPI
+            kpiToCategoryMap[kpiId] = categoryId;
+
+            // Only add unique KPIs to avoid duplicates
+            if (!processedKpiIds.has(kpiId)) {
+              processedKpiIds.add(kpiId);
+              // Add goal and category relationship info to KPI
+              kpi.category_id = categoryId;
+              kpi.goal_ids = categoryGoalIds;
+              allKpis.push(kpi);
+            }
+          });
         }
-        setKpis(allKpis);
-        setKpiCategoryMap(kpiToCategoryMap);
-      } catch (error) {
-        console.error('Error fetching KPIs:', error);
       }
 
-      setIsLoadingKpis(false);
-    };
+      // Sort KPIs by name for consistent display
+      allKpis.sort((a, b) => 
+        (a.kpi_name || '').localeCompare(b.kpi_name || '')
+      );
 
-    loadKpis();
-  }, [selectedCategories]);
+      setKpis(allKpis);
+      setKpiCategoryMap(kpiToCategoryMap);
+
+      console.log('Loaded KPIs with goal filtering:', {
+        kpis: allKpis,
+        categoryMapping: kpiToCategoryMap,
+        selectedGoalIds
+      });
+
+    } catch (error) {
+      console.error('Error fetching KPIs:', error);
+    }
+
+    setIsLoadingKpis(false);
+  };
+
+  loadKpis();
+}, [selectedCategories, selectedGoals]); // Added selectedGoals as dependency
 
   // Fetch metrics and dimensions when KPIs are selected
   useEffect(() => {
@@ -1896,113 +1955,125 @@ const ProjectDetailsScreen = () => {
 
   // Toggle goal selection
   const handleGoalToggle = (goal) => {
-    let newSelectedGoals;
+  let newSelectedGoals;
+  const isUnchecking = selectedGoals.some(g => g.id === goal.id);
 
-    // Check if we're unchecking
-    const isUnchecking = selectedGoals.some(g => g.id === goal.id);
+  if (isUnchecking) {
+    // Remove this goal
+    newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
 
-    if (isUnchecking) {
-      // Remove this goal
-      newSelectedGoals = selectedGoals.filter(g => g.id !== goal.id);
+    // Filter categories that should remain (those that belong to remaining goals)
+    const remainingGoalIds = newSelectedGoals.map(g => g.id);
+    const newSelectedCategories = selectedCategories.filter(category => {
+      const categoryGoalIds = category.goal_ids || [];
+      // Keep category if it belongs to any remaining selected goal
+      return categoryGoalIds.some(goalId => remainingGoalIds.includes(goalId));
+    });
 
-      // Find categories that belong to this goal and filter them out
-      const newSelectedCategories = selectedCategories.filter(category => {
-        const categoryGoalId = categoryGoalMap[category.kpi_category_id];
-        return categoryGoalId !== goal.id;
-      });
+    // Filter KPIs based on remaining categories
+    const remainingCategoryIds = newSelectedCategories.map(cat => cat.kpi_category_id);
+    const newSelectedKPIs = selectedKPIs.filter(kpi => {
+      return remainingCategoryIds.includes(kpi.category_id);
+    });
 
-      // Find KPIs that belong to the removed categories and filter them out
-      const newSelectedKPIs = selectedKPIs.filter(kpi => {
-        const categoryId = kpiCategoryMap[kpi.kpi_id];
-        const categoryGoalId = categoryGoalMap[categoryId];
-        return categoryGoalId !== goal.id;
-      });
+    // Filter metrics and dimensions based on remaining KPIs
+    const remainingKpiIds = newSelectedKPIs.map(kpi => kpi.kpi_id);
+    const newSelectedMetrics = selectedMetrics.filter(metric => {
+      const kpiId = metricKpiMap[metric.metric_id];
+      return remainingKpiIds.includes(kpiId);
+    });
 
-      // Find metrics that belong to the removed KPIs and filter them out
-      const newSelectedMetrics = selectedMetrics.filter(metric => {
-        const kpiId = metricKpiMap[metric.metric_id];
-        if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+    const newSelectedDimensions = selectedDimensions.filter(dimension => {
+      const kpiId = dimensionKpiMap[dimension.dimension_id];
+      return remainingKpiIds.includes(kpiId);
+    });
 
-        const categoryId = kpiCategoryMap[kpiId];
-        if (!categoryId) return true; // Keep metrics whose KPI doesn't have a mapped category
+    // Update all states with filtered data
+    setSelectedCategories(newSelectedCategories);
+    setSelectedKPIs(newSelectedKPIs);
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
 
-        const categoryGoalId = categoryGoalMap[categoryId];
-        return categoryGoalId !== goal.id;
-      });
+    console.log('Goal unchecked - filtered selections:', {
+      removedGoal: goal.name,
+      remainingCategories: newSelectedCategories.length,
+      remainingKPIs: newSelectedKPIs.length
+    });
 
-      // Find dimensions that belong to the removed KPIs and filter them out
-      const newSelectedDimensions = selectedDimensions.filter(dimension => {
-        const kpiId = dimensionKpiMap[dimension.dimension_id];
-        if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+  } else {
+    // Add this goal to selection
+    newSelectedGoals = [...selectedGoals, goal];
+    console.log('Goal checked:', goal.name);
+  }
 
-        const categoryId = kpiCategoryMap[kpiId];
-        if (!categoryId) return true; // Keep dimensions whose KPI doesn't have a mapped category
+  // Update goals selection
+  setSelectedGoals(newSelectedGoals);
 
-        const categoryGoalId = categoryGoalMap[categoryId];
-        return categoryGoalId !== goal.id;
-      });
+  // Store selected goals in localStorage with error handling
+  try {
+    localStorage.setItem('selectedGoals', JSON.stringify(newSelectedGoals));
+    console.log('Goals saved to localStorage:', newSelectedGoals.map(g => g.name));
+  } catch (error) {
+    console.error('Error storing goals in localStorage:', error);
+  }
+};
 
-      // Update all states
-      setSelectedCategories(newSelectedCategories);
-      setSelectedKPIs(newSelectedKPIs);
-      setSelectedMetrics(newSelectedMetrics);
-      setSelectedDimensions(newSelectedDimensions);
-    } else {
-      // Just add this goal to selection
-      newSelectedGoals = [...selectedGoals, goal];
-    }
-
-    // Update goals selection
-    setSelectedGoals(newSelectedGoals);
-
-    // Store selected goals in localStorage
-    try {
-      localStorage.setItem('selectedGoals', JSON.stringify(newSelectedGoals));
-      console.log('Goals saved to localStorage:', newSelectedGoals);
-    } catch (error) {
-      console.error('Error storing goals in localStorage:', error);
-    }
-  };
 
   // Toggle category selection
   const handleCategoryToggle = (category) => {
-    let newSelectedCategories;
+  let newSelectedCategories;
+  const isUnchecking = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
 
-    // Check if we're unchecking
-    const isUnchecking = selectedCategories.some(c => c.kpi_category_id === category.kpi_category_id);
+  if (isUnchecking) {
+    // Remove this category
+    newSelectedCategories = selectedCategories.filter(c => 
+      c.kpi_category_id !== category.kpi_category_id
+    );
 
-    if (isUnchecking) {
-      // Remove this category
-      newSelectedCategories = selectedCategories.filter(c => c.kpi_category_id !== category.kpi_category_id);
+    // Filter KPIs that belong to this category
+    const newSelectedKPIs = selectedKPIs.filter(kpi => 
+      kpi.category_id !== category.kpi_category_id
+    );
 
-      // Find KPIs that belong to this category and filter them out
-      const newSelectedKPIs = selectedKPIs.filter(kpi => {
-        return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id;
-      });
+    // Filter metrics and dimensions based on removed KPIs
+    const removedKpiIds = selectedKPIs
+      .filter(kpi => kpi.category_id === category.kpi_category_id)
+      .map(kpi => kpi.kpi_id);
 
-      // Find metrics that belong to the removed KPIs and filter them out
-      const newSelectedMetrics = selectedMetrics.filter(metric => {
-        const kpiId = metricKpiMap[metric.metric_id];
-        if (!kpiId) return true; // Keep metrics that don't have a mapped KPI
+    const newSelectedMetrics = selectedMetrics.filter(metric => {
+      const kpiId = metricKpiMap[metric.metric_id];
+      return !removedKpiIds.includes(kpiId);
+    });
 
-        return kpiCategoryMap[kpiId] !== category.kpi_category_id;
-      });
+    const newSelectedDimensions = selectedDimensions.filter(dimension => {
+      const kpiId = dimensionKpiMap[dimension.dimension_id];
+      return !removedKpiIds.includes(kpiId);
+    });
 
-      // Find dimensions that belong to the removed KPIs and filter them out
-      const newSelectedDimensions = selectedDimensions.filter(dimension => {
-        const kpiId = dimensionKpiMap[dimension.dimension_id];
-        if (!kpiId) return true; // Keep dimensions that don't have a mapped KPI
+    // Update dependent states
+    setSelectedKPIs(newSelectedKPIs);
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
 
-        return kpiCategoryMap[kpiId] !== category.kpi_category_id;
-      });
-
-      // Update all states
-      setSelectedKPIs(newSelectedKPIs);
-      setSelectedMetrics(newSelectedMetrics);
-      setSelectedDimensions(newSelectedDimensions);
     } else {
-      // Just add this category to selection
-      newSelectedCategories = [...selectedCategories, category];
+      // Validate that this category belongs to selected goals before adding
+      const selectedGoalIds = selectedGoals.map(goal => goal.id);
+      const categoryGoalIds = category.goal_ids || [];
+      const isValidForSelectedGoals = categoryGoalIds.some(goalId => 
+        selectedGoalIds.includes(goalId)
+      );
+
+      if (isValidForSelectedGoals) {
+        newSelectedCategories = [...selectedCategories, category];
+        console.log('Category checked:', category.kpi_category_name);
+      } else {
+        console.warn('Category not valid for selected goals:', {
+          category: category.kpi_category_name,
+          categoryGoals: categoryGoalIds,
+          selectedGoals: selectedGoalIds
+        });
+        return; // Don't update if category is not valid for selected goals
+      }
     }
 
     // Update categories selection
@@ -2011,35 +2082,109 @@ const ProjectDetailsScreen = () => {
 
   // Toggle KPI selection
   const handleKPIToggle = (kpi) => {
-    let newSelectedKPIs;
+  let newSelectedKPIs;
+  const isUnchecking = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
 
-    // Check if we're unchecking
-    const isUnchecking = selectedKPIs.some(k => k.kpi_id === kpi.kpi_id);
+  if (isUnchecking) {
+    // Remove this KPI
+    newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
 
-    if (isUnchecking) {
-      // Remove this KPI
-      newSelectedKPIs = selectedKPIs.filter(k => k.kpi_id !== kpi.kpi_id);
+    // Filter metrics and dimensions that belong to this KPI
+    const newSelectedMetrics = selectedMetrics.filter(metric => 
+      metricKpiMap[metric.metric_id] !== kpi.kpi_id
+    );
 
-      // Find metrics that belong to this KPI and filter them out
-      const newSelectedMetrics = selectedMetrics.filter(metric => {
-        return metricKpiMap[metric.metric_id] !== kpi.kpi_id;
-      });
+    const newSelectedDimensions = selectedDimensions.filter(dimension => 
+      dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id
+    );
 
-      // Find dimensions that belong to this KPI and filter them out
-      const newSelectedDimensions = selectedDimensions.filter(dimension => {
-        return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id;
-      });
+    // Update dependent states
+    setSelectedMetrics(newSelectedMetrics);
+    setSelectedDimensions(newSelectedDimensions);
 
-      // Update metric and dimension states
-      setSelectedMetrics(newSelectedMetrics);
-      setSelectedDimensions(newSelectedDimensions);
     } else {
-      // Just add this KPI to selection
-      newSelectedKPIs = [...selectedKPIs, kpi];
+      // Validate that this KPI belongs to selected categories and goals
+      const isValidKpi = selectedCategories.some(category => 
+        category.kpi_category_id === kpi.category_id
+      );
+
+      if (isValidKpi) {
+        newSelectedKPIs = [...selectedKPIs, kpi];
+        console.log('KPI checked:', kpi.kpi_name);
+      } else {
+        console.warn('KPI not valid for selected categories:', {
+          kpi: kpi.kpi_name,
+          kpiCategoryId: kpi.category_id,
+          selectedCategoryIds: selectedCategories.map(cat => cat.kpi_category_id)
+        });
+        return; // Don't update if KPI is not valid
+      }
     }
 
     // Update KPIs selection
     setSelectedKPIs(newSelectedKPIs);
+  };
+
+  // Helper function to validate selection consistency
+  const validateSelectionConsistency = () => {
+    const selectedGoalIds = selectedGoals.map(goal => goal.id);
+    
+    // Check if all selected categories belong to selected goals
+    const invalidCategories = selectedCategories.filter(category => {
+      const categoryGoalIds = category.goal_ids || [];
+      return !categoryGoalIds.some(goalId => selectedGoalIds.includes(goalId));
+    });
+
+    // Check if all selected KPIs belong to selected categories
+    const selectedCategoryIds = selectedCategories.map(cat => cat.kpi_category_id);
+    const invalidKPIs = selectedKPIs.filter(kpi => 
+      !selectedCategoryIds.includes(kpi.category_id)
+    );
+
+    if (invalidCategories.length > 0 || invalidKPIs.length > 0) {
+      console.warn('Selection consistency issues:', {
+        invalidCategories: invalidCategories.map(cat => cat.kpi_category_name),
+        invalidKPIs: invalidKPIs.map(kpi => kpi.kpi_name)
+      });
+    }
+
+    return {
+      isConsistent: invalidCategories.length === 0 && invalidKPIs.length === 0,
+      invalidCategories,
+      invalidKPIs
+    };
+  };
+
+  const getFilteredCategories = () => {
+  if (!selectedGoals.length) return [];
+  
+  const selectedGoalIds = selectedGoals.map(goal => goal.id);
+  
+  return categories.filter(category => {
+    const categoryGoalIds = category.goal_ids || [];
+    return categoryGoalIds.some(goalId => selectedGoalIds.includes(goalId));
+  });
+};
+
+// Enhanced function to get KPIs filtered by selected goals and categories
+  const getFilteredKPIs = () => {
+    if (!selectedCategories.length || !selectedGoals.length) return [];
+    
+    const selectedCategoryIds = selectedCategories.map(cat => cat.kpi_category_id);
+    const selectedGoalIds = selectedGoals.map(goal => goal.id);
+    
+    return kpis.filter(kpi => {
+      // Check if KPI belongs to selected category
+      const belongsToSelectedCategory = selectedCategoryIds.includes(kpi.category_id);
+      
+      // Check if KPI's category belongs to selected goals
+      const kpiGoalIds = kpi.goal_ids || [];
+      const belongsToSelectedGoal = kpiGoalIds.some(goalId => 
+        selectedGoalIds.includes(goalId)
+      );
+      
+      return belongsToSelectedCategory && belongsToSelectedGoal;
+    });
   };
 
   // Toggle metric selection

@@ -194,9 +194,14 @@ def get_map_kpi_category_kpis(
     }
 
 @router.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
-def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None, db: Session = Depends(get_db)):
+def get_kpis_by_category(
+    kpi_category_id: int, 
+    goal_id: Optional[int] = None,
+    is_active: Optional[bool] = None, 
+    db: Session = Depends(get_db)
+):
     """
-    Get all KPIs associated with a specific KPI category.
+    Get all KPIs associated with a specific KPI category, optionally filtered by goal_id.
     """
     # Verify that the KPI category exists
     kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
@@ -205,6 +210,10 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
     
     # Query for mappings with this KPI category
     query = db.query(MapKpiCategoryKpiDB).filter(MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id)
+    
+    # Apply goal_id filter if provided
+    if goal_id is not None:
+        query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == goal_id)
     
     # Apply additional filters if provided
     if is_active is not None:
@@ -230,13 +239,15 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
                 "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
                 "kpi_id": kpi_info["id"],
                 "kpi_name": kpi_info["name"],
-                "is_kpi_active": kpi_info["is_active"]
+                "is_kpi_active": kpi_info["is_active"],
+                "kpi_goal_id": mapping.kpi_goal_id  # Include the goal ID in the response
             }
             result.append(mapping_info)
     
     return {
         "kpi_category_id": kpi_category_id,
         "kpi_category_name": kpi_category.name,
+        "goal_id": goal_id,  # Include the goal ID in the response if it was provided
         "count": len(result),
         "data": result
     }
@@ -244,16 +255,31 @@ def get_kpis_by_category(kpi_category_id: int, is_active: Optional[bool] = None,
 @router.post("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
 def add_kpis_to_category(
     kpi_category_id: int, 
+    goal_id: int,  # Now required to specify which goal this mapping is for
     kpi_ids: List[int], 
     db: Session = Depends(get_db)
 ):
     """
-    Add multiple KPIs to a KPI category at once.
+    Add multiple KPIs to a KPI category for a specific goal.
     """
     # Verify that the KPI category exists
     kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
     if kpi_category is None:
         raise HTTPException(status_code=404, detail="KPI category not found")
+    
+    # Verify that the goal exists
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Verify that there is a mapping between the goal and KPI category
+    goal_cat_mapping = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.goal_id_bigint == goal_id,
+        MapGoalKpiCategoryDB.kpi_category_id_bigint == kpi_category_id
+    ).first()
+    
+    if goal_cat_mapping is None:
+        raise HTTPException(status_code=400, detail="This goal is not mapped to the specified KPI category")
     
     # Verify that all KPIs exist
     existing_kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
@@ -269,7 +295,8 @@ def add_kpis_to_category(
     # Find existing mappings to avoid duplicates
     existing_mappings = db.query(MapKpiCategoryKpiDB).filter(
         MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id,
-        MapKpiCategoryKpiDB.kpi_id_bigint.in_(kpi_ids)
+        MapKpiCategoryKpiDB.kpi_id_bigint.in_(kpi_ids),
+        MapKpiCategoryKpiDB.kpi_goal_id == goal_id  # Also check the goal_id
     ).all()
     
     existing_kpi_mappings = [mapping.kpi_id_bigint for mapping in existing_mappings]
@@ -285,6 +312,7 @@ def add_kpis_to_category(
             mapping = MapKpiCategoryKpiDB(
                 kpi_category_id_bigint=kpi_category_id,
                 kpi_id_bigint=kpi_id,
+                kpi_goal_id=goal_id,  # Include goal_id in the new mapping
                 is_active=True
             )
             db.add(mapping)
@@ -304,9 +332,11 @@ def add_kpis_to_category(
         already_mapped_details = [{"id": kpi.id, "name": kpi.name} for kpi in already_mapped_kpis]
     
     return {
-        "message": f"Added {len(new_mappings)} new KPIs to KPI category",
+        "message": f"Added {len(new_mappings)} new KPIs to KPI category for goal {goal_id}",
         "kpi_category_id": kpi_category_id,
         "kpi_category_name": kpi_category.name,
+        "goal_id": goal_id,
+        "goal_name": goal.name,
         "new_mappings": new_kpi_details,
         "already_mapped": already_mapped_details
     }
@@ -981,6 +1011,78 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         db.rollback()
     
     return result
+
+@router.get("/api/goals/{goal_id}/kpis", response_model=Dict)
+def get_kpis_by_goal(
+    goal_id: int,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get all KPIs associated with a specific goal, grouped by KPI category.
+    """
+    # Verify that the goal exists
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    
+    # Find all KPI categories mapped to this goal
+    category_mappings = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.goal_id_bigint == goal_id
+    )
+    
+    if is_active is not None:
+        category_mappings = category_mappings.filter(MapGoalKpiCategoryDB.is_active == is_active)
+    
+    category_mappings = category_mappings.all()
+    category_ids = [mapping.kpi_category_id_bigint for mapping in category_mappings]
+    
+    # Get the KPI categories
+    categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(category_ids)).all()
+    
+    # Prepare the result by category
+    result = []
+    for category in categories:
+        # Find all KPIs mapped to this category for this goal
+        kpi_mappings = db.query(MapKpiCategoryKpiDB).filter(
+            MapKpiCategoryKpiDB.kpi_category_id_bigint == category.id,
+            MapKpiCategoryKpiDB.kpi_goal_id == goal_id
+        )
+        
+        if is_active is not None:
+            kpi_mappings = kpi_mappings.filter(MapKpiCategoryKpiDB.is_active == is_active)
+        
+        kpi_mappings = kpi_mappings.all()
+        kpi_ids = [mapping.kpi_id_bigint for mapping in kpi_mappings]
+        
+        # Get the KPIs
+        kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+        
+        # Create the KPI list for this category
+        kpi_list = []
+        for kpi in kpis:
+            kpi_list.append({
+                "kpi_id": kpi.id,
+                "kpi_name": kpi.name,
+                "is_active": kpi.is_active
+            })
+        
+        # Add this category and its KPIs to the result
+        result.append({
+            "kpi_category_id": category.id,
+            "kpi_category_name": category.name,
+            "is_active": category.is_active,
+            "kpi_count": len(kpi_list),
+            "kpis": kpi_list
+        })
+    
+    return {
+        "goal_id": goal_id,
+        "goal_name": goal.name,
+        "category_count": len(result),
+        "categories": result
+    }
+    
 # Add this to mapping_routes.py after the get_complete_kpi_details function
 
 # Add these endpoints to mapping_routes.py
