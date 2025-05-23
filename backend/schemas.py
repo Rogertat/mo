@@ -303,3 +303,13 @@ class KpiStructuredDetails(KpiStructuredDetailsBase):
     
     class Config:
         from_attributes = True
+        
+class MapKpiCategoryKpiCreate(BaseModel):
+    kpi_category_id_bigint: int
+    kpi_id_bigint: int
+    kpi_goal_id: Optional[int] = None
+    is_active: bool = True
+
+class MapKpiCategoryKpiUpdate(BaseModel):
+    kpi_goal_id: Optional[int] = None
+    is_active: Optional[bool] = None
