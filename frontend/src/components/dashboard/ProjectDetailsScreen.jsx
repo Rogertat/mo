@@ -2796,28 +2796,6 @@ const ProjectDetailsScreen = () => {
     setSelectedDimensions(newSelectedDimensions)
   }
 
-  // Toggle all metrics selection
-  const handleToggleAllMetrics = () => {
-    if (allMetricsSelected) {
-      // Unselect all metrics
-      setSelectedMetrics([])
-    } else {
-      // Select all metrics
-      setSelectedMetrics([...metrics])
-    }
-  }
-
-  // Toggle all dimensions selection
-  const handleToggleAllDimensions = () => {
-    if (allDimensionsSelected) {
-      // Unselect all dimensions
-      setSelectedDimensions([])
-    } else {
-      // Select all dimensions
-      setSelectedDimensions([...dimensions])
-    }
-  }
-
   // Update selections from summary view
   const handleUpdateSelections = (updates) => {
     if (updates.metrics) {
@@ -4492,44 +4470,6 @@ const ProjectDetailsScreen = () => {
             <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
               <div className="flex items-center justify-between mb-2 flex-none">
                 <h3 className="font-medium">Metrics</h3>
-                {metrics.length > 0 && (
-                  <button
-                    onClick={handleToggleAllMetrics}
-                    className="flex items-center space-x-1 text-gray-500 hover:text-gray-700 transition-colors text-xs"
-                    title={allMetricsSelected ? "Uncheck all metrics" : "Check all metrics"}
-                  >
-                    {allMetricsSelected ? (
-                      <>
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="h-4 w-4 text-green-600"
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                            clipRule="evenodd"
-                          />
-                        </svg>
-                        <span className="text-green-600">uncheck all</span>
-                      </>
-                    ) : (
-                      <>
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="h-4 w-4 text-gray-400"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                        >
-                          <circle cx="12" cy="12" r="10" strokeWidth="2" />
-                        </svg>
-                        <span>check all</span>
-                      </>
-                    )}
-                  </button>
-                )}
               </div>
               {isLoadingMetricsAndDimensions ? (
                 <p className="text-gray-500 text-sm">Loading metrics...</p>
@@ -4539,20 +4479,20 @@ const ProjectDetailsScreen = () => {
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {metrics.map((metric) => {
-                      const isSelected = selectedMetrics.some((m) => m.metric_id === metric.metric_id)
+                      // const isSelected = selectedMetrics.some((m) => m.metric_id === metric.metric_id)
 
                       return (
                         <div
                           key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`}
-                          className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                          className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric")} rounded-r-md my-1 transition-colors duration-150 p-2`}
                         >
-                          <input
+                          {/* <input
                             type="checkbox"
                             id={`metric-${metric.metric_id || metric.metric_name}`}
                             checked={isSelected}
                             onChange={() => handleMetricToggle(metric)}
                             className="mt-[2px] mr-2"
-                          />
+                          /> */}
                           <label
                             htmlFor={`metric-${metric.metric_id || metric.metric_name}`}
                             className="cursor-pointer text-xs"
@@ -4573,44 +4513,6 @@ const ProjectDetailsScreen = () => {
             <div className="md:col-span-1 flex flex-col min-h-0">
               <div className="flex items-center justify-between mb-2 flex-none">
                 <h3 className="font-medium">Dimensions</h3>
-                {dimensions.length > 0 && (
-                  <button
-                    onClick={handleToggleAllDimensions}
-                    className="flex items-center space-x-1 text-gray-500 hover:text-gray-700 transition-colors text-xs"
-                    title={allDimensionsSelected ? "Uncheck all dimensions" : "Check all dimensions"}
-                  >
-                    {allDimensionsSelected ? (
-                      <>
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="h-4 w-4 text-green-600"
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                            clipRule="evenodd"
-                          />
-                        </svg>
-                        <span className="text-green-600">uncheck all</span>
-                      </>
-                    ) : (
-                      <>
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="h-4 w-4 text-gray-400"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                        >
-                          <circle cx="12" cy="12" r="10" strokeWidth="2" />
-                        </svg>
-                        <span>check all</span>
-                      </>
-                    )}
-                  </button>
-                )}
               </div>
               {isLoadingMetricsAndDimensions ? (
                 <p className="text-gray-500 text-sm">Loading dimensions...</p>
@@ -4620,20 +4522,20 @@ const ProjectDetailsScreen = () => {
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {dimensions.map((dimension) => {
-                      const isSelected = selectedDimensions.some((d) => d.dimension_id === dimension.dimension_id)
+                      // const isSelected = selectedDimensions.some((d) => d.dimension_id === dimension.dimension_id)
 
                       return (
                         <div
                           key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`}
-                          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension")} rounded-r-md my-1 transition-colors duration-150 p-2`}
                         >
-                          <input
+                          {/* <input
                             type="checkbox"
                             id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
                             checked={isSelected}
                             onChange={() => handleDimensionToggle(dimension)}
                             className="mt-[2px] mr-2"
-                          />
+                          /> */}
                           <label
                             htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
                             className="cursor-pointer text-xs"
