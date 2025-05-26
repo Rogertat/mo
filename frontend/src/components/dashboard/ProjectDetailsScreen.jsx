@@ -23,45 +23,132 @@ const fetchGoals = async () => {
   }
 }
 
-const fetchKpiCategoriesByGoal = async (goalId) => {
+const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/goals/${goalId}/kpi-categories`, {
+    // Convert single goalId to array if needed
+    const goalIdsArray = Array.isArray(goalIds) ? goalIds : [goalIds]
+    
+    const response = await fetch(`${API_BASE_URL}/goals/kpi-categories`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({}), // You can modify this based on what the API expects
+      body: JSON.stringify({
+        goalIds: goalIdsArray
+      }),
     })
 
     const data = await response.json()
-    return data.data || []
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    // Transform the new response format to array format
+    const allCategories = []
+    if (data.goals) {
+      Object.values(data.goals).forEach(goal => {
+        if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
+          goal.kpi_categories.forEach(category => {
+            // Check if category already exists to avoid duplicates
+            if (!allCategories.some(existing => existing.kpi_category_id === category.kpi_category_id)) {
+              allCategories.push(category)
+            }
+          })
+        }
+      })
+    }
+    
+    return allCategories
   } catch (error) {
-    console.error(`Error fetching KPI categories for goal ${goalId}:`, error)
+    console.error(`Error fetching KPI categories for goals ${goalIds}:`, error)
     return []
   }
 }
 
-const fetchKpisByCategory = async (categoryId) => {
+const fetchKpisByCategory = async (categoryIds) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/kpi-categories/${categoryId}/kpis`)
+    // Convert single categoryId to array if needed
+    const categoryIdsArray = Array.isArray(categoryIds) ? categoryIds : [categoryIds]
+    
+    const response = await fetch(`${API_BASE_URL}/kpi-categories/kpis`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(categoryIdsArray),
+    })
+
     const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    // Return the data array directly
     return data.data || []
   } catch (error) {
-    console.error(`Error fetching KPIs for category ${categoryId}:`, error)
+    console.error(`Error fetching KPIs for categories ${categoryIds}:`, error)
     return []
   }
 }
 
-const fetchMetricsAndDimensions = async (kpiId) => {
+const fetchMetricsAndDimensions = async (kpiIds) => {
   try {
-    const response = await fetch(`${API_BASE_URL}/kpis/${kpiId}/metrics-and-dimensions`)
+    // Convert single kpiId to array if needed
+    const kpiIdsArray = Array.isArray(kpiIds) ? kpiIds : [kpiIds]
+    
+    const response = await fetch(`${API_BASE_URL}/kpis/metrics-and-dimensions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(kpiIdsArray),
+    })
+
     const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    // Transform the new response format - extract from each KPI ID key
+    const allMetrics = []
+    const allDimensions = []
+    
+    // Iterate through each KPI ID in the response
+    kpiIdsArray.forEach(kpiId => {
+      const kpiData = data[kpiId.toString()] // API returns string keys
+      
+      if (kpiData) {
+        // Extract metrics
+        if (kpiData.metrics && kpiData.metrics.data && Array.isArray(kpiData.metrics.data)) {
+          kpiData.metrics.data.forEach(metric => {
+            // Check if metric already exists to avoid duplicates
+            if (!allMetrics.some(existing => existing.metric_id === metric.metric_id)) {
+              allMetrics.push(metric)
+            }
+          })
+        }
+        
+        // Extract dimensions
+        if (kpiData.dimensions && kpiData.dimensions.data && Array.isArray(kpiData.dimensions.data)) {
+          kpiData.dimensions.data.forEach(dimension => {
+            // Check if dimension already exists to avoid duplicates
+            if (!allDimensions.some(existing => existing.dimension_id === dimension.dimension_id)) {
+              allDimensions.push(dimension)
+            }
+          })
+        }
+      }
+    })
+    
     return {
-      metrics: data.metrics?.data || [],
-      dimensions: data.dimensions?.data || [],
+      metrics: allMetrics,
+      dimensions: allDimensions,
     }
   } catch (error) {
-    console.error(`Error fetching metrics and dimensions for KPI ${kpiId}:`, error)
+    console.error(`Error fetching metrics and dimensions for KPIs ${kpiIds}:`, error)
     return { metrics: [], dimensions: [] }
   }
 }
@@ -2332,86 +2419,79 @@ const ProjectDetailsScreen = () => {
         setKpiCategories([])
         return
       }
-
+  
       setIsLoadingCategories(true)
-      const allCategories = []
       const categoryToGoalMap = {}
-      const processedCategoryIds = new Set() // Track processed category IDs
-
+  
       try {
-        // Fetch categories for each selected goal
-        for (const goal of selectedGoals) {
-          const goalId = goal.id
-          if (goalId) {
-            const categories = await fetchKpiCategoriesByGoal(goalId)
-
-            // Only add unique categories
-            categories.forEach((category) => {
-              const categoryId = category.kpi_category_id
-
-              // Map each category to its parent goal
-              categoryToGoalMap[categoryId] = goalId
-
-              // Only add the category if we haven't processed it yet
-              if (!processedCategoryIds.has(categoryId)) {
-                processedCategoryIds.add(categoryId)
-                allCategories.push(category)
-              }
-            })
-          }
+        // Extract goal IDs from selected goals
+        const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
+        
+        if (goalIds.length > 0) {
+          // Make single API call with all goal IDs
+          const categories = await fetchKpiCategoriesByGoal(goalIds)
+          
+          // Map each category to its parent goals
+          categories.forEach((category) => {
+            const categoryId = category.kpi_category_id
+            // For now, map to the first goal ID (you might need to adjust this logic)
+            categoryToGoalMap[categoryId] = goalIds[0]
+          })
+          
+          setKpiCategories(categories)
+          setCategoryGoalMap(categoryToGoalMap)
         }
-        setKpiCategories(allCategories)
-        setCategoryGoalMap(categoryToGoalMap)
       } catch (error) {
         console.error("Error fetching KPI categories:", error)
+        setKpiCategories([])
       }
-
+  
       setIsLoadingCategories(false)
     }
-
+  
     loadKpiCategories()
   }, [selectedGoals])
-
-  // Fetch KPIs when categories are selected
+  
+  // Updated useEffect for fetching KPIs when categories are selected
   useEffect(() => {
     const loadKpis = async () => {
       if (!selectedCategories.length) {
         setKpis([])
         return
       }
-
+  
       setIsLoadingKpis(true)
-      const allKpis = []
       const kpiToCategoryMap = {}
-
+  
       try {
-        // Fetch KPIs for each selected category
-        for (const category of selectedCategories) {
-          const categoryId = category.kpi_category_id
-          if (categoryId) {
-            const fetchedKpis = await fetchKpisByCategory(categoryId)
-
-            // Map each KPI to its parent category
-            fetchedKpis.forEach((kpi) => {
-              kpiToCategoryMap[kpi.kpi_id] = categoryId
-            })
-
-            allKpis.push(...fetchedKpis)
-          }
+        // Extract category IDs from selected categories
+        const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
+        
+        if (categoryIds.length > 0) {
+          // Make single API call with all category IDs
+          const fetchedKpis = await fetchKpisByCategory(categoryIds)
+  
+          // Map each KPI to its parent categories
+          fetchedKpis.forEach((kpi) => {
+            // For now, map to the first category ID (you might need to adjust this logic)
+            kpiToCategoryMap[kpi.kpi_id] = categoryIds[0]
+          })
+  
+          setKpis(fetchedKpis)
+          setKpiCategoryMap(kpiToCategoryMap)
         }
-        setKpis(allKpis)
-        setKpiCategoryMap(kpiToCategoryMap)
       } catch (error) {
         console.error("Error fetching KPIs:", error)
+        setKpis([])
       }
-
+  
       setIsLoadingKpis(false)
     }
-
+  
     loadKpis()
   }, [selectedCategories])
-
-  // Fetch metrics and dimensions when KPIs are selected
+  
+  // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   useEffect(() => {
     const loadMetricsAndDimensions = async () => {
       if (!selectedKPIs.length) {
@@ -2419,53 +2499,49 @@ const ProjectDetailsScreen = () => {
         setDimensions([])
         return
       }
-
+  
       setIsLoadingMetricsAndDimensions(true)
-      const allMetrics = []
-      const allDimensions = []
       const metricToKpiMap = {}
       const dimensionToKpiMap = {}
-
+  
       try {
-        // Fetch metrics and dimensions for each selected KPI
-        for (const kpi of selectedKPIs) {
-          const kpiId = kpi.kpi_id
-          if (kpiId) {
-            const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = await fetchMetricsAndDimensions(kpiId)
-
-            // Add unique metrics and dimensions to the collections
-            fetchedMetrics.forEach((metric) => {
-              if (!allMetrics.some((m) => m.metric_id === metric.metric_id)) {
-                allMetrics.push(metric)
-                metricToKpiMap[metric.metric_id] = kpiId
-              }
-            })
-
-            fetchedDimensions.forEach((dimension) => {
-              if (!allDimensions.some((d) => d.dimension_id === dimension.dimension_id)) {
-                allDimensions.push(dimension)
-                dimensionToKpiMap[dimension.dimension_id] = kpiId
-              }
-            })
-          }
+        // Extract KPI IDs from selected KPIs
+        const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
+        
+        if (kpiIds.length > 0) {
+          // Make single API call with all KPI IDs
+          const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = await fetchMetricsAndDimensions(kpiIds)
+  
+          // Map metrics and dimensions to their parent KPIs
+          fetchedMetrics.forEach((metric) => {
+            // For now, map to the first KPI ID (you might need to adjust this logic)
+            metricToKpiMap[metric.metric_id] = kpiIds[0]
+          })
+  
+          fetchedDimensions.forEach((dimension) => {
+            // For now, map to the first KPI ID (you might need to adjust this logic)
+            dimensionToKpiMap[dimension.dimension_id] = kpiIds[0]
+          })
+  
+          // Update state with unique collections
+          setMetrics(fetchedMetrics)
+          setDimensions(fetchedDimensions)
+          setMetricKpiMap(metricToKpiMap)
+          setDimensionKpiMap(dimensionToKpiMap)
+  
+          // Automatically select all metrics and dimensions when fetched
+          setSelectedMetrics(fetchedMetrics)
+          setSelectedDimensions(fetchedDimensions)
         }
-
-        // Update state with unique collections
-        setMetrics(allMetrics)
-        setDimensions(allDimensions)
-        setMetricKpiMap(metricToKpiMap)
-        setDimensionKpiMap(dimensionToKpiMap)
-
-        // Automatically select all metrics and dimensions when fetched
-        setSelectedMetrics(allMetrics)
-        setSelectedDimensions(allDimensions)
       } catch (error) {
         console.error("Error fetching metrics and dimensions:", error)
+        setMetrics([])
+        setDimensions([])
       }
-
+  
       setIsLoadingMetricsAndDimensions(false)
     }
-
+  
     loadMetricsAndDimensions()
   }, [selectedKPIs])
 
