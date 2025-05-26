@@ -5,6 +5,8 @@ import { useParams, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { fetchProjects } from "../../api/projectsApi"
 import { projectDetailsRoute } from "../../routes/routes"
+import JSZip from 'jszip'
+import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, AlignmentType } from 'docx'
 import * as XLSX from "xlsx"
 
 const API_BASE_URL = import.meta.env.VITE_API_URL // Added API base URL from .env
@@ -912,7 +914,7 @@ const SelectionSummary = ({
   const [customEVarValue, setCustomEVarValue] = useState("")
   const [customPropIndex, setCustomPropIndex] = useState(null)
   const [customPropValue, setCustomPropValue] = useState("")
-  
+
   // State for custom input when adding new items
   const [newCustomEvent, setNewCustomEvent] = useState(false)
   const [newCustomEventValue, setNewCustomEventValue] = useState("")
@@ -980,19 +982,19 @@ const SelectionSummary = ({
   // Functions for adding new items
   const addNewMetric = () => {
     const eventToAdd = newCustomEvent ? newCustomEventValue : newEventValue
-    
+
     if (!currentCardId || !newMetricValue.trim() || !eventToAdd.trim()) {
       // Don't add if either field is empty
       return
     }
 
-    const newMetric = { 
-      name: newMetricValue, 
-      is_custom: true, 
+    const newMetric = {
+      name: newMetricValue,
+      is_custom: true,
       events: [{ name: eventToAdd, is_custom: newCustomEvent }]
     }
     const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
-    
+
     updateCardData(currentCardId, "metrics", updatedMetrics)
     setAddingMetric(false)
     setNewMetricValue("")
@@ -1004,20 +1006,20 @@ const SelectionSummary = ({
   const addNewDimension = () => {
     const eVarToAdd = newCustomEVar ? newCustomEVarValue : newEVarValue
     const propToAdd = newCustomProp ? newCustomPropValue : newPropValue
-    
+
     if (!currentCardId || !newDimensionValue.trim() || !eVarToAdd.trim() || !propToAdd.trim()) {
       // Don't add if any field is empty
       return
     }
 
-    const newDimension = { 
-      name: newDimensionValue, 
-      is_custom: true, 
+    const newDimension = {
+      name: newDimensionValue,
+      is_custom: true,
       evars: [{ name: eVarToAdd, is_custom: newCustomEVar }],
       properties: [{ name: propToAdd, is_custom: newCustomProp }]
     }
     const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
-    
+
     updateCardData(currentCardId, "dimensions", updatedDimensions)
     setAddingDimension(false)
     setNewDimensionValue("")
@@ -1061,7 +1063,7 @@ const SelectionSummary = ({
     const updatedMetrics = [...cardData[currentCardId].metrics]
     const metric = updatedMetrics[metricIndex]
     metric.events = [{ name: customEventValue, is_custom: true }]
-    
+
     updateCardData(currentCardId, "metrics", updatedMetrics)
     setCustomEventIndex(null)
     setCustomEventValue("")
@@ -1099,7 +1101,7 @@ const SelectionSummary = ({
     const updatedDimensions = [...cardData[currentCardId].dimensions]
     const dimension = updatedDimensions[dimensionIndex]
     dimension.evars = [{ name: customEVarValue, is_custom: true }]
-    
+
     updateCardData(currentCardId, "dimensions", updatedDimensions)
     setCustomEVarIndex(null)
     setCustomEVarValue("")
@@ -1137,7 +1139,7 @@ const SelectionSummary = ({
     const updatedDimensions = [...cardData[currentCardId].dimensions]
     const dimension = updatedDimensions[dimensionIndex]
     dimension.properties = [{ name: customPropValue, is_custom: true }]
-    
+
     updateCardData(currentCardId, "dimensions", updatedDimensions)
     setCustomPropIndex(null)
     setCustomPropValue("")
@@ -1748,11 +1750,10 @@ const SelectionSummary = ({
                                   <button
                                     onClick={addNewMetric}
                                     disabled={!newMetricValue.trim() || (!newEventValue.trim() && !newCustomEventValue.trim())}
-                                    className={`${
-                                      newMetricValue.trim() && (newEventValue.trim() || newCustomEventValue.trim())
-                                        ? 'text-green-500 hover:text-green-700'
-                                        : 'text-gray-300 cursor-not-allowed'
-                                    } mr-1`}
+                                    className={`${newMetricValue.trim() && (newEventValue.trim() || newCustomEventValue.trim())
+                                      ? 'text-green-500 hover:text-green-700'
+                                      : 'text-gray-300 cursor-not-allowed'
+                                      } mr-1`}
                                     title="Save"
                                   >
                                     <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2170,11 +2171,10 @@ const SelectionSummary = ({
                                   <button
                                     onClick={addNewDimension}
                                     disabled={!newDimensionValue.trim() || (!newEVarValue.trim() && !newCustomEVarValue.trim()) || (!newPropValue.trim() && !newCustomPropValue.trim())}
-                                    className={`${
-                                      newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && (newPropValue.trim() || newCustomPropValue.trim())
-                                        ? 'text-green-500 hover:text-green-700'
-                                        : 'text-gray-300 cursor-not-allowed'
-                                    } mr-1`}
+                                    className={`${newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && (newPropValue.trim() || newCustomPropValue.trim())
+                                      ? 'text-green-500 hover:text-green-700'
+                                      : 'text-gray-300 cursor-not-allowed'
+                                      } mr-1`}
                                     title="Save"
                                   >
                                     <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -2837,44 +2837,532 @@ const ProjectDetailsScreen = () => {
     }
   }
 
+  class ImplementationDocumentGenerator {
+    constructor(project, selectedKPIs, completeKpiData, selectedGoals) {
+      this.project = project
+      this.selectedKPIs = selectedKPIs
+      this.completeKpiData = completeKpiData
+      this.selectedGoals = selectedGoals
+    }
+
+    async generateDocument() {
+      // Debug logging
+      console.log('Generating DOCX with data:', {
+        selectedKPIs: this.selectedKPIs,
+        completeKpiDataKeys: Object.keys(this.completeKpiData)
+      })
+
+      const children = []
+
+      // Title
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "Adobe Analytics Tech Spec",
+              bold: true,
+              size: 48,
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 400 }
+        })
+      )
+
+      // Underline
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "_".repeat(80),
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 600 }
+        })
+      )
+
+      // Extract and add WhereWhenToSet sections
+      const whereWhenToSetSections = this.extractWhereWhenToSetValues()
+      children.push(...whereWhenToSetSections)
+
+      const doc = new Document({
+        sections: [{
+          properties: {},
+          children: children
+        }]
+      })
+
+      return await Packer.toBlob(doc)
+    }
+
+    extractWhereWhenToSetValues() {
+      const sections = []
+      const uniqueValues = new Set()
+
+      console.log('Extracting WhereWhenToSet values...')
+      console.log('Complete KPI Data available:', Object.keys(this.completeKpiData))
+
+      // Process each selected KPI
+      this.selectedKPIs.forEach((kpi, index) => {
+        const kpiId = kpi.kpi_id
+        console.log(`\n=== Processing KPI ${index + 1}: ID=${kpiId} ===`)
+
+        const kpiCompleteData = this.completeKpiData[kpiId]
+
+        if (!kpiCompleteData) {
+          console.log(`❌ No complete data found for KPI ${kpiId}`)
+          return
+        }
+
+        console.log('✅ KPI Complete Data found:', {
+          kpi_name: kpiCompleteData.kpi_name,
+          hasMetrics: !!kpiCompleteData.metrics,
+          hasDimensions: !!kpiCompleteData.dimensions,
+          metricsCount: kpiCompleteData.metrics?.data?.length || 0,
+          dimensionsCount: kpiCompleteData.dimensions?.data?.length || 0
+        })
+
+        // Extract from Events (metrics -> events -> where_when_to_set)
+        this.extractFromEvents(kpiCompleteData, uniqueValues, sections)
+
+        // Extract from eVars (dimensions -> evars -> where_when_to_set)
+        this.extractFromEVars(kpiCompleteData, uniqueValues, sections)
+
+        // Extract from Props (dimensions -> properties -> where_when_to_set)
+        this.extractFromProps(kpiCompleteData, uniqueValues, sections)
+      })
+
+      console.log('\n=== EXTRACTION SUMMARY ===')
+      console.log('Total unique WhereWhenToSet values found:', uniqueValues.size)
+      console.log('Unique values:', Array.from(uniqueValues))
+
+      // If no values found, add placeholder with debug info
+      if (sections.length === 0) {
+        console.log('❌ No WhereWhenToSet values found - adding debug info to document')
+
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No implementation instructions found in the selected KPIs.",
+                italics: true,
+                size: 24,
+                color: "FF0000"
+              })
+            ],
+            spacing: { before: 400, after: 200 }
+          })
+        )
+
+        // Add debug info to help troubleshoot
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `DEBUG INFORMATION:`,
+                bold: true,
+                size: 20,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 200, after: 100 }
+          })
+        )
+
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `• Selected KPIs: ${this.selectedKPIs.length}`,
+                size: 18
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `• Complete KPI Data Keys: ${Object.keys(this.completeKpiData).join(', ')}`,
+                size: 18
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+
+        // Show structure of first KPI if available
+        if (this.selectedKPIs.length > 0) {
+          const firstKpiId = this.selectedKPIs[0].kpi_id
+          const firstKpiData = this.completeKpiData[firstKpiId]
+
+          if (firstKpiData) {
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `• First KPI (${firstKpiId}): metrics=${firstKpiData.metrics?.data?.length || 0}, dimensions=${firstKpiData.dimensions?.data?.length || 0}`,
+                    size: 18
+                  })
+                ],
+                spacing: { after: 100 }
+              })
+            )
+
+            // Show sample event data if available
+            if (firstKpiData.metrics?.data?.[0]?.events?.data?.[0]) {
+              const sampleEvent = firstKpiData.metrics.data[0].events.data[0]
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: `• Sample Event: ${sampleEvent.name} - where_when_to_set: "${sampleEvent.where_when_to_set || 'MISSING'}"`,
+                      size: 18
+                    })
+                  ],
+                  spacing: { after: 100 }
+                })
+              )
+            }
+
+            // Show sample eVar data if available
+            if (firstKpiData.dimensions?.data?.[0]?.evars?.data?.[0]) {
+              const sampleEVar = firstKpiData.dimensions.data[0].evars.data[0]
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: `• Sample eVar: ${sampleEVar.name} - where_when_to_set: "${sampleEVar.where_when_to_set || 'MISSING'}"`,
+                      size: 18
+                    })
+                  ],
+                  spacing: { after: 100 }
+                })
+              )
+            }
+          }
+        }
+      } else {
+        console.log('✅ Successfully extracted WhereWhenToSet values')
+      }
+
+      return sections
+    }
+
+    extractFromEvents(kpiCompleteData, uniqueValues, sections) {
+      if (!kpiCompleteData.metrics?.data) {
+        console.log('❌ No metrics data found')
+        return
+      }
+
+      const metricsData = kpiCompleteData.metrics.data
+      console.log(`📊 Found ${metricsData.length} metrics to process`)
+
+      metricsData.forEach((metric, metricIndex) => {
+        console.log(`\n--- Processing Metric ${metricIndex + 1}: "${metric.name}" ---`)
+
+        if (!metric.events?.data) {
+          console.log(`⚠️  No events data in metric: ${metric.name}`)
+          return
+        }
+
+        const eventsData = metric.events.data
+        console.log(`🎯 Found ${eventsData.length} events in metric: ${metric.name}`)
+
+        eventsData.forEach((event, eventIndex) => {
+          console.log(`\n  → Event ${eventIndex + 1}:`, {
+            id: event.id,
+            name: event.name,
+            where_when_to_set: `"${event.where_when_to_set || 'MISSING'}"`,
+            hasWhereWhenToSet: !!event.where_when_to_set
+          })
+
+          if (event.where_when_to_set && event.where_when_to_set.trim() && event.name) {
+            const whereWhenValue = event.where_when_to_set.trim()
+            const eventName = event.name.trim()
+            const displayText = `${eventName} - ${whereWhenValue}`
+
+            if (!uniqueValues.has(displayText)) {
+              uniqueValues.add(displayText)
+
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: displayText,
+                      bold: true,
+                      size: 24,
+                      color: "2E5F99"
+                    })
+                  ],
+                  spacing: { before: 300, after: 300 }
+                })
+              )
+
+              console.log(`    ✅ ADDED: "${displayText}"`)
+            } else {
+              console.log(`    🔄 DUPLICATE SKIPPED: "${displayText}"`)
+            }
+          } else {
+            console.log(`    ❌ MISSING data - name: "${event.name || 'MISSING'}", where_when_to_set: "${event.where_when_to_set || 'MISSING'}"`)
+          }
+        })
+      })
+    }
+
+    extractFromEVars(kpiCompleteData, uniqueValues, sections) {
+      if (!kpiCompleteData.dimensions?.data) {
+        console.log('❌ No dimensions data found')
+        return
+      }
+
+      const dimensionsData = kpiCompleteData.dimensions.data
+      console.log(`📐 Found ${dimensionsData.length} dimensions to process`)
+
+      dimensionsData.forEach((dimension, dimIndex) => {
+        console.log(`\n--- Processing Dimension ${dimIndex + 1}: "${dimension.name}" ---`)
+
+        if (!dimension.evars?.data) {
+          console.log(`⚠️  No evars data in dimension: ${dimension.name}`)
+          return
+        }
+
+        const evarsData = dimension.evars.data
+        console.log(`🏷️  Found ${evarsData.length} eVars in dimension: ${dimension.name}`)
+
+        evarsData.forEach((evar, evarIndex) => {
+          console.log(`\n  → eVar ${evarIndex + 1}:`, {
+            id: evar.id,
+            name: evar.name,
+            where_when_to_set: `"${evar.where_when_to_set || 'MISSING'}"`,
+            hasWhereWhenToSet: !!evar.where_when_to_set
+          })
+
+          if (evar.where_when_to_set && evar.where_when_to_set.trim() && evar.name) {
+            const whereWhenValue = evar.where_when_to_set.trim()
+            const evarName = evar.name.trim()
+            const displayText = `${evarName} - ${whereWhenValue}`
+
+            if (!uniqueValues.has(displayText)) {
+              uniqueValues.add(displayText)
+
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: displayText,
+                      bold: true,
+                      size: 24,
+                      color: "2E5F99"
+                    })
+                  ],
+                  spacing: { before: 300, after: 300 }
+                })
+              )
+
+              console.log(`    ✅ ADDED: "${displayText}"`)
+            } else {
+              console.log(`    🔄 DUPLICATE SKIPPED: "${displayText}"`)
+            }
+          } else {
+            console.log(`    ❌ MISSING data - name: "${evar.name || 'MISSING'}", where_when_to_set: "${evar.where_when_to_set || 'MISSING'}"`)
+          }
+        })
+      })
+    }
+
+    extractFromProps(kpiCompleteData, uniqueValues, sections) {
+      if (!kpiCompleteData.dimensions?.data) {
+        console.log('❌ No dimensions data found for props')
+        return
+      }
+
+      const dimensionsData = kpiCompleteData.dimensions.data
+      console.log(`📦 Processing ${dimensionsData.length} dimensions for props`)
+
+      dimensionsData.forEach((dimension, dimIndex) => {
+        console.log(`\n--- Processing Dimension ${dimIndex + 1} for Props: "${dimension.name}" ---`)
+
+        if (!dimension.properties?.data) {
+          console.log(`⚠️  No properties data in dimension: ${dimension.name}`)
+          return
+        }
+
+        const propsData = dimension.properties.data
+        console.log(`🏪 Found ${propsData.length} properties in dimension: ${dimension.name}`)
+
+        propsData.forEach((prop, propIndex) => {
+          console.log(`\n  → Prop ${propIndex + 1}:`, {
+            id: prop.id,
+            name: prop.name,
+            where_when_to_set: `"${prop.where_when_to_set || 'MISSING'}"`,
+            hasWhereWhenToSet: !!prop.where_when_to_set
+          })
+
+          if (prop.where_when_to_set && prop.where_when_to_set.trim() && prop.name) {
+            const whereWhenValue = prop.where_when_to_set.trim()
+            const propName = prop.name.trim()
+            const displayText = `${propName} - ${whereWhenValue}`
+
+            if (!uniqueValues.has(displayText)) {
+              uniqueValues.add(displayText)
+
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: displayText,
+                      bold: true,
+                      size: 24,
+                      color: "2E5F99"
+                    })
+                  ],
+                  spacing: { before: 300, after: 300 }
+                })
+              )
+
+              console.log(`✅ ADDED: "${displayText}"`)
+            } else {
+              console.log(`🔄 DUPLICATE SKIPPED: "${displayText}"`)
+            }
+          } else {
+            console.log(`❌ MISSING data - name: "${prop.name || 'MISSING'}", where_when_to_set: "${prop.where_when_to_set || 'MISSING'}"`)
+          }
+        })
+      })
+    }
+  }
+
+  class ZipExporter {
+    constructor() {
+      if (typeof JSZip === 'undefined') {
+        console.error('JSZip library is not loaded. Please include JSZip in your project.')
+        throw new Error('JSZip library is required for ZIP export functionality')
+      }
+      this.zip = new JSZip()
+    }
+
+    addExcelFile(filename, excelBlob) {
+      this.zip.file(filename, excelBlob)
+    }
+
+    addDocxFile(filename, docxBlob) {
+      this.zip.file(filename, docxBlob)
+    }
+
+    async generateZip() {
+      return await this.zip.generateAsync({ type: 'blob' })
+    }
+
+    static downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+    }
+  }
+
   // Enhanced Excel export function with improved formatting and rowspan approach
-  const handleExport = () => {
+  const handleExport = async () => {
     setIsExporting(true)
 
     try {
-      // Create workbook
-      const wb = XLSX.utils.book_new()
+      // Check if required libraries are available
+      if (typeof JSZip === 'undefined') {
+        alert('JSZip library is not loaded. Please include JSZip to enable ZIP export functionality.')
+        setIsExporting(false)
+        return
+      }
 
-      // Create the three specific sheets based on required Adobe Analytics format
-      createEvarsSheet(wb)
-      createPropsSheet(wb)
-      createEventsSheet(wb)
+      console.log('Starting export with:', {
+        project,
+        selectedKPIs,
+        completeKpiDataKeys: Object.keys(completeKpiData),
+        selectedGoals
+      })
 
-      // Generate filename
+      // Create ZIP exporter
+      const zipExporter = new ZipExporter()
+
+      // Generate Excel file
+      console.log('Generating Excel file...')
+      const excelBlob = await generateExcelFile()
+      console.log('Excel file generated successfully')
+
+      // Generate DOCX implementation document
+      console.log('Generating DOCX file...')
+      const documentGenerator = new ImplementationDocumentGenerator(
+        project,
+        selectedKPIs,
+        completeKpiData,
+        selectedGoals
+      )
+      const docxBlob = await documentGenerator.generateDocument()
+      console.log('DOCX file generated successfully')
+
+      // Create filenames
       const now = new Date()
-      const formattedDate =
-        now.getFullYear() +
-        "_" +
-        String(now.getMonth() + 1).padStart(2, "0") +
-        "_" +
-        String(now.getDate()).padStart(2, "0") +
-        "_" +
-        String(now.getHours()).padStart(2, "0") +
-        "_" +
+      const formattedDate = now.getFullYear() + "_" +
+        String(now.getMonth() + 1).padStart(2, "0") + "_" +
+        String(now.getDate()).padStart(2, "0") + "_" +
+        String(now.getHours()).padStart(2, "0") + "_" +
         String(now.getMinutes()).padStart(2, "0")
 
-      const fileName = `${project?.title?.replace(/\s+/g, "_") || "Project"}_XDR_${formattedDate}.xlsx`
+      const baseFileName = `${project?.title?.replace(/\s+/g, "_") || "Project"}_${formattedDate}`
+      const excelFileName = `${baseFileName}_XDR.xlsx`
+      const docxFileName = `${baseFileName}_Adobe_Analytics_Tech_Spec.docx`
+      const zipFileName = `${baseFileName}_Export.zip`
 
-      // Write and download the file
-      XLSX.writeFile(wb, fileName)
+      // Add files to ZIP
+      console.log('Adding files to ZIP...')
+      zipExporter.addExcelFile(excelFileName, excelBlob)
+      zipExporter.addDocxFile(docxFileName, docxBlob)
+
+      // Generate and download ZIP
+      console.log('Generating ZIP file...')
+      const zipBlob = await zipExporter.generateZip()
+      ZipExporter.downloadBlob(zipBlob, zipFileName)
+      console.log('ZIP file downloaded successfully')
 
       setTimeout(() => {
         setIsExporting(false)
       }, 500)
     } catch (error) {
-      console.error("Error exporting to Excel:", error)
+      console.error("Detailed error creating ZIP export:", error)
+      console.error("Error stack:", error.stack)
       setIsExporting(false)
-      alert("Failed to export to Excel. Please try again.")
+      alert(`Failed to create ZIP export: ${error.message}. Check console for details.`)
+    }
+  }
+
+  const generateExcelFile = async () => {
+    try {
+      const wb = XLSX.utils.book_new()
+
+      // Create the three sheets (using your existing functions)
+      createEvarsSheet(wb)
+      createPropsSheet(wb)
+      createEventsSheet(wb)
+
+      // Convert workbook to array buffer
+      const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+
+      // Create blob from buffer
+      return new Blob([excelBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      })
+    } catch (error) {
+      console.error("Error generating Excel file:", error)
+      throw error
     }
   }
 
@@ -2968,7 +3456,7 @@ const ProjectDetailsScreen = () => {
                       expiration: evar.expiration || "",
                       platforms: kpiCompleteData.project?.project_platform || "",
                       description: evar.description || "",
-                      whereWhenToSet: evar.where_when_to_set || "",
+                      where_when_to_set: evar.where_when_to_set || "",
                       setExample: evar.set_example || "",
                       keyNotes: evar.key_notes || "",
                     })
@@ -3001,7 +3489,7 @@ const ProjectDetailsScreen = () => {
             expiration: "",
             platforms: project.project_platform || "",
             description: "",
-            whereWhenToSet: "",
+            where_when_to_set: "",
             setExample: "",
             keyNotes: "",
           })
@@ -3062,7 +3550,7 @@ const ProjectDetailsScreen = () => {
         row.expiration,
         row.platforms,
         row.description,
-        row.whereWhenToSet,
+        row.where_when_to_set,
         row.setExample,
         row.keyNotes,
       )
@@ -3194,7 +3682,7 @@ const ProjectDetailsScreen = () => {
                       path: prop.path || "",
                       platforms: kpiCompleteData.project?.project_platform || "",
                       description: prop.description || "",
-                      whereWhenToSet: prop.where_when_to_set || "",
+                      where_when_to_set: prop.where_when_to_set || "",
                       setExample: prop.set_example || "",
                       reportsAnalytics: prop.reports_and_analytics || "",
                       keyNotes: prop.key_notes || "",
@@ -3228,7 +3716,7 @@ const ProjectDetailsScreen = () => {
             path: "",
             platforms: project.project_platform || "",
             description: "",
-            whereWhenToSet: "",
+            where_when_to_set: "",
             setExample: "",
             reportsAnalytics: "",
             keyNotes: "",
@@ -3290,7 +3778,7 @@ const ProjectDetailsScreen = () => {
         row.path,
         row.platforms,
         row.description,
-        row.whereWhenToSet,
+        row.where_when_to_set,
         row.setExample,
         row.reportsAnalytics,
         row.keyNotes,
@@ -3423,7 +3911,7 @@ const ProjectDetailsScreen = () => {
                       type: event.type || "",
                       platforms: kpiCompleteData.project?.project_platform || "",
                       description: event.description || "",
-                      whereWhenToSet: event.where_when_to_set || "",
+                      where_when_to_set: event.where_when_to_set || "",
                       setExample: event.set_example || "",
                       keyNotes: event.key_notes || "",
                     })
@@ -3456,7 +3944,7 @@ const ProjectDetailsScreen = () => {
             type: "",
             platforms: project.project_platform || "",
             description: "",
-            whereWhenToSet: "",
+            where_when_to_set: "",
             setExample: "",
             keyNotes: "",
           })
@@ -3517,7 +4005,7 @@ const ProjectDetailsScreen = () => {
         row.type,
         row.platforms,
         row.description,
-        row.whereWhenToSet,
+        row.where_when_to_set,
         row.setExample,
         row.keyNotes,
       )
