@@ -1,5 +1,3 @@
-"use client"
-
 import React, { useState, useEffect, useRef } from "react"
 import { useParams, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
@@ -1629,7 +1627,7 @@ const SelectionSummary = ({
                                     {isEditing && (
                                       <button
                                         onClick={() => startMetricEdit(index, getDisplayName(metric))}
-                                        className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
+                                        className="text-blue-500 hover:text-blue-700 mr-4 flex-shrink-0"
                                       >
                                         <svg
                                           xmlns="http://www.w3.org/2000/svg"
@@ -2015,7 +2013,7 @@ const SelectionSummary = ({
                                     {isEditing && (
                                       <button
                                         onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
-                                        className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
+                                        className="text-blue-500 hover:text-blue-700 mr-4 flex-shrink-0"
                                       >
                                         <svg
                                           xmlns="http://www.w3.org/2000/svg"

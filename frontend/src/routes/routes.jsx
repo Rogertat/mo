@@ -10,7 +10,7 @@ import {
 import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
-import ProjectsListing from '../components/dashboard/ProjectsListing';
+import AllProjects from '../components/dashboard/AllProjects';
 import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
 
@@ -37,7 +37,7 @@ const loginRoute = createRoute({
 const dashboardRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: '/',
-  component: ProjectsListing,
+  component: AllProjects,
 });
 
 const projectsRoute = createRoute({
