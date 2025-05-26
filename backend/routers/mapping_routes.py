@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
-from sqlalchemy.orm import Session
+from sqlmodel import Session, select
 from typing import List, Optional, Dict
 from database import get_db
 from models import (
@@ -31,18 +31,16 @@ def get_map_goal_kpi_categories(
     is_active: Optional[bool] = None,
     db: Session = Depends(get_db)
 ):
-    """Get all goal-KPI category mappings with optional filtering"""
-    query = db.query(MapGoalKpiCategoryDB)
+    statement = select(MapGoalKpiCategoryDB)
     
-    # Apply filters if provided
     if goal_id is not None:
-        query = query.filter(MapGoalKpiCategoryDB.goal_id_bigint == goal_id)
+        statement = statement.where(MapGoalKpiCategoryDB.goal_id_bigint == goal_id)
     if kpi_category_id is not None:
-        query = query.filter(MapGoalKpiCategoryDB.kpi_category_id_bigint == kpi_category_id)
+        statement = statement.where(MapGoalKpiCategoryDB.kpi_category_id_bigint == kpi_category_id)
     if is_active is not None:
-        query = query.filter(MapGoalKpiCategoryDB.is_active == is_active)
+        statement = statement.where(MapGoalKpiCategoryDB.is_active == is_active)
     
-    mappings = query.all()
+    mappings = db.exec(statement).all()
     
     return {
         "count": len(mappings),
@@ -73,7 +71,7 @@ def add_kpi_categories_to_goal(
     - A dictionary with goal information and a list of KPI categories with their mapping details
     """
     # Verify that the goal exists
-    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    goal = db.get(GoalDB, goal_id)
     if goal is None:
         raise HTTPException(status_code=404, detail="Goal not found")
     
@@ -228,7 +226,8 @@ def get_kpis_by_category(
     
     # Get the KPIs for these mappings
     kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
-    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+    statement = select(KpiDB).where(KpiDB.id.in_(kpi_ids))
+    kpis = db.exec(statement).all()
     
     # Create a dictionary for quick lookup of KPIs by id
     kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
@@ -1014,7 +1013,8 @@ def get_all_structured_kpi_details(
     Get all stored structured KPI details with pagination.
     """
     # Get total count
-    total_count = db.query(KpiStructuredDetailsDB).count()
+    statement = select(KpiStructuredDetailsDB)
+    total_count = len(db.exec(statement).all())
     
     # Get records with pagination
     records = db.query(KpiStructuredDetailsDB).order_by(
@@ -1105,9 +1105,11 @@ def delete_structured_kpi_details(
     Delete stored structured KPI details for a specific KPI ID.
     """
     # Find and delete records
-    deleted_count = db.query(KpiStructuredDetailsDB).filter(
-        KpiStructuredDetailsDB.kpi_id == kpi_id
-    ).delete()
+    statement = select(KpiStructuredDetailsDB).where(...)
+    records_to_delete = db.exec(statement).all()
+    for record in records_to_delete:
+        db.delete(record)
+    deleted_count = len(records_to_delete)
     
     if deleted_count == 0:
         raise HTTPException(status_code=404, detail="No structured details found for this KPI")
