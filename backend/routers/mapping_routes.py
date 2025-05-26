@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional, Dict
 from database import get_db
 from models import (
-    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
+    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, MapGoalKpiCategoryKpiDB,
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB
@@ -18,7 +18,8 @@ from schemas import (
     MapKpiDimensionCreate, MapKpiDimensionUpdate,
     MapMetricEventCreate, MapMetricEventUpdate,
     MapDimensionEvarCreate, MapDimensionEvarUpdate,
-    MapDimensionPropertyCreate, MapDimensionPropertyUpdate
+    MapDimensionPropertyCreate, MapDimensionPropertyUpdate,
+    MapGoalKpiCategoryKpiCreate, MapGoalKpiCategoryKpiUpdate
 )
 
 router = APIRouter()
@@ -1477,6 +1478,151 @@ def remove_event_from_metric(
     # Get event info for response
     event = db.query(EventDB).filter(EventDB.id == event_id).first()
     
+@router.post("/api/map-goal-kpi-category-kpi", response_model=Dict)
+def create_goal_kpi_category_kpi_mapping(
+    mapping_data: MapGoalKpiCategoryKpiCreate,
+    db: Session = Depends(get_db)
+):
+    """
+    Create a mapping between Goal, KPI Category, and KPI
+    """
+    # Verify that all referenced entities exist
+    goal = db.query(GoalDB).filter(GoalDB.id == mapping_data.goal_id_bigint).first()
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == mapping_data.kpi_category_id_bigint).first()
+    if not kpi_category:
+        raise HTTPException(status_code=404, detail="KPI Category not found")
+
+    kpi = db.query(KpiDB).filter(KpiDB.id == mapping_data.kpi_id_bigint).first()
+    if not kpi:
+        raise HTTPException(status_code=404, detail="KPI not found")
+
+    # Check for existing mapping
+    existing_mapping = db.query(MapGoalKpiCategoryKpiDB).filter(
+        MapGoalKpiCategoryKpiDB.goal_id_bigint == mapping_data.goal_id_bigint,
+        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint == mapping_data.kpi_category_id_bigint,
+        MapGoalKpiCategoryKpiDB.kpi_id_bigint == mapping_data.kpi_id_bigint
+    ).first()
+
+    if existing_mapping:
+        raise HTTPException(status_code=400, detail="Mapping already exists")
+
+    # Create new mapping
+    new_mapping = MapGoalKpiCategoryKpiDB(
+        goal_id_bigint=mapping_data.goal_id_bigint,
+        kpi_category_id_bigint=mapping_data.kpi_category_id_bigint,
+        kpi_id_bigint=mapping_data.kpi_id_bigint,
+        is_active=mapping_data.is_active
+    )
+
+    db.add(new_mapping)
+    db.commit()
+    db.refresh(new_mapping)
+
+    return {
+        "message": "Mapping created successfully",
+        "mapping": {
+            "id": new_mapping.id,
+            "goal_id": new_mapping.goal_id_bigint,
+            "kpi_category_id": new_mapping.kpi_category_id_bigint,
+            "kpi_id": new_mapping.kpi_id_bigint,
+            "is_active": new_mapping.is_active
+        }
+    }
+
+@router.get("/api/kpi/{goal_id}/{kpi_category_id}", response_model=Dict)
+def get_kpis_by_goal_and_category(
+    goal_id: int,
+    kpi_category_id: int,
+    is_active: Optional[bool] = None,
+    db: Session = Depends(get_db)
+):
+    """
+    Get KPIs for a specific goal and KPI category
+    """
+    # Verify that goal and category exist
+    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    if not goal:
+        raise HTTPException(status_code=404, detail="Goal not found")
+
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
+    if not kpi_category:
+        raise HTTPException(status_code=404, detail="KPI Category not found")
+
+    # Query mappings with optional active filter
+    query = db.query(MapGoalKpiCategoryKpiDB).filter(
+        MapGoalKpiCategoryKpiDB.goal_id_bigint == goal_id,
+        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id
+    )
+
+    # Apply active filter if specified
+    if is_active is not None:
+        query = query.filter(MapGoalKpiCategoryKpiDB.is_active == is_active)
+
+    # Get the mappings
+    mappings = query.all()
+
+    # Collect KPI IDs
+    kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
+
+    # Fetch KPI details
+    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+
+    # Prepare response
+    result = []
+    for kpi in kpis:
+        # Find the corresponding mapping
+        mapping = next((m for m in mappings if m.kpi_id_bigint == kpi.id), None)
+        
+        result.append({
+            "kpi_id": kpi.id,
+            "kpi_name": kpi.name,
+            "is_kpi_active": kpi.is_active,
+            "mapping_id": mapping.id if mapping else None,
+            "is_mapping_active": mapping.is_active if mapping else None
+        })
+
+    return {
+        "goal_id": goal_id,
+        "goal_name": goal.name,
+        "kpi_category_id": kpi_category_id,
+        "kpi_category_name": kpi_category.name,
+        "count": len(result),
+        "data": result
+    }
+
+@router.delete("/api/map-goal-kpi-category-kpi/{mapping_id}", response_model=Dict)
+def delete_goal_kpi_category_kpi_mapping(
+    mapping_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Delete a specific mapping
+    """
+    # Find the mapping
+    mapping = db.query(MapGoalKpiCategoryKpiDB).filter(
+        MapGoalKpiCategoryKpiDB.id == mapping_id
+    ).first()
+
+    if not mapping:
+        raise HTTPException(status_code=404, detail="Mapping not found")
+
+    # Delete the mapping
+    db.delete(mapping)
+    db.commit()
+
+    return {
+        "message": "Mapping deleted successfully",
+        "deleted_mapping": {
+            "id": mapping_id,
+            "goal_id": mapping.goal_id_bigint,
+            "kpi_category_id": mapping.kpi_category_id_bigint,
+            "kpi_id": mapping.kpi_id_bigint
+        }
+    }
+    
     # Delete the mapping
     db.delete(mapping)
     db.commit()
@@ -1488,3 +1634,4 @@ def remove_event_from_metric(
         "event_id": event_id,
         "event_name": event.name if event else "Unknown"
     }
+    
