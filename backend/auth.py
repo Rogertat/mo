@@ -1,5 +1,5 @@
 from fastapi import Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlmodel import Session, select
 from passlib.context import CryptContext
 from database import get_db
 from models import UserDB
@@ -13,13 +13,16 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__ident=
 
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
+    """Verify a plain password against a hashed password."""
     return pwd_context.verify(plain_password, hashed_password)
 
 def get_password_hash(password):
+    """Hash a password for storing in the database."""
     return pwd_context.hash(password)
 
 # User operations
 def create_user(db: Session, user):
+    """Create a new user in the database."""
     hashed_password = get_password_hash(user.password)
     db_user = UserDB(
         name=user.name,
@@ -33,7 +36,11 @@ def create_user(db: Session, user):
     return db_user
 
 def authenticate_user(db: Session, email: str, password: str):
-    user = db.query(UserDB).filter(UserDB.email == email).first()
+    """Authenticate a user by email and password."""
+    # SQLModel way to query
+    statement = select(UserDB).where(UserDB.email == email)
+    user = db.exec(statement).first()
+    
     if not user:
         return False
     if not verify_password(password, user.hashed_password):
@@ -41,10 +48,128 @@ def authenticate_user(db: Session, email: str, password: str):
     return user
 
 def get_user_by_email(db: Session, email: str):
-    return db.query(UserDB).filter(UserDB.email == email).first()
+    """Get a user by email address."""
+    statement = select(UserDB).where(UserDB.email == email)
+    return db.exec(statement).first()
+
+def get_user_by_id(db: Session, user_id: int):
+    """Get a user by ID."""
+    return db.get(UserDB, user_id)
 
 def get_users(db: Session, skip: int = 0, limit: int = 100, role: str = None):
-    query = db.query(UserDB)
+    """Get users with optional filtering and pagination."""
+    statement = select(UserDB)
+    
+    # Add role filter if specified
     if role:
-        query = query.filter(UserDB.role == role)
-    return query.offset(skip).limit(limit).all()
+        statement = statement.where(UserDB.role == role)
+    
+    # Add pagination
+    statement = statement.offset(skip).limit(limit)
+    
+    # Execute and return results
+    users = db.exec(statement).all()
+    return users
+
+def update_user(db: Session, user_id: int, user_update):
+    """Update an existing user."""
+    user = db.get(UserDB, user_id)
+    if not user:
+        return None
+    
+    # Update fields if provided
+    if hasattr(user_update, 'name') and user_update.name is not None:
+        user.name = user_update.name
+    if hasattr(user_update, 'email') and user_update.email is not None:
+        user.email = user_update.email
+    if hasattr(user_update, 'role') and user_update.role is not None:
+        user.role = user_update.role
+    if hasattr(user_update, 'password') and user_update.password is not None:
+        user.hashed_password = get_password_hash(user_update.password)
+    
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+def delete_user(db: Session, user_id: int):
+    """Delete a user by ID."""
+    user = db.get(UserDB, user_id)
+    if not user:
+        return False
+    
+    db.delete(user)
+    db.commit()
+    return True
+
+def get_users_count(db: Session, role: str = None):
+    """Get total count of users with optional role filter."""
+    statement = select(UserDB)
+    
+    if role:
+        statement = statement.where(UserDB.role == role)
+    
+    users = db.exec(statement).all()
+    return len(users)
+
+def is_email_taken(db: Session, email: str, exclude_user_id: int = None):
+    """Check if an email is already taken by another user."""
+    statement = select(UserDB).where(UserDB.email == email)
+    
+    if exclude_user_id:
+        statement = statement.where(UserDB.id != exclude_user_id)
+    
+    user = db.exec(statement).first()
+    return user is not None
+
+# Enhanced user operations for better functionality
+def get_active_users(db: Session, skip: int = 0, limit: int = 100):
+    """Get only active users (if you add is_active column later)."""
+    statement = select(UserDB).offset(skip).limit(limit)
+    # Uncomment this line if you add is_active column to UserDB
+    # statement = statement.where(UserDB.is_active == True)
+    
+    return db.exec(statement).all()
+
+def search_users(db: Session, search_term: str, skip: int = 0, limit: int = 100):
+    """Search users by name or email."""
+    statement = select(UserDB).where(
+        (UserDB.name.contains(search_term)) | 
+        (UserDB.email.contains(search_term))
+    ).offset(skip).limit(limit)
+    
+    return db.exec(statement).all()
+
+def get_users_by_role(db: Session, role: str):
+    """Get all users with a specific role."""
+    statement = select(UserDB).where(UserDB.role == role)
+    return db.exec(statement).all()
+
+# Password utilities
+def change_user_password(db: Session, user_id: int, old_password: str, new_password: str):
+    """Change a user's password after verifying the old password."""
+    user = db.get(UserDB, user_id)
+    if not user:
+        return {"success": False, "message": "User not found"}
+    
+    # Verify old password
+    if not verify_password(old_password, user.hashed_password):
+        return {"success": False, "message": "Current password is incorrect"}
+    
+    # Update to new password
+    user.hashed_password = get_password_hash(new_password)
+    db.add(user)
+    db.commit()
+    
+    return {"success": True, "message": "Password updated successfully"}
+
+def reset_user_password(db: Session, user_id: int, new_password: str):
+    """Reset a user's password (admin function)."""
+    user = db.get(UserDB, user_id)
+    if not user:
+        return False
+    
+    user.hashed_password = get_password_hash(new_password)
+    db.add(user)
+    db.commit()
+    return True
