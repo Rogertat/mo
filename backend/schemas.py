@@ -313,3 +313,58 @@ class MapKpiCategoryKpiCreate(BaseModel):
 class MapKpiCategoryKpiUpdate(BaseModel):
     kpi_goal_id: Optional[int] = None
     is_active: Optional[bool] = None
+    
+class MapGoalKpiCategoryKpiCreate(BaseModel):
+    goal_id_bigint: int
+    kpi_category_id_bigint: int
+    kpi_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapGoalKpiCategoryKpiUpdate(BaseModel):
+    is_active: Optional[bool] = None
+
+# Add these to schemas.py
+
+# TextSpec Pydantic Models
+class TextSpecBase(BaseModel):
+    textspec_trigger: Optional[str] = None
+    textspec_metric: Optional[str] = None
+    textspec_dimention: Optional[str] = None
+    is_active: Optional[bool] = True
+
+class TextSpecCreate(TextSpecBase):
+    pass
+
+class TextSpecUpdate(BaseModel):
+    textspec_trigger: Optional[str] = None
+    textspec_metric: Optional[str] = None
+    textspec_dimention: Optional[str] = None
+    is_active: Optional[bool] = None
+
+class TextSpec(TextSpecBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
+# TextSpec to Event mapping models
+class MapTextSpecEventBase(BaseModel):
+    textspec_id_bigint: int
+    event_id_bigint: int
+    is_active: Optional[bool] = True
+
+class MapTextSpecEventCreate(MapTextSpecEventBase):
+    pass
+
+class MapTextSpecEventUpdate(BaseModel):
+    textspec_id_bigint: Optional[int] = None
+    event_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapTextSpecEvent(MapTextSpecEventBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True

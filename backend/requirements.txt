@@ -1,7 +1,7 @@
 fastapi==0.105.0
 uvicorn==0.24.0
 sqlalchemy==2.0.23
-pydantic==2.4.2
+#pydantic
 python-dotenv==1.0.0
 aiofiles==23.2.1
 sqladmin==0.16.0
@@ -15,3 +15,8 @@ pymysql
 bcrypt==3.2.0 
 passlib==1.7.4
 datetime
+sqlmodel
+cryptography
+passlib[bcrypt]>=1.7.4
+starlette>=0.27.0
+pydantic[email]>=2.5.0

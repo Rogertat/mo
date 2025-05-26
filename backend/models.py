@@ -1,261 +1,419 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, desc,Index 
+from sqlmodel import SQLModel, Field, Relationship
 from datetime import datetime
-from database import Base
+from typing import Optional, List
+import warnings
+
+# Suppress bcrypt warnings
+warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # User model
-class UserDB(Base):
+class UserDB(SQLModel, table=True):
     __tablename__ = "users"
     
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False)
-    email = Column(String(255), unique=True, nullable=False)
-    role = Column(String(50), nullable=False)
-    hashed_password = Column(String(255), nullable=False)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255)
+    email: str = Field(max_length=255, unique=True, index=True)
+    role: str = Field(max_length=50)
+    hashed_password: str = Field(max_length=255)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
 
-# Define SQLAlchemy models for Projects
-class ProjectDB(Base):
+# Project model
+class ProjectDB(SQLModel, table=True):
     __tablename__ = "projects"
     
-    id = Column(Integer, primary_key=True, index=True)
-    title = Column(String(255), nullable=False)
-    owner = Column(String(100), default="Ganesh")
-    created_date = Column(DateTime, default=datetime.utcnow)
-    xdr_status = Column(Integer, default=50)  # Percentage value from 0-100
-    tagxpert_status = Column(Integer, default=50)  # Percentage value from 0-100
-    project_type = Column(String(50), nullable=False)
-    project_name = Column(String(255), nullable=True)
-    project_description = Column(String(1000), nullable=True)
-    project_industry = Column(String(100), nullable=True)
-    project_platform = Column(String(100), nullable=True)
-    project_domain_url = Column(String(255), nullable=True)
-    project_environment = Column(String(50), nullable=True)
-    project_analytics_tool = Column(String(100), nullable=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    title: str = Field(max_length=255)
+    owner: str = Field(default="Ganesh", max_length=100)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    xdr_status: int = Field(default=50)  # Percentage value from 0-100
+    tagxpert_status: int = Field(default=50)  # Percentage value from 0-100
+    project_type: str = Field(max_length=50)
+    project_name: Optional[str] = Field(default=None, max_length=255)
+    project_description: Optional[str] = Field(default=None, max_length=1000)
+    project_industry: Optional[str] = Field(default=None, max_length=100)
+    project_platform: Optional[str] = Field(default=None, max_length=100)
+    project_domain_url: Optional[str] = Field(default=None, max_length=255)
+    project_environment: Optional[str] = Field(default=None, max_length=50)
+    project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
+    
+    # Relationships
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
 
-# New model classes for additional tables
-class GoalDB(Base):
+# Goal model
+class GoalDB(SQLModel, table=True):
     __tablename__ = "goals"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    # Relationships
+    goal_kpi_mappings: List["MapGoalKpiDB"] = Relationship(back_populates="goal")
+    goal_kpi_category_mappings: List["MapGoalKpiCategoryDB"] = Relationship(back_populates="goal")
+    goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="goal")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="goal")
 
-class KpiCategoryDB(Base):
+# KPI Category model
+class KpiCategoryDB(SQLModel, table=True):
     __tablename__ = "kpi_categories"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    # Relationships
+    goal_kpi_category_mappings: List["MapGoalKpiCategoryDB"] = Relationship(back_populates="kpi_category")
+    kpi_category_kpi_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="kpi_category")
+    goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="kpi_category")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="kpi_category")
 
-class KpiDB(Base):
+# KPI model
+class KpiDB(SQLModel, table=True):
     __tablename__ = "kpis"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    # Relationships
+    goal_kpi_mappings: List["MapGoalKpiDB"] = Relationship(back_populates="kpi")
+    kpi_category_kpi_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="kpi")
+    kpi_metric_mappings: List["MapKpiMetricDB"] = Relationship(back_populates="kpi")
+    kpi_dimension_mappings: List["MapKpiDimensionDB"] = Relationship(back_populates="kpi")
+    goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="kpi")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="kpi")
 
-class MapGoalKpiDB(Base):
+# Type model
+class TypeDB(SQLModel, table=True):
+    __tablename__ = "types"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+
+# Metric model
+class MetricDB(SQLModel, table=True):
+    __tablename__ = "metrics"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    # Relationships
+    kpi_metric_mappings: List["MapKpiMetricDB"] = Relationship(back_populates="metric")
+    metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="metric")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="metric")
+
+# Dimension model
+class DimensionDB(SQLModel, table=True):
+    __tablename__ = "dimensions"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    # Relationships
+    kpi_dimension_mappings: List["MapKpiDimensionDB"] = Relationship(back_populates="dimension")
+    dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="dimension")
+    dimension_property_mappings: List["MapDimensionPropertyDB"] = Relationship(back_populates="dimension")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="dimension")
+
+# EVar model
+class EvarDB(SQLModel, table=True):
+    __tablename__ = "evars"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    Context: Optional[str] = Field(default=None, max_length=255)
+    Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
+    Status: Optional[str] = Field(default=None, max_length=50)  # ENUM('Enabled', 'Disabled')
+    Expiration: Optional[str] = Field(default=None, max_length=255)
+    Platforms: Optional[str] = Field(default=None, max_length=50)  # ENUM('Web', 'App')
+    Description: Optional[str] = Field(default=None, max_length=1000)
+    WhereWhenToSet: Optional[str] = Field(default=None, max_length=1000)
+    SetExample: Optional[str] = Field(default=None, max_length=1000)
+    KeyNotes: Optional[str] = Field(default=None, max_length=1000)
+    
+    # Relationships
+    dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="evar")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="evar")
+
+# Property model
+class PropertyDB(SQLModel, table=True):
+    __tablename__ = "properties"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=255, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    Context: Optional[str] = Field(default=None, max_length=255)
+    Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
+    Status: Optional[str] = Field(default=None, max_length=50)  # ENUM('Enabled', 'Disabled')
+    Platforms: Optional[str] = Field(default=None, max_length=50)  # ENUM('Web', 'App')
+    Description: Optional[str] = Field(default=None, max_length=1000)
+    WhereWhenToSet: Optional[str] = Field(default=None, max_length=1000)
+    SetExample: Optional[str] = Field(default=None, max_length=1000)
+    KeyNotes: Optional[str] = Field(default=None, max_length=1000)
+    ReportsAndAnalytics: Optional[str] = Field(default=None, max_length=1000)
+    Path: Optional[str] = Field(default=None, max_length=50)
+    
+    # Relationships
+    dimension_property_mappings: List["MapDimensionPropertyDB"] = Relationship(back_populates="property")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="property")
+
+# Event model
+class EventDB(SQLModel, table=True):
+    __tablename__ = "events"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: Optional[str] = Field(default=None, max_length=255)
+    is_active: bool = Field(default=True)
+    Context: Optional[str] = Field(default=None, max_length=255)
+    Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
+    Status: Optional[str] = Field(default=None, max_length=50)  # ENUM('Enabled', 'Disabled')
+    Platforms: Optional[str] = Field(default=None, max_length=50)  # ENUM('Web', 'App')
+    Description: Optional[str] = Field(default=None, max_length=1000)
+    WhereWhenToSet: Optional[str] = Field(default=None, max_length=1000)
+    SetExample: Optional[str] = Field(default=None, max_length=1000)
+    KeyNotes: Optional[str] = Field(default=None, max_length=1000)
+    Type: Optional[str] = Field(default=None, max_length=255)
+    
+    # Relationships
+    metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
+    kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="event")
+    textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="event")
+
+# Mapping Tables with Foreign Keys
+
+# Goal-KPI mapping
+class MapGoalKpiDB(SQLModel, table=True):
     __tablename__ = "map_goal_kpi"
     
-    id = Column(Integer, primary_key=True, index=True)
-    goal_id_bigint = Column(Integer, nullable=False)
-    kpi_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
+    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    goal: "GoalDB" = Relationship(back_populates="goal_kpi_mappings")
+    kpi: "KpiDB" = Relationship(back_populates="goal_kpi_mappings")
 
-class TypeDB(Base):
-    __tablename__ = "types"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-
-class MetricDB(Base):
-    __tablename__ = "metrics"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-
-class DimensionDB(Base):
-    __tablename__ = "dimensions"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-
-class EvarDB(Base):
-    __tablename__ = "evars"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-    Context = Column(String(255), nullable=True)
-    Adobe_Analytics_Name = Column(String(255), nullable=True)
-    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
-    Expiration = Column(String(255), nullable=True)
-    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
-    Description = Column(String(1000), nullable=True)
-    WhereWhenToSet = Column(String(1000), nullable=True)
-    SetExample = Column(String(1000), nullable=True)
-    KeyNotes = Column(String(1000), nullable=True)
-
-
-class PropertyDB(Base):
-    __tablename__ = "properties"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=False, unique=True)
-    is_active = Column(Boolean, default=True)
-    Context = Column(String(255), nullable=True)
-    Adobe_Analytics_Name = Column(String(255), nullable=True)
-    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
-    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
-    Description = Column(String(1000), nullable=True)
-    WhereWhenToSet = Column(String(1000), nullable=True)
-    SetExample = Column(String(1000), nullable=True)
-    KeyNotes = Column(String(1000), nullable=True)
-    ReportsAndAnalytics = Column(String(1000), nullable=True)
-    Path = Column(String(50), nullable=True)
-# Event Database Model
-class EventDB(Base):
-    __tablename__ = "events"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(255), nullable=True)
-    is_active = Column(Boolean, default=True)
-    Context = Column(String(255), nullable=True)
-    Adobe_Analytics_Name = Column(String(255), nullable=True)
-    Status = Column(String(50), nullable=True)  # ENUM('Enabled', 'Disabled')
-    Platforms = Column(String(50), nullable=True)  # ENUM('Web', 'App')
-    Description = Column(String(1000), nullable=True)
-    WhereWhenToSet = Column(String(1000), nullable=True)
-    SetExample = Column(String(1000), nullable=True)
-    KeyNotes = Column(String(1000), nullable=True)
-    Type = Column(String(255), nullable=True)
-
-class MapGoalKpiCategoryDB(Base):
+# Goal-KPI Category mapping
+class MapGoalKpiCategoryDB(SQLModel, table=True):
     __tablename__ = "map_goal_kpi_category"
     
-    id = Column(Integer, primary_key=True, index=True)
-    goal_id_bigint = Column(Integer, nullable=False)
-    kpi_category_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
+    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    goal: "GoalDB" = Relationship(back_populates="goal_kpi_category_mappings")
+    kpi_category: "KpiCategoryDB" = Relationship(back_populates="goal_kpi_category_mappings")
 
-class MapKpiCategoryKpiDB(Base):
+# KPI Category-KPI mapping
+class MapKpiCategoryKpiDB(SQLModel, table=True):
     __tablename__ = "map_kpi_category_kpi"
     
-    id = Column(Integer, primary_key=True, index=True)
-    kpi_category_id_bigint = Column(Integer, nullable=False)
-    kpi_id_bigint = Column(Integer, nullable=False)
-    kpi_goal_id = Column(Integer, nullable=True)  # New column
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
+    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    kpi_goal_id: Optional[int] = Field(default=None, foreign_key="goals.id")
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    kpi_category: "KpiCategoryDB" = Relationship(back_populates="kpi_category_kpi_mappings")
+    kpi: "KpiDB" = Relationship(back_populates="kpi_category_kpi_mappings")
 
-# KPI to Metric mapping table
-class MapKpiMetricDB(Base):
+# KPI-Metric mapping
+class MapKpiMetricDB(SQLModel, table=True):
     __tablename__ = "map_kpi_metric"
     
-    id = Column(Integer, primary_key=True, index=True)
-    kpi_id_bigint = Column(Integer, nullable=False)
-    metric_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    kpi: "KpiDB" = Relationship(back_populates="kpi_metric_mappings")
+    metric: "MetricDB" = Relationship(back_populates="kpi_metric_mappings")
 
-# KPI to Dimension mapping table
-class MapKpiDimensionDB(Base):
+# KPI-Dimension mapping
+class MapKpiDimensionDB(SQLModel, table=True):
     __tablename__ = "map_kpi_dimension"
     
-    id = Column(Integer, primary_key=True, index=True)
-    kpi_id_bigint = Column(Integer, nullable=False)
-    dimension_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    kpi: "KpiDB" = Relationship(back_populates="kpi_dimension_mappings")
+    dimension: "DimensionDB" = Relationship(back_populates="kpi_dimension_mappings")
 
-# Metric to Event mapping table
-class MapMetricEventDB(Base):
+# Metric-Event mapping
+class MapMetricEventDB(SQLModel, table=True):
     __tablename__ = "map_metric_event"
     
-    id = Column(Integer, primary_key=True, index=True)
-    metric_id_bigint = Column(Integer, nullable=False)
-    event_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
+    event_id_bigint: int = Field(foreign_key="events.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    metric: "MetricDB" = Relationship(back_populates="metric_event_mappings")
+    event: "EventDB" = Relationship(back_populates="metric_event_mappings")
 
-# Dimension to eVar mapping table
-class MapDimensionEvarDB(Base):
+# Dimension-EVar mapping
+class MapDimensionEvarDB(SQLModel, table=True):
     __tablename__ = "map_dimension_evar"
     
-    id = Column(Integer, primary_key=True, index=True)
-    dimension_id_bigint = Column(Integer, nullable=False)
-    evar_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    evar_id_bigint: int = Field(foreign_key="evars.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    dimension: "DimensionDB" = Relationship(back_populates="dimension_evar_mappings")
+    evar: "EvarDB" = Relationship(back_populates="dimension_evar_mappings")
 
-# Dimension to Property mapping table
-class MapDimensionPropertyDB(Base):
+# Dimension-Property mapping
+class MapDimensionPropertyDB(SQLModel, table=True):
     __tablename__ = "map_dimension_property"
     
-    id = Column(Integer, primary_key=True, index=True)
-    dimension_id_bigint = Column(Integer, nullable=False)
-    property_id_bigint = Column(Integer, nullable=False)
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
+    id: Optional[int] = Field(default=None, primary_key=True)
+    dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
+    property_id_bigint: int = Field(foreign_key="properties.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    dimension: "DimensionDB" = Relationship(back_populates="dimension_property_mappings")
+    property: "PropertyDB" = Relationship(back_populates="dimension_property_mappings")
 
-# Add this to your models.py file after all the other models
+# Goal-KPI Category-KPI mapping (three-way mapping)
+class MapGoalKpiCategoryKpiDB(SQLModel, table=True):
+    __tablename__ = "map_goal_kpi_category_kpi"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
+    kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
+    kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    updated_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    goal: "GoalDB" = Relationship(back_populates="goal_kpi_category_kpi_mappings")
+    kpi_category: "KpiCategoryDB" = Relationship(back_populates="goal_kpi_category_kpi_mappings")
+    kpi: "KpiDB" = Relationship(back_populates="goal_kpi_category_kpi_mappings")
 
-# First, let's update the KpiStructuredDetailsDB model in models.py to include all the necessary columns
-
-class KpiStructuredDetailsDB(Base):
+# KPI Structured Details with all relationships
+class KpiStructuredDetailsDB(SQLModel, table=True):
     __tablename__ = "kpi_structured_details"
     
-    id = Column(Integer, primary_key=True, index=True)
+    id: Optional[int] = Field(default=None, primary_key=True)
     
-    # KPI details
-    kpi_id = Column(Integer, nullable=False)
-    kpi_name = Column(String(255), nullable=False)
-    is_kpi_active = Column(Boolean, default=True)
+    # KPI details with foreign key
+    kpi_id: int = Field(foreign_key="kpis.id", index=True)
+    kpi_name: str = Field(max_length=255)
+    is_kpi_active: bool = Field(default=True)
     
-    # Project details
-    project_id = Column(Integer, nullable=False)
-    project_title = Column(String(255), nullable=True)
-    project_owner = Column(String(100), nullable=True)
-    project_type = Column(String(50), nullable=True)
-    project_industry = Column(String(100), nullable=True)
-    project_platform = Column(String(100), nullable=True)
-    project_environment = Column(String(50), nullable=True)
-    project_analytics_tool = Column(String(100), nullable=True)
+    # Project details with foreign key
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_title: Optional[str] = Field(default=None, max_length=255)
+    project_owner: Optional[str] = Field(default=None, max_length=100)
+    project_type: Optional[str] = Field(default=None, max_length=50)
+    project_industry: Optional[str] = Field(default=None, max_length=100)
+    project_platform: Optional[str] = Field(default=None, max_length=100)
+    project_environment: Optional[str] = Field(default=None, max_length=50)
+    project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
     
-    # KPI Category mapping
-    kpi_category_id = Column(Integer, nullable=True)
-    kpi_category_name = Column(String(255), nullable=True)
+    # KPI Category mapping with foreign key
+    kpi_category_id: Optional[int] = Field(default=None, foreign_key="kpi_categories.id")
+    kpi_category_name: Optional[str] = Field(default=None, max_length=255)
     
-    # Goal mapping
-    goal_id = Column(Integer, nullable=True)
-    goal_name = Column(String(255), nullable=True)
+    # Goal mapping with foreign key
+    goal_id: Optional[int] = Field(default=None, foreign_key="goals.id")
+    goal_name: Optional[str] = Field(default=None, max_length=255)
     
-    # Metric details
-    metric_id = Column(Integer, nullable=False)
-    metric_name = Column(String(255), nullable=False)
-    is_metric_active = Column(Boolean, default=True)
-    events_count = Column(Integer, default=0)
+    # Metric details with foreign key
+    metric_id: int = Field(foreign_key="metrics.id", index=True)
+    metric_name: str = Field(max_length=255)
+    is_metric_active: bool = Field(default=True)
+    events_count: int = Field(default=0)
     
-    # Dimension details
-    dimension_id = Column(Integer, nullable=False)
-    dimension_name = Column(String(255), nullable=False)
-    is_dimension_active = Column(Boolean, default=True)
-    evars_count = Column(Integer, default=0)
-    properties_count = Column(Integer, default=0)
+    # Dimension details with foreign key
+    dimension_id: int = Field(foreign_key="dimensions.id", index=True)
+    dimension_name: str = Field(max_length=255)
+    is_dimension_active: bool = Field(default=True)
+    evars_count: int = Field(default=0)
+    properties_count: int = Field(default=0)
     
-    # Event details (main event for the metric)
-    event_id = Column(Integer, nullable=True)
-    event_name = Column(String(255), nullable=True)
-    event_type = Column(String(100), nullable=True)
+    # Event details with foreign key
+    event_id: Optional[int] = Field(default=None, foreign_key="events.id")
+    event_name: Optional[str] = Field(default=None, max_length=255)
+    event_type: Optional[str] = Field(default=None, max_length=100)
     
-    # eVar details (main eVar for the dimension)
-    evar_id = Column(Integer, nullable=True)
-    evar_name = Column(String(255), nullable=True)
+    # eVar details with foreign key
+    evar_id: Optional[int] = Field(default=None, foreign_key="evars.id")
+    evar_name: Optional[str] = Field(default=None, max_length=255)
     
-    # Property details (main property for the dimension)
-    property_id = Column(Integer, nullable=True)
-    property_name = Column(String(255), nullable=True)
+    # Property details with foreign key
+    property_id: Optional[int] = Field(default=None, foreign_key="properties.id")
+    property_name: Optional[str] = Field(default=None, max_length=255)
     
-    created_date = Column(DateTime, default=datetime.utcnow)
-    updated_date = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    updated_date: datetime = Field(default_factory=datetime.utcnow)
     
-    # Composite index for faster lookups
-    __table_args__ = (
-        Index('idx_kpi_project_metric_dimension', 'kpi_id', 'project_id', 'metric_id', 'dimension_id'),
-    )
+    # Relationships
+    kpi: "KpiDB" = Relationship(back_populates="kpi_structured_details")
+    project: "ProjectDB" = Relationship(back_populates="kpi_structured_details")
+    kpi_category: Optional["KpiCategoryDB"] = Relationship(back_populates="kpi_structured_details")
+    goal: Optional["GoalDB"] = Relationship(back_populates="kpi_structured_details")
+    metric: "MetricDB" = Relationship(back_populates="kpi_structured_details")
+    dimension: "DimensionDB" = Relationship(back_populates="kpi_structured_details")
+    event: Optional["EventDB"] = Relationship(back_populates="kpi_structured_details")
+    evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
+    property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
+
+    # Add this to models.py
+
+# TextSpec model
+class TextSpecDB(SQLModel, table=True):
+    __tablename__ = "textspec"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    textspec_trigger: Optional[str] = Field(default=None, max_length=255)
+    textspec_metric: Optional[str] = Field(default=None, max_length=255)
+    textspec_dimention: Optional[str] = Field(default=None, max_length=255)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="textspec")
+
+# Update EventDB model - add this relationship
+# Add this line to the EventDB class relationships section:
+textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="event")
+
+# TextSpec-Event mapping
+class MapTextSpecEventDB(SQLModel, table=True):
+    __tablename__ = "map_textspec_event"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    textspec_id_bigint: int = Field(foreign_key="textspec.id", index=True)
+    event_id_bigint: int = Field(foreign_key="events.id", index=True)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+    # Relationships
+    textspec: "TextSpecDB" = Relationship(back_populates="textspec_event_mappings")
+    event: "EventDB" = Relationship(back_populates="textspec_event_mappings")
