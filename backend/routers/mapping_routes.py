@@ -55,21 +55,22 @@ def get_map_goal_kpi_categories(
 
 @router.post("/api/goals/kpi-categories", response_model=Dict)
 def add_kpi_categories_to_goals(
-    goal_ids: List[int] = Body(..., description="List of goal IDs"),
+    request: Dict = Body(..., example={"goalIds": [1, 2, 3]}),
     db: Session = Depends(get_db)
 ):
     """
     Add KPI categories to multiple goals.
     
     This endpoint retrieves KPI categories for the specified goal IDs.
-    The goal IDs are required and passed as a list in the request body.
+    The goal IDs are required and passed in the request body with key 'goalIds'.
     
     Parameters:
-    - goal_ids: List of goal IDs (request body)
+    - request: Dictionary containing goalIds list (request body)
     
     Returns:
     - A dictionary with information for each goal and their associated KPI categories
     """
+    goal_ids = request.get("goalIds", [])
     if not goal_ids:
         raise HTTPException(status_code=400, detail="At least one goal ID is required")
     
@@ -132,16 +133,11 @@ def add_kpi_categories_to_goals(
     
     # Calculate summary statistics
     total_mappings = len(all_mappings)
-    total_unique_categories = len(all_category_ids)
     
     return {
-        "message": f"Retrieved KPI categories for {len(goal_ids)} goals",
-        "summary": {
-            "total_goals": len(goal_ids),
-            "total_mappings": total_mappings,
-            "total_unique_kpi_categories": total_unique_categories
-        },
-        "goals": goals_data
+        "goals": goals_data,
+        "message": f"Retrieved KPI categories for {len(goal_ids)} goals"
+       
     }
 
 
