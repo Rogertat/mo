@@ -52,6 +52,7 @@ class GoalDB(SQLModel, table=True):
     goal_kpi_category_mappings: List["MapGoalKpiCategoryDB"] = Relationship(back_populates="goal")
     goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="goal")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="goal")
+    kpi_category_kpi_goal_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="goal")
 
 # KPI Category model
 class KpiCategoryDB(SQLModel, table=True):
@@ -220,13 +221,14 @@ class MapKpiCategoryKpiDB(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
-    kpi_goal_id: Optional[int] = Field(default=None, foreign_key="goals.id")
+    kpi_goal_id: int = Field(foreign_key="goals.id")
     is_active: bool = Field(default=True)
     created_date: datetime = Field(default_factory=datetime.utcnow)
     
     # Relationships
     kpi_category: "KpiCategoryDB" = Relationship(back_populates="kpi_category_kpi_mappings")
     kpi: "KpiDB" = Relationship(back_populates="kpi_category_kpi_mappings")
+    goal: "GoalDB" = Relationship(back_populates="kpi_category_kpi_goal_mappings")
 
 # KPI-Metric mapping
 class MapKpiMetricDB(SQLModel, table=True):

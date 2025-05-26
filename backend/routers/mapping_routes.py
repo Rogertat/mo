@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
-from sqlalchemy.orm import Session
+from sqlmodel import Session, select
 from typing import List, Optional, Dict
 from database import get_db
 from models import (
@@ -31,18 +31,16 @@ def get_map_goal_kpi_categories(
     is_active: Optional[bool] = None,
     db: Session = Depends(get_db)
 ):
-    """Get all goal-KPI category mappings with optional filtering"""
-    query = db.query(MapGoalKpiCategoryDB)
+    statement = select(MapGoalKpiCategoryDB)
     
-    # Apply filters if provided
     if goal_id is not None:
-        query = query.filter(MapGoalKpiCategoryDB.goal_id_bigint == goal_id)
+        statement = statement.where(MapGoalKpiCategoryDB.goal_id_bigint == goal_id)
     if kpi_category_id is not None:
-        query = query.filter(MapGoalKpiCategoryDB.kpi_category_id_bigint == kpi_category_id)
+        statement = statement.where(MapGoalKpiCategoryDB.kpi_category_id_bigint == kpi_category_id)
     if is_active is not None:
-        query = query.filter(MapGoalKpiCategoryDB.is_active == is_active)
+        statement = statement.where(MapGoalKpiCategoryDB.is_active == is_active)
     
-    mappings = query.all()
+    mappings = db.exec(statement).all()
     
     return {
         "count": len(mappings),
@@ -54,6 +52,98 @@ def get_map_goal_kpi_categories(
             "created_date": mapping.created_date.isoformat() if mapping.created_date else None
         } for mapping in mappings]
     }
+
+@router.post("/api/goals/kpi-categories", response_model=Dict)
+def add_kpi_categories_to_goals(
+    goal_ids: List[int] = Body(..., description="List of goal IDs"),
+    db: Session = Depends(get_db)
+):
+    """
+    Add KPI categories to multiple goals.
+    
+    This endpoint retrieves KPI categories for the specified goal IDs.
+    The goal IDs are required and passed as a list in the request body.
+    
+    Parameters:
+    - goal_ids: List of goal IDs (request body)
+    
+    Returns:
+    - A dictionary with information for each goal and their associated KPI categories
+    """
+    if not goal_ids:
+        raise HTTPException(status_code=400, detail="At least one goal ID is required")
+    
+    # Verify that all goals exist
+    goals = db.query(GoalDB).filter(GoalDB.id.in_(goal_ids)).all()
+    found_goal_ids = [goal.id for goal in goals]
+    missing_goal_ids = [goal_id for goal_id in goal_ids if goal_id not in found_goal_ids]
+    
+    if missing_goal_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following goal IDs were not found: {missing_goal_ids}"
+        )
+    
+    # Create a dictionary for quick lookup of goals by id
+    goal_dict = {goal.id: {"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals}
+    
+    # Get all mappings for these goals
+    all_mappings = db.query(MapGoalKpiCategoryDB).filter(
+        MapGoalKpiCategoryDB.goal_id_bigint.in_(goal_ids)
+    ).all()
+    
+    # Get all unique KPI category IDs from mappings
+    all_category_ids = list(set([mapping.kpi_category_id_bigint for mapping in all_mappings]))
+    all_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(all_category_ids)).all()
+    
+    # Create a dictionary for quick lookup of KPI categories by id
+    kpi_category_dict = {cat.id: {"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in all_categories}
+    
+    # Group mappings by goal_id
+    goals_data = {}
+    for goal_id in goal_ids:
+        goal_info = goal_dict[goal_id]
+        
+        # Get mappings for this specific goal
+        goal_mappings = [mapping for mapping in all_mappings if mapping.goal_id_bigint == goal_id]
+        
+        # Create detailed response for this goal's KPI categories
+        goal_result = []
+        for mapping in goal_mappings:
+            if mapping.kpi_category_id_bigint in kpi_category_dict:
+                cat_info = kpi_category_dict[mapping.kpi_category_id_bigint]
+                mapping_info = {
+                    "mapping_id": mapping.id,
+                    "is_mapping_active": mapping.is_active,
+                    "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                    "kpi_category_id": cat_info["id"],
+                    "kpi_category_name": cat_info["name"],
+                    "is_kpi_category_active": cat_info["is_active"]
+                }
+                goal_result.append(mapping_info)
+        
+        goals_data[goal_id] = {
+            "goal_id": goal_id,
+            "goal_name": goal_info["name"],
+            "is_goal_active": goal_info["is_active"],
+            "kpi_categories_count": len(goal_result),
+            "kpi_categories": goal_result
+        }
+    
+    # Calculate summary statistics
+    total_mappings = len(all_mappings)
+    total_unique_categories = len(all_category_ids)
+    
+    return {
+        "message": f"Retrieved KPI categories for {len(goal_ids)} goals",
+        "summary": {
+            "total_goals": len(goal_ids),
+            "total_mappings": total_mappings,
+            "total_unique_kpi_categories": total_unique_categories
+        },
+        "goals": goals_data
+    }
+
 
 @router.post("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
 def add_kpi_categories_to_goal(
@@ -73,7 +163,7 @@ def add_kpi_categories_to_goal(
     - A dictionary with goal information and a list of KPI categories with their mapping details
     """
     # Verify that the goal exists
-    goal = db.query(GoalDB).filter(GoalDB.id == goal_id).first()
+    goal = db.get(GoalDB, goal_id)
     if goal is None:
         raise HTTPException(status_code=404, detail="Goal not found")
     
@@ -228,7 +318,8 @@ def get_kpis_by_category(
     
     # Get the KPIs for these mappings
     kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
-    kpis = db.query(KpiDB).filter(KpiDB.id.in_(kpi_ids)).all()
+    statement = select(KpiDB).where(KpiDB.id.in_(kpi_ids))
+    kpis = db.exec(statement).all()
     
     # Create a dictionary for quick lookup of KPIs by id
     kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
@@ -1014,7 +1105,8 @@ def get_all_structured_kpi_details(
     Get all stored structured KPI details with pagination.
     """
     # Get total count
-    total_count = db.query(KpiStructuredDetailsDB).count()
+    statement = select(KpiStructuredDetailsDB)
+    total_count = len(db.exec(statement).all())
     
     # Get records with pagination
     records = db.query(KpiStructuredDetailsDB).order_by(
@@ -1105,9 +1197,11 @@ def delete_structured_kpi_details(
     Delete stored structured KPI details for a specific KPI ID.
     """
     # Find and delete records
-    deleted_count = db.query(KpiStructuredDetailsDB).filter(
-        KpiStructuredDetailsDB.kpi_id == kpi_id
-    ).delete()
+    statement = select(KpiStructuredDetailsDB).where(...)
+    records_to_delete = db.exec(statement).all()
+    for record in records_to_delete:
+        db.delete(record)
+    deleted_count = len(records_to_delete)
     
     if deleted_count == 0:
         raise HTTPException(status_code=404, detail="No structured details found for this KPI")

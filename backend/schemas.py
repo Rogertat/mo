@@ -158,6 +158,8 @@ class MapKpiCategoryKpiBase(BaseModel):
     kpi_category_id_bigint: int
     kpi_id_bigint: int
     is_active: Optional[bool] = True
+    kpi_goal_id: int
+    
 
 class MapKpiCategoryKpiCreate(MapKpiCategoryKpiBase):
     pass
@@ -166,6 +168,7 @@ class MapKpiCategoryKpiUpdate(BaseModel):
     kpi_category_id_bigint: Optional[int] = None
     kpi_id_bigint: Optional[int] = None
     is_active: Optional[bool] = None
+    kpi_goal_id: int
 
 class MapKpiCategoryKpi(MapKpiCategoryKpiBase):
     id: int

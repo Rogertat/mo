@@ -58,8 +58,8 @@ async def shutdown_event():
 admin = setup_admin(app)
 
 # Include API routers
-app.include_router(base_routes.router, prefix="/api", tags=["Base Operations"])
-app.include_router(mapping_routes.router, prefix="/api", tags=["Mapping Operations"])
+app.include_router(base_routes.router, tags=["Base Operations"])
+app.include_router(mapping_routes.router, tags=["Mapping Operations"])
 
 # Root endpoint
 @app.get("/", tags=["Root"])
