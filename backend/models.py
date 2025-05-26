@@ -193,27 +193,6 @@ class MapDimensionPropertyDB(Base):
     property_id_bigint = Column(Integer, nullable=False)
     is_active = Column(Boolean, default=True)
     created_date = Column(DateTime, default=datetime.utcnow)
-    
-class MapGoalKpiCategoryKpiDB(Base):
-    __tablename__ = "map_goal_kpi_category_kpi"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    goal_id_bigint = Column(Integer, nullable=False)
-    kpi_category_id_bigint = Column(Integer, nullable=False)
-    kpi_id_bigint = Column(Integer, nullable=False)
-    
-    # Optional additional fields
-    is_active = Column(Boolean, default=True)
-    created_date = Column(DateTime, default=datetime.utcnow)
-    updated_date = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
-    # Foreign key relationships (optional but recommended)
-    # __table_args__ = (
-    #     ForeignKey('goals.id', name='fk_map_goal', ondelete='CASCADE'),
-    #     ForeignKey('kpi_categories.id', name='fk_map_kpi_category', ondelete='CASCADE'),
-    #     ForeignKey('kpis.id', name='fk_map_kpi', ondelete='CASCADE'),
-    #     Index('idx_goal_category_kpi', 'goal_id_bigint', 'kpi_category_id_bigint', 'kpi_id_bigint', unique=True)
-    # )
 
 # Add this to your models.py file after all the other models
 

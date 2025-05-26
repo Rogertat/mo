@@ -10,11 +10,6 @@ from models import (
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB
 )
 
-from schemas import (
-    MapGoalKpiCategoryKpiCreate,
-    MapGoalKpiCategoryKpiUpdate
-)
-
 # SQLAdmin Authentication
 class AdminAuth(AuthenticationBackend):
     async def login(self, request: Request) -> bool:
@@ -245,36 +240,6 @@ class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
         KpiStructuredDetailsDB.dimension_id, KpiStructuredDetailsDB.created_date, KpiStructuredDetailsDB.updated_date
     ]
     column_default_sort = ("kpi_id", True)
-    
-class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
-    name = "Goal-KPI Category-KPI Mapping"
-    icon_type = "fa"
-    icon = "fa-project-diagram"
-    
-    column_list = [
-        MapGoalKpiCategoryKpiDB.id, 
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint,
-        MapGoalKpiCategoryKpiDB.is_active,
-        MapGoalKpiCategoryKpiDB.created_date,
-        MapGoalKpiCategoryKpiDB.updated_date
-    ]
-    
-    column_searchable_list = [
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint
-    ]
-    
-    column_sortable_list = [
-        MapGoalKpiCategoryKpiDB.id, 
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint,
-        MapGoalKpiCategoryKpiDB.created_date
-    ]
-
 
 def setup_admin(app):
     # Setup SQLAdmin
@@ -315,6 +280,5 @@ def setup_admin(app):
     admin.add_view(MapMetricEventAdmin)
     admin.add_view(MapDimensionEvarAdmin)
     admin.add_view(MapDimensionPropertyAdmin)
-    admin.add_view(MapGoalKpiCategoryKpiAdmin)
     
     return admin

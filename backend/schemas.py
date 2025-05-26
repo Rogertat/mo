@@ -313,12 +313,3 @@ class MapKpiCategoryKpiCreate(BaseModel):
 class MapKpiCategoryKpiUpdate(BaseModel):
     kpi_goal_id: Optional[int] = None
     is_active: Optional[bool] = None
-    
-class MapGoalKpiCategoryKpiCreate(BaseModel):
-    goal_id_bigint: int
-    kpi_category_id_bigint: int
-    kpi_id_bigint: int
-    is_active: Optional[bool] = True
-
-class MapGoalKpiCategoryKpiUpdate(BaseModel):
-    is_active: Optional[bool] = None
