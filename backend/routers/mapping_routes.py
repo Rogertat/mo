@@ -287,66 +287,66 @@ def get_map_kpi_category_kpis(
         } for mapping in mappings]
     }
 
-# @router.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
-# def get_kpis_by_category(
-#     kpi_category_id: int, 
-#     is_active: Optional[bool] = None, 
-#     kpi_goal_id: Optional[int] = None,  # New optional parameter
-#     db: Session = Depends(get_db)
-# ):
-#     """
-#     Get all KPIs associated with a specific KPI category.
-#     """
-#     # Verify that the KPI category exists
-#     kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
-#     if kpi_category is None:
-#         raise HTTPException(status_code=404, detail="KPI category not found")
+@router.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+def get_kpis_by_category(
+    kpi_category_id: int, 
+    is_active: Optional[bool] = None, 
+    kpi_goal_id: Optional[int] = None,  # New optional parameter
+    db: Session = Depends(get_db)
+):
+    """
+    Get all KPIs associated with a specific KPI category.
+    """
+    # Verify that the KPI category exists
+    kpi_category = db.query(KpiCategoryDB).filter(KpiCategoryDB.id == kpi_category_id).first()
+    if kpi_category is None:
+        raise HTTPException(status_code=404, detail="KPI category not found")
     
-#     # Query for mappings with this KPI category
-#     query = db.query(MapKpiCategoryKpiDB).filter(
-#         MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id
-#     )
+    # Query for mappings with this KPI category
+    query = db.query(MapKpiCategoryKpiDB).filter(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint == kpi_category_id
+    )
     
-#     # Apply additional filters if provided
-#     if is_active is not None:
-#         query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    # Apply additional filters if provided
+    if is_active is not None:
+        query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
     
-#     if kpi_goal_id is not None:
-#         query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == kpi_goal_id)
+    if kpi_goal_id is not None:
+        query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == kpi_goal_id)
     
-#     mappings = query.all()
+    mappings = query.all()
     
-#     # Get the KPIs for these mappings
-#     kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
-#     statement = select(KpiDB).where(KpiDB.id.in_(kpi_ids))
-#     kpis = db.exec(statement).all()
+    # Get the KPIs for these mappings
+    kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
+    statement = select(KpiDB).where(KpiDB.id.in_(kpi_ids))
+    kpis = db.exec(statement).all()
     
-#     # Create a dictionary for quick lookup of KPIs by id
-#     kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
+    # Create a dictionary for quick lookup of KPIs by id
+    kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis}
     
-#     # Create a more detailed response with both mapping and KPI information
-#     result = []
-#     for mapping in mappings:
-#         if mapping.kpi_id_bigint in kpi_dict:
-#             kpi_info = kpi_dict[mapping.kpi_id_bigint]
-#             mapping_info = {
-#                 "mapping_id": mapping.id,
-#                 "is_mapping_active": mapping.is_active,
-#                 "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
-#                 "kpi_goal_id": mapping.kpi_goal_id,  # Include goal ID
-#                 "kpi_id": kpi_info["id"],
-#                 "kpi_name": kpi_info["name"],
-#                 "is_kpi_active": kpi_info["is_active"]
-#             }
-#             result.append(mapping_info)
+    # Create a more detailed response with both mapping and KPI information
+    result = []
+    for mapping in mappings:
+        if mapping.kpi_id_bigint in kpi_dict:
+            kpi_info = kpi_dict[mapping.kpi_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "kpi_goal_id": mapping.kpi_goal_id,  # Include goal ID
+                "kpi_id": kpi_info["id"],
+                "kpi_name": kpi_info["name"],
+                "is_kpi_active": kpi_info["is_active"]
+            }
+            result.append(mapping_info)
     
-#     return {
-#         "kpi_category_id": kpi_category_id,
-#         "kpi_category_name": kpi_category.name,
-#         "kpi_goal_id": kpi_goal_id,  # Include goal ID in response
-#         "count": len(result),
-#         "data": result
-#     }
+    return {
+        "kpi_category_id": kpi_category_id,
+        "kpi_category_name": kpi_category.name,
+        "kpi_goal_id": kpi_goal_id,  # Include goal ID in response
+        "count": len(result),
+        "data": result
+    }
 @router.post("/api/kpi-categories/kpis", response_model=Dict)
 def get_kpis_by_categories(
     kpi_category_ids: List[int] = Body(..., description="List of KPI category IDs"),
@@ -498,91 +498,91 @@ def add_kpis_to_category(
     }
 
 # KPI to Metric/Dimension and complete hierarchy endpoints
-# @router.get("/api/kpis/{kpi_id}/metrics-and-dimensions", response_model=Dict)
-# def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
-#     """
-#     Get all metrics and dimensions associated with a specific KPI.
-#     """
-#     # Verify that the KPI exists
-#     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
-#     if kpi is None:
-#         raise HTTPException(status_code=404, detail="KPI not found")
+@router.get("/api/kpis/{kpi_id}/metrics-and-dimensions", response_model=Dict)
+def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
+    """
+    Get all metrics and dimensions associated with a specific KPI.
+    """
+    # Verify that the KPI exists
+    kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
+    if kpi is None:
+        raise HTTPException(status_code=404, detail="KPI not found")
     
-#     # Query for metric mappings with this KPI
-#     metric_query = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
+    # Query for metric mappings with this KPI
+    metric_query = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
     
-#     # Apply additional filters if provided
-#     if is_active is not None:
-#         metric_query = metric_query.filter(MapKpiMetricDB.is_active == is_active)
+    # Apply additional filters if provided
+    if is_active is not None:
+        metric_query = metric_query.filter(MapKpiMetricDB.is_active == is_active)
     
-#     metric_mappings = metric_query.all()
+    metric_mappings = metric_query.all()
     
-#     # Get the metrics for these mappings
-#     metric_ids = [mapping.metric_id_bigint for mapping in metric_mappings]
-#     metrics = db.query(MetricDB).filter(MetricDB.id.in_(metric_ids)).all()
+    # Get the metrics for these mappings
+    metric_ids = [mapping.metric_id_bigint for mapping in metric_mappings]
+    metrics = db.query(MetricDB).filter(MetricDB.id.in_(metric_ids)).all()
     
-#     # Create a dictionary for quick lookup of metrics by id
-#     metric_dict = {metric.id: {"id": metric.id, "name": metric.name, "is_active": metric.is_active} for metric in metrics}
+    # Create a dictionary for quick lookup of metrics by id
+    metric_dict = {metric.id: {"id": metric.id, "name": metric.name, "is_active": metric.is_active} for metric in metrics}
     
-#     # Create a list of metrics with mapping details
-#     metric_result = []
-#     for mapping in metric_mappings:
-#         if mapping.metric_id_bigint in metric_dict:
-#             metric_info = metric_dict[mapping.metric_id_bigint]
-#             mapping_info = {
-#                 "mapping_id": mapping.id,
-#                 "is_mapping_active": mapping.is_active,
-#                 "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
-#                 "metric_id": metric_info["id"],
-#                 "metric_name": metric_info["name"],
-#                 "is_metric_active": metric_info["is_active"]
-#             }
-#             metric_result.append(mapping_info)
+    # Create a list of metrics with mapping details
+    metric_result = []
+    for mapping in metric_mappings:
+        if mapping.metric_id_bigint in metric_dict:
+            metric_info = metric_dict[mapping.metric_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "metric_id": metric_info["id"],
+                "metric_name": metric_info["name"],
+                "is_metric_active": metric_info["is_active"]
+            }
+            metric_result.append(mapping_info)
     
-#     # Query for dimension mappings with this KPI
-#     dimension_query = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.kpi_id_bigint == kpi_id)
+    # Query for dimension mappings with this KPI
+    dimension_query = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.kpi_id_bigint == kpi_id)
     
-#     # Apply additional filters if provided
-#     if is_active is not None:
-#         dimension_query = dimension_query.filter(MapKpiDimensionDB.is_active == is_active)
+    # Apply additional filters if provided
+    if is_active is not None:
+        dimension_query = dimension_query.filter(MapKpiDimensionDB.is_active == is_active)
     
-#     dimension_mappings = dimension_query.all()
+    dimension_mappings = dimension_query.all()
     
-#     # Get the dimensions for these mappings
-#     dimension_ids = [mapping.dimension_id_bigint for mapping in dimension_mappings]
-#     dimensions = db.query(DimensionDB).filter(DimensionDB.id.in_(dimension_ids)).all()
+    # Get the dimensions for these mappings
+    dimension_ids = [mapping.dimension_id_bigint for mapping in dimension_mappings]
+    dimensions = db.query(DimensionDB).filter(DimensionDB.id.in_(dimension_ids)).all()
     
-#     # Create a dictionary for quick lookup of dimensions by id
-#     dimension_dict = {dim.id: {"id": dim.id, "name": dim.name, "is_active": dim.is_active} for dim in dimensions}
+    # Create a dictionary for quick lookup of dimensions by id
+    dimension_dict = {dim.id: {"id": dim.id, "name": dim.name, "is_active": dim.is_active} for dim in dimensions}
     
-#     # Create a list of dimensions with mapping details
-#     dimension_result = []
-#     for mapping in dimension_mappings:
-#         if mapping.dimension_id_bigint in dimension_dict:
-#             dim_info = dimension_dict[mapping.dimension_id_bigint]
-#             mapping_info = {
-#                 "mapping_id": mapping.id,
-#                 "is_mapping_active": mapping.is_active,
-#                 "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
-#                 "dimension_id": dim_info["id"],
-#                 "dimension_name": dim_info["name"],
-#                 "is_dimension_active": dim_info["is_active"]
-#             }
-#             dimension_result.append(mapping_info)
+    # Create a list of dimensions with mapping details
+    dimension_result = []
+    for mapping in dimension_mappings:
+        if mapping.dimension_id_bigint in dimension_dict:
+            dim_info = dimension_dict[mapping.dimension_id_bigint]
+            mapping_info = {
+                "mapping_id": mapping.id,
+                "is_mapping_active": mapping.is_active,
+                "mapping_created_date": mapping.created_date.isoformat() if mapping.created_date else None,
+                "dimension_id": dim_info["id"],
+                "dimension_name": dim_info["name"],
+                "is_dimension_active": dim_info["is_active"]
+            }
+            dimension_result.append(mapping_info)
     
-#     return {
-#         "kpi_id": kpi_id,
-#         "kpi_name": kpi.name,
-#         "is_kpi_active": kpi.is_active,
-#         "metrics": {
-#             "count": len(metric_result),
-#             "data": metric_result
-#         },
-#         "dimensions": {
-#             "count": len(dimension_result),
-#             "data": dimension_result
-#         }
-#     }
+    return {
+        "kpi_id": kpi_id,
+        "kpi_name": kpi.name,
+        "is_kpi_active": kpi.is_active,
+        "metrics": {
+            "count": len(metric_result),
+            "data": metric_result
+        },
+        "dimensions": {
+            "count": len(dimension_result),
+            "data": dimension_result
+        }
+    }
 @router.post("/api/kpis/metrics-and-dimensions", response_model=Dict)
 def get_metrics_and_dimensions_by_kpis(
     kpi_ids: List[int] = Body(..., description="List of KPI IDs"),
