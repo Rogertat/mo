@@ -6,7 +6,7 @@ from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
-    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB
+    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest
 )
 import json
 from datetime import datetime
@@ -345,9 +345,7 @@ def get_kpis_by_category(
     }
 @router.post("/api/kpi-categories/kpis", response_model=Dict)
 def get_kpis_by_categories(
-    kpi_category_ids: List[int] = Body(..., description="List of KPI category IDs"),
-    is_active: Optional[bool] = None, 
-    kpi_goal_id: Optional[int] = None,
+    request: KpiCategoryRequest,
     db: Session = Depends(get_db)
 ):
     """
@@ -357,21 +355,23 @@ def get_kpis_by_categories(
     to support multiple KPI category IDs in a single request.
     
     Parameters:
-    - kpi_category_ids: List of KPI category IDs to retrieve KPIs for
-    - is_active: Optional filter for active status
-    - kpi_goal_id: Optional filter for KPI goal ID
+    - request: KpiCategoryRequest containing:
+        - kpi_category_ids: List of KPI category IDs to retrieve KPIs for
+        - kpi_goal_id: Optional list of KPI goal IDs
+        - is_active: Optional filter for active status
     
     Returns:
     - A dictionary with KPI details for the specified categories
     """
-    if not kpi_category_ids:
+    if not request.kpi_category_ids:
         raise HTTPException(status_code=400, detail="At least one KPI category ID is required")
     
     # Verify that the KPI categories exist
-    existing_categories = db.query(KpiCategoryDB).filter(KpiCategoryDB.id.in_(kpi_category_ids)).all()
+    existing_categories_stmt = select(KpiCategoryDB).where(KpiCategoryDB.id.in_(request.kpi_category_ids))
+    existing_categories = db.exec(existing_categories_stmt).all()
     found_category_ids = [cat.id for cat in existing_categories]
     
-    missing_category_ids = [cat_id for cat_id in kpi_category_ids if cat_id not in found_category_ids]
+    missing_category_ids = [cat_id for cat_id in request.kpi_category_ids if cat_id not in found_category_ids]
     if missing_category_ids:
         raise HTTPException(
             status_code=404, 
@@ -379,21 +379,27 @@ def get_kpis_by_categories(
         )
     
     # Prepare the query for mappings
-    query = db.query(MapKpiCategoryKpiDB).filter(
-        MapKpiCategoryKpiDB.kpi_category_id_bigint.in_(kpi_category_ids)
+    mappings_stmt = select(MapKpiCategoryKpiDB).where(
+        MapKpiCategoryKpiDB.kpi_category_id_bigint.in_(request.kpi_category_ids)
     )
     
     # Apply additional filters if provided
-    if is_active is not None:
-        query = query.filter(MapKpiCategoryKpiDB.is_active == is_active)
+    if request.is_active is not None:
+        mappings_stmt = mappings_stmt.where(MapKpiCategoryKpiDB.is_active == request.is_active)
     
-    if kpi_goal_id is not None:
-        query = query.filter(MapKpiCategoryKpiDB.kpi_goal_id == kpi_goal_id)
+    if request.kpi_goal_id is not None and len(request.kpi_goal_id) > 0:
+        mappings_stmt = mappings_stmt.where(MapKpiCategoryKpiDB.kpi_goal_id.in_(request.kpi_goal_id))
     
-    mappings = query.all()
+    mappings = db.exec(mappings_stmt).all()
     
     # Get the KPI IDs from mappings
     kpi_ids = [mapping.kpi_id_bigint for mapping in mappings]
+    
+    if not kpi_ids:
+        return {
+            "count": 0,
+            "data": []
+        }
     
     # Retrieve full KPI details
     statement = select(KpiDB).where(KpiDB.id.in_(kpi_ids))
