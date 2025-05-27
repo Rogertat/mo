@@ -27,7 +27,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
     // Convert single goalId to array if needed
     const goalIdsArray = Array.isArray(goalIds) ? goalIds : [goalIds]
-    
+
     const response = await fetch(`${API_BASE_URL}/goals/kpi-categories`, {
       method: "POST",
       headers: {
@@ -39,7 +39,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
     })
 
     const data = await response.json()
-    
+
     if (!response.ok) {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
     }
@@ -58,7 +58,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
         }
       })
     }
-    
+
     return allCategories
   } catch (error) {
     console.error(`Error fetching KPI categories for goals ${goalIds}:`, error)
@@ -70,7 +70,7 @@ const fetchKpisByCategory = async (categoryIds) => {
   try {
     // Convert single categoryId to array if needed
     const categoryIdsArray = Array.isArray(categoryIds) ? categoryIds : [categoryIds]
-    
+
     const response = await fetch(`${API_BASE_URL}/kpi-categories/kpis`, {
       method: "POST",
       headers: {
@@ -80,7 +80,7 @@ const fetchKpisByCategory = async (categoryIds) => {
     })
 
     const data = await response.json()
-    
+
     if (!response.ok) {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
     }
@@ -97,7 +97,7 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
   try {
     // Convert single kpiId to array if needed
     const kpiIdsArray = Array.isArray(kpiIds) ? kpiIds : [kpiIds]
-    
+
     const response = await fetch(`${API_BASE_URL}/kpis/metrics-and-dimensions`, {
       method: "POST",
       headers: {
@@ -107,7 +107,7 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
     })
 
     const data = await response.json()
-    
+
     if (!response.ok) {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
     }
@@ -115,11 +115,11 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
     // Transform the new response format - extract from each KPI ID key
     const allMetrics = []
     const allDimensions = []
-    
+
     // Iterate through each KPI ID in the response
     kpiIdsArray.forEach(kpiId => {
       const kpiData = data[kpiId.toString()] // API returns string keys
-      
+
       if (kpiData) {
         // Extract metrics
         if (kpiData.metrics && kpiData.metrics.data && Array.isArray(kpiData.metrics.data)) {
@@ -130,7 +130,7 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
             }
           })
         }
-        
+
         // Extract dimensions
         if (kpiData.dimensions && kpiData.dimensions.data && Array.isArray(kpiData.dimensions.data)) {
           kpiData.dimensions.data.forEach(dimension => {
@@ -142,7 +142,7 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
         }
       }
     })
-    
+
     return {
       metrics: allMetrics,
       dimensions: allDimensions,
@@ -2419,25 +2419,25 @@ const ProjectDetailsScreen = () => {
         setKpiCategories([])
         return
       }
-  
+
       setIsLoadingCategories(true)
       const categoryToGoalMap = {}
-  
+
       try {
         // Extract goal IDs from selected goals
         const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
-        
+
         if (goalIds.length > 0) {
           // Make single API call with all goal IDs
           const categories = await fetchKpiCategoriesByGoal(goalIds)
-          
+
           // Map each category to its parent goals
           categories.forEach((category) => {
             const categoryId = category.kpi_category_id
             // For now, map to the first goal ID (you might need to adjust this logic)
             categoryToGoalMap[categoryId] = goalIds[0]
           })
-          
+
           setKpiCategories(categories)
           setCategoryGoalMap(categoryToGoalMap)
         }
@@ -2445,13 +2445,13 @@ const ProjectDetailsScreen = () => {
         console.error("Error fetching KPI categories:", error)
         setKpiCategories([])
       }
-  
+
       setIsLoadingCategories(false)
     }
-  
+
     loadKpiCategories()
   }, [selectedGoals])
-  
+
   // Updated useEffect for fetching KPIs when categories are selected
   useEffect(() => {
     const loadKpis = async () => {
@@ -2459,24 +2459,24 @@ const ProjectDetailsScreen = () => {
         setKpis([])
         return
       }
-  
+
       setIsLoadingKpis(true)
       const kpiToCategoryMap = {}
-  
+
       try {
         // Extract category IDs from selected categories
         const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
-        
+
         if (categoryIds.length > 0) {
           // Make single API call with all category IDs
           const fetchedKpis = await fetchKpisByCategory(categoryIds)
-  
+
           // Map each KPI to its parent categories
           fetchedKpis.forEach((kpi) => {
             // For now, map to the first category ID (you might need to adjust this logic)
             kpiToCategoryMap[kpi.kpi_id] = categoryIds[0]
           })
-  
+
           setKpis(fetchedKpis)
           setKpiCategoryMap(kpiToCategoryMap)
         }
@@ -2484,13 +2484,13 @@ const ProjectDetailsScreen = () => {
         console.error("Error fetching KPIs:", error)
         setKpis([])
       }
-  
+
       setIsLoadingKpis(false)
     }
-  
+
     loadKpis()
   }, [selectedCategories])
-  
+
   // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   useEffect(() => {
     const loadMetricsAndDimensions = async () => {
@@ -2499,36 +2499,36 @@ const ProjectDetailsScreen = () => {
         setDimensions([])
         return
       }
-  
+
       setIsLoadingMetricsAndDimensions(true)
       const metricToKpiMap = {}
       const dimensionToKpiMap = {}
-  
+
       try {
         // Extract KPI IDs from selected KPIs
         const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
-        
+
         if (kpiIds.length > 0) {
           // Make single API call with all KPI IDs
           const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = await fetchMetricsAndDimensions(kpiIds)
-  
+
           // Map metrics and dimensions to their parent KPIs
           fetchedMetrics.forEach((metric) => {
             // For now, map to the first KPI ID (you might need to adjust this logic)
             metricToKpiMap[metric.metric_id] = kpiIds[0]
           })
-  
+
           fetchedDimensions.forEach((dimension) => {
             // For now, map to the first KPI ID (you might need to adjust this logic)
             dimensionToKpiMap[dimension.dimension_id] = kpiIds[0]
           })
-  
+
           // Update state with unique collections
           setMetrics(fetchedMetrics)
           setDimensions(fetchedDimensions)
           setMetricKpiMap(metricToKpiMap)
           setDimensionKpiMap(dimensionToKpiMap)
-  
+
           // Automatically select all metrics and dimensions when fetched
           setSelectedMetrics(fetchedMetrics)
           setSelectedDimensions(fetchedDimensions)
@@ -2538,10 +2538,10 @@ const ProjectDetailsScreen = () => {
         setMetrics([])
         setDimensions([])
       }
-  
+
       setIsLoadingMetricsAndDimensions(false)
     }
-  
+
     loadMetricsAndDimensions()
   }, [selectedKPIs])
 
@@ -3421,11 +3421,17 @@ const ProjectDetailsScreen = () => {
   }
 
   // Create eVars sheet with complete details data and rowspan approach
+  // Fixed createEvarsSheet function - prints all data on each row
   const createEvarsSheet = (wb) => {
+    console.log("=== Starting createEvarsSheet ===");
+    console.log("completeKpiData:", completeKpiData);
+    console.log("selectedKPIs:", selectedKPIs);
+    console.log("selectedGoals:", selectedGoals);
+
     // Headers for eVars sheet - only the required columns
     const headers = [
       "Goal",
-      "KPI Category", 
+      "KPI Category",
       "KPI",
       "Dimension",
       "eVar",
@@ -3433,13 +3439,13 @@ const ProjectDetailsScreen = () => {
       "Status",
       "Expiration"
     ]
-  
+
     // Create a data structure to hold all rows
     const allRows = []
-  
+
     // Track which eVars we've already processed to avoid duplicates
     const processedEVars = new Set()
-  
+
     // Get selected goals from localStorage first, fall back to state if not available
     let storedGoals = []
     try {
@@ -3451,85 +3457,130 @@ const ProjectDetailsScreen = () => {
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
     }
-  
+
     // Use localStorage goals if available, otherwise use state
     const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
-  
+    console.log("Goals to use:", goalsToUse);
+
     // Process each KPI with complete data and prepare rows
     for (const kpi of selectedKPIs) {
       const kpiId = kpi.kpi_id
-      if (!kpiId || !completeKpiData[kpiId]) continue
-  
+      console.log(`\nProcessing KPI: ${kpiId}`);
+
+      if (!kpiId || !completeKpiData[kpiId]) {
+        console.log(`No complete data for KPI ${kpiId}`);
+        continue
+      }
+
       // Get complete data for this KPI
       const kpiCompleteData = completeKpiData[kpiId]
-  
+      console.log(`KPI Complete Data:`, kpiCompleteData);
+
       // Use KPI name from complete data if available, otherwise from selection
       const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
-  
+
       // Get the KPI categories from complete data
       const kpiCategories = kpiCompleteData.kpi_categories?.data || []
-  
+      console.log(`KPI Categories:`, kpiCategories);
+
       // Process dimensions for eVars
       if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          const dimensionName = dimension.name || ""
-  
+        console.log(`Processing ${kpiCompleteData.dimensions.data.length} dimensions`);
+
+        kpiCompleteData.dimensions.data.forEach((dimension, dimIndex) => {
+          const dimensionName = dimension.dimension_name || dimension.name || ""
+          console.log(`  Dimension ${dimIndex}: ${dimensionName}`);
+
           // For each dimension, process its eVars
-          if (dimension.evars && dimension.evars.data) {
-            dimension.evars.data.forEach((evar) => {
+          if (dimension.evars && dimension.evars.data && dimension.evars.data.length > 0) {
+            console.log(`    Found ${dimension.evars.data.length} eVars`);
+
+            dimension.evars.data.forEach((evar, evarIndex) => {
+              // Get eVar name - check multiple possible fields
               const evarName = evar.evar_name || evar.name || ""
-  
+              console.log(`      eVar ${evarIndex}: ${evarName}`, evar);
+
               if (evarName && !processedEVars.has(evarName)) {
                 processedEVars.add(evarName)
-  
-                // For each eVar, create rows for goal+category combinations
-                // We'll structure this to facilitate rowspan
-                goalsToUse.forEach((goal) => {
-                  const goalName = goal.name || ""
-  
-                  kpiCategories.forEach((category) => {
-                    const categoryName = category.name || ""
-  
-                    allRows.push({
-                      goal: goalName,
-                      category: categoryName,
-                      kpi: kpiName,
-                      dimension: dimensionName,
-                      eVar: evarName,
-                      adobe_analytics_name: evar.adobe_analytics_name || "",
-                      status: evar.status || "",
-                      expiration: evar.expiration || ""
+
+                // Create rows for each goal and category combination
+                if (goalsToUse.length > 0 && kpiCategories.length > 0) {
+                  goalsToUse.forEach((goal) => {
+                    const goalName = goal.goal_name || goal.name || ""
+
+                    kpiCategories.forEach((category) => {
+                      const categoryName = category.kpi_category_name || category.name || ""
+
+                      const row = {
+                        goal: goalName,
+                        category: categoryName,
+                        kpi: kpiName,
+                        dimension: dimensionName,
+                        eVar: evarName,
+                        adobe_analytics_name: evar.adobe_analytics_name || "",
+                        status: evar.status || "",
+                        expiration: evar.expiration || ""
+                      }
+
+                      console.log(`        Adding row:`, row);
+                      allRows.push(row)
                     })
                   })
-                })
+                } else {
+                  // If no goals or categories, still add the eVar with available info
+                  const row = {
+                    goal: goalsToUse[0]?.name || "",
+                    category: kpiCategories[0]?.name || "",
+                    kpi: kpiName,
+                    dimension: dimensionName,
+                    eVar: evarName,
+                    adobe_analytics_name: evar.adobe_analytics_name || "",
+                    status: evar.status || "",
+                    expiration: evar.expiration || ""
+                  }
+                  console.log(`        Adding row (no goal/category):`, row);
+                  allRows.push(row)
+                }
               }
             })
+          } else {
+            console.log(`    No eVars found for dimension ${dimensionName}`);
           }
         })
+      } else {
+        console.log(`No dimensions data found for KPI ${kpiId}`);
       }
     }
-  
-    // Add manually added eVars
-    selectedEVars.forEach((evarName) => {
-      if (!processedEVars.has(evarName)) {
-        processedEVars.add(evarName)
-  
-        // For custom eVars, add one row with project details
-        if (project) {
+
+    // Add manually added eVars (from selectedEVars)
+    if (selectedEVars && selectedEVars.length > 0) {
+      console.log(`\nAdding ${selectedEVars.length} manually selected eVars`);
+
+      selectedEVars.forEach((evarName) => {
+        // Handle both string and object formats
+        const evarNameStr = typeof evarName === 'string' ? evarName : (evarName.name || evarName.evar_name || "")
+
+        if (evarNameStr && !processedEVars.has(evarNameStr)) {
+          processedEVars.add(evarNameStr)
+
+          // For custom eVars, add one row with basic info
           allRows.push({
-            goal: "",
-            category: "",
-            kpi: "",
+            goal: goalsToUse[0]?.name || "",
+            category: selectedCategories[0]?.kpi_category_name || "",
+            kpi: selectedKPIs[0]?.kpi_name || "",
             dimension: "",
-            eVar: evarName,
+            eVar: evarNameStr,
             adobe_analytics_name: "",
-            status: "",
+            status: "Custom",
             expiration: ""
           })
         }
-      }
-    })
-  
+      })
+    }
+
+    console.log(`\nTotal rows before sorting: ${allRows.length}`);
+    console.log("All rows:", allRows);
+
     // Sort the rows for better grouping
     allRows.sort((a, b) => {
       // Sort by goal, category, kpi, dimension, eVar
@@ -3539,57 +3590,38 @@ const ProjectDetailsScreen = () => {
       if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
       return a.eVar.localeCompare(b.eVar)
     })
-  
+
     // Set up initial data with headers
     const data = [headers]
-  
-    // Track previous values for rowspan
-    let prevGoal = null
-    let prevCategory = null
-    let prevKpi = null
-    let prevDimension = null
-  
+
     // Convert structured data to array format
-    allRows.forEach((row) => {
-      const rowArray = []
-  
-      // Goal (only print if different from previous)
-      rowArray.push(row.goal !== prevGoal ? row.goal : "")
-      prevGoal = row.goal
-  
-      // KPI Category (only print if different from previous or if goal changed)
-      rowArray.push(row.category !== prevCategory || row.goal !== prevGoal ? row.category : "")
-      prevCategory = row.category
-  
-      // KPI (only print if different from previous or if category changed)
-      rowArray.push(row.kpi !== prevKpi || row.category !== prevCategory ? row.kpi : "")
-      prevKpi = row.kpi
-  
-      // Dimension (only print if different from previous or if kpi changed)
-      rowArray.push(row.dimension !== prevDimension || row.kpi !== prevKpi ? row.dimension : "")
-      prevDimension = row.dimension
-  
-      // eVar (always print)
-      rowArray.push(row.eVar)
-  
-      // Add the remaining required fields
-      rowArray.push(
-        row.adobe_analytics_name,
-        row.status,
-        row.expiration
-      )
-  
+    allRows.forEach((row, index) => {
+      const rowArray = [
+        row.goal || "",
+        row.category || "",
+        row.kpi || "",
+        row.dimension || "",
+        row.eVar || "",
+        row.adobe_analytics_name || "",
+        row.status || "",
+        row.expiration || ""
+      ]
+
+      console.log(`Row ${index + 1}:`, rowArray);
       data.push(rowArray)
     })
-  
-    // If no data, add an empty row
+
+    // If no data, add an empty row with a message
     if (data.length === 1) {
-      data.push(Array(headers.length).fill(""))
+      console.log("No data found, adding empty row");
+      data.push(["No eVars data found", "", "", "", "", "", "", ""])
     }
-  
+
+    console.log(`\nFinal data rows: ${data.length}`);
+
     // Create worksheet
     const ws = XLSX.utils.aoa_to_sheet(data)
-  
+
     // Set column widths - updated for the new column structure
     ws["!cols"] = [
       { wch: 25 }, // Goal
@@ -3601,22 +3633,24 @@ const ProjectDetailsScreen = () => {
       { wch: 15 }, // Status
       { wch: 15 }  // Expiration
     ]
-  
-    // Apply enhanced styles to the worksheet with visual rowspan effect
-    applyEnhancedWorksheetStyles(ws, data.length)
-  
+
+    // Apply simplified styles (no rowspan styling needed)
+    applySimpleWorksheetStyles(ws, data.length)
+
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "eVars")
+
+    console.log("=== Completed createEvarsSheet ===");
   }
 
   // Modified createPropsSheet function to use localStorage goals
+  // Fixed createPropsSheet function - prints all data on each row
   const createPropsSheet = (wb) => {
     // Headers for props sheet
     const headers = [
       "Goal",
       "KPI Category",
       "KPI",
-      // "Metric",
       "Dimension",
       "prop",
       "Context",
@@ -3690,7 +3724,6 @@ const ProjectDetailsScreen = () => {
                       goal: goalName,
                       category: categoryName,
                       kpi: kpiName,
-                      metric: "",
                       dimension: dimensionName,
                       prop: propName,
                       context: prop.context || "",
@@ -3724,7 +3757,6 @@ const ProjectDetailsScreen = () => {
             goal: "",
             category: "",
             kpi: "",
-            metric: "",
             dimension: "",
             prop: propName,
             context: "",
@@ -3755,37 +3787,16 @@ const ProjectDetailsScreen = () => {
     // Set up initial data with headers
     const data = [headers]
 
-    // Track previous values for rowspan
-    let prevGoal = null
-    let prevCategory = null
-    let prevKpi = null
-    let prevDimension = null
-
-    // Convert structured data to array format
+    // FIXED: Convert structured data to array format - ALWAYS print all values
     allRows.forEach((row) => {
       const rowArray = []
 
-      // Goal (only print if different from previous)
-      rowArray.push(row.goal !== prevGoal ? row.goal : "")
-      prevGoal = row.goal
-
-      // KPI Category (only print if different from previous or if goal changed)
-      rowArray.push(row.category !== prevCategory || row.goal !== prevGoal ? row.category : "")
-      prevCategory = row.category
-
-      // KPI (only print if different from previous or if category changed)
-      rowArray.push(row.kpi !== prevKpi || row.category !== prevCategory ? row.kpi : "")
-      prevKpi = row.kpi
-
-      // Metric (always empty for props)
-      // rowArray.push('');
-
-      // Dimension (only print if different from previous or if kpi changed)
-      rowArray.push(row.dimension !== prevDimension || row.kpi !== prevKpi ? row.dimension : "")
-      prevDimension = row.dimension
-
-      // prop (always print)
-      rowArray.push(row.prop)
+      // ALWAYS print all values on each row (no rowspan logic)
+      rowArray.push(row.goal)         // Goal - always print
+      rowArray.push(row.category)     // KPI Category - always print
+      rowArray.push(row.kpi)          // KPI - always print
+      rowArray.push(row.dimension)    // Dimension - always print
+      rowArray.push(row.prop)         // prop - always print
 
       // Add the rest of the fields
       rowArray.push(
@@ -3817,7 +3828,6 @@ const ProjectDetailsScreen = () => {
       { wch: 25 }, // Goal
       { wch: 20 }, // KPI Category
       { wch: 25 }, // KPI
-      // { wch: 15 },  // Metric
       { wch: 20 }, // Dimension
       { wch: 15 }, // prop
       { wch: 20 }, // Context
@@ -3832,14 +3842,15 @@ const ProjectDetailsScreen = () => {
       { wch: 25 }, // Key Notes
     ]
 
-    // Apply enhanced styles to the worksheet with visual rowspan effect
-    applyEnhancedWorksheetStyles(ws, data.length)
+    // Apply simplified styles (no rowspan styling needed)
+    applySimpleWorksheetStyles(ws, data.length)
 
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
   // Modified createEventsSheet function to use localStorage goals
+  // Fixed createEventsSheet function - prints all data on each row
   const createEventsSheet = (wb) => {
     // Headers for events sheet - only the required columns
     const headers = [
@@ -3851,13 +3862,13 @@ const ProjectDetailsScreen = () => {
       "Name",
       "Type"
     ]
-  
+
     // Create a data structure to hold all rows
     const allRows = []
-  
+
     // Track which events we've already processed
     const processedEvents = new Set()
-  
+
     // Get selected goals from localStorage first, fall back to state if not available
     let storedGoals = []
     try {
@@ -3869,44 +3880,44 @@ const ProjectDetailsScreen = () => {
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
     }
-  
+
     // Use localStorage goals if available, otherwise use state
     const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
-  
+
     // Process each KPI with complete data
     for (const kpi of selectedKPIs) {
       const kpiId = kpi.kpi_id
       if (!kpiId || !completeKpiData[kpiId]) continue
-  
+
       // Get complete data for this KPI
       const kpiCompleteData = completeKpiData[kpiId]
-  
+
       // Use KPI name from complete data if available, otherwise from selection
       const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
-  
+
       // Get the KPI categories from complete data
       const kpiCategories = kpiCompleteData.kpi_categories?.data || []
-  
+
       // Process metrics for events
       if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
         kpiCompleteData.metrics.data.forEach((metric) => {
           const metricName = metric.name || metric.metric_name || ""
-  
+
           // For each metric, process its events
           if (metric.events && metric.events.data) {
             metric.events.data.forEach((event) => {
               const eventName = event.event_name || event.name || ""
-  
+
               if (eventName && !processedEvents.has(eventName)) {
                 processedEvents.add(eventName)
-  
+
                 // For each event, create rows for goal+category combinations
                 goalsToUse.forEach((goal) => {
                   const goalName = goal.name || ""
-  
+
                   kpiCategories.forEach((category) => {
                     const categoryName = category.name || ""
-  
+
                     allRows.push({
                       goal: goalName,
                       category: categoryName,
@@ -3924,12 +3935,12 @@ const ProjectDetailsScreen = () => {
         })
       }
     }
-  
+
     // Add manually added events
     selectedEvents.forEach((eventName) => {
       if (!processedEvents.has(eventName)) {
         processedEvents.add(eventName)
-  
+
         // For custom events, add one row with project details
         if (project) {
           allRows.push({
@@ -3944,7 +3955,7 @@ const ProjectDetailsScreen = () => {
         }
       }
     })
-  
+
     // Sort the rows for better grouping
     allRows.sort((a, b) => {
       // Sort by goal, category, kpi, metric, event
@@ -3954,56 +3965,38 @@ const ProjectDetailsScreen = () => {
       if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
       return a.event.localeCompare(b.event)
     })
-  
+
     // Set up initial data with headers
     const data = [headers]
-  
-    // Track previous values for rowspan
-    let prevGoal = null
-    let prevCategory = null
-    let prevKpi = null
-    let prevMetric = null
-  
-    // Convert structured data to array format
+
+    // FIXED: Convert structured data to array format - ALWAYS print all values
     allRows.forEach((row) => {
       const rowArray = []
-  
-      // Goal (only print if different from previous)
-      rowArray.push(row.goal !== prevGoal ? row.goal : "")
-      prevGoal = row.goal
-  
-      // KPI Category (only print if different from previous or if goal changed)
-      rowArray.push(row.category !== prevCategory || row.goal !== prevGoal ? row.category : "")
-      prevCategory = row.category
-  
-      // KPI (only print if different from previous or if category changed)
-      rowArray.push(row.kpi !== prevKpi || row.category !== prevCategory ? row.kpi : "")
-      prevKpi = row.kpi
-  
-      // Metric (only print if different from previous or if kpi changed)
-      rowArray.push(row.metric !== prevMetric || row.kpi !== prevKpi ? row.metric : "")
-      prevMetric = row.metric
-  
-      // Event (always print)
-      rowArray.push(row.event)
-  
+
+      // ALWAYS print all values on each row (no rowspan logic)
+      rowArray.push(row.goal)         // Goal - always print
+      rowArray.push(row.category)     // KPI Category - always print
+      rowArray.push(row.kpi)          // KPI - always print
+      rowArray.push(row.metric)       // Metric - always print
+      rowArray.push(row.event)        // Event - always print
+
       // Add the remaining required fields
       rowArray.push(
         row.name,
         row.type
       )
-  
+
       data.push(rowArray)
     })
-  
+
     // If no data, add an empty row
     if (data.length === 1) {
       data.push(Array(headers.length).fill(""))
     }
-  
+
     // Create worksheet
     const ws = XLSX.utils.aoa_to_sheet(data)
-  
+
     // Set column widths - updated for the new column structure
     ws["!cols"] = [
       { wch: 25 }, // Goal
@@ -4014,248 +4007,317 @@ const ProjectDetailsScreen = () => {
       { wch: 25 }, // Name
       { wch: 15 }  // Type
     ]
-  
-    // Apply enhanced styles to the worksheet with visual rowspan effect
-    // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
-    applyEnhancedWorksheetStylesForEvents(ws, data.length)
-  
+
+    // Apply simplified styles (no rowspan styling needed)
+    applySimpleWorksheetStyles(ws, data.length)
+
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "events")
   }
 
+  // Simplified styling function without rowspan effects
+  const applySimpleWorksheetStyles = (ws, rowCount) => {
+    if (!ws["!rows"]) ws["!rows"] = []
+
+    // Set header row height
+    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+
+    // Get the range of cells in the worksheet
+    const range = XLSX.utils.decode_range(ws["!ref"])
+
+    // Style all cells in the worksheet
+    for (let R = 0; R <= range.e.r; ++R) {
+      // Add row height for data rows
+      if (R > 0) {
+        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+      }
+
+      for (let C = 0; C <= range.e.c; ++C) {
+        const cell_address = { c: C, r: R }
+        const cell_ref = XLSX.utils.encode_cell(cell_address)
+
+        if (!ws[cell_ref]) {
+          ws[cell_ref] = { v: "", t: "s" }
+        }
+
+        // Create style object if it doesn't exist
+        if (!ws[cell_ref].s) ws[cell_ref].s = {}
+
+        // Apply default cell styling
+        ws[cell_ref].s = {
+          ...ws[cell_ref].s,
+          border: {
+            top: { style: "thin", color: { rgb: "D3D3D3" } },
+            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+            left: { style: "thin", color: { rgb: "D3D3D3" } },
+            right: { style: "thin", color: { rgb: "D3D3D3" } },
+          },
+          alignment: {
+            vertical: "center",
+            wrapText: true,
+          },
+          font: { name: "Calibri", sz: 11 },
+        }
+
+        // Header row - Apply special styling
+        if (R === 0) {
+          ws[cell_ref].s = {
+            ...ws[cell_ref].s,
+            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+            font: {
+              name: "Calibri",
+              sz: 12,
+              bold: true,
+              color: { rgb: "FFFFFF" }, // White text
+            },
+            alignment: {
+              horizontal: "center",
+              vertical: "center",
+            },
+          }
+        }
+        // Simple alternating row colors for better readability
+        else if (R % 2 === 1) {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+        } else {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+        }
+      }
+    }
+  }
   // Modified applyEnhancedWorksheetStyles function to handle different column counts
-const applyEnhancedWorksheetStyles = (ws, rowCount) => {
-  if (!ws["!rows"]) ws["!rows"] = []
+  const applyEnhancedWorksheetStyles = (ws, rowCount) => {
+    if (!ws["!rows"]) ws["!rows"] = []
 
-  // Set header row height
-  ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+    // Set header row height
+    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
 
-  // Get the range of cells in the worksheet
-  const range = XLSX.utils.decode_range(ws["!ref"])
+    // Get the range of cells in the worksheet
+    const range = XLSX.utils.decode_range(ws["!ref"])
 
-  // We need to track the cell content to determine rowspan visually
-  const cellContent = {}
-  const isEmptyCell = {}
+    // We need to track the cell content to determine rowspan visually
+    const cellContent = {}
+    const isEmptyCell = {}
 
-  // Determine the number of rowspan columns based on the sheet content
-  // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
-  const rowspanColumns = 4
+    // Determine the number of rowspan columns based on the sheet content
+    // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
+    const rowspanColumns = 4
 
-  // First pass: capture cell content for rowspan columns
-  for (let R = 1; R <= range.e.r; ++R) {
-    for (let C = 0; C < rowspanColumns; ++C) {
-      const cell_address = { c: C, r: R }
-      const cell_ref = XLSX.utils.encode_cell(cell_address)
+    // First pass: capture cell content for rowspan columns
+    for (let R = 1; R <= range.e.r; ++R) {
+      for (let C = 0; C < rowspanColumns; ++C) {
+        const cell_address = { c: C, r: R }
+        const cell_ref = XLSX.utils.encode_cell(cell_address)
 
-      if (ws[cell_ref]) {
-        // Store cell content
-        cellContent[cell_ref] = ws[cell_ref].v || ""
-        isEmptyCell[cell_ref] = !cellContent[cell_ref]
-      } else {
-        isEmptyCell[cell_ref] = true
+        if (ws[cell_ref]) {
+          // Store cell content
+          cellContent[cell_ref] = ws[cell_ref].v || ""
+          isEmptyCell[cell_ref] = !cellContent[cell_ref]
+        } else {
+          isEmptyCell[cell_ref] = true
+        }
       }
     }
-  }
 
-  // Style all cells in the worksheet
-  for (let R = 0; R <= range.e.r; ++R) {
-    // Add row height for data rows
-    if (R > 0) {
-      ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
-    }
-
-    for (let C = 0; C <= range.e.c; ++C) {
-      const cell_address = { c: C, r: R }
-      const cell_ref = XLSX.utils.encode_cell(cell_address)
-
-      if (!ws[cell_ref]) {
-        ws[cell_ref] = { v: "", t: "s" }
+    // Style all cells in the worksheet
+    for (let R = 0; R <= range.e.r; ++R) {
+      // Add row height for data rows
+      if (R > 0) {
+        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
       }
 
-      // Create style object if it doesn't exist
-      if (!ws[cell_ref].s) ws[cell_ref].s = {}
+      for (let C = 0; C <= range.e.c; ++C) {
+        const cell_address = { c: C, r: R }
+        const cell_ref = XLSX.utils.encode_cell(cell_address)
 
-      // Apply default cell styling
-      ws[cell_ref].s = {
-        ...ws[cell_ref].s,
-        border: {
-          top: { style: "thin", color: { rgb: "D3D3D3" } },
-          bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-          left: { style: "thin", color: { rgb: "D3D3D3" } },
-          right: { style: "thin", color: { rgb: "D3D3D3" } },
-        },
-        alignment: {
-          vertical: "center",
-          wrapText: true,
-        },
-        font: { name: "Calibri", sz: 11 },
-      }
+        if (!ws[cell_ref]) {
+          ws[cell_ref] = { v: "", t: "s" }
+        }
 
-      // Header row - Apply special styling
-      if (R === 0) {
+        // Create style object if it doesn't exist
+        if (!ws[cell_ref].s) ws[cell_ref].s = {}
+
+        // Apply default cell styling
         ws[cell_ref].s = {
           ...ws[cell_ref].s,
-          fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-          font: {
-            name: "Calibri",
-            sz: 12,
-            bold: true,
-            color: { rgb: "FFFFFF" }, // White text
+          border: {
+            top: { style: "thin", color: { rgb: "D3D3D3" } },
+            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+            left: { style: "thin", color: { rgb: "D3D3D3" } },
+            right: { style: "thin", color: { rgb: "D3D3D3" } },
           },
           alignment: {
-            horizontal: "center",
             vertical: "center",
+            wrapText: true,
           },
+          font: { name: "Calibri", sz: 11 },
         }
-      }
-      // For rowspan columns (0 to rowspanColumns-1)
-      else if (C < rowspanColumns && R > 0) {
-        // For empty cells that are part of rowspan
-        if (isEmptyCell[cell_ref]) {
-          // Make them visually part of the previous cell with same value
-          ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
 
-          // Add subtle middle border to show continuity
-          ws[cell_ref].s.border.top = { style: "none" }
-          if (R < range.e.r) {
-            const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
-            if (isEmptyCell[cell_ref_below]) {
-              ws[cell_ref].s.border.bottom = { style: "none" }
-            }
+        // Header row - Apply special styling
+        if (R === 0) {
+          ws[cell_ref].s = {
+            ...ws[cell_ref].s,
+            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+            font: {
+              name: "Calibri",
+              sz: 12,
+              bold: true,
+              color: { rgb: "FFFFFF" }, // White text
+            },
+            alignment: {
+              horizontal: "center",
+              vertical: "center",
+            },
           }
         }
-        // For cells that contain values
-        else {
-          // Highlight the grouped headers
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
-          ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+        // For rowspan columns (0 to rowspanColumns-1)
+        else if (C < rowspanColumns && R > 0) {
+          // For empty cells that are part of rowspan
+          if (isEmptyCell[cell_ref]) {
+            // Make them visually part of the previous cell with same value
+            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+
+            // Add subtle middle border to show continuity
+            ws[cell_ref].s.border.top = { style: "none" }
+            if (R < range.e.r) {
+              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+              if (isEmptyCell[cell_ref_below]) {
+                ws[cell_ref].s.border.bottom = { style: "none" }
+              }
+            }
+          }
+          // For cells that contain values
+          else {
+            // Highlight the grouped headers
+            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+            ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+          }
+        }
+        // Alternating row colors for better readability (for non-rowspan columns)
+        else if (R % 2 === 1) {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+        } else {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
         }
       }
-      // Alternating row colors for better readability (for non-rowspan columns)
-      else if (R % 2 === 1) {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-      } else {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
-      }
-    }
-  }
-}
-
-const applyEnhancedWorksheetStylesForEvents = (ws, rowCount) => {
-  if (!ws["!rows"]) ws["!rows"] = []
-
-  // Set header row height
-  ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
-
-  // Get the range of cells in the worksheet
-  const range = XLSX.utils.decode_range(ws["!ref"])
-
-  // We need to track the cell content to determine rowspan visually
-  const cellContent = {}
-  const isEmptyCell = {}
-
-  // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
-  const rowspanColumns = 4
-
-  // First pass: capture cell content for rowspan columns
-  for (let R = 1; R <= range.e.r; ++R) {
-    for (let C = 0; C < rowspanColumns; ++C) {
-      const cell_address = { c: C, r: R }
-      const cell_ref = XLSX.utils.encode_cell(cell_address)
-
-      if (ws[cell_ref]) {
-        // Store cell content
-        cellContent[cell_ref] = ws[cell_ref].v || ""
-        isEmptyCell[cell_ref] = !cellContent[cell_ref]
-      } else {
-        isEmptyCell[cell_ref] = true
-      }
     }
   }
 
-  // Style all cells in the worksheet
-  for (let R = 0; R <= range.e.r; ++R) {
-    // Add row height for data rows
-    if (R > 0) {
-      ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+  const applyEnhancedWorksheetStylesForEvents = (ws, rowCount) => {
+    if (!ws["!rows"]) ws["!rows"] = []
+
+    // Set header row height
+    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+
+    // Get the range of cells in the worksheet
+    const range = XLSX.utils.decode_range(ws["!ref"])
+
+    // We need to track the cell content to determine rowspan visually
+    const cellContent = {}
+    const isEmptyCell = {}
+
+    // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
+    const rowspanColumns = 4
+
+    // First pass: capture cell content for rowspan columns
+    for (let R = 1; R <= range.e.r; ++R) {
+      for (let C = 0; C < rowspanColumns; ++C) {
+        const cell_address = { c: C, r: R }
+        const cell_ref = XLSX.utils.encode_cell(cell_address)
+
+        if (ws[cell_ref]) {
+          // Store cell content
+          cellContent[cell_ref] = ws[cell_ref].v || ""
+          isEmptyCell[cell_ref] = !cellContent[cell_ref]
+        } else {
+          isEmptyCell[cell_ref] = true
+        }
+      }
     }
 
-    for (let C = 0; C <= range.e.c; ++C) {
-      const cell_address = { c: C, r: R }
-      const cell_ref = XLSX.utils.encode_cell(cell_address)
-
-      if (!ws[cell_ref]) {
-        ws[cell_ref] = { v: "", t: "s" }
+    // Style all cells in the worksheet
+    for (let R = 0; R <= range.e.r; ++R) {
+      // Add row height for data rows
+      if (R > 0) {
+        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
       }
 
-      // Create style object if it doesn't exist
-      if (!ws[cell_ref].s) ws[cell_ref].s = {}
+      for (let C = 0; C <= range.e.c; ++C) {
+        const cell_address = { c: C, r: R }
+        const cell_ref = XLSX.utils.encode_cell(cell_address)
 
-      // Apply default cell styling
-      ws[cell_ref].s = {
-        ...ws[cell_ref].s,
-        border: {
-          top: { style: "thin", color: { rgb: "D3D3D3" } },
-          bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-          left: { style: "thin", color: { rgb: "D3D3D3" } },
-          right: { style: "thin", color: { rgb: "D3D3D3" } },
-        },
-        alignment: {
-          vertical: "center",
-          wrapText: true,
-        },
-        font: { name: "Calibri", sz: 11 },
-      }
+        if (!ws[cell_ref]) {
+          ws[cell_ref] = { v: "", t: "s" }
+        }
 
-      // Header row - Apply special styling
-      if (R === 0) {
+        // Create style object if it doesn't exist
+        if (!ws[cell_ref].s) ws[cell_ref].s = {}
+
+        // Apply default cell styling
         ws[cell_ref].s = {
           ...ws[cell_ref].s,
-          fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-          font: {
-            name: "Calibri",
-            sz: 12,
-            bold: true,
-            color: { rgb: "FFFFFF" }, // White text
+          border: {
+            top: { style: "thin", color: { rgb: "D3D3D3" } },
+            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+            left: { style: "thin", color: { rgb: "D3D3D3" } },
+            right: { style: "thin", color: { rgb: "D3D3D3" } },
           },
           alignment: {
-            horizontal: "center",
             vertical: "center",
+            wrapText: true,
           },
+          font: { name: "Calibri", sz: 11 },
         }
-      }
-      // For rowspan columns (0 to rowspanColumns-1)
-      else if (C < rowspanColumns && R > 0) {
-        // For empty cells that are part of rowspan
-        if (isEmptyCell[cell_ref]) {
-          // Make them visually part of the previous cell with same value
-          ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
 
-          // Add subtle middle border to show continuity
-          ws[cell_ref].s.border.top = { style: "none" }
-          if (R < range.e.r) {
-            const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
-            if (isEmptyCell[cell_ref_below]) {
-              ws[cell_ref].s.border.bottom = { style: "none" }
-            }
+        // Header row - Apply special styling
+        if (R === 0) {
+          ws[cell_ref].s = {
+            ...ws[cell_ref].s,
+            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+            font: {
+              name: "Calibri",
+              sz: 12,
+              bold: true,
+              color: { rgb: "FFFFFF" }, // White text
+            },
+            alignment: {
+              horizontal: "center",
+              vertical: "center",
+            },
           }
         }
-        // For cells that contain values
-        else {
-          // Highlight the grouped headers
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
-          ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+        // For rowspan columns (0 to rowspanColumns-1)
+        else if (C < rowspanColumns && R > 0) {
+          // For empty cells that are part of rowspan
+          if (isEmptyCell[cell_ref]) {
+            // Make them visually part of the previous cell with same value
+            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+
+            // Add subtle middle border to show continuity
+            ws[cell_ref].s.border.top = { style: "none" }
+            if (R < range.e.r) {
+              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+              if (isEmptyCell[cell_ref_below]) {
+                ws[cell_ref].s.border.bottom = { style: "none" }
+              }
+            }
+          }
+          // For cells that contain values
+          else {
+            // Highlight the grouped headers
+            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+            ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+          }
         }
-      }
-      // Alternating row colors for better readability (for non-rowspan columns)
-      else if (R % 2 === 1) {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-      } else {
-        ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+        // Alternating row colors for better readability (for non-rowspan columns)
+        else if (R % 2 === 1) {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+        } else {
+          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+        }
       }
     }
   }
-}
   // Enhanced function to apply styles to worksheet cells
   const applyWorksheetStyles = (ws, rowCount) => {
     if (!ws["!rows"]) ws["!rows"] = []
