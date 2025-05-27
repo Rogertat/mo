@@ -2901,20 +2901,13 @@ const ProjectDetailsScreen = () => {
   }
 
   class ImplementationDocumentGenerator {
-    constructor(project, selectedKPIs, completeKpiData, selectedGoals) {
+    constructor(project, selectedKPIs, completeKpiData) {
       this.project = project
       this.selectedKPIs = selectedKPIs
       this.completeKpiData = completeKpiData
-      this.selectedGoals = selectedGoals
     }
 
     async generateDocument() {
-      // Debug logging
-      console.log('Generating DOCX with data:', {
-        selectedKPIs: this.selectedKPIs,
-        completeKpiDataKeys: Object.keys(this.completeKpiData)
-      })
-
       const children = []
 
       // Title
@@ -2933,6 +2926,24 @@ const ProjectDetailsScreen = () => {
         })
       )
 
+      // Project Title
+      if (this.project?.title) {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: this.project.title,
+                bold: true,
+                size: 32,
+                color: "333333"
+              })
+            ],
+            alignment: "center",
+            spacing: { after: 200 }
+          })
+        )
+      }
+
       // Underline
       children.push(
         new Paragraph({
@@ -2947,9 +2958,9 @@ const ProjectDetailsScreen = () => {
         })
       )
 
-      // Extract and add WhereWhenToSet sections
-      const whereWhenToSetSections = this.extractWhereWhenToSetValues()
-      children.push(...whereWhenToSetSections)
+      // Implementation details sections
+      const implementationSections = this.generateImplementationSections()
+      children.push(...implementationSections)
 
       const doc = new Document({
         sections: [{
@@ -2961,345 +2972,234 @@ const ProjectDetailsScreen = () => {
       return await Packer.toBlob(doc)
     }
 
-    extractWhereWhenToSetValues() {
+    // Updated generateImplementationSections method in ImplementationDocumentGenerator class
+
+    generateImplementationSections() {
       const sections = []
-      const uniqueValues = new Set()
 
-      console.log('Extracting WhereWhenToSet values...')
-      console.log('Complete KPI Data available:', Object.keys(this.completeKpiData))
+      // Group implementation details by their 'where_when_to_set' field to create sections
+      const implementationSections = new Map()
 
-      // Process each selected KPI
-      this.selectedKPIs.forEach((kpi, index) => {
+      // Process each KPI's data
+      for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
-        console.log(`\n=== Processing KPI ${index + 1}: ID=${kpiId} ===`)
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
 
         const kpiCompleteData = this.completeKpiData[kpiId]
 
-        if (!kpiCompleteData) {
-          console.log(`❌ No complete data found for KPI ${kpiId}`)
-          return
+        // Process metrics and their events
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const whereWhenToSet = event.where_when_to_set || "On Event Trigger"
+                const eventName = event.name || event.event_name || ""
+                const description = event.description || ""
+                const techSpecMetric = event.tech_spec_metric || `s.events="${eventName}"`
+                const techSpecDimension = event.tech_spec_dimension;
+                console.log('Processing event:', eventName, 'tech_spec_metric:', event.tech_spec_metric, 'final techSpecMetric:', techSpecMetric)
+
+                if (!implementationSections.has(whereWhenToSet)) {
+                  implementationSections.set(whereWhenToSet, {
+                    events: [],
+                    dimensions: []
+                  })
+                }
+                
+                implementationSections.get(whereWhenToSet).events.push({
+                  eventName,
+                  description,
+                  techSpecMetric,
+                  techSpecDimension
+                })
+              })
+            }
+          })
         }
 
-        console.log('✅ KPI Complete Data found:', {
-          kpi_name: kpiCompleteData.kpi_name,
-          hasMetrics: !!kpiCompleteData.metrics,
-          hasDimensions: !!kpiCompleteData.dimensions,
-          metricsCount: kpiCompleteData.metrics?.data?.length || 0,
-          dimensionsCount: kpiCompleteData.dimensions?.data?.length || 0
-        })
+        // Process dimensions and their eVars/props
+        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+          kpiCompleteData.dimensions.data.forEach((dimension) => {
+            // Process eVars
+            // if (dimension.evars && dimension.evars.data) {
+            //   dimension.evars.data.forEach((evar) => {
+            //     const whereWhenToSet = evar.where_when_to_set || "On Event Trigger"
+            //     const evarName = evar.name || evar.evar_name || ""
+            //     const description = evar.description || ""
 
-        // Extract from Events (metrics -> events -> where_when_to_set)
-        this.extractFromEvents(kpiCompleteData, uniqueValues, sections)
+            //     console.log('Processing eVar:', evar)
+            //     console.log('whereWhenToSet:', whereWhenToSet)
+            //     console.log('evarName:', evarName)
+            //     console.log('description:', description)
 
-        // Extract from eVars (dimensions -> evars -> where_when_to_set)
-        this.extractFromEVars(kpiCompleteData, uniqueValues, sections)
+            //     if (!implementationSections.has(whereWhenToSet)) {
+            //       implementationSections.set(whereWhenToSet, {
+            //         events: [],
+            //         dimensions: []
+            //       })
+            //     }
 
-        // Extract from Props (dimensions -> properties -> where_when_to_set)
-        this.extractFromProps(kpiCompleteData, uniqueValues, sections)
-      })
+            //     // Only add if we have a valid eVar name
+            //     if (evarName) {
+            //       implementationSections.get(whereWhenToSet).dimensions.push({
+            //         type: 'eVar',
+            //         name: evarName,
+            //         description: description,
+            //         dimensionName: dimension.name || dimension.dimension_name || ""
+            //       })
+            //     }
+            //   })
+            // }
 
-      console.log('\n=== EXTRACTION SUMMARY ===')
-      console.log('Total unique WhereWhenToSet values found:', uniqueValues.size)
-      console.log('Unique values:', Array.from(uniqueValues))
+            // Process props
+            // if (dimension.properties && dimension.properties.data) {
+            //   dimension.properties.data.forEach((prop) => {
+            //     const whereWhenToSet = prop.where_when_to_set || "On Event Trigger"
+            //     const propName = prop.name || prop.property_name || ""
+            //     const description = prop.description || ""
 
-      // If no values found, add placeholder with debug info
-      if (sections.length === 0) {
-        console.log('❌ No WhereWhenToSet values found - adding debug info to document')
+            //     console.log('Processing prop:', prop)
+            //     console.log('whereWhenToSet:', whereWhenToSet)
+            //     console.log('propName:', propName)
+            //     console.log('description:', description)
 
-        sections.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: "No implementation instructions found in the selected KPIs.",
-                italics: true,
-                size: 24,
-                color: "FF0000"
-              })
-            ],
-            spacing: { before: 400, after: 200 }
+            //     if (!implementationSections.has(whereWhenToSet)) {
+            //       implementationSections.set(whereWhenToSet, {
+            //         events: [],
+            //         dimensions: []
+            //       })
+            //     }
+
+            //     // Only add if we have a valid prop name
+            //     if (propName) {
+            //       implementationSections.get(whereWhenToSet).dimensions.push({
+            //         type: 'prop',
+            //         name: propName,
+            //         description: description,
+            //         dimensionName: dimension.name || dimension.dimension_name || ""
+            //       })
+            //     }
+            //   })
+            // }
           })
-        )
+        }
+      }
 
-        // Add debug info to help troubleshoot
+      // Generate sections for each unique 'where_when_to_set' value
+      implementationSections.forEach((data, whereWhenToSet) => {
+        // Section Title
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: `DEBUG INFORMATION:`,
+                text: whereWhenToSet,
                 bold: true,
-                size: 20,
-                color: "666666"
+                size: 24,
+                color: "2E5F99"
               })
             ],
-            spacing: { before: 200, after: 100 }
+            spacing: { before: 300, after: 200 }
           })
         )
 
-        sections.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `• Selected KPIs: ${this.selectedKPIs.length}`,
-                size: 18
-              })
-            ],
-            spacing: { after: 100 }
-          })
-        )
-
-        sections.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `• Complete KPI Data Keys: ${Object.keys(this.completeKpiData).join(', ')}`,
-                size: 18
-              })
-            ],
-            spacing: { after: 100 }
-          })
-        )
-
-        // Show structure of first KPI if available
-        if (this.selectedKPIs.length > 0) {
-          const firstKpiId = this.selectedKPIs[0].kpi_id
-          const firstKpiData = this.completeKpiData[firstKpiId]
-
-          if (firstKpiData) {
+        // Add events if available
+        if (data.events.length > 0) {
+          data.events.forEach((eventData) => {
+            // s.pageName (using description)
             sections.push(
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: `• First KPI (${firstKpiId}): metrics=${firstKpiData.metrics?.data?.length || 0}, dimensions=${firstKpiData.dimensions?.data?.length || 0}`,
-                    size: 18
+                    text: `s.pageName = <"${eventData.description || eventData.eventName}">`,
+                    size: 22,
+                    font: "Courier New"
                   })
-                ],
-                spacing: { after: 100 }
+                ]
               })
             )
 
-            // Show sample event data if available
-            if (firstKpiData.metrics?.data?.[0]?.events?.data?.[0]) {
-              const sampleEvent = firstKpiData.metrics.data[0].events.data[0]
-              sections.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: `• Sample Event: ${sampleEvent.name} - where_when_to_set: "${sampleEvent.where_when_to_set || 'MISSING'}"`,
-                      size: 18
-                    })
-                  ],
-                  spacing: { after: 100 }
-                })
-              )
-            }
+            // s.events (using tech spec metric or event name)
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: eventData.techSpecMetric || `s.events = <"${eventData.eventName}">`,
+                    size: 22,
+                    font: "Courier New"
+                  })
+                ]
+              })
+            )
 
-            // Show sample eVar data if available
-            if (firstKpiData.dimensions?.data?.[0]?.evars?.data?.[0]) {
-              const sampleEVar = firstKpiData.dimensions.data[0].evars.data[0]
-              sections.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: `• Sample eVar: ${sampleEVar.name} - where_when_to_set: "${sampleEVar.where_when_to_set || 'MISSING'}"`,
-                      size: 18
-                    })
-                  ],
-                  spacing: { after: 100 }
-                })
-              )
-            }
-          }
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `${eventData.techSpecDimension} = "<${eventData.techSpecDimension}>"`,
+                    size: 22,
+                    font: "Courier New"
+                  })
+                ]
+              })
+            )
+
+          })
         }
-      } else {
-        console.log('✅ Successfully extracted WhereWhenToSet values')
+
+        // Add dimensions (eVars and props) if available
+        if (data.dimensions.length > 0) {
+          data.dimensions.forEach((dimensionData) => {
+            console.log('Generating implementation code for dimension:', dimensionData)
+
+            // Use the eVar/prop's own description, not set_example or dimension name
+            const valueToUse = dimensionData.description || dimensionData.name || ""
+            const implementationCode = `s.${dimensionData.name} = "${valueToUse}"`
+
+            console.log('Generated implementation code:', implementationCode)
+
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: implementationCode,
+                    size: 22,
+                    font: "Courier New"
+                  })
+                ]
+              })
+            )
+          })
+        }
+
+        // Add spacing after each section
+        sections.push(
+          new Paragraph({
+            children: [new TextRun({ text: "", size: 12 })],
+            spacing: { after: 300 }
+          })
+        )
+      })
+
+      // If no implementation details found, add a fallback message
+      if (implementationSections.size === 0) {
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No implementation details available for the selected KPIs.",
+                size: 22,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 300 }
+          })
+        )
       }
 
       return sections
     }
-
-    extractFromEvents(kpiCompleteData, uniqueValues, sections) {
-      if (!kpiCompleteData.metrics?.data) {
-        console.log('❌ No metrics data found')
-        return
-      }
-
-      const metricsData = kpiCompleteData.metrics.data
-      console.log(`📊 Found ${metricsData.length} metrics to process`)
-
-      metricsData.forEach((metric, metricIndex) => {
-        console.log(`\n--- Processing Metric ${metricIndex + 1}: "${metric.name}" ---`)
-
-        if (!metric.events?.data) {
-          console.log(`⚠️  No events data in metric: ${metric.name}`)
-          return
-        }
-
-        const eventsData = metric.events.data
-        console.log(`🎯 Found ${eventsData.length} events in metric: ${metric.name}`)
-
-        eventsData.forEach((event, eventIndex) => {
-          console.log(`\n  → Event ${eventIndex + 1}:`, {
-            id: event.id,
-            name: event.name,
-            where_when_to_set: `"${event.where_when_to_set || 'MISSING'}"`,
-            hasWhereWhenToSet: !!event.where_when_to_set
-          })
-
-          if (event.where_when_to_set && event.where_when_to_set.trim() && event.name) {
-            const whereWhenValue = event.where_when_to_set.trim()
-            const eventName = event.name.trim()
-            const displayText = `${eventName} - ${whereWhenValue}`
-
-            if (!uniqueValues.has(displayText)) {
-              uniqueValues.add(displayText)
-
-              sections.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: displayText,
-                      bold: true,
-                      size: 24,
-                      color: "2E5F99"
-                    })
-                  ],
-                  spacing: { before: 300, after: 300 }
-                })
-              )
-
-              console.log(`    ✅ ADDED: "${displayText}"`)
-            } else {
-              console.log(`    🔄 DUPLICATE SKIPPED: "${displayText}"`)
-            }
-          } else {
-            console.log(`    ❌ MISSING data - name: "${event.name || 'MISSING'}", where_when_to_set: "${event.where_when_to_set || 'MISSING'}"`)
-          }
-        })
-      })
-    }
-
-    extractFromEVars(kpiCompleteData, uniqueValues, sections) {
-      if (!kpiCompleteData.dimensions?.data) {
-        console.log('❌ No dimensions data found')
-        return
-      }
-
-      const dimensionsData = kpiCompleteData.dimensions.data
-      console.log(`📐 Found ${dimensionsData.length} dimensions to process`)
-
-      dimensionsData.forEach((dimension, dimIndex) => {
-        console.log(`\n--- Processing Dimension ${dimIndex + 1}: "${dimension.name}" ---`)
-
-        if (!dimension.evars?.data) {
-          console.log(`⚠️  No evars data in dimension: ${dimension.name}`)
-          return
-        }
-
-        const evarsData = dimension.evars.data
-        console.log(`🏷️  Found ${evarsData.length} eVars in dimension: ${dimension.name}`)
-
-        evarsData.forEach((evar, evarIndex) => {
-          console.log(`\n  → eVar ${evarIndex + 1}:`, {
-            id: evar.id,
-            name: evar.name,
-            where_when_to_set: `"${evar.where_when_to_set || 'MISSING'}"`,
-            hasWhereWhenToSet: !!evar.where_when_to_set
-          })
-
-          if (evar.where_when_to_set && evar.where_when_to_set.trim() && evar.name) {
-            const whereWhenValue = evar.where_when_to_set.trim()
-            const evarName = evar.name.trim()
-            const displayText = `${evarName} - ${whereWhenValue}`
-
-            if (!uniqueValues.has(displayText)) {
-              uniqueValues.add(displayText)
-
-              sections.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: displayText,
-                      bold: true,
-                      size: 24,
-                      color: "2E5F99"
-                    })
-                  ],
-                  spacing: { before: 300, after: 300 }
-                })
-              )
-
-              console.log(`    ✅ ADDED: "${displayText}"`)
-            } else {
-              console.log(`    🔄 DUPLICATE SKIPPED: "${displayText}"`)
-            }
-          } else {
-            console.log(`    ❌ MISSING data - name: "${evar.name || 'MISSING'}", where_when_to_set: "${evar.where_when_to_set || 'MISSING'}"`)
-          }
-        })
-      })
-    }
-
-    extractFromProps(kpiCompleteData, uniqueValues, sections) {
-      if (!kpiCompleteData.dimensions?.data) {
-        console.log('❌ No dimensions data found for props')
-        return
-      }
-
-      const dimensionsData = kpiCompleteData.dimensions.data
-      console.log(`📦 Processing ${dimensionsData.length} dimensions for props`)
-
-      dimensionsData.forEach((dimension, dimIndex) => {
-        console.log(`\n--- Processing Dimension ${dimIndex + 1} for Props: "${dimension.name}" ---`)
-
-        if (!dimension.properties?.data) {
-          console.log(`⚠️  No properties data in dimension: ${dimension.name}`)
-          return
-        }
-
-        const propsData = dimension.properties.data
-        console.log(`🏪 Found ${propsData.length} properties in dimension: ${dimension.name}`)
-
-        propsData.forEach((prop, propIndex) => {
-          console.log(`\n  → Prop ${propIndex + 1}:`, {
-            id: prop.id,
-            name: prop.name,
-            where_when_to_set: `"${prop.where_when_to_set || 'MISSING'}"`,
-            hasWhereWhenToSet: !!prop.where_when_to_set
-          })
-
-          if (prop.where_when_to_set && prop.where_when_to_set.trim() && prop.name) {
-            const whereWhenValue = prop.where_when_to_set.trim()
-            const propName = prop.name.trim()
-            const displayText = `${propName} - ${whereWhenValue}`
-
-            if (!uniqueValues.has(displayText)) {
-              uniqueValues.add(displayText)
-
-              sections.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: displayText,
-                      bold: true,
-                      size: 24,
-                      color: "2E5F99"
-                    })
-                  ],
-                  spacing: { before: 300, after: 300 }
-                })
-              )
-
-              console.log(`✅ ADDED: "${displayText}"`)
-            } else {
-              console.log(`🔄 DUPLICATE SKIPPED: "${displayText}"`)
-            }
-          } else {
-            console.log(`❌ MISSING data - name: "${prop.name || 'MISSING'}", where_when_to_set: "${prop.where_when_to_set || 'MISSING'}"`)
-          }
-        })
-      })
-    }
   }
+
 
   class ZipExporter {
     constructor() {
