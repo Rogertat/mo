@@ -11,7 +11,7 @@ class UserDB(SQLModel, table=True):
     __tablename__ = "users"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255)
+    name: Optional[str] = Field(max_length=255)
     email: str = Field(max_length=255, unique=True, index=True)
     role: str = Field(max_length=50)
     hashed_password: str = Field(max_length=255)
@@ -22,12 +22,12 @@ class ProjectDB(SQLModel, table=True):
     __tablename__ = "projects"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    title: str = Field(max_length=255)
-    owner: str = Field(default="Ganesh", max_length=100)
+    title: Optional[str] = Field(default=None, max_length=255)
+    owner: Optional[str] = Field(default="Ganesh", max_length=100)
     created_date: datetime = Field(default_factory=datetime.utcnow)
-    xdr_status: int = Field(default=50)  # Percentage value from 0-100
-    tagxpert_status: int = Field(default=50)  # Percentage value from 0-100
-    project_type: str = Field(max_length=50)
+    xdr_status: int = Field(default=50)
+    tagxpert_status: int = Field(default=50)
+    project_type: Optional[str] = Field(default=None, max_length=50)
     project_name: Optional[str] = Field(default=None, max_length=255)
     project_description: Optional[str] = Field(default=None, max_length=1000)
     project_industry: Optional[str] = Field(default=None, max_length=100)
