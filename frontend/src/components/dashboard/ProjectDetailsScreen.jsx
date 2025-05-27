@@ -2972,8 +2972,7 @@ const ProjectDetailsScreen = () => {
       return await Packer.toBlob(doc)
     }
 
-    // Updated generateImplementationSections method in ImplementationDocumentGenerator class
-
+    // Generate implementation sections based on data
     generateImplementationSections() {
       const sections = []
 
@@ -2996,8 +2995,7 @@ const ProjectDetailsScreen = () => {
                 const eventName = event.name || event.event_name || ""
                 const description = event.description || ""
                 const techSpecMetric = event.tech_spec_metric || `s.events="${eventName}"`
-                const techSpecDimension = event.tech_spec_dimension;
-                console.log('Processing event:', eventName, 'tech_spec_metric:', event.tech_spec_metric, 'final techSpecMetric:', techSpecMetric)
+                const techSpecDimension = event.tech_spec_dimension || ""
 
                 if (!implementationSections.has(whereWhenToSet)) {
                   implementationSections.set(whereWhenToSet, {
@@ -3014,73 +3012,6 @@ const ProjectDetailsScreen = () => {
                 })
               })
             }
-          })
-        }
-
-        // Process dimensions and their eVars/props
-        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-          kpiCompleteData.dimensions.data.forEach((dimension) => {
-            // Process eVars
-            // if (dimension.evars && dimension.evars.data) {
-            //   dimension.evars.data.forEach((evar) => {
-            //     const whereWhenToSet = evar.where_when_to_set || "On Event Trigger"
-            //     const evarName = evar.name || evar.evar_name || ""
-            //     const description = evar.description || ""
-
-            //     console.log('Processing eVar:', evar)
-            //     console.log('whereWhenToSet:', whereWhenToSet)
-            //     console.log('evarName:', evarName)
-            //     console.log('description:', description)
-
-            //     if (!implementationSections.has(whereWhenToSet)) {
-            //       implementationSections.set(whereWhenToSet, {
-            //         events: [],
-            //         dimensions: []
-            //       })
-            //     }
-
-            //     // Only add if we have a valid eVar name
-            //     if (evarName) {
-            //       implementationSections.get(whereWhenToSet).dimensions.push({
-            //         type: 'eVar',
-            //         name: evarName,
-            //         description: description,
-            //         dimensionName: dimension.name || dimension.dimension_name || ""
-            //       })
-            //     }
-            //   })
-            // }
-
-            // Process props
-            // if (dimension.properties && dimension.properties.data) {
-            //   dimension.properties.data.forEach((prop) => {
-            //     const whereWhenToSet = prop.where_when_to_set || "On Event Trigger"
-            //     const propName = prop.name || prop.property_name || ""
-            //     const description = prop.description || ""
-
-            //     console.log('Processing prop:', prop)
-            //     console.log('whereWhenToSet:', whereWhenToSet)
-            //     console.log('propName:', propName)
-            //     console.log('description:', description)
-
-            //     if (!implementationSections.has(whereWhenToSet)) {
-            //       implementationSections.set(whereWhenToSet, {
-            //         events: [],
-            //         dimensions: []
-            //       })
-            //     }
-
-            //     // Only add if we have a valid prop name
-            //     if (propName) {
-            //       implementationSections.get(whereWhenToSet).dimensions.push({
-            //         type: 'prop',
-            //         name: propName,
-            //         description: description,
-            //         dimensionName: dimension.name || dimension.dimension_name || ""
-            //       })
-            //     }
-            //   })
-            // }
           })
         }
       }
@@ -3131,43 +3062,20 @@ const ProjectDetailsScreen = () => {
               })
             )
 
-            sections.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: `${eventData.techSpecDimension} = "<${eventData.techSpecDimension}>"`,
-                    size: 22,
-                    font: "Courier New"
-                  })
-                ]
-              })
-            )
-
-          })
-        }
-
-        // Add dimensions (eVars and props) if available
-        if (data.dimensions.length > 0) {
-          data.dimensions.forEach((dimensionData) => {
-            console.log('Generating implementation code for dimension:', dimensionData)
-
-            // Use the eVar/prop's own description, not set_example or dimension name
-            const valueToUse = dimensionData.description || dimensionData.name || ""
-            const implementationCode = `s.${dimensionData.name} = "${valueToUse}"`
-
-            console.log('Generated implementation code:', implementationCode)
-
-            sections.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: implementationCode,
-                    size: 22,
-                    font: "Courier New"
-                  })
-                ]
-              })
-            )
+            // Add tech spec dimension if available
+            if (eventData.techSpecDimension) {
+              sections.push(
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: `${eventData.techSpecDimension} = <"${eventData.techSpecDimension}">`,
+                      size: 22,
+                      font: "Courier New"
+                    })
+                  ]
+                })
+              )
+            }
           })
         }
 
@@ -3198,8 +3106,238 @@ const ProjectDetailsScreen = () => {
 
       return sections
     }
-  }
 
+    // NEW METHOD: Generate Datalayer document
+    async generateDatalayerDocument() {
+      const children = []
+
+      // Title
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "Datalayer Documentation",
+              bold: true,
+              size: 48,
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 400 }
+        })
+      )
+
+      // Project Title
+      if (this.project?.title) {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: this.project.title,
+                bold: true,
+                size: 32,
+                color: "333333"
+              })
+            ],
+            alignment: "center",
+            spacing: { after: 200 }
+          })
+        )
+      }
+
+      // Underline
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "_".repeat(80),
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 600 }
+        })
+      )
+
+      // Generate Datalayer sections
+      const datalayerSections = this.generateDatalayerSections()
+      children.push(...datalayerSections)
+
+      const doc = new Document({
+        sections: [{
+          properties: {},
+          children: children
+        }]
+      })
+
+      return await Packer.toBlob(doc)
+    }
+
+    // Generate Datalayer sections
+    generateDatalayerSections() {
+      const sections = []
+
+      // Collect all unique datalayer paths and their corresponding Adobe Analytics names
+      const datalayerEntries = new Map()
+
+      // Process each KPI's data to extract datalayer information
+      for (const kpi of this.selectedKPIs) {
+        const kpiId = kpi.kpi_id
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+        const kpiCompleteData = this.completeKpiData[kpiId]
+
+        // Process metrics and their events for datalayer paths
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const datalayerPath = event.datalayer_path
+                const adobeAnalyticsName = event.adobe_analytics_name || event.name || event.event_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+          })
+        }
+
+        // Process dimensions for datalayer paths
+        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+          kpiCompleteData.dimensions.data.forEach((dimension) => {
+            // Check eVars for datalayer paths
+            if (dimension.evars && dimension.evars.data) {
+              dimension.evars.data.forEach((evar) => {
+                const datalayerPath = evar.datalayer_path
+                const adobeAnalyticsName = evar.adobe_analytics_name || evar.name || evar.evar_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+
+            // Check props for datalayer paths
+            if (dimension.properties && dimension.properties.data) {
+              dimension.properties.data.forEach((prop) => {
+                const datalayerPath = prop.datalayer_path
+                const adobeAnalyticsName = prop.adobe_analytics_name || prop.name || prop.property_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+          })
+        }
+      }
+
+      // Generate JSON structures for each unique datalayer path
+      if (datalayerEntries.size > 0) {
+        datalayerEntries.forEach((adobeAnalyticsName, datalayerPath) => {
+          // Add title from Adobe_Analytics_Name
+          sections.push(
+            new Paragraph({
+              children: [
+                new TextRun({
+                  text: adobeAnalyticsName,
+                  bold: true,
+                  size: 20,
+                  color: "2E5F99"
+                })
+              ],
+              spacing: { before: 300, after: 200 }
+            })
+          )
+
+          // Generate and add JSON structure
+          const jsonStructure = this.generateDataLayerJson(datalayerPath)
+          const formattedJson = this.formatJsonForDocument(jsonStructure)
+          
+          // Split the JSON into lines for proper formatting
+          const jsonLines = formattedJson.split('\n')
+          
+          // Create paragraphs for each line to maintain formatting
+          jsonLines.forEach((line, index) => {
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: line,
+                    size: 16,
+                    font: "Courier New",
+                    color: "333333"
+                  })
+                ],
+                spacing: { 
+                  after: index === jsonLines.length - 1 ? 300 : 0,
+                  line: 240 // Single line spacing
+                }
+              })
+            )
+          })
+        })
+      } else {
+        // If no datalayer information found
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No datalayer information available for the selected KPIs.",
+                size: 18,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 300 }
+          })
+        )
+      }
+
+      return sections
+    }
+
+    // Helper method to generate JSON structure from datalayer_path
+    generateDataLayerJson(datalayerPath) {
+      if (!datalayerPath) return {}
+
+      try {
+        // Split the path by dots to create nested structure
+        const pathParts = datalayerPath.split('.')
+        const result = {}
+        
+        // Create nested object structure with empty values
+        let current = result
+        for (let i = 0; i < pathParts.length; i++) {
+          const part = pathParts[i].trim()
+          if (i === pathParts.length - 1) {
+            // Last part gets empty string value
+            current[part] = ""
+          } else {
+            // Intermediate parts get empty object
+            current[part] = {}
+            current = current[part]
+          }
+        }
+        
+        return result
+      } catch (error) {
+        console.error('Error generating JSON from datalayer_path:', error)
+        return { [datalayerPath]: "" }
+      }
+    }
+
+    // Helper method to format JSON with proper indentation for DOCX
+    formatJsonForDocument(jsonObj) {
+      return JSON.stringify(jsonObj, null, 2)
+        .split('\n')
+        .map(line => {
+          // Ensure proper spacing and formatting
+          return line
+        })
+        .join('\n')
+    }
+  }
 
   class ZipExporter {
     constructor() {
@@ -3272,6 +3410,11 @@ const ProjectDetailsScreen = () => {
       const docxBlob = await documentGenerator.generateDocument()
       console.log('DOCX file generated successfully')
 
+      // Generate Datalayer DOCX document
+      console.log('Generating Datalayer DOCX file...')
+      const datalayerBlob = await documentGenerator.generateDatalayerDocument()
+      console.log('Datalayer DOCX file generated successfully')
+
       // Create filenames
       const now = new Date()
       const formattedDate = now.getFullYear() + "_" +
@@ -3283,12 +3426,14 @@ const ProjectDetailsScreen = () => {
       const baseFileName = `${project?.title?.replace(/\s+/g, "_") || "Project"}_${formattedDate}`
       const excelFileName = `${baseFileName}_XDR.xlsx`
       const docxFileName = `${baseFileName}_Adobe_Analytics_Tech_Spec.docx`
+      const datalayerFileName = `${baseFileName}_Datalayer.docx`
       const zipFileName = `${baseFileName}_Export.zip`
 
       // Add files to ZIP
       console.log('Adding files to ZIP...')
       zipExporter.addExcelFile(excelFileName, excelBlob)
       zipExporter.addDocxFile(docxFileName, docxBlob)
+      zipExporter.addDocxFile(datalayerFileName, datalayerBlob)
 
       // Generate and download ZIP
       console.log('Generating ZIP file...')
@@ -4000,6 +4145,7 @@ const ProjectDetailsScreen = () => {
       }
     }
   }
+
   // Modified applyEnhancedWorksheetStyles function to handle different column counts
   const applyEnhancedWorksheetStyles = (ws, rowCount) => {
     if (!ws["!rows"]) ws["!rows"] = []
