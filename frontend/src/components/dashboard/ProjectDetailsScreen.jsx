@@ -66,17 +66,22 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
   }
 }
 
-const fetchKpisByCategory = async (categoryIds) => {
+const fetchKpisByCategory = async (categoryIds, goalIds) => {
   try {
-    // Convert single categoryId to array if needed
+    // Convert single IDs to arrays if needed
     const categoryIdsArray = Array.isArray(categoryIds) ? categoryIds : [categoryIds]
+    const goalIdsArray = Array.isArray(goalIds) ? goalIds : [goalIds]
 
     const response = await fetch(`${API_BASE_URL}/kpi-categories/kpis`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(categoryIdsArray),
+      body: JSON.stringify({
+        kpi_category_ids: categoryIdsArray,
+        kpi_goal_id: goalIdsArray,
+        is_active: true
+      }),
     })
 
     const data = await response.json()
@@ -88,7 +93,7 @@ const fetchKpisByCategory = async (categoryIds) => {
     // Return the data array directly
     return data.data || []
   } catch (error) {
-    console.error(`Error fetching KPIs for categories ${categoryIds}:`, error)
+    console.error(`Error fetching KPIs for categories ${categoryIds} and goals ${goalIds}:`, error)
     return []
   }
 }
@@ -2453,43 +2458,47 @@ const ProjectDetailsScreen = () => {
   }, [selectedGoals])
 
   // Updated useEffect for fetching KPIs when categories are selected
-  useEffect(() => {
-    const loadKpis = async () => {
-      if (!selectedCategories.length) {
-        setKpis([])
-        return
-      }
-
-      setIsLoadingKpis(true)
-      const kpiToCategoryMap = {}
-
-      try {
-        // Extract category IDs from selected categories
-        const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
-
-        if (categoryIds.length > 0) {
-          // Make single API call with all category IDs
-          const fetchedKpis = await fetchKpisByCategory(categoryIds)
-
-          // Map each KPI to its parent categories
-          fetchedKpis.forEach((kpi) => {
-            // For now, map to the first category ID (you might need to adjust this logic)
-            kpiToCategoryMap[kpi.kpi_id] = categoryIds[0]
-          })
-
-          setKpis(fetchedKpis)
-          setKpiCategoryMap(kpiToCategoryMap)
-        }
-      } catch (error) {
-        console.error("Error fetching KPIs:", error)
-        setKpis([])
-      }
-
-      setIsLoadingKpis(false)
+// Updated useEffect for fetching KPIs when categories are selected
+useEffect(() => {
+  const loadKpis = async () => {
+    if (!selectedCategories.length || !selectedGoals.length) {
+      setKpis([])
+      return
     }
 
-    loadKpis()
-  }, [selectedCategories])
+    setIsLoadingKpis(true)
+    const kpiToCategoryMap = {}
+
+    try {
+      // Extract category IDs from selected categories
+      const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
+      
+      // Extract goal IDs from selected goals
+      const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
+
+      if (categoryIds.length > 0 && goalIds.length > 0) {
+        // Make API call with both category IDs and goal IDs
+        const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
+
+        // Map each KPI to its parent category
+        fetchedKpis.forEach((kpi) => {
+          // Map to the category ID from the response
+          kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
+        })
+
+        setKpis(fetchedKpis)
+        setKpiCategoryMap(kpiToCategoryMap)
+      }
+    } catch (error) {
+      console.error("Error fetching KPIs:", error)
+      setKpis([])
+    }
+
+    setIsLoadingKpis(false)
+  }
+
+  loadKpis()
+}, [selectedCategories, selectedGoals]) // Added selectedGoals to the dependency array
 
   // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   useEffect(() => {
