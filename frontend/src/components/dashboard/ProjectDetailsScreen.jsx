@@ -2458,47 +2458,47 @@ const ProjectDetailsScreen = () => {
   }, [selectedGoals])
 
   // Updated useEffect for fetching KPIs when categories are selected
-// Updated useEffect for fetching KPIs when categories are selected
-useEffect(() => {
-  const loadKpis = async () => {
-    if (!selectedCategories.length || !selectedGoals.length) {
-      setKpis([])
-      return
-    }
-
-    setIsLoadingKpis(true)
-    const kpiToCategoryMap = {}
-
-    try {
-      // Extract category IDs from selected categories
-      const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
-      
-      // Extract goal IDs from selected goals
-      const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
-
-      if (categoryIds.length > 0 && goalIds.length > 0) {
-        // Make API call with both category IDs and goal IDs
-        const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
-
-        // Map each KPI to its parent category
-        fetchedKpis.forEach((kpi) => {
-          // Map to the category ID from the response
-          kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
-        })
-
-        setKpis(fetchedKpis)
-        setKpiCategoryMap(kpiToCategoryMap)
+  // Updated useEffect for fetching KPIs when categories are selected
+  useEffect(() => {
+    const loadKpis = async () => {
+      if (!selectedCategories.length || !selectedGoals.length) {
+        setKpis([])
+        return
       }
-    } catch (error) {
-      console.error("Error fetching KPIs:", error)
-      setKpis([])
+
+      setIsLoadingKpis(true)
+      const kpiToCategoryMap = {}
+
+      try {
+        // Extract category IDs from selected categories
+        const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
+
+        // Extract goal IDs from selected goals
+        const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
+
+        if (categoryIds.length > 0 && goalIds.length > 0) {
+          // Make API call with both category IDs and goal IDs
+          const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
+
+          // Map each KPI to its parent category
+          fetchedKpis.forEach((kpi) => {
+            // Map to the category ID from the response
+            kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
+          })
+
+          setKpis(fetchedKpis)
+          setKpiCategoryMap(kpiToCategoryMap)
+        }
+      } catch (error) {
+        console.error("Error fetching KPIs:", error)
+        setKpis([])
+      }
+
+      setIsLoadingKpis(false)
     }
 
-    setIsLoadingKpis(false)
-  }
-
-  loadKpis()
-}, [selectedCategories, selectedGoals]) // Added selectedGoals to the dependency array
+    loadKpis()
+  }, [selectedCategories, selectedGoals]) // Added selectedGoals to the dependency array
 
   // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   useEffect(() => {
@@ -3446,7 +3446,9 @@ useEffect(() => {
       "eVar",
       "Adobe Analytics Name",
       "Status",
-      "Expiration"
+      "Expiration",
+      "Allocation",
+      "Type"
     ]
 
     // Create a data structure to hold all rows
@@ -3461,7 +3463,6 @@ useEffect(() => {
       const storedGoalsString = localStorage.getItem("selectedGoals")
       if (storedGoalsString) {
         storedGoals = JSON.parse(storedGoalsString)
-        console.log("Retrieved goals from localStorage for eVars sheet:", storedGoals)
       }
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
@@ -3469,46 +3470,36 @@ useEffect(() => {
 
     // Use localStorage goals if available, otherwise use state
     const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
-    console.log("Goals to use:", goalsToUse);
 
     // Process each KPI with complete data and prepare rows
     for (const kpi of selectedKPIs) {
       const kpiId = kpi.kpi_id
-      console.log(`\nProcessing KPI: ${kpiId}`);
 
       if (!kpiId || !completeKpiData[kpiId]) {
-        console.log(`No complete data for KPI ${kpiId}`);
         continue
       }
 
       // Get complete data for this KPI
       const kpiCompleteData = completeKpiData[kpiId]
-      console.log(`KPI Complete Data:`, kpiCompleteData);
 
       // Use KPI name from complete data if available, otherwise from selection
       const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
       // Get the KPI categories from complete data
       const kpiCategories = kpiCompleteData.kpi_categories?.data || []
-      console.log(`KPI Categories:`, kpiCategories);
 
       // Process dimensions for eVars
       if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        console.log(`Processing ${kpiCompleteData.dimensions.data.length} dimensions`);
 
         kpiCompleteData.dimensions.data.forEach((dimension, dimIndex) => {
           const dimensionName = dimension.dimension_name || dimension.name || ""
-          console.log(`  Dimension ${dimIndex}: ${dimensionName}`);
 
           // For each dimension, process its eVars
           if (dimension.evars && dimension.evars.data && dimension.evars.data.length > 0) {
-            console.log(`    Found ${dimension.evars.data.length} eVars`);
 
             dimension.evars.data.forEach((evar, evarIndex) => {
               // Get eVar name - check multiple possible fields
               const evarName = evar.evar_name || evar.name || ""
-              console.log(`      eVar ${evarIndex}: ${evarName}`, evar);
-
               if (evarName && !processedEVars.has(evarName)) {
                 processedEVars.add(evarName)
 
@@ -3528,10 +3519,12 @@ useEffect(() => {
                         eVar: evarName,
                         adobe_analytics_name: evar.adobe_analytics_name || "",
                         status: evar.status || "",
-                        expiration: evar.expiration || ""
+                        expiration: evar.expiration || "",
+                        allocation: evar.allocation,
+                        type: evar.type
                       }
 
-                      console.log(`        Adding row:`, row);
+                      console.log(`Adding row:`, evar, row);
                       allRows.push(row)
                     })
                   })
@@ -3545,15 +3538,16 @@ useEffect(() => {
                     eVar: evarName,
                     adobe_analytics_name: evar.adobe_analytics_name || "",
                     status: evar.status || "",
-                    expiration: evar.expiration || ""
+                    expiration: evar.expiration || "",
+                    allocation: evar.allocation,
+                    type: evar.type
                   }
-                  console.log(`        Adding row (no goal/category):`, row);
                   allRows.push(row)
                 }
               }
             })
           } else {
-            console.log(`    No eVars found for dimension ${dimensionName}`);
+            console.log(`No eVars found for dimension ${dimensionName}`);
           }
         })
       } else {
@@ -3613,7 +3607,9 @@ useEffect(() => {
         row.eVar || "",
         row.adobe_analytics_name || "",
         row.status || "",
-        row.expiration || ""
+        row.expiration || "",
+        row.allocation,
+        row.type
       ]
 
       console.log(`Row ${index + 1}:`, rowArray);
@@ -3640,7 +3636,9 @@ useEffect(() => {
       { wch: 15 }, // eVar
       { wch: 25 }, // Adobe Analytics Name
       { wch: 15 }, // Status
-      { wch: 15 }  // Expiration
+      { wch: 15 },  // Expiration
+      { wch: 15 },  // Allocation
+      { wch: 15 }  // Type
     ]
 
     // Apply simplified styles (no rowspan styling needed)
@@ -3869,7 +3867,9 @@ useEffect(() => {
       "Metric",
       "Event",
       "Name",
-      "Type"
+      "Type",
+      "Visibility",
+      "Unique Event Recording"
     ]
 
     // Create a data structure to hold all rows
@@ -3884,7 +3884,6 @@ useEffect(() => {
       const storedGoalsString = localStorage.getItem("selectedGoals")
       if (storedGoalsString) {
         storedGoals = JSON.parse(storedGoalsString)
-        console.log("Retrieved goals from localStorage for events sheet:", storedGoals)
       }
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
@@ -3926,7 +3925,8 @@ useEffect(() => {
 
                   kpiCategories.forEach((category) => {
                     const categoryName = category.name || ""
-
+                    console.log('events2', event.visibility, event.unique_event_recording)
+                    console.log('events', event)
                     allRows.push({
                       goal: goalName,
                       category: categoryName,
@@ -3934,7 +3934,9 @@ useEffect(() => {
                       metric: metricName,
                       event: eventName,
                       name: event.adobe_analytics_name || event.name || eventName,
-                      type: event.type || ""
+                      type: event.type || "",
+                      visibility: event.visibility ? String(event.visibility) : "N/A",
+                      unique_event_recording: event.unique_event_recording ? String(event.unique_event_recording) : "N/A"
                     })
                   })
                 })
@@ -3992,7 +3994,9 @@ useEffect(() => {
       // Add the remaining required fields
       rowArray.push(
         row.name,
-        row.type
+        row.type,
+        row.visibility,
+        row.unique_event_recording
       )
 
       data.push(rowArray)
@@ -4014,7 +4018,9 @@ useEffect(() => {
       { wch: 15 }, // Metric
       { wch: 15 }, // Event
       { wch: 25 }, // Name
-      { wch: 15 }  // Type
+      { wch: 15 }, // Type
+      { wch: 15 }, // Visibility
+      { wch: 20 }  // Unique Event Recording
     ]
 
     // Apply simplified styles (no rowspan styling needed)
