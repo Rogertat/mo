@@ -915,6 +915,31 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(event, 'Type') and event.Type is not None:
                     event_dict["type"] = event.Type
+
+                if hasattr(event, 'visibility') and event.visibility is not None:
+                    event_dict["visibility"] = event.visibility
+                
+                if hasattr(event, 'tech_spec_trigger') and event.tech_spec_trigger is not None:
+                    event_dict["tech_spec_trigger"] = event.tech_spec_trigger
+                
+                if hasattr(event, 'tech_spec_metric') and event.tech_spec_metric is not None:
+                    event_dict["tech_spec_metric"] = event.tech_spec_metric
+                
+                if hasattr(event, 'tech_spec_dimension') and event.tech_spec_dimension is not None:
+                    event_dict["tech_spec_dimension"] = event.tech_spec_dimension
+                
+                if hasattr(event, 'datalayer_trigger') and event.datalayer_trigger is not None:
+                    event_dict["datalayer_trigger"] = event.datalayer_trigger
+                
+                if hasattr(event, 'datalayer_event_name') and event.datalayer_event_name is not None:
+                    event_dict["datalayer_event_name"] = event.datalayer_event_name
+                
+                if hasattr(event, 'datalayer_path') and event.datalayer_path is not None:
+                    event_dict["datalayer_path"] = event.datalayer_path
+
+                if hasattr(event, 'unique_event_recording') and event.unique_event_recording is not None:
+                    event_dict["unique_event_recording"] = event.unique_event_recording
+
             except Exception as e:
                 print(f"Error processing event properties for event {event.id}: {str(e)}")
                 
@@ -999,6 +1024,12 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(evar, 'KeyNotes') and evar.KeyNotes is not None:
                     evar_dict["key_notes"] = evar.KeyNotes
+
+                if hasattr(evar, 'allocation') and evar.allocation is not None:
+                    evar_dict["allocation"] = evar.allocation
+                
+                if hasattr(evar, 'type') and evar.type is not None:
+                    evar_dict["type"] = evar.type
             except Exception as e:
                 print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
@@ -1152,16 +1183,18 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
     # 4. Store a summary record instead of the entire hierarchy
     try:
         # Delete any existing records for this KPI and project
-        try:
-            db.query(KpiStructuredDetailsDB).filter(
-                KpiStructuredDetailsDB.kpi_id == kpi_id,
-                KpiStructuredDetailsDB.project_id == project_id
-            ).delete()
-            db.commit()
-            print(f"Deleted existing records for KPI {kpi_id} and Project {project_id}")
-        except Exception as del_error:
-            db.rollback()
-            print(f"Error deleting records: {str(del_error)}")
+        # try:
+        #     db.query(KpiStructuredDetailsDB).filter(
+        #         KpiStructuredDetailsDB.kpi_id == kpi_id,
+        #         KpiStructuredDetailsDB.project_id == project_id
+        #     ).delete()
+        #     db.commit()
+        #     print(f"Deleted existing records for KPI {kpi_id} and Project {project_id}")
+        # except Exception as del_error:
+        #     db.rollback()
+        #     print(f"Error deleting records: {str(del_error)}")
+        # Skip deletion - keep existing records
+        print(f"Keeping existing records for KPI {kpi_id} and Project {project_id}")
                 
         # Store just one record with summary information to avoid lock timeouts
         if metric_result and dimension_result:
@@ -1173,20 +1206,42 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
             event_id = None
             event_name = None
             event_type = None
+            event_visibility = None
+            event_tech_spec_trigger = None
+            event_tech_spec_metric = None
+            event_tech_spec_dimension = None
+            event_datalayer_trigger = None
+            event_datalayer_event_name = None
+            event_datalayer_path = None
+            event_unique_event_recording = None
             if primary_metric["events"]["count"] > 0:
                 main_event = primary_metric["events"]["data"][0]
                 event_id = main_event["id"]
                 event_name = main_event["name"]
                 event_type = main_event.get("type", None)
-            
-            # Get main eVar if available
+                # Extract new event columns
+                event_visibility = main_event.get("visibility", None)
+                event_tech_spec_trigger = main_event.get("tech_spec_trigger", None)
+                event_tech_spec_metric = main_event.get("tech_spec_metric", None)
+                event_tech_spec_dimension = main_event.get("tech_spec_dimension", None)
+                event_datalayer_trigger = main_event.get("datalayer_trigger", None)
+                event_datalayer_event_name = main_event.get("datalayer_event_name", None)
+                event_datalayer_path = main_event.get("datalayer_path", None)
+                event_unique_event_recording = main_event.get("unique_event_recording", None)
+
+            # Get main eVar if available with new columns
             evar_id = None
             evar_name = None
+            evar_allocation = None
+            evar_type = None
             if primary_dimension["evars"]["count"] > 0:
                 main_evar = primary_dimension["evars"]["data"][0]
                 evar_id = main_evar["id"]
                 evar_name = main_evar["name"]
-            
+                # Extract new evar columns
+                evar_allocation = main_evar.get("allocation", None)
+                evar_type = main_evar.get("type", None)
+
             # Get main property if available
             property_id = None
             property_name = None
@@ -1194,28 +1249,25 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 main_property = primary_dimension["properties"]["data"][0]
                 property_id = main_property["id"]
                 property_name = main_property["name"]
-            
+
             # Get primary category and goal if available
             kpi_category_id = None
             kpi_category_name = None
             if kpi_categories_list:
                 kpi_category_id = kpi_categories_list[0]["id"]
                 kpi_category_name = kpi_categories_list[0]["name"]
-                
             goal_id = None
             goal_name = None
             if goals_list:
                 goal_id = goals_list[0]["id"]
                 goal_name = goals_list[0]["name"]
-            
-            # Create a new record using the ORM instead of raw SQL
-            # This is simpler and less error-prone
+
+            # Create a new record using the ORM with ALL columns including new ones
             record = KpiStructuredDetailsDB(
                 # KPI details
                 kpi_id=kpi_id,
                 kpi_name=kpi.name,
                 is_kpi_active=kpi.is_active,
-                
                 # Project details
                 project_id=project_id,
                 project_title=project.title,
@@ -1225,65 +1277,62 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 project_platform=project.project_platform,
                 project_environment=project.project_environment,
                 project_analytics_tool=project.project_analytics_tool,
-                
                 # KPI Category mapping
                 kpi_category_id=kpi_category_id,
                 kpi_category_name=kpi_category_name,
-                
                 # Goal mapping
                 goal_id=goal_id,
                 goal_name=goal_name,
-                
                 # Metric details
                 metric_id=primary_metric["id"],
                 metric_name=primary_metric["name"],
                 is_metric_active=primary_metric["is_active"],
                 events_count=primary_metric["events"]["count"],
-                
                 # Dimension details
                 dimension_id=primary_dimension["id"],
                 dimension_name=primary_dimension["name"],
                 is_dimension_active=primary_dimension["is_active"],
                 evars_count=primary_dimension["evars"]["count"],
                 properties_count=primary_dimension["properties"]["count"],
-                
-                # Event details
+                # Event details (existing)
                 event_id=event_id,
                 event_name=event_name,
                 event_type=event_type,
-                
-                # eVar details
+                # NEW Event details
+                event_visibility=event_visibility,
+                event_tech_spec_trigger=event_tech_spec_trigger,
+                event_tech_spec_metric=event_tech_spec_metric,
+                event_tech_spec_dimension=event_tech_spec_dimension,
+                event_datalayer_trigger=event_datalayer_trigger,
+                event_datalayer_event_name=event_datalayer_event_name,
+                event_datalayer_path=event_datalayer_path,
+                event_unique_event_recording=event_unique_event_recording,
+                # eVar details (existing)
                 evar_id=evar_id,
                 evar_name=evar_name,
-                
+                # NEW eVar details
+                evar_allocation=evar_allocation,
+                evar_type=evar_type,
                 # Property details
                 property_id=property_id,
                 property_name=property_name
             )
-            
-            # Add and commit in a single transaction
             db.add(record)
             db.commit()
             print(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
-            
             # Verify storage
             verification_count = db.query(KpiStructuredDetailsDB).filter(
                 KpiStructuredDetailsDB.kpi_id == kpi_id,
                 KpiStructuredDetailsDB.project_id == project_id
             ).count()
             print(f"Verification count: {verification_count} records found")
-            
     except Exception as e:
         # Log error but don't fail the request
         print(f"Error saving KPI structured details to database: {str(e)}")
         print(traceback.format_exc())
         # Roll back in case of error
         db.rollback()
-    
     return result
-# Add this to mapping_routes.py after the get_complete_kpi_details function
-
-# Add these endpoints to mapping_routes.py
 
 @router.get("/api/kpi-structured-details", response_model=Dict)
 def get_all_structured_kpi_details(
