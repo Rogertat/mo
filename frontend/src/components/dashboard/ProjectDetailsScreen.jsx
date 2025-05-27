@@ -3422,31 +3422,24 @@ const ProjectDetailsScreen = () => {
 
   // Create eVars sheet with complete details data and rowspan approach
   const createEvarsSheet = (wb) => {
-    // Headers for eVars sheet
+    // Headers for eVars sheet - only the required columns
     const headers = [
       "Goal",
-      "KPI Category",
+      "KPI Category", 
       "KPI",
-      // "Metric",
       "Dimension",
       "eVar",
-      "Context",
       "Adobe Analytics Name",
       "Status",
-      "Expiration",
-      "Platforms",
-      "Description",
-      "Where & When to Set",
-      "Set Example",
-      "Key Notes",
+      "Expiration"
     ]
-
+  
     // Create a data structure to hold all rows
     const allRows = []
-
+  
     // Track which eVars we've already processed to avoid duplicates
     const processedEVars = new Set()
-
+  
     // Get selected goals from localStorage first, fall back to state if not available
     let storedGoals = []
     try {
@@ -3458,61 +3451,54 @@ const ProjectDetailsScreen = () => {
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
     }
-
+  
     // Use localStorage goals if available, otherwise use state
     const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
-
+  
     // Process each KPI with complete data and prepare rows
     for (const kpi of selectedKPIs) {
       const kpiId = kpi.kpi_id
       if (!kpiId || !completeKpiData[kpiId]) continue
-
+  
       // Get complete data for this KPI
       const kpiCompleteData = completeKpiData[kpiId]
-
+  
       // Use KPI name from complete data if available, otherwise from selection
       const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
-
+  
       // Get the KPI categories from complete data
       const kpiCategories = kpiCompleteData.kpi_categories?.data || []
-
+  
       // Process dimensions for eVars
       if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
         kpiCompleteData.dimensions.data.forEach((dimension) => {
           const dimensionName = dimension.name || ""
-
+  
           // For each dimension, process its eVars
           if (dimension.evars && dimension.evars.data) {
             dimension.evars.data.forEach((evar) => {
               const evarName = evar.evar_name || evar.name || ""
-
+  
               if (evarName && !processedEVars.has(evarName)) {
                 processedEVars.add(evarName)
-
+  
                 // For each eVar, create rows for goal+category combinations
                 // We'll structure this to facilitate rowspan
                 goalsToUse.forEach((goal) => {
                   const goalName = goal.name || ""
-
+  
                   kpiCategories.forEach((category) => {
                     const categoryName = category.name || ""
-
+  
                     allRows.push({
                       goal: goalName,
                       category: categoryName,
                       kpi: kpiName,
-                      metric: "",
                       dimension: dimensionName,
                       eVar: evarName,
-                      context: evar.context || "",
                       adobe_analytics_name: evar.adobe_analytics_name || "",
                       status: evar.status || "",
-                      expiration: evar.expiration || "",
-                      platforms: kpiCompleteData.project?.project_platform || "",
-                      description: evar.description || "",
-                      where_when_to_set: evar.where_when_to_set || "",
-                      setExample: evar.set_example || "",
-                      keyNotes: evar.key_notes || "",
+                      expiration: evar.expiration || ""
                     })
                   })
                 })
@@ -3522,35 +3508,28 @@ const ProjectDetailsScreen = () => {
         })
       }
     }
-
+  
     // Add manually added eVars
     selectedEVars.forEach((evarName) => {
       if (!processedEVars.has(evarName)) {
         processedEVars.add(evarName)
-
+  
         // For custom eVars, add one row with project details
         if (project) {
           allRows.push({
             goal: "",
             category: "",
             kpi: "",
-            metric: "",
             dimension: "",
             eVar: evarName,
-            context: "",
             adobe_analytics_name: "",
             status: "",
-            expiration: "",
-            platforms: project.project_platform || "",
-            description: "",
-            where_when_to_set: "",
-            setExample: "",
-            keyNotes: "",
+            expiration: ""
           })
         }
       }
     })
-
+  
     // Sort the rows for better grouping
     allRows.sort((a, b) => {
       // Sort by goal, category, kpi, dimension, eVar
@@ -3560,88 +3539,72 @@ const ProjectDetailsScreen = () => {
       if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
       return a.eVar.localeCompare(b.eVar)
     })
-
+  
     // Set up initial data with headers
     const data = [headers]
-
+  
     // Track previous values for rowspan
     let prevGoal = null
     let prevCategory = null
     let prevKpi = null
     let prevDimension = null
-
+  
     // Convert structured data to array format
     allRows.forEach((row) => {
       const rowArray = []
-
+  
       // Goal (only print if different from previous)
       rowArray.push(row.goal !== prevGoal ? row.goal : "")
       prevGoal = row.goal
-
+  
       // KPI Category (only print if different from previous or if goal changed)
       rowArray.push(row.category !== prevCategory || row.goal !== prevGoal ? row.category : "")
       prevCategory = row.category
-
+  
       // KPI (only print if different from previous or if category changed)
       rowArray.push(row.kpi !== prevKpi || row.category !== prevCategory ? row.kpi : "")
       prevKpi = row.kpi
-
-      // Metric (always empty for eVars)
-      // rowArray.push('');
-
+  
       // Dimension (only print if different from previous or if kpi changed)
       rowArray.push(row.dimension !== prevDimension || row.kpi !== prevKpi ? row.dimension : "")
       prevDimension = row.dimension
-
+  
       // eVar (always print)
       rowArray.push(row.eVar)
-
-      // Add the rest of the fields
+  
+      // Add the remaining required fields
       rowArray.push(
-        row.context,
         row.adobe_analytics_name,
         row.status,
-        row.expiration,
-        row.platforms,
-        row.description,
-        row.where_when_to_set,
-        row.setExample,
-        row.keyNotes,
+        row.expiration
       )
-
+  
       data.push(rowArray)
     })
-
+  
     // If no data, add an empty row
     if (data.length === 1) {
       data.push(Array(headers.length).fill(""))
     }
-
+  
     // Create worksheet
     const ws = XLSX.utils.aoa_to_sheet(data)
-
-    // Set column widths
+  
+    // Set column widths - updated for the new column structure
     ws["!cols"] = [
       { wch: 25 }, // Goal
       { wch: 20 }, // KPI Category
       { wch: 25 }, // KPI
-      // { wch: 15 },  // Metric
       { wch: 20 }, // Dimension
       { wch: 15 }, // eVar
-      { wch: 20 }, // Context
       { wch: 25 }, // Adobe Analytics Name
       { wch: 15 }, // Status
-      { wch: 15 }, // Expiration
-      { wch: 15 }, // Platforms
-      { wch: 30 }, // Description
-      { wch: 30 }, // Where & When to Set
-      { wch: 20 }, // Set Example
-      { wch: 25 }, // Key Notes
+      { wch: 15 }  // Expiration
     ]
-
+  
     // Apply enhanced styles to the worksheet with visual rowspan effect
     applyEnhancedWorksheetStyles(ws, data.length)
-
+  
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "eVars")
   }
@@ -3878,31 +3841,23 @@ const ProjectDetailsScreen = () => {
 
   // Modified createEventsSheet function to use localStorage goals
   const createEventsSheet = (wb) => {
-    // Headers for events sheet
+    // Headers for events sheet - only the required columns
     const headers = [
       "Goal",
       "KPI Category",
       "KPI",
       "Metric",
-      // "Dimension",
       "Event",
-      "Context",
-      "Adobe Analytics Name",
-      "Status",
-      "Type",
-      "Platforms",
-      "Description",
-      "Where & When to Set",
-      "Set Example",
-      "Key Notes",
+      "Name",
+      "Type"
     ]
-
+  
     // Create a data structure to hold all rows
     const allRows = []
-
+  
     // Track which events we've already processed
     const processedEvents = new Set()
-
+  
     // Get selected goals from localStorage first, fall back to state if not available
     let storedGoals = []
     try {
@@ -3914,60 +3869,52 @@ const ProjectDetailsScreen = () => {
     } catch (error) {
       console.error("Error retrieving goals from localStorage:", error)
     }
-
+  
     // Use localStorage goals if available, otherwise use state
     const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
-
+  
     // Process each KPI with complete data
     for (const kpi of selectedKPIs) {
       const kpiId = kpi.kpi_id
       if (!kpiId || !completeKpiData[kpiId]) continue
-
+  
       // Get complete data for this KPI
       const kpiCompleteData = completeKpiData[kpiId]
-
+  
       // Use KPI name from complete data if available, otherwise from selection
       const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
-
+  
       // Get the KPI categories from complete data
       const kpiCategories = kpiCompleteData.kpi_categories?.data || []
-
+  
       // Process metrics for events
       if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
         kpiCompleteData.metrics.data.forEach((metric) => {
           const metricName = metric.name || metric.metric_name || ""
-
+  
           // For each metric, process its events
           if (metric.events && metric.events.data) {
             metric.events.data.forEach((event) => {
               const eventName = event.event_name || event.name || ""
-
+  
               if (eventName && !processedEvents.has(eventName)) {
                 processedEvents.add(eventName)
-
+  
                 // For each event, create rows for goal+category combinations
                 goalsToUse.forEach((goal) => {
                   const goalName = goal.name || ""
-
+  
                   kpiCategories.forEach((category) => {
                     const categoryName = category.name || ""
-
+  
                     allRows.push({
                       goal: goalName,
                       category: categoryName,
                       kpi: kpiName,
                       metric: metricName,
-                      // dimension: '',
                       event: eventName,
-                      context: event.context || "",
-                      adobe_analytics_name: event.adobe_analytics_name || "",
-                      status: event.status || "",
-                      type: event.type || "",
-                      platforms: kpiCompleteData.project?.project_platform || "",
-                      description: event.description || "",
-                      where_when_to_set: event.where_when_to_set || "",
-                      setExample: event.set_example || "",
-                      keyNotes: event.key_notes || "",
+                      name: event.adobe_analytics_name || event.name || eventName,
+                      type: event.type || ""
                     })
                   })
                 })
@@ -3977,12 +3924,12 @@ const ProjectDetailsScreen = () => {
         })
       }
     }
-
+  
     // Add manually added events
     selectedEvents.forEach((eventName) => {
       if (!processedEvents.has(eventName)) {
         processedEvents.add(eventName)
-
+  
         // For custom events, add one row with project details
         if (project) {
           allRows.push({
@@ -3990,22 +3937,14 @@ const ProjectDetailsScreen = () => {
             category: "",
             kpi: "",
             metric: "",
-            dimension: "",
             event: eventName,
-            context: "",
-            adobe_analytics_name: "",
-            status: "",
-            type: "",
-            platforms: project.project_platform || "",
-            description: "",
-            where_when_to_set: "",
-            setExample: "",
-            keyNotes: "",
+            name: eventName,
+            type: ""
           })
         }
       }
     })
-
+  
     // Sort the rows for better grouping
     allRows.sort((a, b) => {
       // Sort by goal, category, kpi, metric, event
@@ -4015,207 +3954,308 @@ const ProjectDetailsScreen = () => {
       if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
       return a.event.localeCompare(b.event)
     })
-
+  
     // Set up initial data with headers
     const data = [headers]
-
+  
     // Track previous values for rowspan
     let prevGoal = null
     let prevCategory = null
     let prevKpi = null
     let prevMetric = null
-
+  
     // Convert structured data to array format
     allRows.forEach((row) => {
       const rowArray = []
-
+  
       // Goal (only print if different from previous)
       rowArray.push(row.goal !== prevGoal ? row.goal : "")
       prevGoal = row.goal
-
+  
       // KPI Category (only print if different from previous or if goal changed)
       rowArray.push(row.category !== prevCategory || row.goal !== prevGoal ? row.category : "")
       prevCategory = row.category
-
+  
       // KPI (only print if different from previous or if category changed)
       rowArray.push(row.kpi !== prevKpi || row.category !== prevCategory ? row.kpi : "")
       prevKpi = row.kpi
-
+  
       // Metric (only print if different from previous or if kpi changed)
       rowArray.push(row.metric !== prevMetric || row.kpi !== prevKpi ? row.metric : "")
       prevMetric = row.metric
-
-      // Dimension (always empty for events)
-      // rowArray.push('');
-
+  
       // Event (always print)
       rowArray.push(row.event)
-
-      // Add the rest of the fields
+  
+      // Add the remaining required fields
       rowArray.push(
-        row.context,
-        row.adobe_analytics_name,
-        row.status,
-        row.type,
-        row.platforms,
-        row.description,
-        row.where_when_to_set,
-        row.setExample,
-        row.keyNotes,
+        row.name,
+        row.type
       )
-
+  
       data.push(rowArray)
     })
-
+  
     // If no data, add an empty row
     if (data.length === 1) {
       data.push(Array(headers.length).fill(""))
     }
-
+  
     // Create worksheet
     const ws = XLSX.utils.aoa_to_sheet(data)
-
-    // Set column widths
+  
+    // Set column widths - updated for the new column structure
     ws["!cols"] = [
       { wch: 25 }, // Goal
       { wch: 20 }, // KPI Category
       { wch: 25 }, // KPI
       { wch: 15 }, // Metric
-      // { wch: 20 },  // Dimension
       { wch: 15 }, // Event
-      { wch: 20 }, // Context
-      { wch: 25 }, // Adobe Analytics Name
-      { wch: 15 }, // Status
-      { wch: 15 }, // Type
-      { wch: 15 }, // Platforms
-      { wch: 30 }, // Description
-      { wch: 30 }, // Where & When to Set
-      { wch: 20 }, // Set Example
-      { wch: 25 }, // Key Notes
+      { wch: 25 }, // Name
+      { wch: 15 }  // Type
     ]
-
+  
     // Apply enhanced styles to the worksheet with visual rowspan effect
-    applyEnhancedWorksheetStyles(ws, data.length)
-
+    // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
+    applyEnhancedWorksheetStylesForEvents(ws, data.length)
+  
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "events")
   }
 
-  // Enhanced function to apply styles to worksheet cells with visual rowspan effect
-  const applyEnhancedWorksheetStyles = (ws, rowCount) => {
-    if (!ws["!rows"]) ws["!rows"] = []
+  // Modified applyEnhancedWorksheetStyles function to handle different column counts
+const applyEnhancedWorksheetStyles = (ws, rowCount) => {
+  if (!ws["!rows"]) ws["!rows"] = []
 
-    // Set header row height
-    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+  // Set header row height
+  ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
 
-    // Get the range of cells in the worksheet
-    const range = XLSX.utils.decode_range(ws["!ref"])
+  // Get the range of cells in the worksheet
+  const range = XLSX.utils.decode_range(ws["!ref"])
 
-    // We need to track the cell content to determine rowspan visually
-    const cellContent = {}
-    const isEmptyCell = {}
+  // We need to track the cell content to determine rowspan visually
+  const cellContent = {}
+  const isEmptyCell = {}
 
-    // First pass: capture cell content for first 5 columns (the grouping columns)
-    for (let R = 1; R <= range.e.r; ++R) {
-      for (let C = 0; C <= 4; ++C) {
-        // 0-4 are the rowspan columns
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
+  // Determine the number of rowspan columns based on the sheet content
+  // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
+  const rowspanColumns = 4
 
-        if (ws[cell_ref]) {
-          // Store cell content
-          cellContent[cell_ref] = ws[cell_ref].v || ""
-          isEmptyCell[cell_ref] = !cellContent[cell_ref]
-        } else {
-          isEmptyCell[cell_ref] = true
-        }
-      }
-    }
+  // First pass: capture cell content for rowspan columns
+  for (let R = 1; R <= range.e.r; ++R) {
+    for (let C = 0; C < rowspanColumns; ++C) {
+      const cell_address = { c: C, r: R }
+      const cell_ref = XLSX.utils.encode_cell(cell_address)
 
-    // Style all cells in the worksheet
-    for (let R = 0; R <= range.e.r; ++R) {
-      // Add row height for data rows
-      if (R > 0) {
-        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
-      }
-
-      for (let C = 0; C <= range.e.c; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
-
-        if (!ws[cell_ref]) {
-          ws[cell_ref] = { v: "", t: "s" }
-        }
-
-        // Create style object if it doesn't exist
-        if (!ws[cell_ref].s) ws[cell_ref].s = {}
-
-        // Apply default cell styling
-        ws[cell_ref].s = {
-          ...ws[cell_ref].s,
-          border: {
-            top: { style: "thin", color: { rgb: "D3D3D3" } },
-            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-            left: { style: "thin", color: { rgb: "D3D3D3" } },
-            right: { style: "thin", color: { rgb: "D3D3D3" } },
-          },
-          alignment: {
-            vertical: "center",
-            wrapText: true,
-          },
-          font: { name: "Calibri", sz: 11 },
-        }
-
-        // Header row - Apply special styling
-        if (R === 0) {
-          ws[cell_ref].s = {
-            ...ws[cell_ref].s,
-            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-            font: {
-              name: "Calibri",
-              sz: 12,
-              bold: true,
-              color: { rgb: "FFFFFF" }, // White text
-            },
-            alignment: {
-              horizontal: "center",
-              vertical: "center",
-            },
-          }
-        }
-        // For rowspan columns (0-4)
-        else if (C <= 4 && R > 0) {
-          // For empty cells that are part of rowspan
-          if (isEmptyCell[cell_ref]) {
-            // Make them visually part of the previous cell with same value
-            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
-
-            // Add subtle middle border to show continuity
-            ws[cell_ref].s.border.top = { style: "none" }
-            if (R < range.e.r) {
-              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
-              if (isEmptyCell[cell_ref_below]) {
-                ws[cell_ref].s.border.bottom = { style: "none" }
-              }
-            }
-          }
-          // For cells that contain values
-          else {
-            // Highlight the grouped headers
-            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
-            ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
-          }
-        }
-        // Alternating row colors for better readability (for non-rowspan columns)
-        else if (R % 2 === 1) {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-        } else {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
-        }
+      if (ws[cell_ref]) {
+        // Store cell content
+        cellContent[cell_ref] = ws[cell_ref].v || ""
+        isEmptyCell[cell_ref] = !cellContent[cell_ref]
+      } else {
+        isEmptyCell[cell_ref] = true
       }
     }
   }
 
+  // Style all cells in the worksheet
+  for (let R = 0; R <= range.e.r; ++R) {
+    // Add row height for data rows
+    if (R > 0) {
+      ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+    }
+
+    for (let C = 0; C <= range.e.c; ++C) {
+      const cell_address = { c: C, r: R }
+      const cell_ref = XLSX.utils.encode_cell(cell_address)
+
+      if (!ws[cell_ref]) {
+        ws[cell_ref] = { v: "", t: "s" }
+      }
+
+      // Create style object if it doesn't exist
+      if (!ws[cell_ref].s) ws[cell_ref].s = {}
+
+      // Apply default cell styling
+      ws[cell_ref].s = {
+        ...ws[cell_ref].s,
+        border: {
+          top: { style: "thin", color: { rgb: "D3D3D3" } },
+          bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+          left: { style: "thin", color: { rgb: "D3D3D3" } },
+          right: { style: "thin", color: { rgb: "D3D3D3" } },
+        },
+        alignment: {
+          vertical: "center",
+          wrapText: true,
+        },
+        font: { name: "Calibri", sz: 11 },
+      }
+
+      // Header row - Apply special styling
+      if (R === 0) {
+        ws[cell_ref].s = {
+          ...ws[cell_ref].s,
+          fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+          font: {
+            name: "Calibri",
+            sz: 12,
+            bold: true,
+            color: { rgb: "FFFFFF" }, // White text
+          },
+          alignment: {
+            horizontal: "center",
+            vertical: "center",
+          },
+        }
+      }
+      // For rowspan columns (0 to rowspanColumns-1)
+      else if (C < rowspanColumns && R > 0) {
+        // For empty cells that are part of rowspan
+        if (isEmptyCell[cell_ref]) {
+          // Make them visually part of the previous cell with same value
+          ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+
+          // Add subtle middle border to show continuity
+          ws[cell_ref].s.border.top = { style: "none" }
+          if (R < range.e.r) {
+            const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+            if (isEmptyCell[cell_ref_below]) {
+              ws[cell_ref].s.border.bottom = { style: "none" }
+            }
+          }
+        }
+        // For cells that contain values
+        else {
+          // Highlight the grouped headers
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+          ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+        }
+      }
+      // Alternating row colors for better readability (for non-rowspan columns)
+      else if (R % 2 === 1) {
+        ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+      } else {
+        ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+      }
+    }
+  }
+}
+
+const applyEnhancedWorksheetStylesForEvents = (ws, rowCount) => {
+  if (!ws["!rows"]) ws["!rows"] = []
+
+  // Set header row height
+  ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+
+  // Get the range of cells in the worksheet
+  const range = XLSX.utils.decode_range(ws["!ref"])
+
+  // We need to track the cell content to determine rowspan visually
+  const cellContent = {}
+  const isEmptyCell = {}
+
+  // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
+  const rowspanColumns = 4
+
+  // First pass: capture cell content for rowspan columns
+  for (let R = 1; R <= range.e.r; ++R) {
+    for (let C = 0; C < rowspanColumns; ++C) {
+      const cell_address = { c: C, r: R }
+      const cell_ref = XLSX.utils.encode_cell(cell_address)
+
+      if (ws[cell_ref]) {
+        // Store cell content
+        cellContent[cell_ref] = ws[cell_ref].v || ""
+        isEmptyCell[cell_ref] = !cellContent[cell_ref]
+      } else {
+        isEmptyCell[cell_ref] = true
+      }
+    }
+  }
+
+  // Style all cells in the worksheet
+  for (let R = 0; R <= range.e.r; ++R) {
+    // Add row height for data rows
+    if (R > 0) {
+      ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+    }
+
+    for (let C = 0; C <= range.e.c; ++C) {
+      const cell_address = { c: C, r: R }
+      const cell_ref = XLSX.utils.encode_cell(cell_address)
+
+      if (!ws[cell_ref]) {
+        ws[cell_ref] = { v: "", t: "s" }
+      }
+
+      // Create style object if it doesn't exist
+      if (!ws[cell_ref].s) ws[cell_ref].s = {}
+
+      // Apply default cell styling
+      ws[cell_ref].s = {
+        ...ws[cell_ref].s,
+        border: {
+          top: { style: "thin", color: { rgb: "D3D3D3" } },
+          bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+          left: { style: "thin", color: { rgb: "D3D3D3" } },
+          right: { style: "thin", color: { rgb: "D3D3D3" } },
+        },
+        alignment: {
+          vertical: "center",
+          wrapText: true,
+        },
+        font: { name: "Calibri", sz: 11 },
+      }
+
+      // Header row - Apply special styling
+      if (R === 0) {
+        ws[cell_ref].s = {
+          ...ws[cell_ref].s,
+          fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+          font: {
+            name: "Calibri",
+            sz: 12,
+            bold: true,
+            color: { rgb: "FFFFFF" }, // White text
+          },
+          alignment: {
+            horizontal: "center",
+            vertical: "center",
+          },
+        }
+      }
+      // For rowspan columns (0 to rowspanColumns-1)
+      else if (C < rowspanColumns && R > 0) {
+        // For empty cells that are part of rowspan
+        if (isEmptyCell[cell_ref]) {
+          // Make them visually part of the previous cell with same value
+          ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+
+          // Add subtle middle border to show continuity
+          ws[cell_ref].s.border.top = { style: "none" }
+          if (R < range.e.r) {
+            const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+            if (isEmptyCell[cell_ref_below]) {
+              ws[cell_ref].s.border.bottom = { style: "none" }
+            }
+          }
+        }
+        // For cells that contain values
+        else {
+          // Highlight the grouped headers
+          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+          ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+        }
+      }
+      // Alternating row colors for better readability (for non-rowspan columns)
+      else if (R % 2 === 1) {
+        ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+      } else {
+        ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+      }
+    }
+  }
+}
   // Enhanced function to apply styles to worksheet cells
   const applyWorksheetStyles = (ws, rowCount) => {
     if (!ws["!rows"]) ws["!rows"] = []
