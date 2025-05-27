@@ -49,7 +49,7 @@ class GoalDB(SQLModel, table=True):
     __tablename__ = "goals"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -94,7 +94,7 @@ class TypeDB(SQLModel, table=True):
     __tablename__ = "types"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
 
 # Metric model
@@ -102,7 +102,7 @@ class MetricDB(SQLModel, table=True):
     __tablename__ = "metrics"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -115,7 +115,7 @@ class DimensionDB(SQLModel, table=True):
     __tablename__ = "dimensions"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -129,7 +129,7 @@ class EvarDB(SQLModel, table=True):
     __tablename__ = "evars"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     Context: Optional[str] = Field(default=None, max_length=255)
     Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
@@ -150,7 +150,7 @@ class PropertyDB(SQLModel, table=True):
     __tablename__ = "properties"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: str = Field(max_length=255, unique=True, index=True)
+    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     Context: Optional[str] = Field(default=None, max_length=255)
     Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
