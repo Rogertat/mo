@@ -140,6 +140,8 @@ class EvarDB(SQLModel, table=True):
     WhereWhenToSet: Optional[str] = Field(default=None, max_length=1000)
     SetExample: Optional[str] = Field(default=None, max_length=1000)
     KeyNotes: Optional[str] = Field(default=None, max_length=1000)
+    allocation: Optional[str] = Field(default=None, max_length=255)
+    type: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
     dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="evar")
@@ -183,6 +185,14 @@ class EventDB(SQLModel, table=True):
     SetExample: Optional[str] = Field(default=None, max_length=1000)
     KeyNotes: Optional[str] = Field(default=None, max_length=1000)
     Type: Optional[str] = Field(default=None, max_length=255)
+    visibility: Optional[str] = Field(default=None, max_length=255)
+    tech_spec_trigger: Optional[str] = Field(default=None, max_length=255)
+    tech_spec_metric: Optional[str] = Field(default=None, max_length=255)
+    tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
+    datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
+    datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
+    datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
@@ -368,10 +378,20 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event_id: Optional[int] = Field(default=None, foreign_key="events.id")
     event_name: Optional[str] = Field(default=None, max_length=255)
     event_type: Optional[str] = Field(default=None, max_length=100)
+    event_visibility: Optional[str] = Field(default=None, max_length=255)
+    event_tech_spec_trigger: Optional[str] = Field(default=None, max_length=255)
+    event_tech_spec_metric: Optional[str] = Field(default=None, max_length=255)
+    event_tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
+    event_datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
+    event_datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
+    event_datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    event_unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # eVar details with foreign key
     evar_id: Optional[int] = Field(default=None, foreign_key="evars.id")
     evar_name: Optional[str] = Field(default=None, max_length=255)
+    evar_allocation: Optional[str] = Field(default=None, max_length=255)
+    evar_type: Optional[str] = Field(default=None, max_length=255)
     
     # Property details with foreign key
     property_id: Optional[int] = Field(default=None, foreign_key="properties.id")

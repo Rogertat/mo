@@ -161,7 +161,7 @@ class EvarAdmin(ModelView, model=EvarDB):
     icon = "fa-code"
     column_list = [
         EvarDB.id, EvarDB.name, EvarDB.is_active, EvarDB.Context,
-        EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Platforms
+        EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Platforms, EvarDB.allocation, EvarDB.type
     ]
     column_searchable_list = [EvarDB.name, EvarDB.Context, EvarDB.Adobe_Analytics_Name]
     column_sortable_list = [EvarDB.id, EvarDB.name, EvarDB.Status]
@@ -197,7 +197,7 @@ class EventAdmin(ModelView, model=EventDB):
     icon = "fa-bolt"
     column_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
-        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type
+        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type,EventDB.visibility, EventDB.tech_spec_trigger, EventDB.unique_event_recording
     ]
     column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type]
     column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type]
