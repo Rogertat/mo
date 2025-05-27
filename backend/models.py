@@ -17,6 +17,11 @@ class UserDB(SQLModel, table=True):
     hashed_password: str = Field(max_length=255)
     created_date: datetime = Field(default_factory=datetime.utcnow)
 
+class KpiCategoryRequest(SQLModel):
+    kpi_category_ids: List[int] = Field(..., description="List of KPI category IDs")
+    kpi_goal_id: Optional[List[int]] = Field(default=None, description="Optional list of KPI goal IDs")
+    is_active: Optional[bool] = Field(default=None, description="Optional filter for active status")
+
 # Project model
 class ProjectDB(SQLModel, table=True):
     __tablename__ = "projects"
