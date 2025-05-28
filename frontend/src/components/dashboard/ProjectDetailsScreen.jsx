@@ -3502,7 +3502,8 @@ const ProjectDetailsScreen = () => {
       "Status",
       "Expiration",
       "Allocation",
-      "Type"
+      "Type",
+      "Description"
     ]
 
     // Create a data structure to hold all rows
@@ -3575,7 +3576,8 @@ const ProjectDetailsScreen = () => {
                         status: evar.status || "",
                         expiration: evar.expiration || "",
                         allocation: evar.allocation,
-                        type: evar.type
+                        type: evar.type,
+                        description: evar.description
                       }
 
                       console.log(`Adding row:`, evar, row);
@@ -3594,7 +3596,8 @@ const ProjectDetailsScreen = () => {
                     status: evar.status || "",
                     expiration: evar.expiration || "",
                     allocation: evar.allocation,
-                    type: evar.type
+                    type: evar.type,
+                    description: evar.description
                   }
                   allRows.push(row)
                 }
@@ -3663,7 +3666,8 @@ const ProjectDetailsScreen = () => {
         row.status || "",
         row.expiration || "",
         row.allocation,
-        row.type
+        row.type,
+        row.description
       ]
 
       console.log(`Row ${index + 1}:`, rowArray);
@@ -3692,7 +3696,8 @@ const ProjectDetailsScreen = () => {
       { wch: 15 }, // Status
       { wch: 15 },  // Expiration
       { wch: 15 },  // Allocation
-      { wch: 15 }  // Type
+      { wch: 15 },  // Type
+      { wch: 15 }  // Description
     ]
 
     // Apply simplified styles (no rowspan styling needed)
@@ -3724,6 +3729,7 @@ const ProjectDetailsScreen = () => {
       "Set Example",
       "Reports & Analytics",
       "Key Notes",
+      "Description"
     ]
 
     // Create a data structure to hold all rows
@@ -3797,6 +3803,7 @@ const ProjectDetailsScreen = () => {
                       setExample: prop.set_example || "",
                       reportsAnalytics: prop.reports_and_analytics || "",
                       keyNotes: prop.key_notes || "",
+                      description: prop.description || ""
                     })
                   })
                 })
@@ -3871,6 +3878,7 @@ const ProjectDetailsScreen = () => {
         row.setExample,
         row.reportsAnalytics,
         row.keyNotes,
+        row.description
       )
 
       data.push(rowArray)
@@ -3901,6 +3909,7 @@ const ProjectDetailsScreen = () => {
       { wch: 20 }, // Set Example
       { wch: 25 }, // Reports & Analytics
       { wch: 25 }, // Key Notes
+      { wch: 25 }, // Description
     ]
 
     // Apply simplified styles (no rowspan styling needed)
@@ -3923,7 +3932,8 @@ const ProjectDetailsScreen = () => {
       "Name",
       "Type",
       "Visibility",
-      "Unique Event Recording"
+      "Unique Event Recording",
+      "Description"
     ]
 
     // Create a data structure to hold all rows
@@ -3990,7 +4000,8 @@ const ProjectDetailsScreen = () => {
                       name: event.adobe_analytics_name || event.name || eventName,
                       type: event.type || "",
                       visibility: event.visibility ? String(event.visibility) : "N/A",
-                      unique_event_recording: event.unique_event_recording ? String(event.unique_event_recording) : "N/A"
+                      unique_event_recording: event.unique_event_recording ? String(event.unique_event_recording) : "N/A",
+                      description: event.description || "",
                     })
                   })
                 })
@@ -4050,7 +4061,8 @@ const ProjectDetailsScreen = () => {
         row.name,
         row.type,
         row.visibility,
-        row.unique_event_recording
+        row.unique_event_recording,
+        row.description
       )
 
       data.push(rowArray)
@@ -4074,7 +4086,8 @@ const ProjectDetailsScreen = () => {
       { wch: 25 }, // Name
       { wch: 15 }, // Type
       { wch: 15 }, // Visibility
-      { wch: 20 }  // Unique Event Recording
+      { wch: 20 }, // Unique Event Recording
+      { wch: 20 }  // Description
     ]
 
     // Apply simplified styles (no rowspan styling needed)
