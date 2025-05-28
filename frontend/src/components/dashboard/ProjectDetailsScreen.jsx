@@ -3934,8 +3934,7 @@ const ProjectDetailsScreen = () => {
                       where_when_to_set: prop.where_when_to_set || "",
                       setExample: prop.set_example || "",
                       reportsAnalytics: prop.reports_and_analytics || "",
-                      keyNotes: prop.key_notes || "",
-                      description: prop.description || ""
+                      keyNotes: prop.key_notes || ""
                     })
                   })
                 })
