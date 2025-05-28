@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchProjects, deleteProject } from '../../api/projectsApi';
 import NewProjectModal from './NewProjectModal';
+import EditProjectModal from './EditProjectModal';
 
 const ProjectsListing = () => {
     const navigate = useNavigate();
@@ -10,10 +11,16 @@ const ProjectsListing = () => {
     const [viewMode, setViewMode] = useState('grid'); // 'grid' or 'list'
     const [activeDropdown, setActiveDropdown] = useState(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [projectToEdit, setProjectToEdit] = useState(null);
+
     // Fetch projects data
-    const { data: projects = [], isLoading } = useQuery({
+   const { data: projects = [], isLoading, refetch } = useQuery({
         queryKey: ['projects'],
         queryFn: fetchProjects,
+        // Add these options to ensure fresh data
+        staleTime: 0, // Data is considered stale immediately
+        cacheTime: 5 * 60 * 1000, // Keep in cache for 5 minutes
     });
 
     // Delete project mutation
@@ -52,6 +59,59 @@ const ProjectsListing = () => {
 
     const closeModal = () => {
         setIsModalOpen(false);
+    };
+
+    const openEditModal = (project) => {
+        setProjectToEdit(project);
+        setIsEditModalOpen(true);
+        setActiveDropdown(null);
+    };
+
+    const closeEditModal = () => {
+        setIsEditModalOpen(false);
+        setProjectToEdit(null);
+    };
+
+    const handleProjectUpdated = async (updatedProject) => {
+        console.log('Handling project update:', updatedProject);
+        
+        // Multiple approaches to ensure data refresh
+        try {
+            // 1. Invalidate the query cache
+            await queryClient.invalidateQueries(['projects']);
+            
+            // 2. Force refetch the data
+            await refetch();
+            
+            // 3. Optionally update the cache directly (optimistic update)
+            queryClient.setQueryData(['projects'], (oldData) => {
+                if (!oldData) return oldData;
+                
+                return oldData.map(project => 
+                    project.id === updatedProject.id 
+                        ? { ...project, ...updatedProject }
+                        : project
+                );
+            });
+            
+            console.log('Projects data refreshed successfully');
+        } catch (error) {
+            console.error('Error refreshing projects data:', error);
+            // Fallback: force a hard refetch
+            window.location.reload();
+        }
+    };
+
+    const handleProjectCreated = async (newProject) => {
+        console.log('Handling new project creation:', newProject);
+        
+        try {
+            // Invalidate and refetch for new projects too
+            await queryClient.invalidateQueries(['projects']);
+            await refetch();
+        } catch (error) {
+            console.error('Error refreshing projects after creation:', error);
+        }
     };
 
     return (
@@ -174,10 +234,7 @@ const ProjectsListing = () => {
                                                 <div className="absolute right-0 top-[97%] mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
                                                     <div className="py-1 flex flex-col">
                                                         <button
-                                                            onClick={() => {
-                                                                navigate({ to: `/projects/${project.id}/details` });
-                                                                setActiveDropdown(null);
-                                                            }}
+                                                            onClick={() => openEditModal(project)}
                                                             className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                                                         >
                                                             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -310,8 +367,9 @@ const ProjectsListing = () => {
                                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                                             <div className="flex justify-end space-x-2">
                                                 <button
-                                                    onClick={() => navigate({ to: `/projects/${project.id}/details` })}
+                                                    onClick={() => openEditModal(project)}
                                                     className="text-indigo-600 hover:text-indigo-900"
+                                                    title="Edit Project"
                                                 >
                                                     <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                                                         <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
@@ -320,6 +378,7 @@ const ProjectsListing = () => {
                                                 <button
                                                     onClick={() => handleDeleteProject(project.id)}
                                                     className="text-red-600 hover:text-red-900"
+                                                    title="Delete Project"
                                                 >
                                                     <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                                                         <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
@@ -336,6 +395,12 @@ const ProjectsListing = () => {
             )}
 
             <NewProjectModal isOpen={isModalOpen} onClose={closeModal} />
+            <EditProjectModal 
+                isOpen={isEditModalOpen} 
+                onClose={closeEditModal} 
+                project={projectToEdit}
+                onProjectUpdated={handleProjectUpdated}
+            />
         </div>
     );
 };
