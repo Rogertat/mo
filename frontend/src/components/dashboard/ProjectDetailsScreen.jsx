@@ -1508,7 +1508,7 @@ const SelectionSummary = ({
   }
 
   const isAnyCardEditing = Object.values(editModeCards).some(isEditing => isEditing)
-  
+
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-4">
@@ -1527,14 +1527,13 @@ const SelectionSummary = ({
             <p className="text-gray-600">Selection Summary</p>
           </div>
         </div>
-        <button 
-          onClick={onExport} 
-          disabled={isExporting || isAnyCardEditing} 
-          className={`px-4 py-2 rounded-md ${
-            isExporting || isAnyCardEditing 
-              ? "bg-gray-400 text-gray-600 cursor-not-allowed" 
+        <button
+          onClick={onExport}
+          disabled={isExporting || isAnyCardEditing}
+          className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
               : "bg-[#000000] text-white hover:bg-gray-800"
-          }`}
+            }`}
         >
           {isExporting ? "Exporting..." : "Download XDR"}
         </button>
@@ -3013,7 +3012,7 @@ const ProjectDetailsScreen = () => {
                     dimensions: []
                   })
                 }
-                
+
                 implementationSections.get(whereWhenToSet).events.push({
                   eventName,
                   description,
@@ -3264,10 +3263,10 @@ const ProjectDetailsScreen = () => {
           // Generate and add JSON structure
           const jsonStructure = this.generateDataLayerJson(datalayerPath)
           const formattedJson = this.formatJsonForDocument(jsonStructure)
-          
+
           // Split the JSON into lines for proper formatting
           const jsonLines = formattedJson.split('\n')
-          
+
           // Create paragraphs for each line to maintain formatting
           jsonLines.forEach((line, index) => {
             sections.push(
@@ -3280,7 +3279,7 @@ const ProjectDetailsScreen = () => {
                     color: "333333"
                   })
                 ],
-                spacing: { 
+                spacing: {
                   after: index === jsonLines.length - 1 ? 300 : 0,
                   line: 240 // Single line spacing
                 }
@@ -3315,7 +3314,7 @@ const ProjectDetailsScreen = () => {
         // Split the path by dots to create nested structure
         const pathParts = datalayerPath.split('.')
         const result = {}
-        
+
         // Create nested object structure with empty values
         let current = result
         for (let i = 0; i < pathParts.length; i++) {
@@ -3329,7 +3328,7 @@ const ProjectDetailsScreen = () => {
             current = current[part]
           }
         }
-        
+
         return result
       } catch (error) {
         console.error('Error generating JSON from datalayer_path:', error)
@@ -4527,9 +4526,6 @@ const ProjectDetailsScreen = () => {
   const hasSelections =
     selectedGoals.length > 0 &&
     selectedCategories.length > 0 &&
-    selectedKPIs.length > 0 &&
-    allMetricsSelected &&
-    allDimensionsSelected &&
     allKPIsSelected
 
   // Determine which sections to show based on current selections
