@@ -276,7 +276,7 @@ const ProjectsListing = () => {
                                             <h4 className="font-medium line-clamp-2">{project.project_description}</h4>
 
                                             {/* Progress Bars */}
-                                            {/* <div className="mt-2 space-y-3 border-t pt-3">
+                                            <div className="mt-2 space-y-3 border-t pt-3">
                                                 <div className="flex items-center gap-3">
                                                     <span className="text-sm whitespace-nowrap w-32">XDR Status</span>
 
@@ -296,7 +296,7 @@ const ProjectsListing = () => {
                                                     </div>
                                                 </div>
 
-                                                <div className="flex items-center gap-3 mt-2">
+                                                {/* <div className="flex items-center gap-3 mt-2">
                                                     <span className="text-sm whitespace-nowrap w-32">TagXpert Status</span>
                                                     <div className="flex items-center gap-2 flex-1">
                                                         <div className="bg-gray-200 rounded-full h-2.5 w-full">
@@ -312,8 +312,8 @@ const ProjectsListing = () => {
                                                             {project.tagxpert_status}%
                                                         </span>
                                                     </div>
-                                                </div>
-                                            </div> */}
+                                                </div> */}
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
