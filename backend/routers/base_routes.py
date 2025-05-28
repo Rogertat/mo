@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlmodel import Session, select, desc
+from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict
 from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
-    UserDB
+    UserDB, KpiStructuredDetailsDB
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
@@ -581,15 +581,32 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
 
 @router.delete("/api/projects/{project_id}", response_model=Dict)
 def delete_project(project_id: int, db: Session = Depends(get_db)):
-    """Delete a project"""
-    db_project = db.get(ProjectDB, project_id)
-    if db_project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    db.delete(db_project)
-    db.commit()
-    
-    return {"message": "Project deleted successfully"}
+    """Delete a project and its dependent records"""
+    try:
+        # Step 1: Check if project exists
+        db_project = db.get(ProjectDB, project_id)
+        if db_project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+        # Step 2: Delete dependent KPI structured details first
+        db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+        db.commit()
+
+        # Step 3: Now delete the project
+        db.delete(db_project)
+        db.commit()
+
+        return {"message": "Project deleted successfully"}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print(f"Error deleting project {project_id}: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error while deleting project: {str(e)}"
+        )
 
 # Updated User endpoints with SQLModel syntax
 @router.post("/api/register", response_model=User)

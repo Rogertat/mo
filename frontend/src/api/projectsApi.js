@@ -77,16 +77,27 @@ export const createProject = async (projectData) => {
  */
 export const updateProject = async (id, projectData) => {
   try {
-    // Format the project data for the API
+    // Format the project data for the API to match the expected structure
     const formattedData = {
-      // Add only the fields that can be updated
+      title: projectData.projectName,
+      owner: "Admin", // Keep existing owner or make it dynamic
+      created_date: new Date().toLocaleDateString('en-US', { 
+        year: 'numeric', 
+        month: 'short', 
+        day: 'numeric' 
+      }),
+      xdr_status: 40, // Keep existing values or update as needed
+      tagxpert_status: 40, // Keep existing values or update as needed
+      project_type: projectData.platform || "Web",
       project_name: projectData.projectName,
       project_description: projectData.description,
       project_industry: projectData.industry,
       project_platform: projectData.platform,
       project_domain_url: projectData.domainUrl,
       project_environment: projectData.environment,
-      project_analytics_tool: projectData.analyticsTool
+      project_analytics_tool: projectData.analyticsTool,
+      // Include the name field for grid view display
+      name: projectData.projectName
     };
     
     const response = await fetch(`${API_BASE_URL}/projects/${id}`, {
@@ -103,7 +114,16 @@ export const updateProject = async (id, projectData) => {
       throw new Error(errorData.message || `HTTP error! status: ${response.status}`);
     }
     
-    return response.json();
+    const updatedProject = await response.json();
+    
+    // Ensure the response has the expected structure
+    return {
+      ...updatedProject,
+      // Make sure all required fields are present
+      id: updatedProject.id || id,
+      name: updatedProject.name || updatedProject.project_name || projectData.projectName,
+      title: updatedProject.title || updatedProject.project_name || projectData.projectName
+    };
   } catch (error) {
     console.error('Error updating project:', error);
     throw error;
