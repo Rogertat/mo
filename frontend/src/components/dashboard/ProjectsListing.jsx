@@ -209,7 +209,7 @@ const ProjectsListing = () => {
                             <div key={project.id} className="bg-white rounded-md shadow-sm overflow-hidden border border-gray-200">
                                 <div className="bg-white relative">
                                     <div className="flex justify-between items-start p-2">
-                                        <h3 className="text-lg font-semibold">{project.name}</h3>
+                                        {/* <h3 className="text-lg font-semibold">{project.name}</h3> */}
 
                                         {/* Three dots menu */}
                                         <div className="relative flex items-center gap-x-2">
