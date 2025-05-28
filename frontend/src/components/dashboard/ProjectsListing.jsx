@@ -209,17 +209,17 @@ const ProjectsListing = () => {
                             <div key={project.id} className="bg-white rounded-md shadow-sm overflow-hidden border border-gray-200">
                                 <div className="bg-white relative">
                                     <div className="flex justify-between items-start p-2">
-                                        {/* <h3 className="text-lg font-semibold">{project.name}</h3> */}
+                                        <h3 className="text-lg font-semibold"></h3>
 
                                         {/* Three dots menu */}
                                         <div className="relative flex items-center gap-x-2">
-                                            <button
+                                            {/* <button
                                                 className="text-gray-500 hover:text-gray-700"
                                             >
                                                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z" />
                                                 </svg>
-                                            </button>
+                                            </button> */}
                                             <button
                                                 onClick={() => toggleDropdown(project.id)}
                                                 className="text-gray-500 hover:text-gray-700"
@@ -272,11 +272,11 @@ const ProjectsListing = () => {
                                             </p>
                                         </div>
 
-                                        <div className="mt-2 pt-2">
-                                            <h4 className="font-medium">{project.project_description}</h4>
+                                        <div className="mt-2 pt-2 border-t">
+                                            <h4 className="font-medium line-clamp-2">{project.project_description}</h4>
 
                                             {/* Progress Bars */}
-                                            <div className="mt-2 space-y-3 border-t pt-3">
+                                            {/* <div className="mt-2 space-y-3 border-t pt-3">
                                                 <div className="flex items-center gap-3">
                                                     <span className="text-sm whitespace-nowrap w-32">XDR Status</span>
 
@@ -296,8 +296,6 @@ const ProjectsListing = () => {
                                                     </div>
                                                 </div>
 
-
-                                                {/* TagXpert Status */}
                                                 <div className="flex items-center gap-3 mt-2">
                                                     <span className="text-sm whitespace-nowrap w-32">TagXpert Status</span>
                                                     <div className="flex items-center gap-2 flex-1">
@@ -315,9 +313,7 @@ const ProjectsListing = () => {
                                                         </span>
                                                     </div>
                                                 </div>
-
-
-                                            </div>
+                                            </div> */}
                                         </div>
                                     </div>
                                 </div>

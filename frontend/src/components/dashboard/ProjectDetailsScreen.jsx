@@ -1507,6 +1507,8 @@ const SelectionSummary = ({
     return ""
   }
 
+  const isAnyCardEditing = Object.values(editModeCards).some(isEditing => isEditing)
+  
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-4">
@@ -1525,7 +1527,15 @@ const SelectionSummary = ({
             <p className="text-gray-600">Selection Summary</p>
           </div>
         </div>
-        <button onClick={onExport} disabled={isExporting} className="bg-[#000000] text-white px-4 py-2 rounded-md">
+        <button 
+          onClick={onExport} 
+          disabled={isExporting || isAnyCardEditing} 
+          className={`px-4 py-2 rounded-md ${
+            isExporting || isAnyCardEditing 
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed" 
+              : "bg-[#000000] text-white hover:bg-gray-800"
+          }`}
+        >
           {isExporting ? "Exporting..." : "Download XDR"}
         </button>
       </div>
@@ -4511,6 +4521,7 @@ const ProjectDetailsScreen = () => {
   // Check if ALL metrics and dimensions are selected (not just some)
   const allMetricsSelected = metrics.length > 0 && selectedMetrics.length === metrics.length
   const allDimensionsSelected = dimensions.length > 0 && selectedDimensions.length === dimensions.length
+  const allKPIsSelected = kpis.length > 0 && selectedKPIs.length === kpis.length
 
   // Check if preview should be enabled (all metrics and dimensions must be selected)
   const hasSelections =
@@ -4518,7 +4529,8 @@ const ProjectDetailsScreen = () => {
     selectedCategories.length > 0 &&
     selectedKPIs.length > 0 &&
     allMetricsSelected &&
-    allDimensionsSelected
+    allDimensionsSelected &&
+    allKPIsSelected
 
   // Determine which sections to show based on current selections
   const showKpiCategories = selectedGoals.length > 0
