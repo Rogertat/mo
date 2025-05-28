@@ -16,12 +16,14 @@ const fetchGoals = async () => {
   try {
     const response = await fetch(`${API_BASE_URL}/goals`)
     const data = await response.json()
-    return data.data || []
+    const activeGoals = (data.data || []).filter(goal => goal.is_active === true)
+    return activeGoals
   } catch (error) {
     console.error("Error fetching goals:", error)
     return []
   }
 }
+
 
 const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
@@ -1531,8 +1533,8 @@ const SelectionSummary = ({
           onClick={onExport}
           disabled={isExporting || isAnyCardEditing}
           className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
-              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-              : "bg-[#000000] text-white hover:bg-gray-800"
+            ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+            : "bg-[#000000] text-white hover:bg-gray-800"
             }`}
         >
           {isExporting ? "Exporting..." : "Download XDR"}
@@ -1666,22 +1668,15 @@ const SelectionSummary = ({
                                         </button>
                                       </div>
                                     ) : (
-                                      <select
+                                      <SearchableSelect
                                         value={getCurrentEvent(metric)}
-                                        onChange={(e) => updateMetricEvent(index, e.target.value)}
-                                        className="border rounded px-2 py-1 text-sm w-[150px]"
-                                      >
-                                        <option value="" disabled>Select event</option>
-                                        {availableEvents.map((event, eventIdx) => (
-                                          <option
-                                            key={`event-option-${eventIdx}`}
-                                            value={typeof event === "object" ? event.name : event}
-                                          >
-                                            {typeof event === "object" ? event.name : event}
-                                          </option>
-                                        ))}
-                                        <option value="custom">+ Custom event</option>
-                                      </select>
+                                        onChange={(value) => updateMetricEvent(index, value)}
+                                        options={availableEvents}
+                                        placeholder="Select event"
+                                        className="w-[250px]"
+                                        selectedItems={cardMetrics.flatMap(m => m.events || [])}
+                                        onCustomSelect={() => setCustomEventIndex(index)}
+                                      />
                                     )}
                                     <div className="flex items-center ml-2">
                                       <button
@@ -1824,29 +1819,18 @@ const SelectionSummary = ({
                                       </button>
                                     </>
                                   ) : (
-                                    <select
+                                    <SearchableSelect
                                       value={newEventValue}
-                                      onChange={(e) => {
-                                        if (e.target.value === 'custom') {
-                                          setNewCustomEvent(true);
-                                          setNewEventValue("");
-                                        } else {
-                                          setNewEventValue(e.target.value);
-                                        }
+                                      onChange={(value) => setNewEventValue(value)}
+                                      options={availableEvents}
+                                      placeholder="Select event"
+                                      className="w-[250px] mr-2"
+                                      selectedItems={cardMetrics.flatMap(m => m.events || [])}
+                                      onCustomSelect={() => {
+                                        setNewCustomEvent(true);
+                                        setNewEventValue("");
                                       }}
-                                      className="border rounded px-2 py-1 text-sm w-[150px] mr-2"
-                                    >
-                                      <option value="" disabled>Select event</option>
-                                      {availableEvents.map((event, eventIdx) => (
-                                        <option
-                                          key={`new-event-option-${eventIdx}`}
-                                          value={typeof event === "object" ? event.name : event}
-                                        >
-                                          {typeof event === "object" ? event.name : event}
-                                        </option>
-                                      ))}
-                                      <option value="custom">+ Custom event</option>
-                                    </select>
+                                    />
                                   )}
                                   <button
                                     onClick={addNewMetric}
@@ -1880,7 +1864,7 @@ const SelectionSummary = ({
                               </>
                             ) : (
                               <div className="col-span-2 mt-2">
-                                <button
+                                {/* <button
                                   onClick={() => setAddingMetric(true)}
                                   className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
                                 >
@@ -1888,7 +1872,7 @@ const SelectionSummary = ({
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                                   </svg>
                                   Add Metric
-                                </button>
+                                </button> */}
                               </div>
                             )}
                           </>
@@ -1972,22 +1956,15 @@ const SelectionSummary = ({
                                         </button>
                                       </div>
                                     ) : (
-                                      <select
+                                      <SearchableSelect
                                         value={getCurrentEVar(dimension)}
-                                        onChange={(e) => updateDimensionEVar(index, e.target.value)}
-                                        className="border rounded px-2 py-1 text-sm w-[120px]"
-                                      >
-                                        <option value="" disabled>Select eVar</option>
-                                        {availableEVars.map((eVar, eVarIdx) => (
-                                          <option
-                                            key={`evar-option-${eVarIdx}`}
-                                            value={typeof eVar === "object" ? eVar.name : eVar}
-                                          >
-                                            {typeof eVar === "object" ? eVar.name : eVar}
-                                          </option>
-                                        ))}
-                                        <option value="custom">+ Custom</option>
-                                      </select>
+                                        onChange={(value) => updateDimensionEVar(index, value)}
+                                        options={availableEVars}
+                                        placeholder="Select eVar"
+                                        className="w-[250px]"
+                                        selectedItems={cardDimensions.flatMap(d => d.evars || [])}
+                                        onCustomSelect={() => setCustomEVarIndex(index)}
+                                      />
                                     )}
                                   </>
                                 ) : (
@@ -2046,22 +2023,15 @@ const SelectionSummary = ({
                                         </button>
                                       </div>
                                     ) : (
-                                      <select
+                                      <SearchableSelect
                                         value={getCurrentProp(dimension)}
-                                        onChange={(e) => updateDimensionProp(index, e.target.value)}
-                                        className="border rounded px-2 py-1 text-sm w-[120px]"
-                                      >
-                                        <option value="" disabled>Select prop</option>
-                                        {availableProps.map((prop, propIdx) => (
-                                          <option
-                                            key={`prop-option-${propIdx}`}
-                                            value={typeof prop === "object" ? prop.name : prop}
-                                          >
-                                            {typeof prop === "object" ? prop.name : prop}
-                                          </option>
-                                        ))}
-                                        <option value="custom">+ Custom</option>
-                                      </select>
+                                        onChange={(value) => updateDimensionProp(index, value)}
+                                        options={availableProps}
+                                        placeholder="Select prop"
+                                        className="w-[200px]"
+                                        selectedItems={cardDimensions.flatMap(d => d.properties || [])}
+                                        onCustomSelect={() => setCustomPropIndex(index)}
+                                      />
                                     )}
                                     <div className="flex items-center ml-2">
                                       <button
@@ -2199,29 +2169,18 @@ const SelectionSummary = ({
                                       autoFocus
                                     />
                                   ) : (
-                                    <select
+                                    <SearchableSelect
                                       value={newEVarValue}
-                                      onChange={(e) => {
-                                        if (e.target.value === 'custom') {
-                                          setNewCustomEVar(true);
-                                          setNewEVarValue("");
-                                        } else {
-                                          setNewEVarValue(e.target.value);
-                                        }
+                                      onChange={(value) => setNewEVarValue(value)}
+                                      options={availableEVars}
+                                      placeholder="Select eVar"
+                                      className="w-full"
+                                      selectedItems={cardDimensions.flatMap(d => d.evars || [])}
+                                      onCustomSelect={() => {
+                                        setNewCustomEVar(true);
+                                        setNewEVarValue("");
                                       }}
-                                      className="border rounded px-2 py-1 text-sm w-full"
-                                    >
-                                      <option value="" disabled>Select eVar</option>
-                                      {availableEVars.map((eVar, eVarIdx) => (
-                                        <option
-                                          key={`new-evar-option-${eVarIdx}`}
-                                          value={typeof eVar === "object" ? eVar.name : eVar}
-                                        >
-                                          {typeof eVar === "object" ? eVar.name : eVar}
-                                        </option>
-                                      ))}
-                                      <option value="custom">+ Custom</option>
-                                    </select>
+                                    />
                                   )}
                                 </div>
                                 <div className="text-sm flex items-center">
@@ -2245,29 +2204,18 @@ const SelectionSummary = ({
                                       autoFocus
                                     />
                                   ) : (
-                                    <select
+                                    <SearchableSelect
                                       value={newPropValue}
-                                      onChange={(e) => {
-                                        if (e.target.value === 'custom') {
-                                          setNewCustomProp(true);
-                                          setNewPropValue("");
-                                        } else {
-                                          setNewPropValue(e.target.value);
-                                        }
+                                      onChange={(value) => setNewPropValue(value)}
+                                      options={availableProps}
+                                      placeholder="Select prop"
+                                      className="w-[250px] mr-2"
+                                      selectedItems={cardDimensions.flatMap(d => d.properties || [])}
+                                      onCustomSelect={() => {
+                                        setNewCustomProp(true);
+                                        setNewPropValue("");
                                       }}
-                                      className="border rounded px-2 py-1 text-sm w-[120px] mr-2"
-                                    >
-                                      <option value="" disabled>Select prop</option>
-                                      {availableProps.map((prop, propIdx) => (
-                                        <option
-                                          key={`new-prop-option-${propIdx}`}
-                                          value={typeof prop === "object" ? prop.name : prop}
-                                        >
-                                          {typeof prop === "object" ? prop.name : prop}
-                                        </option>
-                                      ))}
-                                      <option value="custom">+ Custom</option>
-                                    </select>
+                                    />
                                   )}
                                   <button
                                     onClick={addNewDimension}
@@ -2304,7 +2252,7 @@ const SelectionSummary = ({
                               </>
                             ) : (
                               <div className="col-span-3 mt-2">
-                                <button
+                                {/* <button
                                   onClick={() => setAddingDimension(true)}
                                   className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
                                 >
@@ -2312,7 +2260,7 @@ const SelectionSummary = ({
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                                   </svg>
                                   Add Dimension
-                                </button>
+                                </button> */}
                               </div>
                             )}
                           </>
@@ -2325,6 +2273,190 @@ const SelectionSummary = ({
             )
           }),
         ),
+      )}
+    </div>
+  )
+}
+
+const SearchableSelect = ({
+  value,
+  onChange,
+  options = [],
+  placeholder,
+  className = "",
+  selectedItems = [], // Items already selected to filter out
+  customOptionValue = "custom",
+  onCustomSelect = null
+}) => {
+  const [isOpen, setIsOpen] = useState(false)
+  const [searchTerm, setSearchTerm] = useState("")
+  const dropdownRef = useRef(null)
+  const searchInputRef = useRef(null)
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setIsOpen(false)
+        setSearchTerm("")
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [])
+
+  // Focus search input when dropdown opens
+  useEffect(() => {
+    if (isOpen && searchInputRef.current) {
+      setTimeout(() => {
+        searchInputRef.current.focus()
+      }, 100)
+    }
+  }, [isOpen])
+
+  // Filter options based on search term and exclude already selected items
+  const filteredOptions = options.filter((option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+
+    // Check if already selected
+    const alreadySelected = selectedItems.some(item => {
+      if (typeof item === "string") return item === optionValue
+      return item.name === optionValue || item.event_name === optionValue || item.evar_name === optionValue || item.property_name === optionValue
+    })
+
+    // Filter by search term and exclude already selected
+    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
+    return matchesSearch && !alreadySelected
+  })
+
+  const handleSelect = (option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+
+    if (optionValue === customOptionValue) {
+      if (onCustomSelect) {
+        onCustomSelect()
+      }
+    } else {
+      onChange(optionValue)
+    }
+
+    setIsOpen(false)
+    setSearchTerm("")
+  }
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === "Escape") {
+      setIsOpen(false)
+      setSearchTerm("")
+    } else if (e.key === "Enter" && filteredOptions.length > 0) {
+      e.preventDefault()
+      handleSelect(filteredOptions[0])
+    }
+  }
+
+  const getDisplayValue = () => {
+    if (value) return value
+    return placeholder || "Select option"
+  }
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className={`w-full text-left px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 ${className}`}
+      >
+        <div className="flex justify-between items-center">
+          <span className={value ? "text-black" : "text-gray-400"}>
+            {getDisplayValue()}
+          </span>
+          <svg
+            className={`h-4 w-4 text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-hidden">
+          {/* Search input */}
+          <div className="p-2 border-b border-gray-200">
+            <div className="relative">
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search options..."
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <svg
+                className="absolute right-3 top-2.5 h-4 w-4 text-gray-400"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                />
+              </svg>
+            </div>
+          </div>
+
+          {/* Options list */}
+          <div className="max-h-48 overflow-y-auto">
+            {filteredOptions.length > 0 ? (
+              <>
+                {filteredOptions.map((option, index) => {
+                  const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+                  return (
+                    <div
+                      key={`option-${index}`}
+                      className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
+                      onClick={() => handleSelect(option)}
+                    >
+                      <div className="font-medium">{optionValue}</div>
+                      {/* Show additional info if available */}
+                      {typeof option === "object" && option.description && (
+                        <div className="text-xs text-gray-500 mt-1 truncate">{option.description}</div>
+                      )}
+                    </div>
+                  )
+                })}
+                {/* Custom option */}
+                {/* <div
+                  className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer border-t border-gray-200 text-blue-600 font-medium"
+                  onClick={() => handleSelect(customOptionValue)}
+                >
+                  + Custom option
+                </div> */}
+              </>
+            ) : (
+              <div className="px-4 py-3 text-sm text-gray-500 text-center">
+                {searchTerm ? `No options found matching "${searchTerm}"` : "No available options"}
+              </div>
+            )}
+          </div>
+
+          {/* Show count of filtered results */}
+          {filteredOptions.length > 0 && (
+            <div className="px-4 py-2 text-xs text-gray-500 bg-gray-50 border-t">
+              {filteredOptions.length} options available
+              {searchTerm && ` (filtered from ${options.length})`}
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
