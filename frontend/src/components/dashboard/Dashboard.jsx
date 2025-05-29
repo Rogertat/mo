@@ -27,9 +27,9 @@ const Dashboard = () => {
   // Sort projects based on sort order
   const sortedProjects = [...filteredProjects].sort((a, b) => {
     if (sortOrder === 'Newest First') {
-      return new Date(b.createdDate) - new Date(a.createdDate);
+      return new Date(b.created_date) - new Date(a.created_date);
     } else if (sortOrder === 'Oldest First') {
-      return new Date(a.createdDate) - new Date(b.createdDate);
+      return new Date(a.created_date) - new Date(b.created_date);
     } else if (sortOrder === 'Name (A-Z)') {
       return a.title.localeCompare(b.title);
     } else if (sortOrder === 'Name (Z-A)') {
