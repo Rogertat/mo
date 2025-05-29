@@ -3864,8 +3864,7 @@ const ProjectDetailsScreen = () => {
       "Where & When to Set",
       "Set Example",
       "Reports & Analytics",
-      "Key Notes",
-      "Description"
+      "Key Notes"
     ]
 
     // Create a data structure to hold all rows
@@ -4012,8 +4011,7 @@ const ProjectDetailsScreen = () => {
         row.where_when_to_set,
         row.setExample,
         row.reportsAnalytics,
-        row.keyNotes,
-        row.description
+        row.keyNotes
       )
 
       data.push(rowArray)
@@ -4044,7 +4042,6 @@ const ProjectDetailsScreen = () => {
       { wch: 20 }, // Set Example
       { wch: 25 }, // Reports & Analytics
       { wch: 25 }, // Key Notes
-      { wch: 25 }, // Description
     ]
 
     // Apply simplified styles (no rowspan styling needed)
