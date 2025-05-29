@@ -3546,122 +3546,138 @@ const ProjectDetailsScreen = () => {
     generateDatalayerSections() {
       const sections = []
 
-      // Collect all unique datalayer paths and their corresponding Adobe Analytics names
-      const datalayerEntries = new Map()
-
-      // Process each KPI's data to extract datalayer information
+      // Collect all dimension names for the form object
+      const formDimensions = new Map()
+      
+      // Process each KPI's data to extract dimension information
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
 
         const kpiCompleteData = this.completeKpiData[kpiId]
 
-        // Process metrics and their events for datalayer paths
-        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-          kpiCompleteData.metrics.data.forEach((metric) => {
-            if (metric.events && metric.events.data) {
-              metric.events.data.forEach((event) => {
-                const datalayerPath = event.datalayer_path
-                const adobeAnalyticsName = event.adobe_analytics_name || event.name || event.event_name || ""
-
-                if (datalayerPath && adobeAnalyticsName) {
-                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-                }
-              })
-            }
-          })
-        }
-
-        // Process dimensions for datalayer paths
+        // Process dimensions to build the form object properties
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
-            // Check eVars for datalayer paths
-            if (dimension.evars && dimension.evars.data) {
-              dimension.evars.data.forEach((evar) => {
-                const datalayerPath = evar.datalayer_path
-                const adobeAnalyticsName = evar.adobe_analytics_name || evar.name || evar.evar_name || ""
-
-                if (datalayerPath && adobeAnalyticsName) {
-                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-                }
-              })
-            }
-
-            // Check props for datalayer paths
-            if (dimension.properties && dimension.properties.data) {
-              dimension.properties.data.forEach((prop) => {
-                const datalayerPath = prop.datalayer_path
-                const adobeAnalyticsName = prop.adobe_analytics_name || prop.name || prop.property_name || ""
-
-                if (datalayerPath && adobeAnalyticsName) {
-                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-                }
-              })
+            const dimensionName = dimension.name || dimension.dimension_name || ""
+            
+            // Map dimension names to form properties based on their semantic meaning
+            if (dimensionName.toLowerCase().includes('form name')) {
+              formDimensions.set('name', dimensionName)
+            } else if (dimensionName.toLowerCase().includes('form category')) {
+              formDimensions.set('category', dimensionName)
+            } else if (dimensionName.toLowerCase().includes('application status')) {
+              formDimensions.set('applicationStatus', dimensionName)
+            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
+              formDimensions.set('abandonedField', dimensionName)
+            } else if (dimensionName.toLowerCase().includes('validation error')) {
+              formDimensions.set('validationError', dimensionName)
             }
           })
         }
       }
 
-      // Generate JSON structures for each unique datalayer path
-      if (datalayerEntries.size > 0) {
-        datalayerEntries.forEach((adobeAnalyticsName, datalayerPath) => {
-          // Add title from Adobe_Analytics_Name
-          sections.push(
-            new Paragraph({
-              children: [
-                new TextRun({
-                  text: adobeAnalyticsName,
-                  bold: true,
-                  size: 20,
-                  color: "2E5F99"
-                })
-              ],
-              spacing: { before: 300, after: 200 }
+      // Add title
+      sections.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "Datalayer Structure",
+              bold: true,
+              size: 24,
+              color: "2E5F99"
             })
-          )
-
-          // Generate and add JSON structure
-          const jsonStructure = this.generateDataLayerJson(datalayerPath)
-          const formattedJson = this.formatJsonForDocument(jsonStructure)
-
-          // Split the JSON into lines for proper formatting
-          const jsonLines = formattedJson.split('\n')
-
-          // Create paragraphs for each line to maintain formatting
-          jsonLines.forEach((line, index) => {
-            sections.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: line,
-                    size: 16,
-                    font: "Courier New",
-                    color: "333333"
-                  })
-                ],
-                spacing: {
-                  after: index === jsonLines.length - 1 ? 300 : 0,
-                  line: 240 // Single line spacing
-                }
-              })
-            )
-          })
+          ],
+          spacing: { before: 300, after: 300 }
         })
-      } else {
-        // If no datalayer information found
+      )
+
+      // Create the datalayer array with all events
+      const datalayerArray = []
+
+      // Define the events and their special fields
+      const eventConfigs = [
+        {
+          event: 'formLoad',
+          includeFields: ['name', 'category', 'applicationStatus']
+        },
+        {
+          event: 'formStart',
+          includeFields: ['name', 'category', 'applicationStatus']
+        },
+        {
+          event: 'formComplete',
+          includeFields: ['name', 'category', 'applicationStatus']
+        },
+        {
+          event: 'formStepsComplete',
+          includeFields: ['name', 'category', 'applicationStatus']
+        },
+        {
+          event: 'formAbandonment',
+          includeFields: ['name', 'category', 'applicationStatus', 'abandonedField']
+        },
+        {
+          event: 'formCompletionTime',
+          includeFields: ['name', 'category', 'applicationStatus']
+        },
+        {
+          event: 'formValidationError',
+          includeFields: ['name', 'category', 'applicationStatus', 'validationError']
+        }
+      ]
+
+      // Build each event object
+      eventConfigs.forEach(config => {
+        const eventObject = {
+          event: config.event
+        }
+
+        // Build the form object with specified fields
+        const formObject = {}
+        
+        config.includeFields.forEach(field => {
+          if (formDimensions.has(field)) {
+            // Use the actual dimension name from the API
+            formObject[field] = `<${formDimensions.get(field)}>`
+          }
+        })
+
+        // Add form object to event only if it has properties
+        if (Object.keys(formObject).length > 0) {
+          eventObject.form = formObject
+        }
+
+        datalayerArray.push(eventObject)
+      })
+
+      // Format the complete datalayer structure
+      const datalayerStructure = {
+        datalayer: datalayerArray
+      }
+
+      const formattedJson = JSON.stringify(datalayerStructure, null, 2)
+      const jsonLines = formattedJson.split('\n')
+
+      // Create paragraphs for each line to maintain formatting
+      jsonLines.forEach((line, index) => {
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: "No datalayer information available for the selected KPIs.",
-                size: 18,
-                color: "666666"
+                text: line,
+                size: 16,
+                font: "Courier New",
+                color: "333333"
               })
             ],
-            spacing: { before: 300 }
+            spacing: {
+              after: index === jsonLines.length - 1 ? 300 : 0,
+              line: 240
+            }
           })
         )
-      }
+      })
 
       return sections
     }
