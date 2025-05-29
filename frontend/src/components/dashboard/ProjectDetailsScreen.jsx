@@ -2852,8 +2852,12 @@ const ProjectDetailsScreen = () => {
     return "border-l-4 border-transparent pl-2" // Default border
   }
 
+  console.log('selectedGoals', selectedGoals)
   // Toggle goal selection
   const handleGoalToggle = (goal) => {
+    const goalColor = goalColorMap[goal.id]
+    console.log(`Goal "${goal.name}" clicked - Color: ${goalColor}`)
+    
     let newSelectedGoals
 
     // Check if we're unchecking
@@ -2907,7 +2911,7 @@ const ProjectDetailsScreen = () => {
       setSelectedDimensions(newSelectedDimensions)
     } else {
       // Just add this goal to selection
-      newSelectedGoals = [...selectedGoals, goal]
+      newSelectedGoals = [...selectedGoals, goal, goalColor]
     }
 
     // Update goals selection
@@ -3934,8 +3938,7 @@ const ProjectDetailsScreen = () => {
                       where_when_to_set: prop.where_when_to_set || "",
                       setExample: prop.set_example || "",
                       reportsAnalytics: prop.reports_and_analytics || "",
-                      keyNotes: prop.key_notes || "",
-                      description: prop.description || ""
+                      keyNotes: prop.key_notes || ""
                     })
                   })
                 })
