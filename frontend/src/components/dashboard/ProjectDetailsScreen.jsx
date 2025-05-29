@@ -27,8 +27,15 @@ const fetchGoals = async () => {
 
 const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
-    // Convert single goalId to array if needed
+    // Ensure goalIds is an array
     const goalIdsArray = Array.isArray(goalIds) ? goalIds : [goalIds]
+
+    // Filter out any undefined or null values
+    const validGoalIds = goalIdsArray.filter(id => id != null)
+
+    if (validGoalIds.length === 0) {
+      return { categories: [], categoryGoalMap: {} }
+    }
 
     const response = await fetch(`${API_BASE_URL}/goals/kpi-categories`, {
       method: "POST",
@@ -36,7 +43,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        goalIds: goalIdsArray
+        goalIds: validGoalIds
       }),
     })
 
@@ -46,25 +53,43 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
     }
 
-    // Transform the new response format to array format
+    // Transform the new response format to array format with proper goal mapping
     const allCategories = []
-    if (data.goals) {
-      Object.values(data.goals).forEach(goal => {
-        if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
-          goal.kpi_categories.forEach(category => {
+    const categoryToGoalMapping = {}
+
+    if (data && data.goals) {
+      // Iterate through each goal in the response
+      Object.entries(data.goals).forEach(([goalIdStr, goalData]) => {
+        const goalId = parseInt(goalIdStr)
+
+        console.log(`Processing goal ${goalId}:`, goalData.goal_name)
+
+        if (goalData.kpi_categories && Array.isArray(goalData.kpi_categories)) {
+          goalData.kpi_categories.forEach(category => {
+            console.log(`  - Category: ${category.kpi_category_name} (ID: ${category.kpi_category_id})`)
+
             // Check if category already exists to avoid duplicates
-            if (!allCategories.some(existing => existing.kpi_category_id === category.kpi_category_id)) {
+            if (!allCategories.some(existing => existing && existing.kpi_category_id === category.kpi_category_id)) {
               allCategories.push(category)
+            }
+
+            // Map this category to its parent goal
+            if (category.kpi_category_id) {
+              categoryToGoalMapping[category.kpi_category_id] = goalId
+              console.log(`  - Mapped category ${category.kpi_category_id} to goal ${goalId}`)
             }
           })
         }
       })
     }
 
-    return allCategories
+    console.log('Final Category to Goal Mapping:', categoryToGoalMapping)
+
+    // Return both categories and their goal mapping
+    return { categories: allCategories, categoryGoalMap: categoryToGoalMapping }
   } catch (error) {
-    console.error(`Error fetching KPI categories for goals ${goalIds}:`, error)
-    return []
+    console.error(`Error fetching KPI categories for goals:`, error)
+    return { categories: [], categoryGoalMap: {} }
   }
 }
 
@@ -2561,35 +2586,57 @@ const ProjectDetailsScreen = () => {
   // Inside the loadKpiCategories function
   useEffect(() => {
     const loadKpiCategories = async () => {
-      if (!selectedGoals.length) {
+      // Ensure selectedGoals is an array before proceeding
+      if (!selectedGoals || !Array.isArray(selectedGoals) || selectedGoals.length === 0) {
         setKpiCategories([])
+        setCategoryGoalMap({})
         return
       }
 
       setIsLoadingCategories(true)
-      const categoryToGoalMap = {}
 
       try {
-        // Extract goal IDs from selected goals
-        const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
+        // Extract goal IDs from selected goals with safe access
+        const goalIds = selectedGoals
+          .filter(goal => goal && goal.id) // Ensure goal exists and has an id
+          .map(goal => goal.id)
+
+        console.log('Loading categories for goals:', goalIds)
 
         if (goalIds.length > 0) {
           // Make single API call with all goal IDs
-          const categories = await fetchKpiCategoriesByGoal(goalIds)
+          const result = await fetchKpiCategoriesByGoal(goalIds)
 
-          // Map each category to its parent goals
-          categories.forEach((category) => {
-            const categoryId = category.kpi_category_id
-            // For now, map to the first goal ID (you might need to adjust this logic)
-            categoryToGoalMap[categoryId] = goalIds[0]
-          })
+          // Check if result has the expected structure
+          if (result && result.categories && result.categoryGoalMap) {
+            console.log('Received categories:', result.categories)
+            console.log('Received mapping:', result.categoryGoalMap)
 
-          setKpiCategories(categories)
-          setCategoryGoalMap(categoryToGoalMap)
+            setKpiCategories(result.categories)
+            setCategoryGoalMap(result.categoryGoalMap)
+          } else {
+            // If the old format is returned (just an array), handle it
+            if (Array.isArray(result)) {
+              setKpiCategories(result)
+              // Create a basic mapping if needed
+              const mapping = {}
+              result.forEach(category => {
+                if (category.kpi_category_id) {
+                  mapping[category.kpi_category_id] = goalIds[0] // Fallback to first goal
+                }
+              })
+              setCategoryGoalMap(mapping)
+            } else {
+              console.error('Unexpected result format:', result)
+              setKpiCategories([])
+              setCategoryGoalMap({})
+            }
+          }
         }
       } catch (error) {
         console.error("Error fetching KPI categories:", error)
         setKpiCategories([])
+        setCategoryGoalMap({})
       }
 
       setIsLoadingCategories(false)
@@ -2655,34 +2702,81 @@ const ProjectDetailsScreen = () => {
       const dimensionToKpiMap = {}
 
       try {
-        // Extract KPI IDs from selected KPIs
-        const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
+        // Process each KPI individually to maintain proper parent-child relationships
+        const allMetrics = []
+        const allDimensions = []
 
-        if (kpiIds.length > 0) {
-          // Make single API call with all KPI IDs
-          const { metrics: fetchedMetrics, dimensions: fetchedDimensions } = await fetchMetricsAndDimensions(kpiIds)
+        for (const kpi of selectedKPIs) {
+          const kpiId = kpi.kpi_id
+          if (!kpiId) continue
 
-          // Map metrics and dimensions to their parent KPIs
-          fetchedMetrics.forEach((metric) => {
-            // For now, map to the first KPI ID (you might need to adjust this logic)
-            metricToKpiMap[metric.metric_id] = kpiIds[0]
-          })
+          // Make API call for this specific KPI
+          const responseData = await fetchMetricsAndDimensions([kpiId])
+          console.log(`Response for KPI ${kpiId}:`, responseData)
 
-          fetchedDimensions.forEach((dimension) => {
-            // For now, map to the first KPI ID (you might need to adjust this logic)
-            dimensionToKpiMap[dimension.dimension_id] = kpiIds[0]
-          })
+          // Check if response has the expected format
+          if (responseData.metrics && Array.isArray(responseData.metrics)) {
+            // Handle flat response format
+            responseData.metrics.forEach(metric => {
+              if (!allMetrics.some(existing => existing.metric_id === metric.metric_id)) {
+                allMetrics.push(metric)
+                // Map this metric to its parent KPI
+                metricToKpiMap[metric.metric_id] = kpiId
+              }
+            })
+          } else if (responseData[kpiId.toString()]) {
+            // Handle nested response format (original paste.txt format)
+            const kpiData = responseData[kpiId.toString()]
 
-          // Update state with unique collections
-          setMetrics(fetchedMetrics)
-          setDimensions(fetchedDimensions)
-          setMetricKpiMap(metricToKpiMap)
-          setDimensionKpiMap(dimensionToKpiMap)
+            if (kpiData.metrics && kpiData.metrics.data && Array.isArray(kpiData.metrics.data)) {
+              kpiData.metrics.data.forEach(metric => {
+                if (!allMetrics.some(existing => existing.metric_id === metric.metric_id)) {
+                  allMetrics.push(metric)
+                  metricToKpiMap[metric.metric_id] = kpiId
+                }
+              })
+            }
+          }
 
-          // Automatically select all metrics and dimensions when fetched
-          setSelectedMetrics(fetchedMetrics)
-          setSelectedDimensions(fetchedDimensions)
+          // Handle dimensions
+          if (responseData.dimensions && Array.isArray(responseData.dimensions)) {
+            // Handle flat response format
+            responseData.dimensions.forEach(dimension => {
+              if (!allDimensions.some(existing => existing.dimension_id === dimension.dimension_id)) {
+                allDimensions.push(dimension)
+                // Map this dimension to its parent KPI
+                dimensionToKpiMap[dimension.dimension_id] = kpiId
+              }
+            })
+          } else if (responseData[kpiId.toString()]) {
+            // Handle nested response format (original paste.txt format)
+            const kpiData = responseData[kpiId.toString()]
+
+            if (kpiData.dimensions && kpiData.dimensions.data && Array.isArray(kpiData.dimensions.data)) {
+              kpiData.dimensions.data.forEach(dimension => {
+                if (!allDimensions.some(existing => existing.dimension_id === dimension.dimension_id)) {
+                  allDimensions.push(dimension)
+                  dimensionToKpiMap[dimension.dimension_id] = kpiId
+                }
+              })
+            }
+          }
         }
+
+        console.log('Final metrics:', allMetrics)
+        console.log('Final dimensions:', allDimensions)
+        console.log('Metric to KPI map:', metricToKpiMap)
+        console.log('Dimension to KPI map:', dimensionToKpiMap)
+
+        // Update state with properly mapped collections
+        setMetrics(allMetrics)
+        setDimensions(allDimensions)
+        setMetricKpiMap(metricToKpiMap)
+        setDimensionKpiMap(dimensionToKpiMap)
+
+        // Automatically select all metrics and dimensions when fetched
+        setSelectedMetrics(allMetrics)
+        setSelectedDimensions(allDimensions)
       } catch (error) {
         console.error("Error fetching metrics and dimensions:", error)
         setMetrics([])
@@ -2787,11 +2881,14 @@ const ProjectDetailsScreen = () => {
     // Determine the parent goal based on the item type
     if (itemType === "goal") {
       goalId = itemId
+      console.log(`Goal ${itemId} - Direct goal`)
     } else if (itemType === "category") {
       goalId = categoryGoalMap[itemId]
+      console.log(`Category ${itemId} mapped to goal ${goalId}, colorMap:`, goalColorMap)
     } else if (itemType === "kpi") {
       const categoryId = kpiCategoryMap[itemId]
       goalId = categoryGoalMap[categoryId]
+      console.log(`KPI ${itemId} -> Category ${categoryId} -> Goal ${goalId}`)
     } else if (itemType === "metric") {
       const kpiId = metricKpiMap[itemId]
       if (kpiId) {
@@ -2810,9 +2907,9 @@ const ProjectDetailsScreen = () => {
     if (goalId && goalColorMap[goalId]) {
       // Get the color class
       const colorName = goalColorMap[goalId]
+      console.log(`Goal ${goalId} has color: ${colorName}`)
 
       // Use a switch statement to return hardcoded Tailwind classes
-      // Including both the border and a very subtle background
       switch (colorName) {
         case "blue":
           return "border-l-4 border-blue-500 bg-blue-50 pl-2"
@@ -2849,6 +2946,7 @@ const ProjectDetailsScreen = () => {
       }
     }
 
+    console.log(`No color found for ${itemType} ${itemId} (goal: ${goalId})`)
     return "border-l-4 border-transparent pl-2" // Default border
   }
 
@@ -2856,7 +2954,7 @@ const ProjectDetailsScreen = () => {
   const handleGoalToggle = (goal) => {
     const goalColor = goalColorMap[goal.id]
     console.log(`Goal "${goal.name}" clicked - Color: ${goalColor}`)
-    
+
     let newSelectedGoals
 
     // Check if we're unchecking
@@ -3045,230 +3143,193 @@ const ProjectDetailsScreen = () => {
   }
 
   class ImplementationDocumentGenerator {
-  constructor(project, selectedKPIs, completeKpiData) {
-    this.project = project
-    this.selectedKPIs = selectedKPIs
-    this.completeKpiData = completeKpiData
-  }
+    constructor(project, selectedKPIs, completeKpiData) {
+      this.project = project
+      this.selectedKPIs = selectedKPIs
+      this.completeKpiData = completeKpiData
+    }
 
-  async generateDocument() {
-    const children = []
+    async generateDocument() {
+      const children = []
 
-    // Title
-    children.push(
-      new Paragraph({
-        children: [
-          new TextRun({
-            text: "Adobe Analytics Tech Spec",
-            bold: true,
-            size: 48,
-            color: "000000"
-          })
-        ],
-        alignment: "center",
-        spacing: { after: 400 }
-      })
-    )
-
-    // Project Title
-    if (this.project?.title) {
+      // Title
       children.push(
         new Paragraph({
           children: [
             new TextRun({
-              text: this.project.title,
+              text: "Adobe Analytics Tech Spec",
               bold: true,
-              size: 36,
+              size: 48,
               color: "000000"
             })
           ],
           alignment: "center",
-          spacing: { after: 200 }
+          spacing: { after: 400 }
         })
       )
-    }
 
-    // Underline
-    children.push(
-      new Paragraph({
-        children: [
-          new TextRun({
-            text: "_".repeat(80),
-            color: "000000"
+      // Project Title
+      if (this.project?.title) {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: this.project.title,
+                bold: true,
+                size: 36,
+                color: "000000"
+              })
+            ],
+            alignment: "center",
+            spacing: { after: 200 }
           })
-        ],
-        alignment: "center",
-        spacing: { after: 600 }
-      })
-    )
-
-    // Implementation details sections
-    const implementationSections = this.generateImplementationSections()
-    children.push(...implementationSections)
-
-    const doc = new Document({
-      sections: [{
-        properties: {},
-        children: children
-      }]
-    })
-
-    return await Packer.toBlob(doc)
-  }
-
-  // Generate implementation sections dynamically from API data
-  generateImplementationSections() {
-    const sections = []
-    
-    // Build a comprehensive data structure from the API response
-    const eventImplementations = new Map()
-    
-    // First, collect all events and their details
-    for (const kpi of this.selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !this.completeKpiData[kpiId]) continue
-
-      const kpiCompleteData = this.completeKpiData[kpiId]
-      
-      // Process metrics and their events
-      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-        kpiCompleteData.metrics.data.forEach((metric) => {
-          if (metric.events && metric.events.data) {
-            metric.events.data.forEach((event) => {
-              const eventName = event.name || event.event_name || ""
-              const whereWhenToSet = event.where_when_to_set || ""
-              const description = event.description || ""
-              
-              if (eventName && whereWhenToSet) {
-                if (!eventImplementations.has(whereWhenToSet)) {
-                  eventImplementations.set(whereWhenToSet, {
-                    eventName: eventName,
-                    description: description,
-                    metricName: metric.name || "",
-                    techSpecDimension: event.tech_spec_dimension || "",
-                    dimensions: new Map()
-                  })
-                }
-              }
-            })
-          }
-        })
+        )
       }
-    }
 
-    // Now collect all dimensions and their eVars
-    const allDimensions = new Map()
-    
-    for (const kpi of this.selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !this.completeKpiData[kpiId]) continue
-
-      const kpiCompleteData = this.completeKpiData[kpiId]
-      
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          if (dimension.evars && dimension.evars.data) {
-            dimension.evars.data.forEach((evar) => {
-              const evarName = evar.name || ""
-              if (evarName) {
-                allDimensions.set(evarName, dimension.name || "")
-              }
-            })
-          }
-        })
-      }
-    }
-
-    // Build event-specific dimension mappings based on the data patterns
-    const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
-    
-    // Sort implementations by a logical order
-    const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
-      // Define order based on common form flow
-      const orderMap = {
-        'On page load': 1,
-        'On Form Load': 1,
-        'On first input focus': 2,
-        'On Form Start': 2,
-        'On form submission success': 3,
-        'On Form Completion': 3,
-        'On API failure / reject': 4,
-        'On Form Steps Completed': 4,
-        'On step completion': 5,
-        'On Abandonment': 5,
-        'On final submit': 6,
-        'On Form Completion Time': 6,
-        'On error': 7,
-        'On Validation Error': 7
-      }
-      
-      const orderA = orderMap[a[0]] || 99
-      const orderB = orderMap[b[0]] || 99
-      return orderA - orderB
-    })
-
-    // Generate sections with dynamic numbering
-    let sectionNumber = 1
-    
-    sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
-      // Section Title with number
-      sections.push(
+      // Underline
+      children.push(
         new Paragraph({
           children: [
             new TextRun({
-              text: `${sectionNumber}. ${whereWhenToSet}`,
-              bold: true,
-              size: 24,
+              text: "_".repeat(80),
               color: "000000"
             })
           ],
-          spacing: { before: 300, after: 200 }
+          alignment: "center",
+          spacing: { after: 600 }
         })
       )
 
-      // Add s.pageName line with description
-      sections.push(
-        new Paragraph({
-          children: [
-            new TextRun({
-              text: `s.pageName = <"${implementation.description}">`,
-              size: 22,
-              font: "Courier New"
-            })
-          ],
-          spacing: { after: 100 }
-        })
-      )
+      // Implementation details sections
+      const implementationSections = this.generateImplementationSections()
+      children.push(...implementationSections)
 
-      // Event line
-      sections.push(
-        new Paragraph({
-          children: [
-            new TextRun({
-              text: `s.events = "${implementation.eventName}";`,
-              size: 22,
-              font: "Courier New"
-            })
-          ],
-          spacing: { after: 100 }
-        })
-      )
+      const doc = new Document({
+        sections: [{
+          properties: {},
+          children: children
+        }]
+      })
 
-      // Determine which dimensions to include based on the metric/event context
-      const dimensionsToInclude = this.getDimensionsForEvent(
-        implementation.eventName,
-        implementation.metricName,
-        allDimensions,
-        implementation.techSpecDimension
-      )
+      return await Packer.toBlob(doc)
+    }
 
-      // Add dimension lines
-      dimensionsToInclude.forEach((dimensionName, evarName) => {
+    // Generate implementation sections dynamically from API data
+    generateImplementationSections() {
+      const sections = []
+
+      // Build a comprehensive data structure from the API response
+      const eventImplementations = new Map()
+
+      // First, collect all events and their details
+      for (const kpi of this.selectedKPIs) {
+        const kpiId = kpi.kpi_id
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+        const kpiCompleteData = this.completeKpiData[kpiId]
+
+        // Process metrics and their events
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const eventName = event.name || event.event_name || ""
+                const whereWhenToSet = event.where_when_to_set || ""
+                const description = event.description || ""
+
+                if (eventName && whereWhenToSet) {
+                  if (!eventImplementations.has(whereWhenToSet)) {
+                    eventImplementations.set(whereWhenToSet, {
+                      eventName: eventName,
+                      description: description,
+                      metricName: metric.name || "",
+                      techSpecDimension: event.tech_spec_dimension || "",
+                      dimensions: new Map()
+                    })
+                  }
+                }
+              })
+            }
+          })
+        }
+      }
+
+      // Now collect all dimensions and their eVars
+      const allDimensions = new Map()
+
+      for (const kpi of this.selectedKPIs) {
+        const kpiId = kpi.kpi_id
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+        const kpiCompleteData = this.completeKpiData[kpiId]
+
+        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+          kpiCompleteData.dimensions.data.forEach((dimension) => {
+            if (dimension.evars && dimension.evars.data) {
+              dimension.evars.data.forEach((evar) => {
+                const evarName = evar.name || ""
+                if (evarName) {
+                  allDimensions.set(evarName, dimension.name || "")
+                }
+              })
+            }
+          })
+        }
+      }
+
+      // Build event-specific dimension mappings based on the data patterns
+      const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
+
+      // Sort implementations by a logical order
+      const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
+        // Define order based on common form flow
+        const orderMap = {
+          'On page load': 1,
+          'On Form Load': 1,
+          'On first input focus': 2,
+          'On Form Start': 2,
+          'On form submission success': 3,
+          'On Form Completion': 3,
+          'On API failure / reject': 4,
+          'On Form Steps Completed': 4,
+          'On step completion': 5,
+          'On Abandonment': 5,
+          'On final submit': 6,
+          'On Form Completion Time': 6,
+          'On error': 7,
+          'On Validation Error': 7
+        }
+
+        const orderA = orderMap[a[0]] || 99
+        const orderB = orderMap[b[0]] || 99
+        return orderA - orderB
+      })
+
+      // Generate sections with dynamic numbering
+      let sectionNumber = 1
+
+      sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
+        // Section Title with number
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: `s.${evarName} = "<${dimensionName}>";`,
+                text: `${sectionNumber}. ${whereWhenToSet}`,
+                bold: true,
+                size: 24,
+                color: "000000"
+              })
+            ],
+            spacing: { before: 300, after: 200 }
+          })
+        )
+
+        // Add s.pageName line with description
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `s.pageName = <"${implementation.description}">`,
                 size: 22,
                 font: "Courier New"
               })
@@ -3276,339 +3337,376 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-      })
 
-      // Add spacing between sections
-      sections.push(
-        new Paragraph({
-          children: [new TextRun({ text: "", size: 12 })],
-          spacing: { after: 200 }
-        })
-      )
-
-      sectionNumber++
-    })
-
-    return sections
-  }
-
-  // Analyze patterns to determine event-dimension relationships
-  analyzeEventDimensionPatterns() {
-    const patterns = new Map()
-    
-    for (const kpi of this.selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !this.completeKpiData[kpiId]) continue
-
-      const kpiCompleteData = this.completeKpiData[kpiId]
-      
-      // Look for patterns in the tech_spec_dimension field
-      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-        kpiCompleteData.metrics.data.forEach((metric) => {
-          if (metric.events && metric.events.data) {
-            metric.events.data.forEach((event) => {
-              const eventName = event.name || event.event_name || ""
-              const techSpecDimension = event.tech_spec_dimension || ""
-              
-              if (eventName && techSpecDimension) {
-                if (!patterns.has(eventName)) {
-                  patterns.set(eventName, new Set())
-                }
-                // Extract eVar references from tech_spec_dimension
-                const evarMatches = techSpecDimension.match(/eVar\d+/g)
-                if (evarMatches) {
-                  evarMatches.forEach(evar => patterns.get(eventName).add(evar))
-                }
-              }
-            })
-          }
-        })
-      }
-    }
-    
-    return patterns
-  }
-
-  // Determine which dimensions to include for a specific event
-  getDimensionsForEvent(eventName, metricName, allDimensions, techSpecDimension) {
-    const dimensionsToInclude = new Map()
-    
-    // Extract eVar references from tech_spec_dimension
-    const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
-    
-    // Based on the metric name, determine additional dimensions
-    const metricLower = metricName.toLowerCase()
-    
-    // Common dimensions that appear in most events
-    const commonDimensions = ['eVar41', 'eVar42', 'eVar43']
-    
-    // Add common dimensions first
-    commonDimensions.forEach(evar => {
-      if (allDimensions.has(evar)) {
-        dimensionsToInclude.set(evar, allDimensions.get(evar))
-      }
-    })
-    
-    // Special cases based on metric names
-    if (metricLower.includes('abandonment') || metricLower.includes('field abandonment')) {
-      // For abandonment, add eVar44 first if it exists
-      if (allDimensions.has('eVar44')) {
-        const temp = new Map([['eVar44', allDimensions.get('eVar44')]])
-        dimensionsToInclude.forEach((value, key) => temp.set(key, value))
-        return temp
-      }
-    }
-    
-    if (metricLower.includes('validation error') || metricLower.includes('error')) {
-      // For validation errors, add eVar47 first if it exists
-      if (allDimensions.has('eVar47')) {
-        const temp = new Map([['eVar47', allDimensions.get('eVar47')]])
-        dimensionsToInclude.forEach((value, key) => temp.set(key, value))
-        return temp
-      }
-    }
-    
-    // Add any additional eVars found in tech_spec_dimension
-    evarMatches.forEach(evar => {
-      if (allDimensions.has(evar) && !dimensionsToInclude.has(evar)) {
-        dimensionsToInclude.set(evar, allDimensions.get(evar))
-      }
-    })
-    
-    return dimensionsToInclude
-  }
-
-  // NEW METHOD: Generate Datalayer document
-  async generateDatalayerDocument() {
-    const children = []
-
-    // Title
-    children.push(
-      new Paragraph({
-        children: [
-          new TextRun({
-            text: "Datalayer Documentation",
-            bold: true,
-            size: 48,
-            color: "2E5F99"
-          })
-        ],
-        alignment: "center",
-        spacing: { after: 400 }
-      })
-    )
-
-    // Project Title
-    if (this.project?.title) {
-      children.push(
-        new Paragraph({
-          children: [
-            new TextRun({
-              text: this.project.title,
-              bold: true,
-              size: 32,
-              color: "333333"
-            })
-          ],
-          alignment: "center",
-          spacing: { after: 200 }
-        })
-      )
-    }
-
-    // Underline
-    children.push(
-      new Paragraph({
-        children: [
-          new TextRun({
-            text: "_".repeat(80),
-            color: "2E5F99"
-          })
-        ],
-        alignment: "center",
-        spacing: { after: 600 }
-      })
-    )
-
-    // Generate Datalayer sections
-    const datalayerSections = this.generateDatalayerSections()
-    children.push(...datalayerSections)
-
-    const doc = new Document({
-      sections: [{
-        properties: {},
-        children: children
-      }]
-    })
-
-    return await Packer.toBlob(doc)
-  }
-
-  // Generate Datalayer sections
-  generateDatalayerSections() {
-    const sections = []
-
-    // Collect all unique datalayer paths and their corresponding Adobe Analytics names
-    const datalayerEntries = new Map()
-
-    // Process each KPI's data to extract datalayer information
-    for (const kpi of this.selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !this.completeKpiData[kpiId]) continue
-
-      const kpiCompleteData = this.completeKpiData[kpiId]
-
-      // Process metrics and their events for datalayer paths
-      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-        kpiCompleteData.metrics.data.forEach((metric) => {
-          if (metric.events && metric.events.data) {
-            metric.events.data.forEach((event) => {
-              const datalayerPath = event.datalayer_path
-              const adobeAnalyticsName = event.adobe_analytics_name || event.name || event.event_name || ""
-
-              if (datalayerPath && adobeAnalyticsName) {
-                datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-              }
-            })
-          }
-        })
-      }
-
-      // Process dimensions for datalayer paths
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          // Check eVars for datalayer paths
-          if (dimension.evars && dimension.evars.data) {
-            dimension.evars.data.forEach((evar) => {
-              const datalayerPath = evar.datalayer_path
-              const adobeAnalyticsName = evar.adobe_analytics_name || evar.name || evar.evar_name || ""
-
-              if (datalayerPath && adobeAnalyticsName) {
-                datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-              }
-            })
-          }
-
-          // Check props for datalayer paths
-          if (dimension.properties && dimension.properties.data) {
-            dimension.properties.data.forEach((prop) => {
-              const datalayerPath = prop.datalayer_path
-              const adobeAnalyticsName = prop.adobe_analytics_name || prop.name || prop.property_name || ""
-
-              if (datalayerPath && adobeAnalyticsName) {
-                datalayerEntries.set(datalayerPath, adobeAnalyticsName)
-              }
-            })
-          }
-        })
-      }
-    }
-
-    // Generate JSON structures for each unique datalayer path
-    if (datalayerEntries.size > 0) {
-      datalayerEntries.forEach((adobeAnalyticsName, datalayerPath) => {
-        // Add title from Adobe_Analytics_Name
+        // Event line
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: adobeAnalyticsName,
-                bold: true,
-                size: 20,
-                color: "2E5F99"
+                text: `s.events = "${implementation.eventName}";`,
+                size: 22,
+                font: "Courier New"
               })
             ],
-            spacing: { before: 300, after: 200 }
+            spacing: { after: 100 }
           })
         )
 
-        // Generate and add JSON structure
-        const jsonStructure = this.generateDataLayerJson(datalayerPath)
-        const formattedJson = this.formatJsonForDocument(jsonStructure)
+        // Determine which dimensions to include based on the metric/event context
+        const dimensionsToInclude = this.getDimensionsForEvent(
+          implementation.eventName,
+          implementation.metricName,
+          allDimensions,
+          implementation.techSpecDimension
+        )
 
-        // Split the JSON into lines for proper formatting
-        const jsonLines = formattedJson.split('\n')
-
-        // Create paragraphs for each line to maintain formatting
-        jsonLines.forEach((line, index) => {
+        // Add dimension lines
+        dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
             new Paragraph({
               children: [
                 new TextRun({
-                  text: line,
-                  size: 16,
-                  font: "Courier New",
-                  color: "333333"
+                  text: `s.${evarName} = "<${dimensionName}>";`,
+                  size: 22,
+                  font: "Courier New"
                 })
               ],
-              spacing: {
-                after: index === jsonLines.length - 1 ? 300 : 0,
-                line: 240 // Single line spacing
-              }
+              spacing: { after: 100 }
             })
           )
         })
+
+        // Add spacing between sections
+        sections.push(
+          new Paragraph({
+            children: [new TextRun({ text: "", size: 12 })],
+            spacing: { after: 200 }
+          })
+        )
+
+        sectionNumber++
       })
-    } else {
-      // If no datalayer information found
-      sections.push(
-        new Paragraph({
-          children: [
-            new TextRun({
-              text: "No datalayer information available for the selected KPIs.",
-              size: 18,
-              color: "666666"
-            })
-          ],
-          spacing: { before: 300 }
-        })
-      )
+
+      return sections
     }
 
-    return sections
-  }
+    // Analyze patterns to determine event-dimension relationships
+    analyzeEventDimensionPatterns() {
+      const patterns = new Map()
 
-  // Helper method to generate JSON structure from datalayer_path
-  generateDataLayerJson(datalayerPath) {
-    if (!datalayerPath) return {}
+      for (const kpi of this.selectedKPIs) {
+        const kpiId = kpi.kpi_id
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
 
-    try {
-      // Split the path by dots to create nested structure
-      const pathParts = datalayerPath.split('.')
-      const result = {}
+        const kpiCompleteData = this.completeKpiData[kpiId]
 
-      // Create nested object structure with empty values
-      let current = result
-      for (let i = 0; i < pathParts.length; i++) {
-        const part = pathParts[i].trim()
-        if (i === pathParts.length - 1) {
-          // Last part gets empty string value
-          current[part] = ""
-        } else {
-          // Intermediate parts get empty object
-          current[part] = {}
-          current = current[part]
+        // Look for patterns in the tech_spec_dimension field
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const eventName = event.name || event.event_name || ""
+                const techSpecDimension = event.tech_spec_dimension || ""
+
+                if (eventName && techSpecDimension) {
+                  if (!patterns.has(eventName)) {
+                    patterns.set(eventName, new Set())
+                  }
+                  // Extract eVar references from tech_spec_dimension
+                  const evarMatches = techSpecDimension.match(/eVar\d+/g)
+                  if (evarMatches) {
+                    evarMatches.forEach(evar => patterns.get(eventName).add(evar))
+                  }
+                }
+              })
+            }
+          })
         }
       }
 
-      return result
-    } catch (error) {
-      console.error('Error generating JSON from datalayer_path:', error)
-      return { [datalayerPath]: "" }
+      return patterns
+    }
+
+    // Determine which dimensions to include for a specific event
+    getDimensionsForEvent(eventName, metricName, allDimensions, techSpecDimension) {
+      const dimensionsToInclude = new Map()
+
+      // Extract eVar references from tech_spec_dimension
+      const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
+
+      // Based on the metric name, determine additional dimensions
+      const metricLower = metricName.toLowerCase()
+
+      // Common dimensions that appear in most events
+      const commonDimensions = ['eVar41', 'eVar42', 'eVar43']
+
+      // Add common dimensions first
+      commonDimensions.forEach(evar => {
+        if (allDimensions.has(evar)) {
+          dimensionsToInclude.set(evar, allDimensions.get(evar))
+        }
+      })
+
+      // Special cases based on metric names
+      if (metricLower.includes('abandonment') || metricLower.includes('field abandonment')) {
+        // For abandonment, add eVar44 first if it exists
+        if (allDimensions.has('eVar44')) {
+          const temp = new Map([['eVar44', allDimensions.get('eVar44')]])
+          dimensionsToInclude.forEach((value, key) => temp.set(key, value))
+          return temp
+        }
+      }
+
+      if (metricLower.includes('validation error') || metricLower.includes('error')) {
+        // For validation errors, add eVar47 first if it exists
+        if (allDimensions.has('eVar47')) {
+          const temp = new Map([['eVar47', allDimensions.get('eVar47')]])
+          dimensionsToInclude.forEach((value, key) => temp.set(key, value))
+          return temp
+        }
+      }
+
+      // Add any additional eVars found in tech_spec_dimension
+      evarMatches.forEach(evar => {
+        if (allDimensions.has(evar) && !dimensionsToInclude.has(evar)) {
+          dimensionsToInclude.set(evar, allDimensions.get(evar))
+        }
+      })
+
+      return dimensionsToInclude
+    }
+
+    // NEW METHOD: Generate Datalayer document
+    async generateDatalayerDocument() {
+      const children = []
+
+      // Title
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "Datalayer Documentation",
+              bold: true,
+              size: 48,
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 400 }
+        })
+      )
+
+      // Project Title
+      if (this.project?.title) {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: this.project.title,
+                bold: true,
+                size: 32,
+                color: "333333"
+              })
+            ],
+            alignment: "center",
+            spacing: { after: 200 }
+          })
+        )
+      }
+
+      // Underline
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: "_".repeat(80),
+              color: "2E5F99"
+            })
+          ],
+          alignment: "center",
+          spacing: { after: 600 }
+        })
+      )
+
+      // Generate Datalayer sections
+      const datalayerSections = this.generateDatalayerSections()
+      children.push(...datalayerSections)
+
+      const doc = new Document({
+        sections: [{
+          properties: {},
+          children: children
+        }]
+      })
+
+      return await Packer.toBlob(doc)
+    }
+
+    // Generate Datalayer sections
+    generateDatalayerSections() {
+      const sections = []
+
+      // Collect all unique datalayer paths and their corresponding Adobe Analytics names
+      const datalayerEntries = new Map()
+
+      // Process each KPI's data to extract datalayer information
+      for (const kpi of this.selectedKPIs) {
+        const kpiId = kpi.kpi_id
+        if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+        const kpiCompleteData = this.completeKpiData[kpiId]
+
+        // Process metrics and their events for datalayer paths
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const datalayerPath = event.datalayer_path
+                const adobeAnalyticsName = event.adobe_analytics_name || event.name || event.event_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+          })
+        }
+
+        // Process dimensions for datalayer paths
+        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+          kpiCompleteData.dimensions.data.forEach((dimension) => {
+            // Check eVars for datalayer paths
+            if (dimension.evars && dimension.evars.data) {
+              dimension.evars.data.forEach((evar) => {
+                const datalayerPath = evar.datalayer_path
+                const adobeAnalyticsName = evar.adobe_analytics_name || evar.name || evar.evar_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+
+            // Check props for datalayer paths
+            if (dimension.properties && dimension.properties.data) {
+              dimension.properties.data.forEach((prop) => {
+                const datalayerPath = prop.datalayer_path
+                const adobeAnalyticsName = prop.adobe_analytics_name || prop.name || prop.property_name || ""
+
+                if (datalayerPath && adobeAnalyticsName) {
+                  datalayerEntries.set(datalayerPath, adobeAnalyticsName)
+                }
+              })
+            }
+          })
+        }
+      }
+
+      // Generate JSON structures for each unique datalayer path
+      if (datalayerEntries.size > 0) {
+        datalayerEntries.forEach((adobeAnalyticsName, datalayerPath) => {
+          // Add title from Adobe_Analytics_Name
+          sections.push(
+            new Paragraph({
+              children: [
+                new TextRun({
+                  text: adobeAnalyticsName,
+                  bold: true,
+                  size: 20,
+                  color: "2E5F99"
+                })
+              ],
+              spacing: { before: 300, after: 200 }
+            })
+          )
+
+          // Generate and add JSON structure
+          const jsonStructure = this.generateDataLayerJson(datalayerPath)
+          const formattedJson = this.formatJsonForDocument(jsonStructure)
+
+          // Split the JSON into lines for proper formatting
+          const jsonLines = formattedJson.split('\n')
+
+          // Create paragraphs for each line to maintain formatting
+          jsonLines.forEach((line, index) => {
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: line,
+                    size: 16,
+                    font: "Courier New",
+                    color: "333333"
+                  })
+                ],
+                spacing: {
+                  after: index === jsonLines.length - 1 ? 300 : 0,
+                  line: 240 // Single line spacing
+                }
+              })
+            )
+          })
+        })
+      } else {
+        // If no datalayer information found
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No datalayer information available for the selected KPIs.",
+                size: 18,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 300 }
+          })
+        )
+      }
+
+      return sections
+    }
+
+    // Helper method to generate JSON structure from datalayer_path
+    generateDataLayerJson(datalayerPath) {
+      if (!datalayerPath) return {}
+
+      try {
+        // Split the path by dots to create nested structure
+        const pathParts = datalayerPath.split('.')
+        const result = {}
+
+        // Create nested object structure with empty values
+        let current = result
+        for (let i = 0; i < pathParts.length; i++) {
+          const part = pathParts[i].trim()
+          if (i === pathParts.length - 1) {
+            // Last part gets empty string value
+            current[part] = ""
+          } else {
+            // Intermediate parts get empty object
+            current[part] = {}
+            current = current[part]
+          }
+        }
+
+        return result
+      } catch (error) {
+        console.error('Error generating JSON from datalayer_path:', error)
+        return { [datalayerPath]: "" }
+      }
+    }
+
+    // Helper method to format JSON with proper indentation for DOCX
+    formatJsonForDocument(jsonObj) {
+      return JSON.stringify(jsonObj, null, 2)
+        .split('\n')
+        .map(line => {
+          // Ensure proper spacing and formatting
+          return line
+        })
+        .join('\n')
     }
   }
-
-  // Helper method to format JSON with proper indentation for DOCX
-  formatJsonForDocument(jsonObj) {
-    return JSON.stringify(jsonObj, null, 2)
-      .split('\n')
-      .map(line => {
-        // Ensure proper spacing and formatting
-        return line
-      })
-      .join('\n')
-  }
-}
 
   class ZipExporter {
     constructor() {
