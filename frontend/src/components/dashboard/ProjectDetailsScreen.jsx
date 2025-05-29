@@ -3007,8 +3007,8 @@ const ProjectDetailsScreen = () => {
       setSelectedMetrics(newSelectedMetrics)
       setSelectedDimensions(newSelectedDimensions)
     } else {
-      // Just add this goal to selection
-      newSelectedGoals = [...selectedGoals, goal, goalColor]
+      // Just add this goal to selection (DO NOT add the color)
+      newSelectedGoals = [...selectedGoals, goal]
     }
 
     // Update goals selection
@@ -3542,6 +3542,7 @@ const ProjectDetailsScreen = () => {
       return await Packer.toBlob(doc)
     }
 
+    // Generate Datalayer sections
     // Generate Datalayer sections
     generateDatalayerSections() {
       const sections = []
