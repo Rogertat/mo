@@ -232,7 +232,7 @@ const TagInput = ({
 
   // Filter options based on input value
   const filteredOptions = options.filter((option) => {
-    
+
     const optionValue =
       typeof option === "string" ? option : option.name || option.metric_name || option.dimension_name || ""
 
@@ -982,9 +982,223 @@ const SelectionPopup = ({
   )
 }
 
-// Selection Summary component with fixed reference issues
-// Selection Summary component with improved UI
-// Selection Summary component with improved UI
+const SearchableDropdown = ({
+  value,
+  onChange,
+  options = [],
+  selectedItems = [], // Items already selected to filter out
+  placeholder = "Select option",
+  allowClear = true,
+  className = "",
+  disabled = false
+}) => {
+  const [isOpen, setIsOpen] = useState(false)
+  const [searchTerm, setSearchTerm] = useState("")
+  const dropdownRef = useRef(null)
+  const searchInputRef = useRef(null)
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setIsOpen(false)
+        setSearchTerm("")
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [])
+
+  // Focus search input when dropdown opens
+  useEffect(() => {
+    if (isOpen && searchInputRef.current) {
+      setTimeout(() => {
+        searchInputRef.current.focus()
+      }, 100)
+    }
+  }, [isOpen])
+
+  // Filter options based on search term and exclude already selected items
+  const filteredOptions = options.filter((option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+
+    // Check if already selected
+    const alreadySelected = selectedItems.some(item => {
+      const itemValue = typeof item === "string" ? item : (item.name || item.event_name || item.evar_name || item.property_name || "")
+      return itemValue === optionValue
+    })
+
+    // Filter by search term and exclude already selected
+    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
+    return matchesSearch && !alreadySelected && optionValue.trim() !== ""
+  })
+
+  const handleSelect = (option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+    onChange(optionValue)
+    setIsOpen(false)
+    setSearchTerm("")
+  }
+
+  const handleClear = () => {
+    onChange("")
+    setIsOpen(false)
+    setSearchTerm("")
+  }
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === "Escape") {
+      setIsOpen(false)
+      setSearchTerm("")
+    } else if (e.key === "Enter" && filteredOptions.length > 0) {
+      e.preventDefault()
+      handleSelect(filteredOptions[0])
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault()
+      // Focus first option (could be enhanced with keyboard navigation)
+    }
+  }
+
+  const getDisplayValue = () => {
+    if (value) return value
+    return placeholder
+  }
+
+  if (disabled) {
+    return (
+      <div className={`px-2 py-1 text-sm border rounded bg-gray-100 text-gray-500 ${className}`}>
+        {getDisplayValue()}
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 w-full max-w-[140px] h-7 flex items-center justify-between ${className}`}
+      >
+        <span className={value ? "text-black truncate" : "text-gray-400 truncate"}>
+          {getDisplayValue()}
+        </span>
+        <div className="flex items-center ml-1 flex-shrink-0">
+          {value && allowClear && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                handleClear()
+              }}
+              className="text-gray-400 hover:text-gray-600 mr-1"
+              title="Clear selection"
+            >
+              <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+          <svg
+            className={`h-3 w-3 text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-hidden">
+          {/* Search input */}
+          <div className="p-2 border-b border-gray-200">
+            <div className="relative">
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search options..."
+                className="w-full p-1 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-transparent"
+              />
+              <svg
+                className="absolute right-2 top-1.5 h-3 w-3 text-gray-400"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                />
+              </svg>
+            </div>
+          </div>
+
+          {/* Options list */}
+          <div className="max-h-48 overflow-y-auto">
+            {/* Clear option */}
+            {value && allowClear && (
+              <div
+                className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 text-red-600 font-medium"
+                onClick={handleClear}
+              >
+                <div className="flex items-center">
+                  <svg className="h-3 w-3 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                  Clear selection
+                </div>
+              </div>
+            )}
+
+            {filteredOptions.length > 0 ? (
+              <>
+                {filteredOptions.map((option, index) => {
+                  const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+                  return (
+                    <div
+                      key={`option-${index}`}
+                      className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
+                      onClick={() => handleSelect(option)}
+                    >
+                      <div className="font-medium truncate">{optionValue}</div>
+                      {/* Show additional info if available */}
+                      {typeof option === "object" && option.description && (
+                        <div className="text-xs text-gray-500 mt-0.5 truncate">{option.description}</div>
+                      )}
+                    </div>
+                  )
+                })}
+              </>
+            ) : (
+              <div className="px-3 py-2 text-xs text-gray-500 text-center">
+                {searchTerm ? `No options found matching "${searchTerm}"` : "No available options"}
+              </div>
+            )}
+          </div>
+
+          {/* Show count of filtered results */}
+          {filteredOptions.length > 0 && (
+            <div className="px-3 py-1.5 text-xs text-gray-500 bg-gray-50 border-t">
+              {filteredOptions.length} options available
+              {searchTerm && ` (filtered from ${options.length})`}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Complete Updated SelectionSummary Component - REPLACE ENTIRE COMPONENT
 const SelectionSummary = ({
   goals,
   categories,
@@ -1003,16 +1217,16 @@ const SelectionSummary = ({
 }) => {
   // State to track which cards are in edit mode
   const [editModeCards, setEditModeCards] = useState({})
-  
+
   // Card-specific state for storing changes during edit mode
   const [cardData, setCardData] = useState({})
-  
+
   // State for inline editing
   const [editingMetricIndex, setEditingMetricIndex] = useState(null)
   const [editingMetricValue, setEditingMetricValue] = useState("")
   const [editingDimensionIndex, setEditingDimensionIndex] = useState(null)
   const [editingDimensionValue, setEditingDimensionValue] = useState("")
-  
+
   // State for adding new items
   const [addingMetric, setAddingMetric] = useState(false)
   const [newMetricValue, setNewMetricValue] = useState("")
@@ -1021,26 +1235,10 @@ const SelectionSummary = ({
   const [newDimensionValue, setNewDimensionValue] = useState("")
   const [newEVarValue, setNewEVarValue] = useState("")
   const [newPropValue, setNewPropValue] = useState("")
-  
-  // State for custom input in dropdowns
-  const [customEventIndex, setCustomEventIndex] = useState(null)
-  const [customEventValue, setCustomEventValue] = useState("")
-  const [customEVarIndex, setCustomEVarIndex] = useState(null)
-  const [customEVarValue, setCustomEVarValue] = useState("")
-  const [customPropIndex, setCustomPropIndex] = useState(null)
-  const [customPropValue, setCustomPropValue] = useState("")
-  
-  // State for custom input when adding new items
-  const [newCustomEvent, setNewCustomEvent] = useState(false)
-  const [newCustomEventValue, setNewCustomEventValue] = useState("")
-  const [newCustomEVar, setNewCustomEVar] = useState(false)
-  const [newCustomEVarValue, setNewCustomEVarValue] = useState("")
-  const [newCustomProp, setNewCustomProp] = useState(false)
-  const [newCustomPropValue, setNewCustomPropValue] = useState("")
-  
+
   // Current card being edited
   const [currentCardId, setCurrentCardId] = useState(null)
-  
+
   // Available items for dropdowns
   const [availableMetrics, setAvailableMetrics] = useState([])
   const [availableDimensions, setAvailableDimensions] = useState([])
@@ -1052,12 +1250,60 @@ const SelectionSummary = ({
   useEffect(() => {
     setAvailableMetrics(metrics || [])
     setAvailableDimensions(dimensions || [])
-    setAvailableEvents(events || [])
-    setAvailableEVars(eVars || [])
-    setAvailableProps(props || [])
-  }, [metrics, dimensions, events, eVars, props])
 
-  // NEW: Create unique cards based on actual KPI data instead of combinations
+    // Extract additional events, eVars, and props from complete data
+    const allEvents = [...(events || [])]
+    const allEVars = [...(eVars || [])]
+    const allProps = [...(props || [])]
+
+    // Extract from complete data
+    Object.values(completeData).forEach((kpiData) => {
+      // Extract events from metrics
+      if (kpiData.metrics && kpiData.metrics.data) {
+        kpiData.metrics.data.forEach((metric) => {
+          if (metric.events && metric.events.data) {
+            metric.events.data.forEach((event) => {
+              const eventName = event.event_name || event.name || ""
+              if (eventName && !allEvents.includes(eventName)) {
+                allEvents.push(eventName)
+              }
+            })
+          }
+        })
+      }
+
+      // Extract eVars and props from dimensions
+      if (kpiData.dimensions && kpiData.dimensions.data) {
+        kpiData.dimensions.data.forEach((dimension) => {
+          // Extract eVars
+          if (dimension.evars && dimension.evars.data) {
+            dimension.evars.data.forEach((evar) => {
+              const evarName = evar.evar_name || evar.name || ""
+              if (evarName && !allEVars.includes(evarName)) {
+                allEVars.push(evarName)
+              }
+            })
+          }
+
+          // Extract props
+          if (dimension.properties && dimension.properties.data) {
+            dimension.properties.data.forEach((property) => {
+              const propName = property.property_name || property.name || ""
+              if (propName && !allProps.includes(propName)) {
+                allProps.push(propName)
+              }
+            })
+          }
+        })
+      }
+    })
+
+    setAvailableEvents(allEvents)
+    setAvailableEVars(allEVars)
+    setAvailableProps(allProps)
+  }, [metrics, dimensions, events, eVars, props, completeData])
+
+  // Create unique cards based on actual KPI data instead of combinations
   const createUniqueCards = () => {
     const uniqueCards = []
     const processedKPIs = new Set()
@@ -1065,7 +1311,7 @@ const SelectionSummary = ({
     // Process each selected KPI only once
     kpis.forEach((kpi) => {
       const kpiId = kpi.kpi_id
-      
+
       // Skip if we've already processed this KPI
       if (processedKPIs.has(kpiId)) {
         return
@@ -1079,7 +1325,7 @@ const SelectionSummary = ({
       // Method 1: Try to get from complete data first
       if (completeData[kpiId]) {
         const kpiCompleteData = completeData[kpiId]
-        
+
         // Get goal from complete data or find matching goal
         if (kpiCompleteData.goals && kpiCompleteData.goals.data && kpiCompleteData.goals.data.length > 0) {
           const goalFromComplete = kpiCompleteData.goals.data[0]
@@ -1159,7 +1405,7 @@ const SelectionSummary = ({
     }))
   }
 
-  // MODIFIED: Initialize card data using unique cards
+  // Initialize card data using unique cards
   useEffect(() => {
     const uniqueCards = createUniqueCards()
     const initialCardData = {}
@@ -1302,15 +1548,6 @@ const SelectionSummary = ({
     setNewPropValue("")
     setEditingMetricIndex(null)
     setEditingDimensionIndex(null)
-    setCustomEventIndex(null)
-    setCustomEVarIndex(null)
-    setCustomPropIndex(null)
-    setNewCustomEvent(false)
-    setNewCustomEventValue("")
-    setNewCustomEVar(false)
-    setNewCustomEVarValue("")
-    setNewCustomProp(false)
-    setNewCustomPropValue("")
   }
 
   // Update card data for a specific field
@@ -1409,7 +1646,7 @@ const SelectionSummary = ({
     setEditingDimensionValue("")
   }
 
-  // Update metric's event with custom support
+  // Update metric's event with enhanced dropdown
   const updateMetricEvent = (metricIndex, eventValue) => {
     if (!currentCardId) return
 
@@ -1420,34 +1657,12 @@ const SelectionSummary = ({
       metric.events = []
     }
 
-    if (eventValue === "custom") {
-      setCustomEventIndex(metricIndex)
-      setCustomEventValue("")
-    } else {
-      // Clear existing events and set the new one
-      metric.events = eventValue ? [{ name: eventValue, is_custom: false }] : []
-      updateCardData(currentCardId, "metrics", updatedMetrics)
-    }
-  }
-
-  // Save custom event
-  const saveCustomEvent = (metricIndex) => {
-    if (!currentCardId || !customEventValue.trim()) {
-      setCustomEventIndex(null)
-      setCustomEventValue("")
-      return
-    }
-
-    const updatedMetrics = [...cardData[currentCardId].metrics]
-    const metric = updatedMetrics[metricIndex]
-    metric.events = [{ name: customEventValue, is_custom: true }]
-
+    // Clear existing events and set the new one, or clear if empty
+    metric.events = eventValue ? [{ name: eventValue, is_custom: false }] : []
     updateCardData(currentCardId, "metrics", updatedMetrics)
-    setCustomEventIndex(null)
-    setCustomEventValue("")
   }
 
-  // Update dimension's eVar with custom support
+  // Update dimension's eVar with enhanced dropdown
   const updateDimensionEVar = (dimensionIndex, eVarValue) => {
     if (!currentCardId) return
 
@@ -1458,34 +1673,12 @@ const SelectionSummary = ({
       dimension.evars = []
     }
 
-    if (eVarValue === "custom") {
-      setCustomEVarIndex(dimensionIndex)
-      setCustomEVarValue("")
-    } else {
-      // Clear existing evars and set the new one
-      dimension.evars = eVarValue ? [{ name: eVarValue, is_custom: false }] : []
-      updateCardData(currentCardId, "dimensions", updatedDimensions)
-    }
-  }
-
-  // Save custom eVar
-  const saveCustomEVar = (dimensionIndex) => {
-    if (!currentCardId || !customEVarValue.trim()) {
-      setCustomEVarIndex(null)
-      setCustomEVarValue("")
-      return
-    }
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-    dimension.evars = [{ name: customEVarValue, is_custom: true }]
-
+    // Clear existing evars and set the new one, or clear if empty
+    dimension.evars = eVarValue ? [{ name: eVarValue, is_custom: false }] : []
     updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setCustomEVarIndex(null)
-    setCustomEVarValue("")
   }
 
-  // Update dimension's prop with custom support
+  // Update dimension's prop with enhanced dropdown
   const updateDimensionProp = (dimensionIndex, propValue) => {
     if (!currentCardId) return
 
@@ -1496,46 +1689,21 @@ const SelectionSummary = ({
       dimension.properties = []
     }
 
-    if (propValue === "custom") {
-      setCustomPropIndex(dimensionIndex)
-      setCustomPropValue("")
-    } else {
-      // Clear existing props and set the new one
-      dimension.properties = propValue ? [{ name: propValue, is_custom: false }] : []
-      updateCardData(currentCardId, "dimensions", updatedDimensions)
-    }
-  }
-
-  // Save custom prop
-  const saveCustomProp = (dimensionIndex) => {
-    if (!currentCardId || !customPropValue.trim()) {
-      setCustomPropIndex(null)
-      setCustomPropValue("")
-      return
-    }
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-    dimension.properties = [{ name: customPropValue, is_custom: true }]
-
+    // Clear existing props and set the new one, or clear if empty
+    dimension.properties = propValue ? [{ name: propValue, is_custom: false }] : []
     updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setCustomPropIndex(null)
-    setCustomPropValue("")
   }
 
-  // Functions for adding new items
+  // Functions for adding new items - simplified without custom input
   const addNewMetric = () => {
-    const eventToAdd = newCustomEvent ? newCustomEventValue : newEventValue
-
-    if (!currentCardId || !newMetricValue.trim() || !eventToAdd.trim()) {
-      // Don't add if either field is empty
+    if (!currentCardId || !newMetricValue.trim() || !newEventValue.trim()) {
       return
     }
 
     const newMetric = {
       name: newMetricValue,
       is_custom: true,
-      events: [{ name: eventToAdd, is_custom: newCustomEvent }]
+      events: [{ name: newEventValue, is_custom: false }]
     }
     const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
 
@@ -1543,24 +1711,18 @@ const SelectionSummary = ({
     setAddingMetric(false)
     setNewMetricValue("")
     setNewEventValue("")
-    setNewCustomEvent(false)
-    setNewCustomEventValue("")
   }
 
   const addNewDimension = () => {
-    const eVarToAdd = newCustomEVar ? newCustomEVarValue : newEVarValue
-    const propToAdd = newCustomProp ? newCustomPropValue : newPropValue
-
-    if (!currentCardId || !newDimensionValue.trim() || !eVarToAdd.trim() || !propToAdd.trim()) {
-      // Don't add if any field is empty
+    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()) {
       return
     }
 
     const newDimension = {
       name: newDimensionValue,
       is_custom: true,
-      evars: [{ name: eVarToAdd, is_custom: newCustomEVar }],
-      properties: [{ name: propToAdd, is_custom: newCustomProp }]
+      evars: [{ name: newEVarValue, is_custom: false }],
+      properties: [{ name: newPropValue, is_custom: false }]
     }
     const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
 
@@ -1569,10 +1731,6 @@ const SelectionSummary = ({
     setNewDimensionValue("")
     setNewEVarValue("")
     setNewPropValue("")
-    setNewCustomEVar(false)
-    setNewCustomEVarValue("")
-    setNewCustomProp(false)
-    setNewCustomPropValue("")
   }
 
   const getDisplayName = (item) => {
@@ -1606,32 +1764,7 @@ const SelectionSummary = ({
     return ""
   }
 
-  // Simple dropdown component to replace SearchableSelect
-  const SimpleSelect = ({ value, onChange, options, placeholder, className, onCustomSelect }) => {
-    return (
-      <select
-        value={value || ""}
-        onChange={(e) => {
-          if (e.target.value === "custom") {
-            onCustomSelect && onCustomSelect()
-          } else {
-            onChange(e.target.value)
-          }
-        }}
-        className={`border rounded px-2 py-1 text-sm ${className}`}
-      >
-        <option value="">{placeholder}</option>
-        {options.map((option, index) => (
-          <option key={index} value={option}>
-            {option}
-          </option>
-        ))}
-        <option value="custom">+ Add Custom</option>
-      </select>
-    )
-  }
-
-  // MODIFIED: Render unique cards instead of nested loops
+  // Render unique cards instead of nested loops
   const renderCards = () => {
     const uniqueCards = createUniqueCards()
 
@@ -1648,12 +1781,9 @@ const SelectionSummary = ({
       const isEditing = editModeCards[cardId] || false
       const cardMetrics = cardData[cardId]?.metrics || []
       const cardDimensions = cardData[cardId]?.dimensions || []
-      const cardEvents = cardData[cardId]?.events || []
-      const cardEVars = cardData[cardId]?.eVars || []
-      const cardProps = cardData[cardId]?.props || []
 
       return (
-        <div key={cardId} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
+        <div key={cardId} className="bg-white border border-gray-200 rounded-md p-4 mb-4">
           <div className="grid grid-cols-[40%,20%,20%,20%] gap-4 mb-4 border-b pb-4">
             <div className="flex">
               <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
@@ -1704,7 +1834,7 @@ const SelectionSummary = ({
           <div className="flex gap-8">
             <div className="flex flex-col w-[40%] border-r pr-4">
               <div className="mb-4 pl-[20px]">
-                <div className="grid grid-cols-[50%,50%] items-start gap-2">
+                <div className="grid grid-cols-[40%,50%] items-start gap-2">
                   <div>
                     <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Metrics:</h4>
                   </div>
@@ -1716,9 +1846,9 @@ const SelectionSummary = ({
                     cardMetrics.map((metric, index) => (
                       <React.Fragment key={metric.metric_id || `metric-${index}`}>
                         {/* Metric column */}
-                        <div className="text-sm list-item list-disc flex justify-between items-center">
+                        <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
                           {isEditing && editingMetricIndex === index ? (
-                            <div className="flex items-center w-full">
+                            <div className="flex items-center w-full pr-2">
                               <input
                                 type="text"
                                 value={editingMetricValue}
@@ -1727,100 +1857,60 @@ const SelectionSummary = ({
                                   if (e.key === 'Enter') saveMetricEdit(index);
                                   if (e.key === 'Escape') cancelMetricEdit();
                                 }}
-                                className="border rounded px-2 py-1 text-sm flex-1"
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
                                 autoFocus
                               />
                             </div>
                           ) : (
-                            <span>{getDisplayName(metric)}</span>
+                            <span className="text-xs">{getDisplayName(metric)}</span>
                           )}
                         </div>
 
                         {/* Events column */}
-                        <div className="flex justify-between items-center">
+                        {/* Events column */}
+                        <div className="flex items-center  w-full">
                           {isEditing && editingMetricIndex === index ? (
-                            <>
-                              {customEventIndex === index ? (
-                                <div className="flex items-center">
-                                  <input
-                                    type="text"
-                                    value={customEventValue}
-                                    onChange={(e) => setCustomEventValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        saveCustomEvent(index);
-                                      }
-                                      if (e.key === 'Escape') {
-                                        setCustomEventIndex(null);
-                                        setCustomEventValue("");
-                                      }
-                                    }}
-                                    placeholder="Enter custom event"
-                                    className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
-                                    autoFocus
-                                  />
-                                  <button
-                                    onClick={() => {
-                                      setCustomEventIndex(null);
-                                      setCustomEventValue("");
-                                    }}
-                                    className="text-gray-400 hover:text-gray-600"
-                                    title="Back to dropdown"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              ) : (
-                                <SimpleSelect
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
                                   value={getCurrentEvent(metric)}
                                   onChange={(value) => updateMetricEvent(index, value)}
                                   options={availableEvents}
+                                  selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
                                   placeholder="Select event"
-                                  className="w-[250px]"
-                                  onCustomSelect={() => setCustomEventIndex(index)}
+                                  allowClear={true}
+                                  className="w-full text-xs"
                                 />
-                              )}
-                              <div className="flex items-center ml-2">
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
                                 <button
-                                  onClick={() => {
-                                    if (customEventIndex === index) {
-                                      saveCustomEvent(index);
-                                    }
-                                    saveMetricEdit(index);
-                                  }}
-                                  className="text-green-500 hover:text-green-700 mr-1"
+                                  onClick={() => saveMetricEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
                                   title="Save"
                                 >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                                   </svg>
                                 </button>
                                 <button
-                                  onClick={() => {
-                                    cancelMetricEdit();
-                                    setCustomEventIndex(null);
-                                    setCustomEventValue("");
-                                  }}
-                                  className="text-red-500 hover:text-red-700"
+                                  onClick={cancelMetricEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
                                   title="Cancel"
                                 >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                   </svg>
                                 </button>
                               </div>
-                            </>
+                            </div>
                           ) : (
-                            <>
-                              <div className="flex flex-wrap gap-1">
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
                                 {metric.events && metric.events.length > 0 ? (
                                   metric.events.map((event, eventIndex) => (
                                     <div
                                       key={`event-${eventIndex}`}
-                                      className="bg-gray-100 rounded px-2 py-1 text-xs"
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
                                     >
                                       {event.name || event.event_name || event}
                                     </div>
@@ -1832,11 +1922,11 @@ const SelectionSummary = ({
                               {isEditing && (
                                 <button
                                   onClick={() => startMetricEdit(index, getDisplayName(metric))}
-                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
+                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
                                 >
                                   <svg
                                     xmlns="http://www.w3.org/2000/svg"
-                                    className="h-4 w-4"
+                                    className="h-3 w-3"
                                     fill="none"
                                     viewBox="0 0 24 24"
                                     stroke="currentColor"
@@ -1850,7 +1940,7 @@ const SelectionSummary = ({
                                   </svg>
                                 </button>
                               )}
-                            </>
+                            </div>
                           )}
                         </div>
                       </React.Fragment>
@@ -1877,7 +1967,7 @@ const SelectionSummary = ({
                               value={newMetricValue}
                               onChange={(e) => setNewMetricValue(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newMetricValue.trim() && (newEventValue.trim() || newCustomEventValue.trim())) addNewMetric();
+                                if (e.key === 'Enter' && newMetricValue.trim() && newEventValue.trim()) addNewMetric();
                                 if (e.key === 'Escape') {
                                   setAddingMetric(false);
                                   setNewMetricValue("");
@@ -1890,55 +1980,19 @@ const SelectionSummary = ({
                             />
                           </div>
                           <div className="text-sm flex items-center">
-                            {newCustomEvent ? (
-                              <>
-                                <input
-                                  type="text"
-                                  value={newCustomEventValue}
-                                  onChange={(e) => setNewCustomEventValue(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && newMetricValue.trim() && newCustomEventValue.trim()) {
-                                      e.preventDefault();
-                                      addNewMetric();
-                                    }
-                                    if (e.key === 'Escape') {
-                                      setNewCustomEvent(false);
-                                      setNewCustomEventValue("");
-                                    }
-                                  }}
-                                  placeholder="Enter custom event"
-                                  className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
-                                />
-                                <button
-                                  onClick={() => {
-                                    setNewCustomEvent(false);
-                                    setNewCustomEventValue("");
-                                  }}
-                                  className="text-gray-400 hover:text-gray-600 mr-2"
-                                  title="Back to dropdown"
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                  </svg>
-                                </button>
-                              </>
-                            ) : (
-                              <SimpleSelect
-                                value={newEventValue}
-                                onChange={(value) => setNewEventValue(value)}
-                                options={availableEvents}
-                                placeholder="Select event"
-                                className="w-[250px] mr-2"
-                                onCustomSelect={() => {
-                                  setNewCustomEvent(true);
-                                  setNewEventValue("");
-                                }}
-                              />
-                            )}
+                            <SearchableDropdown
+                              value={newEventValue}
+                              onChange={(value) => setNewEventValue(value)}
+                              options={availableEvents}
+                              selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                              placeholder="Select event"
+                              allowClear={false}
+                              className="w-[180px] mr-2"
+                            />
                             <button
                               onClick={addNewMetric}
-                              disabled={!newMetricValue.trim() || (!newEventValue.trim() && !newCustomEventValue.trim())}
-                              className={`${newMetricValue.trim() && (newEventValue.trim() || newCustomEventValue.trim())
+                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
+                              className={`${newMetricValue.trim() && newEventValue.trim()
                                 ? 'text-green-500 hover:text-green-700'
                                 : 'text-gray-300 cursor-not-allowed'
                                 } mr-1`}
@@ -1953,8 +2007,6 @@ const SelectionSummary = ({
                                 setAddingMetric(false);
                                 setNewMetricValue("");
                                 setNewEventValue("");
-                                setNewCustomEvent(false);
-                                setNewCustomEventValue("");
                               }}
                               className="text-red-500 hover:text-red-700"
                               title="Cancel"
@@ -1967,7 +2019,7 @@ const SelectionSummary = ({
                         </>
                       ) : (
                         <div className="col-span-2 mt-2">
-                          <button
+                          {/* <button
                             onClick={() => setAddingMetric(true)}
                             className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
                           >
@@ -1975,7 +2027,7 @@ const SelectionSummary = ({
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                             </svg>
                             Add Metric
-                          </button>
+                          </button> */}
                         </div>
                       )}
                     </>
@@ -1987,7 +2039,7 @@ const SelectionSummary = ({
             {/* Dimensions, eVars, and Props Section */}
             <div className="flex flex-col w-[60%]">
               <div className="mb-4 pl-[20px]">
-                <div className="grid grid-cols-[40%,30%,30%] items-start gap-2">
+                <div className="grid grid-cols-[30%,28%,28%] items-start gap-2">
                   <div>
                     <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Dimensions:</h4>
                   </div>
@@ -2002,9 +2054,9 @@ const SelectionSummary = ({
                     cardDimensions.map((dimension, index) => (
                       <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
                         {/* Dimension column */}
-                        <div className="text-sm list-item list-disc flex justify-between items-center">
+                        <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
                           {isEditing && editingDimensionIndex === index ? (
-                            <div className="flex items-center w-full">
+                            <div className="flex items-center w-full pr-2">
                               <input
                                 type="text"
                                 value={editingDimensionValue}
@@ -2013,171 +2065,96 @@ const SelectionSummary = ({
                                   if (e.key === 'Enter') saveDimensionEdit(index);
                                   if (e.key === 'Escape') cancelDimensionEdit();
                                 }}
-                                className="border rounded px-2 py-1 text-sm flex-1"
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
                                 autoFocus
                               />
                             </div>
                           ) : (
-                            <span>{getDisplayName(dimension)}</span>
+                            <span className="text-xs">{getDisplayName(dimension)}</span>
                           )}
                         </div>
 
                         {/* eVars column */}
-                        <div className="flex justify-between items-center">
+                        {/* eVars column */}
+                        <div className="flex items-center  w-full">
                           {isEditing && editingDimensionIndex === index ? (
-                            <>
-                              {customEVarIndex === index ? (
-                                <div className="flex items-center">
-                                  <input
-                                    type="text"
-                                    value={customEVarValue}
-                                    onChange={(e) => setCustomEVarValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        saveCustomEVar(index);
-                                      }
-                                      if (e.key === 'Escape') {
-                                        setCustomEVarIndex(null);
-                                        setCustomEVarValue("");
-                                      }
-                                    }}
-                                    placeholder="Enter custom eVar"
-                                    className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
-                                    autoFocus
-                                  />
-                                  <button
-                                    onClick={() => {
-                                      setCustomEVarIndex(null);
-                                      setCustomEVarValue("");
-                                    }}
-                                    className="text-gray-400 hover:text-gray-600"
-                                    title="Back to dropdown"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              ) : (
-                                <SimpleSelect
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
                                   value={getCurrentEVar(dimension)}
                                   onChange={(value) => updateDimensionEVar(index, value)}
                                   options={availableEVars}
+                                  selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
                                   placeholder="Select eVar"
-                                  className="w-[200px]"
-                                  onCustomSelect={() => setCustomEVarIndex(index)}
+                                  allowClear={true}
+                                  className="w-full text-xs"
                                 />
-                              )}
-                            </>
+                              </div>
+                            </div>
                           ) : (
-                            <div className="flex flex-wrap gap-1">
-                              {dimension.evars && dimension.evars.length > 0 ? (
-                                dimension.evars.map((eVar, eVarIndex) => (
-                                  <div
-                                    key={`evar-${eVarIndex}`}
-                                    className="bg-gray-100 rounded px-2 py-1 text-xs"
-                                  >
-                                    {eVar.name || eVar.evar_name || eVar}
-                                  </div>
-                                ))
-                              ) : (
-                                <span className="text-gray-400 text-xs italic">No eVar</span>
-                              )}
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {dimension.evars && dimension.evars.length > 0 ? (
+                                  dimension.evars.map((eVar, eVarIndex) => (
+                                    <div
+                                      key={`evar-${eVarIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {eVar.name || eVar.evar_name || eVar}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No eVar</span>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
 
                         {/* Props column */}
-                        <div className="flex justify-between items-center">
+                        <div className="flex items-center  w-full">
                           {isEditing && editingDimensionIndex === index ? (
-                            <>
-                              {customPropIndex === index ? (
-                                <div className="flex items-center">
-                                  <input
-                                    type="text"
-                                    value={customPropValue}
-                                    onChange={(e) => setCustomPropValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        saveCustomProp(index);
-                                      }
-                                      if (e.key === 'Escape') {
-                                        setCustomPropIndex(null);
-                                        setCustomPropValue("");
-                                      }
-                                    }}
-                                    placeholder="Enter custom prop"
-                                    className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
-                                    autoFocus
-                                  />
-                                  <button
-                                    onClick={() => {
-                                      setCustomPropIndex(null);
-                                      setCustomPropValue("");
-                                    }}
-                                    className="text-gray-400 hover:text-gray-600"
-                                    title="Back to dropdown"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              ) : (
-                                <SimpleSelect
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
                                   value={getCurrentProp(dimension)}
                                   onChange={(value) => updateDimensionProp(index, value)}
                                   options={availableProps}
+                                  selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
                                   placeholder="Select prop"
-                                  className="w-[200px]"
-                                  onCustomSelect={() => setCustomPropIndex(index)}
+                                  allowClear={true}
+                                  className="w-full text-xs"
                                 />
-                              )}
-                              <div className="flex items-center ml-2">
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
                                 <button
-                                  onClick={() => {
-                                    if (customEVarIndex === index) {
-                                      saveCustomEVar(index);
-                                    }
-                                    if (customPropIndex === index) {
-                                      saveCustomProp(index);
-                                    }
-                                    saveDimensionEdit(index);
-                                  }}
-                                  className="text-green-500 hover:text-green-700 mr-1"
+                                  onClick={() => saveDimensionEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
                                   title="Save"
                                 >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                                   </svg>
                                 </button>
                                 <button
-                                  onClick={() => {
-                                    cancelDimensionEdit();
-                                    setCustomEVarIndex(null);
-                                    setCustomEVarValue("");
-                                    setCustomPropIndex(null);
-                                    setCustomPropValue("");
-                                  }}
-                                  className="text-red-500 hover:text-red-700"
+                                  onClick={cancelDimensionEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
                                   title="Cancel"
                                 >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                   </svg>
                                 </button>
                               </div>
-                            </>
+                            </div>
                           ) : (
-                            <>
-                              <div className="flex flex-wrap gap-1">
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
                                 {dimension.properties && dimension.properties.length > 0 ? (
                                   dimension.properties.map((prop, propIndex) => (
                                     <div
                                       key={`prop-${propIndex}`}
-                                      className="bg-gray-100 rounded px-2 py-1 text-xs"
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
                                     >
                                       {prop.name || prop.property_name || prop}
                                     </div>
@@ -2189,11 +2166,11 @@ const SelectionSummary = ({
                               {isEditing && (
                                 <button
                                   onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
-                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
+                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
                                 >
                                   <svg
                                     xmlns="http://www.w3.org/2000/svg"
-                                    className="h-4 w-4"
+                                    className="h-3 w-3"
                                     fill="none"
                                     viewBox="0 0 24 24"
                                     stroke="currentColor"
@@ -2207,7 +2184,7 @@ const SelectionSummary = ({
                                   </svg>
                                 </button>
                               )}
-                            </>
+                            </div>
                           )}
                         </div>
                       </React.Fragment>
@@ -2237,7 +2214,7 @@ const SelectionSummary = ({
                               value={newDimensionValue}
                               onChange={(e) => setNewDimensionValue(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && (newPropValue.trim() || newCustomPropValue.trim())) addNewDimension();
+                                if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
                                 if (e.key === 'Escape') {
                                   setAddingDimension(false);
                                   setNewDimensionValue("");
@@ -2251,76 +2228,30 @@ const SelectionSummary = ({
                             />
                           </div>
                           <div className="text-sm">
-                            {newCustomEVar ? (
-                              <input
-                                type="text"
-                                value={newCustomEVarValue}
-                                onChange={(e) => setNewCustomEVarValue(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && newDimensionValue.trim() && newCustomEVarValue.trim() && (newPropValue.trim() || newCustomPropValue.trim())) {
-                                    e.preventDefault();
-                                    addNewDimension();
-                                  }
-                                  if (e.key === 'Escape') {
-                                    setNewCustomEVar(false);
-                                    setNewCustomEVarValue("");
-                                  }
-                                }}
-                                placeholder="Enter custom eVar"
-                                className="border rounded px-2 py-1 text-sm w-full"
-                                autoFocus
-                              />
-                            ) : (
-                              <SimpleSelect
-                                value={newEVarValue}
-                                onChange={(value) => setNewEVarValue(value)}
-                                options={availableEVars}
-                                placeholder="Select eVar"
-                                className="w-full"
-                                onCustomSelect={() => {
-                                  setNewCustomEVar(true);
-                                  setNewEVarValue("");
-                                }}
-                              />
-                            )}
+                            <SearchableDropdown
+                              value={newEVarValue}
+                              onChange={(value) => setNewEVarValue(value)}
+                              options={availableEVars}
+                              selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+                              placeholder="Select eVar"
+                              allowClear={false}
+                              className="w-full"
+                            />
                           </div>
                           <div className="text-sm flex items-center">
-                            {newCustomProp ? (
-                              <input
-                                type="text"
-                                value={newCustomPropValue}
-                                onChange={(e) => setNewCustomPropValue(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && newCustomPropValue.trim()) {
-                                    e.preventDefault();
-                                    addNewDimension();
-                                  }
-                                  if (e.key === 'Escape') {
-                                    setNewCustomProp(false);
-                                    setNewCustomPropValue("");
-                                  }
-                                }}
-                                placeholder="Enter custom prop"
-                                className="border rounded px-2 py-1 text-sm w-[100px] mr-2"
-                                autoFocus
-                              />
-                            ) : (
-                              <SimpleSelect
-                                value={newPropValue}
-                                onChange={(value) => setNewPropValue(value)}
-                                options={availableProps}
-                                placeholder="Select prop"
-                                className="w-[200px] mr-2"
-                                onCustomSelect={() => {
-                                  setNewCustomProp(true);
-                                  setNewPropValue("");
-                                }}
-                              />
-                            )}
+                            <SearchableDropdown
+                              value={newPropValue}
+                              onChange={(value) => setNewPropValue(value)}
+                              options={availableProps}
+                              selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+                              placeholder="Select prop"
+                              allowClear={false}
+                              className="w-[140px] mr-2"
+                            />
                             <button
                               onClick={addNewDimension}
-                              disabled={!newDimensionValue.trim() || (!newEVarValue.trim() && !newCustomEVarValue.trim()) || (!newPropValue.trim() && !newCustomPropValue.trim())}
-                              className={`${newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && (newPropValue.trim() || newCustomPropValue.trim())
+                              disabled={!newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()}
+                              className={`${newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()
                                 ? 'text-green-500 hover:text-green-700'
                                 : 'text-gray-300 cursor-not-allowed'
                                 } mr-1`}
@@ -2336,10 +2267,6 @@ const SelectionSummary = ({
                                 setNewDimensionValue("");
                                 setNewEVarValue("");
                                 setNewPropValue("");
-                                setNewCustomEVar(false);
-                                setNewCustomEVarValue("");
-                                setNewCustomProp(false);
-                                setNewCustomPropValue("");
                               }}
                               className="text-red-500 hover:text-red-700"
                               title="Cancel"
@@ -2352,7 +2279,7 @@ const SelectionSummary = ({
                         </>
                       ) : (
                         <div className="col-span-3 mt-2">
-                          <button
+                          {/* <button
                             onClick={() => setAddingDimension(true)}
                             className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
                           >
@@ -2360,7 +2287,7 @@ const SelectionSummary = ({
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                             </svg>
                             Add Dimension
-                          </button>
+                          </button> */}
                         </div>
                       )}
                     </>
@@ -2397,11 +2324,10 @@ const SelectionSummary = ({
         <button
           onClick={onExport}
           disabled={isExporting || isAnyCardEditing}
-          className={`px-4 py-2 rounded-md ${
-            isExporting || isAnyCardEditing
-              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-              : "bg-[#000000] text-white hover:bg-gray-800"
-          }`}
+          className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
+            ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+            : "bg-[#000000] text-white hover:bg-gray-800"
+            }`}
         >
           {isExporting ? "Exporting..." : "Download XDR"}
         </button>
@@ -2530,10 +2456,10 @@ const SearchableSelect = ({
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder="Search options..."
-                className="w-full p-2 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full p-[5px] text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
               <svg
-                className="absolute right-3 top-2.5 h-4 w-4 text-gray-400"
+                className="absolute right-3 top-1.5 h-4 w-4 text-gray-400"
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"
                 viewBox="0 0 24 24"
@@ -3659,7 +3585,7 @@ const ProjectDetailsScreen = () => {
 
       // Collect all dimension names for the form object
       const formDimensions = new Map()
-      
+
       // Process each KPI's data to extract dimension information
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
@@ -3671,7 +3597,7 @@ const ProjectDetailsScreen = () => {
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             const dimensionName = dimension.name || dimension.dimension_name || ""
-            
+
             // Map dimension names to form properties based on their semantic meaning
             if (dimensionName.toLowerCase().includes('form name')) {
               formDimensions.set('name', dimensionName)
@@ -3746,7 +3672,7 @@ const ProjectDetailsScreen = () => {
 
         // Build the form object with specified fields
         const formObject = {}
-        
+
         config.includeFields.forEach(field => {
           if (formDimensions.has(field)) {
             // Use the actual dimension name from the API
