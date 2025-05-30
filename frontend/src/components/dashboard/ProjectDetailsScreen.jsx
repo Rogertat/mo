@@ -1803,7 +1803,7 @@ const SelectionSummary = ({
                 {card.kpi?.kpi_name || card.kpi?.name || 'No KPI name'}
               </p>
             </div>
-            <div className="flex flex-col items-end self-start mr-12 space-y-2">
+            {/* <div className="flex flex-col items-end self-start mr-12 space-y-2">
               {isEditing ? (
                 <div className="flex space-x-2">
                   <button
@@ -1827,7 +1827,7 @@ const SelectionSummary = ({
                   Edit
                 </button>
               )}
-            </div>
+            </div> */}
           </div>
 
           {/* Metrics and Events Section */}
