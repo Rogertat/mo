@@ -3391,17 +3391,17 @@ const ProjectDetailsScreen = () => {
     // Generate implementation sections dynamically from API data
     generateImplementationSections() {
       const sections = []
-
+    
       // Build a comprehensive data structure from the API response
       const eventImplementations = new Map()
-
+    
       // First, collect all events and their details
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
+    
         // Process metrics and their events
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
@@ -3410,7 +3410,7 @@ const ProjectDetailsScreen = () => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.where_when_to_set || ""
                 const description = event.description || ""
-
+    
                 if (eventName && whereWhenToSet) {
                   if (!eventImplementations.has(whereWhenToSet)) {
                     eventImplementations.set(whereWhenToSet, {
@@ -3427,16 +3427,16 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-
+    
       // Now collect all dimensions and their eVars
       const allDimensions = new Map()
-
+    
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
+    
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             if (dimension.evars && dimension.evars.data) {
@@ -3450,10 +3450,10 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-
+    
       // Build event-specific dimension mappings based on the data patterns
       const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
-
+    
       // Sort implementations by a logical order
       const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
         // Define order based on common form flow
@@ -3473,15 +3473,15 @@ const ProjectDetailsScreen = () => {
           'On error': 7,
           'On Validation Error': 7
         }
-
+    
         const orderA = orderMap[a[0]] || 99
         const orderB = orderMap[b[0]] || 99
         return orderA - orderB
       })
-
+    
       // Generate sections with dynamic numbering
       let sectionNumber = 1
-
+    
       sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
         // Section Title with number
         sections.push(
@@ -3497,7 +3497,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: 300, after: 200 }
           })
         )
-
+    
         // Add s.pageName line with description
         sections.push(
           new Paragraph({
@@ -3511,7 +3511,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
+    
         // Event line
         sections.push(
           new Paragraph({
@@ -3525,7 +3525,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
+    
         // Determine which dimensions to include based on the metric/event context
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
@@ -3533,7 +3533,7 @@ const ProjectDetailsScreen = () => {
           allDimensions,
           implementation.techSpecDimension
         )
-
+    
         // Add dimension lines
         dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
@@ -3549,7 +3549,7 @@ const ProjectDetailsScreen = () => {
             })
           )
         })
-
+    
         // Add spacing between sections
         sections.push(
           new Paragraph({
@@ -3557,10 +3557,10 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 200 }
           })
         )
-
+    
         sectionNumber++
       })
-
+    
       return sections
     }
 
@@ -3720,38 +3720,106 @@ const ProjectDetailsScreen = () => {
     // Generate Datalayer sections
     generateDatalayerSections() {
       const sections = []
-
-      // Collect all dimension names for the form object
-      const formDimensions = new Map()
-
-      // Process each KPI's data to extract dimension information
+    
+      // Collect all events and their associated dimensions from the API data
+      const eventMap = new Map() // whereWhenToSet -> { eventName, dimensions }
+      const allDimensions = new Map() // dimension_name -> dimension details
+      
+      // Process each KPI's data to extract events and dimensions
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
-        // Process dimensions to build the form object properties
+    
+        // First, collect all dimensions
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             const dimensionName = dimension.name || dimension.dimension_name || ""
-
-            // Map dimension names to form properties based on their semantic meaning
-            if (dimensionName.toLowerCase().includes('form name')) {
-              formDimensions.set('name', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('form category')) {
-              formDimensions.set('category', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('application status')) {
-              formDimensions.set('applicationStatus', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
-              formDimensions.set('abandonedField', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('validation error')) {
-              formDimensions.set('validationError', dimensionName)
+            if (dimensionName) {
+              allDimensions.set(dimensionName, dimension)
+            }
+          })
+        }
+    
+        // Process metrics to find events and their "where_when_to_set"
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const eventName = event.name || event.event_name || ""
+                const whereWhenToSet = event.where_when_to_set || ""
+                
+                if (eventName && whereWhenToSet) {
+                  if (!eventMap.has(whereWhenToSet)) {
+                    eventMap.set(whereWhenToSet, {
+                      eventName: eventName,
+                      dimensions: new Set()
+                    })
+                  }
+                  
+                  // Based on the event context, determine which dimensions to include
+                  const eventLower = whereWhenToSet.toLowerCase()
+                  
+                  // Common dimensions that should appear in most events
+                  const commonDimensions = ['Form Name', 'Form Category', 'Application Status']
+                  
+                  // Add common dimensions
+                  commonDimensions.forEach(dimName => {
+                    if (allDimensions.has(dimName)) {
+                      eventMap.get(whereWhenToSet).dimensions.add(dimName)
+                    }
+                  })
+                  
+                  // Add specific dimensions based on event type
+                  if (eventLower.includes('abandonment') || eventLower.includes('abandon')) {
+                    if (allDimensions.has('Field Abandonment Field Last Interacted')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Field Abandonment Field Last Interacted')
+                    }
+                  }
+                  
+                  if (eventLower.includes('validation error') || eventLower.includes('error')) {
+                    if (allDimensions.has('Validation Error Field Name')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Validation Error Field Name')
+                    }
+                  }
+                  
+                  if (eventLower.includes('step') || eventLower.includes('steps completed')) {
+                    if (allDimensions.has('Form Steps Completed')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Form Steps Completed')
+                    }
+                  }
+                  
+                  if (eventLower.includes('completion time')) {
+                    if (allDimensions.has('Form Completion Time')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Form Completion Time')
+                    }
+                  }
+                  
+                  // Also check tech_spec_dimension for any specific eVar references
+                  const techSpecDimension = event.tech_spec_dimension || ""
+                  const dimensionMatches = techSpecDimension.match(/eVar\d+/g) || []
+                  
+                  // Add dimensions referenced in tech_spec_dimension
+                  dimensionMatches.forEach(evar => {
+                    // Find the dimension that corresponds to this eVar
+                    allDimensions.forEach((dimension, dimensionName) => {
+                      if (dimension.evars && dimension.evars.data) {
+                        dimension.evars.data.forEach((evarData) => {
+                          if (evarData.name === evar || evarData.evar_name === evar) {
+                            eventMap.get(whereWhenToSet).dimensions.add(dimensionName)
+                          }
+                        })
+                      }
+                    })
+                  })
+                }
+              })
             }
           })
         }
       }
-
+    
       // Add title
       sections.push(
         new Paragraph({
@@ -3759,101 +3827,223 @@ const ProjectDetailsScreen = () => {
             new TextRun({
               text: "Datalayer Structure",
               bold: true,
-              size: 24,
-              color: "2E5F99"
+              size: 28,
+              color: "000000"
             })
           ],
-          spacing: { before: 300, after: 300 }
+          spacing: { before: 300, after: 400 }
         })
       )
-
-      // Create the datalayer array with all events
-      const datalayerArray = []
-
-      // Define the events and their special fields
-      const eventConfigs = [
-        {
-          event: 'formLoad',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formStart',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formComplete',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formStepsComplete',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formAbandonment',
-          includeFields: ['name', 'category', 'applicationStatus', 'abandonedField']
-        },
-        {
-          event: 'formCompletionTime',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formValidationError',
-          includeFields: ['name', 'category', 'applicationStatus', 'validationError']
+    
+      // Convert event map to sorted array for consistent ordering
+      const sortedEvents = Array.from(eventMap.entries()).sort((a, b) => {
+        const orderMap = {
+          'On page load': 1,
+          'On Form Load': 1,
+          'On first input focus': 2,
+          'On Form Start': 2,
+          'On form submission success': 3,
+          'On Form Completion': 3,
+          'On successful submit': 3,
+          'On API failure / reject': 4,
+          'On Form Steps Completed': 5,
+          'Form Steps Completed': 5,
+          'On step completion': 5,
+          'On Abandonment': 6,
+          'On final submit': 7,
+          'On Form Completion Time': 8,
+          'On error': 9,
+          'On Validation Error': 9
         }
-      ]
-
-      // Build each event object
-      eventConfigs.forEach(config => {
-        const eventObject = {
-          event: config.event
-        }
-
-        // Build the form object with specified fields
-        const formObject = {}
-
-        config.includeFields.forEach(field => {
-          if (formDimensions.has(field)) {
-            // Use the actual dimension name from the API
-            formObject[field] = `<${formDimensions.get(field)}>`
-          }
-        })
-
-        // Add form object to event only if it has properties
-        if (Object.keys(formObject).length > 0) {
-          eventObject.form = formObject
-        }
-
-        datalayerArray.push(eventObject)
+        const orderA = orderMap[a[0]] || 99
+        const orderB = orderMap[b[0]] || 99
+        return orderA - orderB
       })
-
-      // Format the complete datalayer structure
-      const datalayerStructure = {
-        datalayer: datalayerArray
-      }
-
-      const formattedJson = JSON.stringify(datalayerStructure, null, 2)
-      const jsonLines = formattedJson.split('\n')
-
-      // Create paragraphs for each line to maintain formatting
-      jsonLines.forEach((line, index) => {
+    
+      // Generate sections for each event
+      sortedEvents.forEach(([whereWhenToSet, eventData], index) => {
+        // Add section title (without "On" prefix if it exists)
+        const sectionTitle = whereWhenToSet.replace(/^On\s+/, '')
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: line,
-                size: 16,
-                font: "Courier New",
-                color: "333333"
+                text: sectionTitle,
+                bold: true,
+                size: 20,
+                color: "000000"
               })
             ],
-            spacing: {
-              after: index === jsonLines.length - 1 ? 300 : 0,
-              line: 240
+            spacing: { before: index === 0 ? 200 : 400, after: 200 }
+          })
+        )
+    
+        // Start window.dataLayer.push
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: 'window.dataLayer.push({',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Add event line
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `    "event": "${eventData.eventName}",`,
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Always add form object, even if no dimensions
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '    "form": {',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Convert dimensions to array for consistent ordering
+        const dimensionsArray = Array.from(eventData.dimensions)
+        
+        // If no dimensions, still add the common ones as placeholders
+        if (dimensionsArray.length === 0) {
+          const defaultDimensions = ['Form Name', 'Form Category', 'Application Status']
+          defaultDimensions.forEach((dimName, dimIndex) => {
+            const isLastDimension = dimIndex === defaultDimensions.length - 1
+            const comma = isLastDimension ? '' : ','
+            
+            let propertyName = dimName
+            if (dimName === 'Form Name') {
+              propertyName = 'name'
+            } else if (dimName === 'Form Category') {
+              propertyName = 'category'
+            } else if (dimName === 'Application Status') {
+              propertyName = 'applicationStatus'
             }
+            
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `        "${propertyName}": "<${dimName}>"${comma}`,
+                    size: 18,
+                    font: "Courier New",
+                    color: "000080"
+                  })
+                ],
+                spacing: { after: 100 }
+              })
+            )
+          })
+        } else {
+          // Add actual dimensions
+          dimensionsArray.forEach((dimensionName, dimIndex) => {
+            const isLastDimension = dimIndex === dimensionsArray.length - 1
+            const comma = isLastDimension ? '' : ','
+            
+            // Determine the property name based on dimension name
+            let propertyName = dimensionName
+            if (dimensionName.toLowerCase().includes('form name')) {
+              propertyName = 'name'
+            } else if (dimensionName.toLowerCase().includes('form category')) {
+              propertyName = 'category'
+            } else if (dimensionName.toLowerCase().includes('application status')) {
+              propertyName = 'applicationStatus'
+            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
+              propertyName = 'abandonedField'
+            } else if (dimensionName.toLowerCase().includes('validation error')) {
+              propertyName = 'validationError'
+            } else if (dimensionName.toLowerCase().includes('form steps completed')) {
+              propertyName = 'stepsCompleted'
+            } else if (dimensionName.toLowerCase().includes('form completion time')) {
+              propertyName = 'completionTime'
+            }
+            
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `        "${propertyName}": "<${dimensionName}>"${comma}`,
+                    size: 18,
+                    font: "Courier New",
+                    color: "000080"
+                  })
+                ],
+                spacing: { after: 100 }
+              })
+            )
+          })
+        }
+    
+        // Close form object
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '    }',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Close window.dataLayer.push
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '});',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 200 }
           })
         )
       })
-
+    
+      // If no events found, add a note
+      if (sortedEvents.length === 0) {
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No events with 'where_when_to_set' data found in the selected KPIs.",
+                italic: true,
+                size: 16,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 200 }
+          })
+        )
+      }
+    
       return sections
     }
 
