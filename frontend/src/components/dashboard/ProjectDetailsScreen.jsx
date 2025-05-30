@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect, useRef } from "react"
+import React, { useState, useEffect, useRef, useCallback } from "react"
 import { useParams, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { fetchProjects } from "../../api/projectsApi"
@@ -232,6 +232,7 @@ const TagInput = ({
 
   // Filter options based on input value
   const filteredOptions = options.filter((option) => {
+
     const optionValue =
       typeof option === "string" ? option : option.name || option.metric_name || option.dimension_name || ""
 
@@ -981,9 +982,223 @@ const SelectionPopup = ({
   )
 }
 
-// Selection Summary component with fixed reference issues
-// Selection Summary component with improved UI
-// Selection Summary component with improved UI
+const SearchableDropdown = ({
+  value,
+  onChange,
+  options = [],
+  selectedItems = [], // Items already selected to filter out
+  placeholder = "Select option",
+  allowClear = true,
+  className = "",
+  disabled = false
+}) => {
+  const [isOpen, setIsOpen] = useState(false)
+  const [searchTerm, setSearchTerm] = useState("")
+  const dropdownRef = useRef(null)
+  const searchInputRef = useRef(null)
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+        setIsOpen(false)
+        setSearchTerm("")
+      }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [])
+
+  // Focus search input when dropdown opens
+  useEffect(() => {
+    if (isOpen && searchInputRef.current) {
+      setTimeout(() => {
+        searchInputRef.current.focus()
+      }, 100)
+    }
+  }, [isOpen])
+
+  // Filter options based on search term and exclude already selected items
+  const filteredOptions = options.filter((option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+
+    // Check if already selected
+    const alreadySelected = selectedItems.some(item => {
+      const itemValue = typeof item === "string" ? item : (item.name || item.event_name || item.evar_name || item.property_name || "")
+      return itemValue === optionValue
+    })
+
+    // Filter by search term and exclude already selected
+    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
+    return matchesSearch && !alreadySelected && optionValue.trim() !== ""
+  })
+
+  const handleSelect = (option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+    onChange(optionValue)
+    setIsOpen(false)
+    setSearchTerm("")
+  }
+
+  const handleClear = () => {
+    onChange("")
+    setIsOpen(false)
+    setSearchTerm("")
+  }
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === "Escape") {
+      setIsOpen(false)
+      setSearchTerm("")
+    } else if (e.key === "Enter" && filteredOptions.length > 0) {
+      e.preventDefault()
+      handleSelect(filteredOptions[0])
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault()
+      // Focus first option (could be enhanced with keyboard navigation)
+    }
+  }
+
+  const getDisplayValue = () => {
+    if (value) return value
+    return placeholder
+  }
+
+  if (disabled) {
+    return (
+      <div className={`px-2 py-1 text-sm border rounded bg-gray-100 text-gray-500 ${className}`}>
+        {getDisplayValue()}
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative" ref={dropdownRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 w-full max-w-[140px] h-7 flex items-center justify-between ${className}`}
+      >
+        <span className={value ? "text-black truncate" : "text-gray-400 truncate"}>
+          {getDisplayValue()}
+        </span>
+        <div className="flex items-center ml-1 flex-shrink-0">
+          {value && allowClear && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                handleClear()
+              }}
+              className="text-gray-400 hover:text-gray-600 mr-1"
+              title="Clear selection"
+            >
+              <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+          <svg
+            className={`h-3 w-3 text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-hidden">
+          {/* Search input */}
+          <div className="p-2 border-b border-gray-200">
+            <div className="relative">
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search options..."
+                className="w-full p-1 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-transparent"
+              />
+              <svg
+                className="absolute right-2 top-1.5 h-3 w-3 text-gray-400"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                />
+              </svg>
+            </div>
+          </div>
+
+          {/* Options list */}
+          <div className="max-h-48 overflow-y-auto">
+            {/* Clear option */}
+            {/* {value && allowClear && (
+              <div
+                className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 text-red-600 font-medium"
+                onClick={handleClear}
+              >
+                <div className="flex items-center">
+                  <svg className="h-3 w-3 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                  Clear selection
+                </div>
+              </div>
+            )} */}
+
+            {filteredOptions.length > 0 ? (
+              <>
+                {filteredOptions.map((option, index) => {
+                  const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+                  return (
+                    <div
+                      key={`option-${index}`}
+                      className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
+                      onClick={() => handleSelect(option)}
+                    >
+                      <div className="font-medium truncate">{optionValue}</div>
+                      {/* Show additional info if available */}
+                      {typeof option === "object" && option.description && (
+                        <div className="text-xs text-gray-500 mt-0.5 truncate">{option.description}</div>
+                      )}
+                    </div>
+                  )
+                })}
+              </>
+            ) : (
+              <div className="px-3 py-2 text-xs text-gray-500 text-center">
+                {searchTerm ? `No options found matching "${searchTerm}"` : "No available options"}
+              </div>
+            )}
+          </div>
+
+          {/* Show count of filtered results */}
+          {filteredOptions.length > 0 && (
+            <div className="px-3 py-1.5 text-xs text-gray-500 bg-gray-50 border-t">
+              {filteredOptions.length} options available
+              {searchTerm && ` (filtered from ${options.length})`}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Complete Updated SelectionSummary Component - REPLACE ENTIRE COMPONENT
 const SelectionSummary = ({
   goals,
   categories,
@@ -1006,11 +1221,6 @@ const SelectionSummary = ({
   // Card-specific state for storing changes during edit mode
   const [cardData, setCardData] = useState({})
 
-  // State for popups
-  const [metricsPopupOpen, setMetricsPopupOpen] = useState(false)
-  const [dimensionsPopupOpen, setDimensionsPopupOpen] = useState(false)
-  const [currentCardId, setCurrentCardId] = useState(null)
-
   // State for inline editing
   const [editingMetricIndex, setEditingMetricIndex] = useState(null)
   const [editingMetricValue, setEditingMetricValue] = useState("")
@@ -1026,245 +1236,10 @@ const SelectionSummary = ({
   const [newEVarValue, setNewEVarValue] = useState("")
   const [newPropValue, setNewPropValue] = useState("")
 
-  // State for custom input in dropdowns
-  const [customEventIndex, setCustomEventIndex] = useState(null)
-  const [customEventValue, setCustomEventValue] = useState("")
-  const [customEVarIndex, setCustomEVarIndex] = useState(null)
-  const [customEVarValue, setCustomEVarValue] = useState("")
-  const [customPropIndex, setCustomPropIndex] = useState(null)
-  const [customPropValue, setCustomPropValue] = useState("")
+  // Current card being edited
+  const [currentCardId, setCurrentCardId] = useState(null)
 
-  // State for custom input when adding new items
-  const [newCustomEvent, setNewCustomEvent] = useState(false)
-  const [newCustomEventValue, setNewCustomEventValue] = useState("")
-  const [newCustomEVar, setNewCustomEVar] = useState(false)
-  const [newCustomEVarValue, setNewCustomEVarValue] = useState("")
-  const [newCustomProp, setNewCustomProp] = useState(false)
-  const [newCustomPropValue, setNewCustomPropValue] = useState("")
-
-  // Functions for metric editing
-  const startMetricEdit = (index, value) => {
-    setEditingMetricIndex(index)
-    setEditingMetricValue(value)
-  }
-
-  const saveMetricEdit = (index) => {
-    if (!currentCardId || !editingMetricValue.trim()) {
-      cancelMetricEdit()
-      return
-    }
-
-    const updatedMetrics = [...cardData[currentCardId].metrics]
-    if (typeof updatedMetrics[index] === "object") {
-      updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue }
-    } else {
-      updatedMetrics[index] = editingMetricValue
-    }
-
-    updateCardData(currentCardId, "metrics", updatedMetrics)
-    cancelMetricEdit()
-  }
-
-  const cancelMetricEdit = () => {
-    setEditingMetricIndex(null)
-    setEditingMetricValue("")
-  }
-
-  // Functions for dimension editing
-  const startDimensionEdit = (index, value) => {
-    setEditingDimensionIndex(index)
-    setEditingDimensionValue(value)
-  }
-
-  const saveDimensionEdit = (index) => {
-    if (!currentCardId || !editingDimensionValue.trim()) {
-      cancelDimensionEdit()
-      return
-    }
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    if (typeof updatedDimensions[index] === "object") {
-      updatedDimensions[index] = { ...updatedDimensions[index], name: editingDimensionValue }
-    } else {
-      updatedDimensions[index] = editingDimensionValue
-    }
-
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-    cancelDimensionEdit()
-  }
-
-  const cancelDimensionEdit = () => {
-    setEditingDimensionIndex(null)
-    setEditingDimensionValue("")
-  }
-
-  // Functions for adding new items
-  const addNewMetric = () => {
-    const eventToAdd = newCustomEvent ? newCustomEventValue : newEventValue
-
-    if (!currentCardId || !newMetricValue.trim() || !eventToAdd.trim()) {
-      // Don't add if either field is empty
-      return
-    }
-
-    const newMetric = {
-      name: newMetricValue,
-      is_custom: true,
-      events: [{ name: eventToAdd, is_custom: newCustomEvent }]
-    }
-    const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
-
-    updateCardData(currentCardId, "metrics", updatedMetrics)
-    setAddingMetric(false)
-    setNewMetricValue("")
-    setNewEventValue("")
-    setNewCustomEvent(false)
-    setNewCustomEventValue("")
-  }
-
-  const addNewDimension = () => {
-    const eVarToAdd = newCustomEVar ? newCustomEVarValue : newEVarValue
-    const propToAdd = newCustomProp ? newCustomPropValue : newPropValue
-
-    if (!currentCardId || !newDimensionValue.trim() || !eVarToAdd.trim() || !propToAdd.trim()) {
-      // Don't add if any field is empty
-      return
-    }
-
-    const newDimension = {
-      name: newDimensionValue,
-      is_custom: true,
-      evars: [{ name: eVarToAdd, is_custom: newCustomEVar }],
-      properties: [{ name: propToAdd, is_custom: newCustomProp }]
-    }
-    const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
-
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setAddingDimension(false)
-    setNewDimensionValue("")
-    setNewEVarValue("")
-    setNewPropValue("")
-    setNewCustomEVar(false)
-    setNewCustomEVarValue("")
-    setNewCustomProp(false)
-    setNewCustomPropValue("")
-  }
-
-  // Update metric's event with custom support
-  const updateMetricEvent = (metricIndex, eventValue) => {
-    if (!currentCardId) return
-
-    const updatedMetrics = [...cardData[currentCardId].metrics]
-    const metric = updatedMetrics[metricIndex]
-
-    if (!metric.events) {
-      metric.events = []
-    }
-
-    if (eventValue === "custom") {
-      setCustomEventIndex(metricIndex)
-      setCustomEventValue("")
-    } else {
-      // Clear existing events and set the new one
-      metric.events = eventValue ? [{ name: eventValue, is_custom: false }] : []
-      updateCardData(currentCardId, "metrics", updatedMetrics)
-    }
-  }
-
-  // Save custom event
-  const saveCustomEvent = (metricIndex) => {
-    if (!currentCardId || !customEventValue.trim()) {
-      setCustomEventIndex(null)
-      setCustomEventValue("")
-      return
-    }
-
-    const updatedMetrics = [...cardData[currentCardId].metrics]
-    const metric = updatedMetrics[metricIndex]
-    metric.events = [{ name: customEventValue, is_custom: true }]
-
-    updateCardData(currentCardId, "metrics", updatedMetrics)
-    setCustomEventIndex(null)
-    setCustomEventValue("")
-  }
-
-  // Update dimension's eVar with custom support
-  const updateDimensionEVar = (dimensionIndex, eVarValue) => {
-    if (!currentCardId) return
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-
-    if (!dimension.evars) {
-      dimension.evars = []
-    }
-
-    if (eVarValue === "custom") {
-      setCustomEVarIndex(dimensionIndex)
-      setCustomEVarValue("")
-    } else {
-      // Clear existing evars and set the new one
-      dimension.evars = eVarValue ? [{ name: eVarValue, is_custom: false }] : []
-      updateCardData(currentCardId, "dimensions", updatedDimensions)
-    }
-  }
-
-  // Save custom eVar
-  const saveCustomEVar = (dimensionIndex) => {
-    if (!currentCardId || !customEVarValue.trim()) {
-      setCustomEVarIndex(null)
-      setCustomEVarValue("")
-      return
-    }
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-    dimension.evars = [{ name: customEVarValue, is_custom: true }]
-
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setCustomEVarIndex(null)
-    setCustomEVarValue("")
-  }
-
-  // Update dimension's prop with custom support
-  const updateDimensionProp = (dimensionIndex, propValue) => {
-    if (!currentCardId) return
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-
-    if (!dimension.properties) {
-      dimension.properties = []
-    }
-
-    if (propValue === "custom") {
-      setCustomPropIndex(dimensionIndex)
-      setCustomPropValue("")
-    } else {
-      // Clear existing props and set the new one
-      dimension.properties = propValue ? [{ name: propValue, is_custom: false }] : []
-      updateCardData(currentCardId, "dimensions", updatedDimensions)
-    }
-  }
-
-  // Save custom prop
-  const saveCustomProp = (dimensionIndex) => {
-    if (!currentCardId || !customPropValue.trim()) {
-      setCustomPropIndex(null)
-      setCustomPropValue("")
-      return
-    }
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-    dimension.properties = [{ name: customPropValue, is_custom: true }]
-
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setCustomPropIndex(null)
-    setCustomPropValue("")
-  }
-
-  // Create local copies of available items for dropdowns
+  // Available items for dropdowns
   const [availableMetrics, setAvailableMetrics] = useState([])
   const [availableDimensions, setAvailableDimensions] = useState([])
   const [availableEvents, setAvailableEvents] = useState([])
@@ -1275,16 +1250,167 @@ const SelectionSummary = ({
   useEffect(() => {
     setAvailableMetrics(metrics || [])
     setAvailableDimensions(dimensions || [])
-    setAvailableEvents(events || [])
-    setAvailableEVars(eVars || [])
-    setAvailableProps(props || [])
-  }, [metrics, dimensions, events, eVars, props])
 
-  // Initialize card data when component mounts or when completeData changes
+    // Extract additional events, eVars, and props from complete data
+    const allEvents = [...(events || [])]
+    const allEVars = [...(eVars || [])]
+    const allProps = [...(props || [])]
+
+    // Extract from complete data
+    Object.values(completeData).forEach((kpiData) => {
+      // Extract events from metrics
+      if (kpiData.metrics && kpiData.metrics.data) {
+        kpiData.metrics.data.forEach((metric) => {
+          if (metric.events && metric.events.data) {
+            metric.events.data.forEach((event) => {
+              const eventName = event.event_name || event.name || ""
+              if (eventName && !allEvents.includes(eventName)) {
+                allEvents.push(eventName)
+              }
+            })
+          }
+        })
+      }
+
+      // Extract eVars and props from dimensions
+      if (kpiData.dimensions && kpiData.dimensions.data) {
+        kpiData.dimensions.data.forEach((dimension) => {
+          // Extract eVars
+          if (dimension.evars && dimension.evars.data) {
+            dimension.evars.data.forEach((evar) => {
+              const evarName = evar.evar_name || evar.name || ""
+              if (evarName && !allEVars.includes(evarName)) {
+                allEVars.push(evarName)
+              }
+            })
+          }
+
+          // Extract props
+          if (dimension.properties && dimension.properties.data) {
+            dimension.properties.data.forEach((property) => {
+              const propName = property.property_name || property.name || ""
+              if (propName && !allProps.includes(propName)) {
+                allProps.push(propName)
+              }
+            })
+          }
+        })
+      }
+    })
+
+    setAvailableEvents(allEvents)
+    setAvailableEVars(allEVars)
+    setAvailableProps(allProps)
+  }, [metrics, dimensions, events, eVars, props, completeData])
+
+  // Create unique cards based on actual KPI data instead of combinations
+  const createUniqueCards = () => {
+    const uniqueCards = []
+    const processedKPIs = new Set()
+
+    // Process each selected KPI only once
+    kpis.forEach((kpi) => {
+      const kpiId = kpi.kpi_id
+
+      // Skip if we've already processed this KPI
+      if (processedKPIs.has(kpiId)) {
+        return
+      }
+      processedKPIs.add(kpiId)
+
+      // Find the associated goal and category for this KPI
+      let associatedGoal = null
+      let associatedCategory = null
+
+      // Method 1: Try to get from complete data first
+      if (completeData[kpiId]) {
+        const kpiCompleteData = completeData[kpiId]
+
+        // Get goal from complete data or find matching goal
+        if (kpiCompleteData.goals && kpiCompleteData.goals.data && kpiCompleteData.goals.data.length > 0) {
+          const goalFromComplete = kpiCompleteData.goals.data[0]
+          associatedGoal = goals.find(g => g.id === goalFromComplete.id) || goalFromComplete
+        }
+
+        // Get category from complete data
+        if (kpiCompleteData.kpi_categories && kpiCompleteData.kpi_categories.data && kpiCompleteData.kpi_categories.data.length > 0) {
+          associatedCategory = kpiCompleteData.kpi_categories.data[0]
+        }
+      }
+
+      // Method 2: Final fallback - use first available goal/category
+      if (!associatedGoal && goals.length > 0) {
+        associatedGoal = goals[0]
+      }
+      if (!associatedCategory && categories.length > 0) {
+        associatedCategory = categories[0]
+      }
+
+      // Create the card data
+      const cardData = {
+        id: kpiId,
+        goal: associatedGoal,
+        category: associatedCategory,
+        kpi: kpi,
+        // Get metrics and dimensions specific to this KPI
+        metrics: getMetricsForKPI(kpiId),
+        dimensions: getDimensionsForKPI(kpiId)
+      }
+
+      uniqueCards.push(cardData)
+    })
+
+    return uniqueCards
+  }
+
+  // Helper function to get metrics for a specific KPI
+  const getMetricsForKPI = (kpiId) => {
+    // First try to get from complete data
+    if (completeData[kpiId] && completeData[kpiId].metrics && completeData[kpiId].metrics.data) {
+      return completeData[kpiId].metrics.data.map(metric => ({
+        ...metric,
+        events: metric.events?.data || []
+      }))
+    }
+
+    // Fallback to selected metrics that belong to this KPI
+    return metrics.filter(metric => {
+      // If we don't have mapping info, include all metrics
+      return true
+    }).map(metric => ({
+      ...metric,
+      events: [] // Default empty events
+    }))
+  }
+
+  // Helper function to get dimensions for a specific KPI
+  const getDimensionsForKPI = (kpiId) => {
+    // First try to get from complete data
+    if (completeData[kpiId] && completeData[kpiId].dimensions && completeData[kpiId].dimensions.data) {
+      return completeData[kpiId].dimensions.data.map(dimension => ({
+        ...dimension,
+        evars: dimension.evars?.data || [],
+        properties: dimension.properties?.data || []
+      }))
+    }
+
+    // Fallback to selected dimensions that belong to this KPI
+    return dimensions.filter(dimension => {
+      // If we don't have mapping info, include all dimensions
+      return true
+    }).map(dimension => ({
+      ...dimension,
+      evars: [],
+      properties: []
+    }))
+  }
+
+  // Initialize card data using unique cards
   useEffect(() => {
+    const uniqueCards = createUniqueCards()
     const initialCardData = {}
 
-    // First extract all events, eVars, and props from complete data
+    // Default events, eVars, and props
     const defaultEvents = [...events]
     const defaultEVars = [...eVars]
     const defaultProps = [...props]
@@ -1336,103 +1462,74 @@ const SelectionSummary = ({
     setAvailableEVars(defaultEVars)
     setAvailableProps(defaultProps)
 
-    goals.forEach((goal, goalIndex) => {
-      categories.forEach((category, catIndex) => {
-        kpis.forEach((kpi, kpiIndex) => {
-          const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`
-          const kpiId = kpi.kpi_id
+    // Process each unique card
+    uniqueCards.forEach((card) => {
+      const cardId = `card-${card.id}` // Use KPI ID as unique identifier
 
-          // Check if we have complete data for this KPI
-          const kpiCompleteData = kpiId && completeData[kpiId]
+      // Extract additional data from complete data if available
+      const kpiCompleteData = completeData[card.id]
+      let extractedEvents = [...defaultEvents]
+      let extractedEVars = [...defaultEVars]
+      let extractedProps = [...defaultProps]
 
-          if (kpiCompleteData) {
-            // For each KPI, preserve metrics with their associated events
-            const metricsWithEvents =
-              kpiCompleteData.metrics?.data?.map((metric) => {
-                // Copy the metric and include its events
-                return {
-                  ...metric,
-                  events: metric.events?.data || [],
+      if (kpiCompleteData) {
+        // Extract events from metrics
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const eventName = event.event_name || event.name || ""
+                if (eventName && !extractedEvents.includes(eventName)) {
+                  extractedEvents.push(eventName)
                 }
-              }) || []
+              })
+            }
+          })
+        }
 
-            // For each KPI, preserve dimensions with their associated eVars and props
-            const dimensionsWithDetails =
-              kpiCompleteData.dimensions?.data?.map((dimension) => {
-                // Copy the dimension and include its eVars and props
-                return {
-                  ...dimension,
-                  evars: dimension.evars?.data || [],
-                  properties: dimension.properties?.data || [],
+        // Extract eVars and props from dimensions
+        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+          kpiCompleteData.dimensions.data.forEach((dimension) => {
+            // Extract eVars
+            if (dimension.evars && dimension.evars.data) {
+              dimension.evars.data.forEach((evar) => {
+                const evarName = evar.name || evar.evar_name || ""
+                if (evarName && !extractedEVars.includes(evarName)) {
+                  extractedEVars.push(evarName)
                 }
-              }) || []
-
-            // Extract events from all metrics for this KPI
-            const extractedEvents = []
-            metricsWithEvents.forEach((metric) => {
-              if (metric.events && Array.isArray(metric.events)) {
-                metric.events.forEach((event) => {
-                  const eventName = event.name || event.event_name || ""
-                  if (eventName && !extractedEvents.includes(eventName)) {
-                    extractedEvents.push(eventName)
-                  }
-                })
-              }
-            })
-
-            // Extract eVars and props from all dimensions for this KPI
-            const extractedEVars = []
-            const extractedProps = []
-            dimensionsWithDetails.forEach((dimension) => {
-              // Extract eVars
-              if (dimension.evars && Array.isArray(dimension.evars)) {
-                dimension.evars.forEach((evar) => {
-                  const evarName = evar.name || evar.evar_name || ""
-                  if (evarName && !extractedEVars.includes(evarName)) {
-                    extractedEVars.push(evarName)
-                  }
-                })
-              }
-
-              // Extract props
-              if (dimension.properties && Array.isArray(dimension.properties)) {
-                dimension.properties.forEach((prop) => {
-                  const propName = prop.name || prop.property_name || ""
-                  if (propName && !extractedProps.includes(propName)) {
-                    extractedProps.push(propName)
-                  }
-                })
-              }
-            })
-
-            // Use the complete data with preserved relationships
-            initialCardData[cardId] = {
-              metrics: metricsWithEvents,
-              dimensions: dimensionsWithDetails,
-              events: extractedEvents.length > 0 ? extractedEvents : defaultEvents,
-              eVars: extractedEVars.length > 0 ? extractedEVars : defaultEVars,
-              props: extractedProps.length > 0 ? extractedProps : defaultProps,
+              })
             }
-          } else {
-            // Fall back to the passed in data if no complete data available
-            initialCardData[cardId] = {
-              metrics: metrics.length > 0 ? [...metrics] : [],
-              dimensions: dimensions.length > 0 ? [...dimensions] : [],
-              events: defaultEvents,
-              eVars: defaultEVars,
-              props: defaultProps,
+
+            // Extract props
+            if (dimension.properties && dimension.properties.data) {
+              dimension.properties.data.forEach((prop) => {
+                const propName = prop.name || prop.property_name || ""
+                if (propName && !extractedProps.includes(propName)) {
+                  extractedProps.push(propName)
+                }
+              })
             }
-          }
-          // Ensure all arrays exist even if empty
-          if (!initialCardData[cardId].events) initialCardData[cardId].events = []
-          if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = []
-          if (!initialCardData[cardId].props) initialCardData[cardId].props = []
-        })
-      })
+          })
+        }
+      }
+
+      // Store the card data
+      initialCardData[cardId] = {
+        metrics: card.metrics || [],
+        dimensions: card.dimensions || [],
+        events: extractedEvents,
+        eVars: extractedEVars,
+        props: extractedProps,
+      }
+
+      // Ensure all arrays exist even if empty
+      if (!initialCardData[cardId].events) initialCardData[cardId].events = []
+      if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = []
+      if (!initialCardData[cardId].props) initialCardData[cardId].props = []
     })
 
     setCardData(initialCardData)
-  }, [goals, categories, kpis, metrics, dimensions, events, eVars, props, completeData])
+  }, [kpis, completeData, events, eVars, props])
 
   // Toggle edit mode for a specific card
   const toggleEditMode = (cardId) => {
@@ -1451,15 +1548,6 @@ const SelectionSummary = ({
     setNewPropValue("")
     setEditingMetricIndex(null)
     setEditingDimensionIndex(null)
-    setCustomEventIndex(null)
-    setCustomEVarIndex(null)
-    setCustomPropIndex(null)
-    setNewCustomEvent(false)
-    setNewCustomEventValue("")
-    setNewCustomEVar(false)
-    setNewCustomEVarValue("")
-    setNewCustomProp(false)
-    setNewCustomPropValue("")
   }
 
   // Update card data for a specific field
@@ -1503,6 +1591,148 @@ const SelectionSummary = ({
     toggleEditMode(cardId)
   }
 
+  // Helper functions for editing
+  const startMetricEdit = (index, value) => {
+    setEditingMetricIndex(index)
+    setEditingMetricValue(value)
+  }
+
+  const saveMetricEdit = (index) => {
+    if (!currentCardId || !editingMetricValue.trim()) {
+      cancelMetricEdit()
+      return
+    }
+
+    const updatedMetrics = [...cardData[currentCardId].metrics]
+    if (typeof updatedMetrics[index] === "object") {
+      updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue }
+    } else {
+      updatedMetrics[index] = editingMetricValue
+    }
+
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+    cancelMetricEdit()
+  }
+
+  const cancelMetricEdit = () => {
+    setEditingMetricIndex(null)
+    setEditingMetricValue("")
+  }
+
+  const startDimensionEdit = (index, value) => {
+    setEditingDimensionIndex(index)
+    setEditingDimensionValue(value)
+  }
+
+  const saveDimensionEdit = (index) => {
+    if (!currentCardId || !editingDimensionValue.trim()) {
+      cancelDimensionEdit()
+      return
+    }
+
+    const updatedDimensions = [...cardData[currentCardId].dimensions]
+    if (typeof updatedDimensions[index] === "object") {
+      updatedDimensions[index] = { ...updatedDimensions[index], name: editingDimensionValue }
+    } else {
+      updatedDimensions[index] = editingDimensionValue
+    }
+
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+    cancelDimensionEdit()
+  }
+
+  const cancelDimensionEdit = () => {
+    setEditingDimensionIndex(null)
+    setEditingDimensionValue("")
+  }
+
+  // Update metric's event with enhanced dropdown
+  const updateMetricEvent = (metricIndex, eventValue) => {
+    if (!currentCardId) return
+
+    const updatedMetrics = [...cardData[currentCardId].metrics]
+    const metric = updatedMetrics[metricIndex]
+
+    if (!metric.events) {
+      metric.events = []
+    }
+
+    // Clear existing events and set the new one, or clear if empty
+    metric.events = eventValue ? [{ name: eventValue, is_custom: false }] : []
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+  }
+
+  // Update dimension's eVar with enhanced dropdown
+  const updateDimensionEVar = (dimensionIndex, eVarValue) => {
+    if (!currentCardId) return
+
+    const updatedDimensions = [...cardData[currentCardId].dimensions]
+    const dimension = updatedDimensions[dimensionIndex]
+
+    if (!dimension.evars) {
+      dimension.evars = []
+    }
+
+    // Clear existing evars and set the new one, or clear if empty
+    dimension.evars = eVarValue ? [{ name: eVarValue, is_custom: false }] : []
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+  }
+
+  // Update dimension's prop with enhanced dropdown
+  const updateDimensionProp = (dimensionIndex, propValue) => {
+    if (!currentCardId) return
+
+    const updatedDimensions = [...cardData[currentCardId].dimensions]
+    const dimension = updatedDimensions[dimensionIndex]
+
+    if (!dimension.properties) {
+      dimension.properties = []
+    }
+
+    // Clear existing props and set the new one, or clear if empty
+    dimension.properties = propValue ? [{ name: propValue, is_custom: false }] : []
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+  }
+
+  // Functions for adding new items - simplified without custom input
+  const addNewMetric = () => {
+    if (!currentCardId || !newMetricValue.trim() || !newEventValue.trim()) {
+      return
+    }
+
+    const newMetric = {
+      name: newMetricValue,
+      is_custom: true,
+      events: [{ name: newEventValue, is_custom: false }]
+    }
+    const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
+
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+    setAddingMetric(false)
+    setNewMetricValue("")
+    setNewEventValue("")
+  }
+
+  const addNewDimension = () => {
+    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()) {
+      return
+    }
+
+    const newDimension = {
+      name: newDimensionValue,
+      is_custom: true,
+      evars: [{ name: newEVarValue, is_custom: false }],
+      properties: [{ name: newPropValue, is_custom: false }]
+    }
+    const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
+
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+    setAddingDimension(false)
+    setNewDimensionValue("")
+    setNewEVarValue("")
+    setNewPropValue("")
+  }
+
   const getDisplayName = (item) => {
     if (!item) return ""
     return typeof item === "string"
@@ -1532,6 +1762,543 @@ const SelectionSummary = ({
       return dimension.properties[0].name || dimension.properties[0].property_name || ""
     }
     return ""
+  }
+
+  // Render unique cards instead of nested loops
+  const renderCards = () => {
+    const uniqueCards = createUniqueCards()
+
+    if (uniqueCards.length === 0) {
+      return (
+        <div className="text-center py-8">
+          <p className="text-gray-500">No KPI selected</p>
+        </div>
+      )
+    }
+
+    return uniqueCards.map((card) => {
+      const cardId = `card-${card.id}`
+      const isEditing = editModeCards[cardId] || false
+      const cardMetrics = cardData[cardId]?.metrics || []
+      const cardDimensions = cardData[cardId]?.dimensions || []
+
+      return (
+        <div key={cardId} className="bg-white border border-gray-200 rounded-md p-4 mb-4">
+          <div className="grid grid-cols-[40%,20%,20%,20%] gap-4 mb-4 border-b pb-4">
+            <div className="flex">
+              <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
+              <p className="text-black text-sm ml-1">
+                {card.goal?.name || card.goal?.goal_name || 'No goal assigned'}
+              </p>
+            </div>
+            <div className="flex">
+              <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
+              <p className="text-black text-sm ml-1">
+                {card.category?.kpi_category_name || card.category?.name || 'No category assigned'}
+              </p>
+            </div>
+            <div className="flex">
+              <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
+              <p className="text-black text-sm ml-1">
+                {card.kpi?.kpi_name || card.kpi?.name || 'No KPI name'}
+              </p>
+            </div>
+            {/* <div className="flex flex-col items-end self-start mr-12 space-y-2">
+              {isEditing ? (
+                <div className="flex space-x-2">
+                  <button
+                    onClick={() => saveChanges(cardId)}
+                    className="bg-green-500 text-white px-3 py-1 rounded-md text-xs"
+                  >
+                    Save
+                  </button>
+                  <button
+                    onClick={() => toggleEditMode(cardId)}
+                    className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => toggleEditMode(cardId)}
+                  className="bg-black text-white px-3 py-1 rounded-md text-xs"
+                >
+                  Edit
+                </button>
+              )}
+            </div> */}
+          </div>
+
+          {/* Metrics and Events Section */}
+          <div className="flex gap-8">
+            <div className="flex flex-col w-[40%] border-r pr-4">
+              <div className="mb-4 pl-[20px]">
+                <div className="grid grid-cols-[40%,50%] items-start gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Metrics:</h4>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">Events:</h4>
+                  </div>
+
+                  {cardMetrics.length > 0 ? (
+                    cardMetrics.map((metric, index) => (
+                      <React.Fragment key={metric.metric_id || `metric-${index}`}>
+                        {/* Metric column */}
+                        <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
+                          {isEditing && editingMetricIndex === index ? (
+                            <div className="flex items-center w-full pr-2">
+                              <input
+                                type="text"
+                                value={editingMetricValue}
+                                onChange={(e) => setEditingMetricValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveMetricEdit(index);
+                                  if (e.key === 'Escape') cancelMetricEdit();
+                                }}
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
+                                autoFocus
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs">{getDisplayName(metric)}</span>
+                          )}
+                        </div>
+
+                        {/* Events column */}
+                        {/* Events column */}
+                        <div className="flex items-center  w-full">
+                          {isEditing && editingMetricIndex === index ? (
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
+                                  value={getCurrentEvent(metric)}
+                                  onChange={(value) => updateMetricEvent(index, value)}
+                                  options={availableEvents}
+                                  selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                                  placeholder="Select event"
+                                  allowClear={true}
+                                  className="w-full text-xs"
+                                />
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
+                                <button
+                                  onClick={() => saveMetricEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                  title="Save"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </button>
+                                <button
+                                  onClick={cancelMetricEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                  title="Cancel"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {metric.events && metric.events.length > 0 ? (
+                                  metric.events.map((event, eventIndex) => (
+                                    <div
+                                      key={`event-${eventIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {event.name || event.event_name || event}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No event</span>
+                                )}
+                              </div>
+                              {isEditing && (
+                                <button
+                                  onClick={() => startMetricEdit(index, getDisplayName(metric))}
+                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                >
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    className="h-3 w-3"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      strokeWidth={2}
+                                      d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                    />
+                                  </svg>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <React.Fragment>
+                      <div>
+                        <p className="text-gray-500 text-sm italic">No metrics selected</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500 text-sm italic">No events added</p>
+                      </div>
+                    </React.Fragment>
+                  )}
+
+                  {/* Add new metric row */}
+                  {isEditing && (
+                    <>
+                      {addingMetric ? (
+                        <>
+                          <div className="text-sm">
+                            <input
+                              type="text"
+                              value={newMetricValue}
+                              onChange={(e) => setNewMetricValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && newMetricValue.trim() && newEventValue.trim()) addNewMetric();
+                                if (e.key === 'Escape') {
+                                  setAddingMetric(false);
+                                  setNewMetricValue("");
+                                  setNewEventValue("");
+                                }
+                              }}
+                              placeholder="Enter metric name*"
+                              className="border rounded px-2 py-1 text-sm w-full"
+                              autoFocus
+                            />
+                          </div>
+                          <div className="text-sm flex items-center">
+                            <SearchableDropdown
+                              value={newEventValue}
+                              onChange={(value) => setNewEventValue(value)}
+                              options={availableEvents}
+                              selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                              placeholder="Select event"
+                              allowClear={false}
+                              className="w-[180px] mr-2"
+                            />
+                            <button
+                              onClick={addNewMetric}
+                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
+                              className={`${newMetricValue.trim() && newEventValue.trim()
+                                ? 'text-green-500 hover:text-green-700'
+                                : 'text-gray-300 cursor-not-allowed'
+                                } mr-1`}
+                              title="Save"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingMetric(false);
+                                setNewMetricValue("");
+                                setNewEventValue("");
+                              }}
+                              className="text-red-500 hover:text-red-700"
+                              title="Cancel"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="col-span-2 mt-2">
+                          {/* <button
+                            onClick={() => setAddingMetric(true)}
+                            className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                            </svg>
+                            Add Metric
+                          </button> */}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Dimensions, eVars, and Props Section */}
+            <div className="flex flex-col w-[60%]">
+              <div className="mb-4 pl-[20px]">
+                <div className="grid grid-cols-[30%,28%,28%] items-start gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Dimensions:</h4>
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
+                  </div>
+
+                  {cardDimensions.length > 0 ? (
+                    cardDimensions.map((dimension, index) => (
+                      <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
+                        {/* Dimension column */}
+                        <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
+                          {isEditing && editingDimensionIndex === index ? (
+                            <div className="flex items-center w-full pr-2">
+                              <input
+                                type="text"
+                                value={editingDimensionValue}
+                                onChange={(e) => setEditingDimensionValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveDimensionEdit(index);
+                                  if (e.key === 'Escape') cancelDimensionEdit();
+                                }}
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
+                                autoFocus
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs">{getDisplayName(dimension)}</span>
+                          )}
+                        </div>
+
+                        {/* eVars column */}
+                        {/* eVars column */}
+                        <div className="flex items-center  w-full">
+                          {isEditing && editingDimensionIndex === index ? (
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
+                                  value={getCurrentEVar(dimension)}
+                                  onChange={(value) => updateDimensionEVar(index, value)}
+                                  options={availableEVars}
+                                  selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+                                  placeholder="Select eVar"
+                                  allowClear={true}
+                                  className="w-full text-xs"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {dimension.evars && dimension.evars.length > 0 ? (
+                                  dimension.evars.map((eVar, eVarIndex) => (
+                                    <div
+                                      key={`evar-${eVarIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {eVar.name || eVar.evar_name || eVar}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No eVar</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Props column */}
+                        <div className="flex items-center  w-full">
+                          {isEditing && editingDimensionIndex === index ? (
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
+                                  value={getCurrentProp(dimension)}
+                                  onChange={(value) => updateDimensionProp(index, value)}
+                                  options={availableProps}
+                                  selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+                                  placeholder="Select prop"
+                                  allowClear={true}
+                                  className="w-full text-xs"
+                                />
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
+                                <button
+                                  onClick={() => saveDimensionEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                  title="Save"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </button>
+                                <button
+                                  onClick={cancelDimensionEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                  title="Cancel"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {dimension.properties && dimension.properties.length > 0 ? (
+                                  dimension.properties.map((prop, propIndex) => (
+                                    <div
+                                      key={`prop-${propIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {prop.name || prop.property_name || prop}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No prop</span>
+                                )}
+                              </div>
+                              {isEditing && (
+                                <button
+                                  onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
+                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                >
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    className="h-3 w-3"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      strokeWidth={2}
+                                      d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                    />
+                                  </svg>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <React.Fragment>
+                      <div>
+                        <p className="text-gray-500 text-sm italic">No dimensions selected</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500 text-sm italic">No eVars added</p>
+                      </div>
+                      <div>
+                        <p className="text-gray-500 text-sm italic">No props added</p>
+                      </div>
+                    </React.Fragment>
+                  )}
+
+                  {/* Add new dimension row */}
+                  {isEditing && (
+                    <>
+                      {addingDimension ? (
+                        <>
+                          <div className="text-sm">
+                            <input
+                              type="text"
+                              value={newDimensionValue}
+                              onChange={(e) => setNewDimensionValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
+                                if (e.key === 'Escape') {
+                                  setAddingDimension(false);
+                                  setNewDimensionValue("");
+                                  setNewEVarValue("");
+                                  setNewPropValue("");
+                                }
+                              }}
+                              placeholder="Enter dimension*"
+                              className="border rounded px-2 py-1 text-sm w-full"
+                              autoFocus
+                            />
+                          </div>
+                          <div className="text-sm">
+                            <SearchableDropdown
+                              value={newEVarValue}
+                              onChange={(value) => setNewEVarValue(value)}
+                              options={availableEVars}
+                              selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+                              placeholder="Select eVar"
+                              allowClear={false}
+                              className="w-full"
+                            />
+                          </div>
+                          <div className="text-sm flex items-center">
+                            <SearchableDropdown
+                              value={newPropValue}
+                              onChange={(value) => setNewPropValue(value)}
+                              options={availableProps}
+                              selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+                              placeholder="Select prop"
+                              allowClear={false}
+                              className="w-[140px] mr-2"
+                            />
+                            <button
+                              onClick={addNewDimension}
+                              disabled={!newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()}
+                              className={`${newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()
+                                ? 'text-green-500 hover:text-green-700'
+                                : 'text-gray-300 cursor-not-allowed'
+                                } mr-1`}
+                              title="Save"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingDimension(false);
+                                setNewDimensionValue("");
+                                setNewEVarValue("");
+                                setNewPropValue("");
+                              }}
+                              className="text-red-500 hover:text-red-700"
+                              title="Cancel"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="col-span-3 mt-2">
+                          {/* <button
+                            onClick={() => setAddingDimension(true)}
+                            className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                            </svg>
+                            Add Dimension
+                          </button> */}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )
+    })
   }
 
   const isAnyCardEditing = Object.values(editModeCards).some(isEditing => isEditing)
@@ -1566,739 +2333,8 @@ const SelectionSummary = ({
         </button>
       </div>
 
-      {goals.map((goal, goalIndex) =>
-        categories.map((category, catIndex) =>
-          kpis.map((kpi, kpiIndex) => {
-            // Create a unique ID for each card
-            const cardId = `${goalIndex}-${catIndex}-${kpiIndex}`
-            const isEditing = editModeCards[cardId] || false
-            const cardMetrics = cardData[cardId]?.metrics || []
-            const cardDimensions = cardData[cardId]?.dimensions || []
-            const cardEvents = cardData[cardId]?.events || []
-            const cardEVars = cardData[cardId]?.eVars || []
-            const cardProps = cardData[cardId]?.props || []
-
-            return (
-              <div key={cardId} className="bg-white border border-gray-200 rounded-md p-6 mb-4">
-                <div className="grid grid-cols-[40%,20%,20%,20%] gap-4 mb-4 border-b pb-4">
-                  <div className="flex">
-                    <h3 className="font-semibold text-gray-700 text-sm">Goal:</h3>
-                    <p className="text-black text-sm ml-1">{getDisplayName(goal)}</p>
-                  </div>
-                  <div className="flex">
-                    <h3 className="font-semibold text-gray-700 text-sm">KPI Category:</h3>
-                    <p className="text-black text-sm ml-1">{category.kpi_category_name || getDisplayName(category)}</p>
-                  </div>
-                  <div className="flex">
-                    <h3 className="font-semibold text-gray-700 text-sm">KPI:</h3>
-                    <p className="text-black text-sm ml-1">{kpi.kpi_name || getDisplayName(kpi)}</p>
-                  </div>
-                  <div className="flex flex-col items-end self-start mr-12 space-y-2">
-                    {isEditing ? (
-                      <div className="flex space-x-2">
-                        <button
-                          onClick={() => saveChanges(cardId)}
-                          className="bg-green-500 text-white px-3 py-1 rounded-md text-xs"
-                        >
-                          Save
-                        </button>
-                        <button
-                          onClick={() => toggleEditMode(cardId)}
-                          className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => toggleEditMode(cardId)}
-                        className="bg-black text-white px-3 py-1 rounded-md text-xs"
-                      >
-                        Edit
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex justify-between gap-8">
-                  <div className="flex flex-col w-1/2 border-r pr-4">
-                    <div className="mb-4 pl-[20px]">
-                      <div className="grid grid-cols-[50%,50%] items-start gap-2">
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Metrics:</h4>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Events:</h4>
-                        </div>
-
-                        {cardMetrics.length > 0 ? (
-                          cardMetrics.map((metric, index) => (
-                            <React.Fragment key={metric.metric_id || `metric-${index}`}>
-                              {/* Metric column */}
-                              <div className="text-sm list-item list-disc flex justify-between items-center">
-                                {isEditing && editingMetricIndex === index ? (
-                                  <div className="flex items-center w-full">
-                                    <input
-                                      type="text"
-                                      value={editingMetricValue}
-                                      onChange={(e) => setEditingMetricValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') saveMetricEdit(index);
-                                        if (e.key === 'Escape') cancelMetricEdit();
-                                      }}
-                                      className="border rounded px-2 py-1 text-sm flex-1"
-                                      autoFocus
-                                    />
-                                  </div>
-                                ) : (
-                                  <span>{getDisplayName(metric)}</span>
-                                )}
-                              </div>
-
-                              {/* Events column */}
-                              <div className="flex justify-between items-center">
-                                {isEditing && editingMetricIndex === index ? (
-                                  <>
-                                    {customEventIndex === index ? (
-                                      <div className="flex items-center">
-                                        <input
-                                          type="text"
-                                          value={customEventValue}
-                                          onChange={(e) => setCustomEventValue(e.target.value)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              saveCustomEvent(index);
-                                            }
-                                            if (e.key === 'Escape') {
-                                              setCustomEventIndex(null);
-                                              setCustomEventValue("");
-                                            }
-                                          }}
-                                          placeholder="Enter custom event"
-                                          className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
-                                          autoFocus
-                                        />
-                                        <button
-                                          onClick={() => {
-                                            setCustomEventIndex(null);
-                                            setCustomEventValue("");
-                                          }}
-                                          className="text-gray-400 hover:text-gray-600"
-                                          title="Back to dropdown"
-                                        >
-                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                          </svg>
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <SearchableSelect
-                                        value={getCurrentEvent(metric)}
-                                        onChange={(value) => updateMetricEvent(index, value)}
-                                        options={availableEvents}
-                                        placeholder="Select event"
-                                        className="w-[250px]"
-                                        selectedItems={cardMetrics.flatMap(m => m.events || [])}
-                                        onCustomSelect={() => setCustomEventIndex(index)}
-                                      />
-                                    )}
-                                    <div className="flex items-center ml-2">
-                                      <button
-                                        onClick={() => {
-                                          if (customEventIndex === index) {
-                                            saveCustomEvent(index);
-                                          }
-                                          saveMetricEdit(index);
-                                        }}
-                                        className="text-green-500 hover:text-green-700 mr-1"
-                                        title="Save"
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                        </svg>
-                                      </button>
-                                      <button
-                                        onClick={() => {
-                                          cancelMetricEdit();
-                                          setCustomEventIndex(null);
-                                          setCustomEventValue("");
-                                        }}
-                                        className="text-red-500 hover:text-red-700"
-                                        title="Cancel"
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                        </svg>
-                                      </button>
-                                    </div>
-                                  </>
-                                ) : (
-                                  <>
-                                    <div className="flex flex-wrap gap-1">
-                                      {metric.events && metric.events.length > 0 ? (
-                                        metric.events.map((event, eventIndex) => (
-                                          <div
-                                            key={`event-${eventIndex}`}
-                                            className="bg-gray-100 rounded px-2 py-1 text-xs"
-                                          >
-                                            {event.name || event.event_name || event}
-                                          </div>
-                                        ))
-                                      ) : (
-                                        <span className="text-gray-400 text-xs italic">No event</span>
-                                      )}
-                                    </div>
-                                    {isEditing && (
-                                      <button
-                                        onClick={() => startMetricEdit(index, getDisplayName(metric))}
-                                        className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
-                                      >
-                                        <svg
-                                          xmlns="http://www.w3.org/2000/svg"
-                                          className="h-4 w-4"
-                                          fill="none"
-                                          viewBox="0 0 24 24"
-                                          stroke="currentColor"
-                                        >
-                                          <path
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            strokeWidth={2}
-                                            d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                          />
-                                        </svg>
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </React.Fragment>
-                          ))
-                        ) : (
-                          <React.Fragment>
-                            <div>
-                              <p className="text-gray-500 text-sm italic">No metrics selected</p>
-                            </div>
-                            <div>
-                              <p className="text-gray-500 text-sm italic">No events added</p>
-                            </div>
-                          </React.Fragment>
-                        )}
-
-                        {/* Add new metric row */}
-                        {isEditing && (
-                          <>
-                            {addingMetric ? (
-                              <>
-                                <div className="text-sm">
-                                  <input
-                                    type="text"
-                                    value={newMetricValue}
-                                    onChange={(e) => setNewMetricValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' && newMetricValue.trim() && newEventValue.trim()) addNewMetric();
-                                      if (e.key === 'Escape') {
-                                        setAddingMetric(false);
-                                        setNewMetricValue("");
-                                        setNewEventValue("");
-                                      }
-                                    }}
-                                    placeholder="Enter metric name*"
-                                    className="border rounded px-2 py-1 text-sm w-full"
-                                    autoFocus
-                                  />
-                                </div>
-                                <div className="text-sm flex items-center">
-                                  {newCustomEvent ? (
-                                    <>
-                                      <input
-                                        type="text"
-                                        value={newCustomEventValue}
-                                        onChange={(e) => setNewCustomEventValue(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter' && newMetricValue.trim() && newCustomEventValue.trim()) {
-                                            e.preventDefault();
-                                            addNewMetric();
-                                          }
-                                          if (e.key === 'Escape') {
-                                            setNewCustomEvent(false);
-                                            setNewCustomEventValue("");
-                                          }
-                                        }}
-                                        placeholder="Enter custom event"
-                                        className="border rounded px-2 py-1 text-sm w-[130px] mr-1"
-                                        autoFocus
-                                      />
-                                      <button
-                                        onClick={() => {
-                                          setNewCustomEvent(false);
-                                          setNewCustomEventValue("");
-                                        }}
-                                        className="text-gray-400 hover:text-gray-600 mr-2"
-                                        title="Back to dropdown"
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                        </svg>
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <SearchableSelect
-                                      value={newEventValue}
-                                      onChange={(value) => setNewEventValue(value)}
-                                      options={availableEvents}
-                                      placeholder="Select event"
-                                      className="w-[250px] mr-2"
-                                      selectedItems={cardMetrics.flatMap(m => m.events || [])}
-                                      onCustomSelect={() => {
-                                        setNewCustomEvent(true);
-                                        setNewEventValue("");
-                                      }}
-                                    />
-                                  )}
-                                  <button
-                                    onClick={addNewMetric}
-                                    disabled={!newMetricValue.trim() || (!newEventValue.trim() && !newCustomEventValue.trim())}
-                                    className={`${newMetricValue.trim() && (newEventValue.trim() || newCustomEventValue.trim())
-                                      ? 'text-green-500 hover:text-green-700'
-                                      : 'text-gray-300 cursor-not-allowed'
-                                      } mr-1`}
-                                    title="Save"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                    </svg>
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setAddingMetric(false);
-                                      setNewMetricValue("");
-                                      setNewEventValue("");
-                                      setNewCustomEvent(false);
-                                      setNewCustomEventValue("");
-                                    }}
-                                    className="text-red-500 hover:text-red-700"
-                                    title="Cancel"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              </>
-                            ) : (
-                              <div className="col-span-2 mt-2">
-                                {/* <button
-                                  onClick={() => setAddingMetric(true)}
-                                  className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                                  </svg>
-                                  Add Metric
-                                </button> */}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col w-1/2">
-                    <div className="mb-4 pl-[20px]">
-                      <div className="grid grid-cols-[40%,30%,30%] items-start gap-2">
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Dimensions:</h4>
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
-                        </div>
-
-                        {cardDimensions.length > 0 ? (
-                          cardDimensions.map((dimension, index) => (
-                            <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
-                              {/* Dimension column */}
-                              <div className="text-sm list-item list-disc flex justify-between items-center">
-                                {isEditing && editingDimensionIndex === index ? (
-                                  <div className="flex items-center w-full">
-                                    <input
-                                      type="text"
-                                      value={editingDimensionValue}
-                                      onChange={(e) => setEditingDimensionValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') saveDimensionEdit(index);
-                                        if (e.key === 'Escape') cancelDimensionEdit();
-                                      }}
-                                      className="border rounded px-2 py-1 text-sm flex-1"
-                                      autoFocus
-                                    />
-                                  </div>
-                                ) : (
-                                  <span>{getDisplayName(dimension)}</span>
-                                )}
-                              </div>
-
-                              {/* eVars column */}
-                              <div className="flex justify-between items-center">
-                                {isEditing && editingDimensionIndex === index ? (
-                                  <>
-                                    {customEVarIndex === index ? (
-                                      <div className="flex items-center">
-                                        <input
-                                          type="text"
-                                          value={customEVarValue}
-                                          onChange={(e) => setCustomEVarValue(e.target.value)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              saveCustomEVar(index);
-                                            }
-                                            if (e.key === 'Escape') {
-                                              setCustomEVarIndex(null);
-                                              setCustomEVarValue("");
-                                            }
-                                          }}
-                                          placeholder="Enter custom eVar"
-                                          className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
-                                          autoFocus
-                                        />
-                                        <button
-                                          onClick={() => {
-                                            setCustomEVarIndex(null);
-                                            setCustomEVarValue("");
-                                          }}
-                                          className="text-gray-400 hover:text-gray-600"
-                                          title="Back to dropdown"
-                                        >
-                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                          </svg>
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <SearchableSelect
-                                        value={getCurrentEVar(dimension)}
-                                        onChange={(value) => updateDimensionEVar(index, value)}
-                                        options={availableEVars}
-                                        placeholder="Select eVar"
-                                        className="w-[250px]"
-                                        selectedItems={cardDimensions.flatMap(d => d.evars || [])}
-                                        onCustomSelect={() => setCustomEVarIndex(index)}
-                                      />
-                                    )}
-                                  </>
-                                ) : (
-                                  <div className="flex flex-wrap gap-1">
-                                    {dimension.evars && dimension.evars.length > 0 ? (
-                                      dimension.evars.map((eVar, eVarIndex) => (
-                                        <div
-                                          key={`evar-${eVarIndex}`}
-                                          className="bg-gray-100 rounded px-2 py-1 text-xs"
-                                        >
-                                          {eVar.name || eVar.evar_name || eVar}
-                                        </div>
-                                      ))
-                                    ) : (
-                                      <span className="text-gray-400 text-xs italic">No eVar</span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Props column */}
-                              <div className="flex justify-between items-center">
-                                {isEditing && editingDimensionIndex === index ? (
-                                  <>
-                                    {customPropIndex === index ? (
-                                      <div className="flex items-center">
-                                        <input
-                                          type="text"
-                                          value={customPropValue}
-                                          onChange={(e) => setCustomPropValue(e.target.value)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              saveCustomProp(index);
-                                            }
-                                            if (e.key === 'Escape') {
-                                              setCustomPropIndex(null);
-                                              setCustomPropValue("");
-                                            }
-                                          }}
-                                          placeholder="Enter custom prop"
-                                          className="border rounded px-2 py-1 text-sm w-[100px] mr-1"
-                                          autoFocus
-                                        />
-                                        <button
-                                          onClick={() => {
-                                            setCustomPropIndex(null);
-                                            setCustomPropValue("");
-                                          }}
-                                          className="text-gray-400 hover:text-gray-600"
-                                          title="Back to dropdown"
-                                        >
-                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                          </svg>
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <SearchableSelect
-                                        value={getCurrentProp(dimension)}
-                                        onChange={(value) => updateDimensionProp(index, value)}
-                                        options={availableProps}
-                                        placeholder="Select prop"
-                                        className="w-[200px]"
-                                        selectedItems={cardDimensions.flatMap(d => d.properties || [])}
-                                        onCustomSelect={() => setCustomPropIndex(index)}
-                                      />
-                                    )}
-                                    <div className="flex items-center ml-2">
-                                      <button
-                                        onClick={() => {
-                                          if (customEVarIndex === index) {
-                                            saveCustomEVar(index);
-                                          }
-                                          if (customPropIndex === index) {
-                                            saveCustomProp(index);
-                                          }
-                                          saveDimensionEdit(index);
-                                        }}
-                                        className="text-green-500 hover:text-green-700 mr-1"
-                                        title="Save"
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                        </svg>
-                                      </button>
-                                      <button
-                                        onClick={() => {
-                                          cancelDimensionEdit();
-                                          setCustomEVarIndex(null);
-                                          setCustomEVarValue("");
-                                          setCustomPropIndex(null);
-                                          setCustomPropValue("");
-                                        }}
-                                        className="text-red-500 hover:text-red-700"
-                                        title="Cancel"
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                        </svg>
-                                      </button>
-                                    </div>
-                                  </>
-                                ) : (
-                                  <>
-                                    <div className="flex flex-wrap gap-1">
-                                      {dimension.properties && dimension.properties.length > 0 ? (
-                                        dimension.properties.map((prop, propIndex) => (
-                                          <div
-                                            key={`prop-${propIndex}`}
-                                            className="bg-gray-100 rounded px-2 py-1 text-xs"
-                                          >
-                                            {prop.name || prop.property_name || prop}
-                                          </div>
-                                        ))
-                                      ) : (
-                                        <span className="text-gray-400 text-xs italic">No prop</span>
-                                      )}
-                                    </div>
-                                    {isEditing && (
-                                      <button
-                                        onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
-                                        className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0"
-                                      >
-                                        <svg
-                                          xmlns="http://www.w3.org/2000/svg"
-                                          className="h-4 w-4"
-                                          fill="none"
-                                          viewBox="0 0 24 24"
-                                          stroke="currentColor"
-                                        >
-                                          <path
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            strokeWidth={2}
-                                            d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                          />
-                                        </svg>
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </React.Fragment>
-                          ))
-                        ) : (
-                          <React.Fragment>
-                            <div>
-                              <p className="text-gray-500 text-sm italic">No dimensions selected</p>
-                            </div>
-                            <div>
-                              <p className="text-gray-500 text-sm italic">No eVars added</p>
-                            </div>
-                            <div>
-                              <p className="text-gray-500 text-sm italic">No props added</p>
-                            </div>
-                          </React.Fragment>
-                        )}
-
-                        {/* Add new dimension row */}
-                        {isEditing && (
-                          <>
-                            {addingDimension ? (
-                              <>
-                                <div className="text-sm">
-                                  <input
-                                    type="text"
-                                    value={newDimensionValue}
-                                    onChange={(e) => setNewDimensionValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
-                                      if (e.key === 'Escape') {
-                                        setAddingDimension(false);
-                                        setNewDimensionValue("");
-                                        setNewEVarValue("");
-                                        setNewPropValue("");
-                                      }
-                                    }}
-                                    placeholder="Enter dimension*"
-                                    className="border rounded px-2 py-1 text-sm w-full"
-                                    autoFocus
-                                  />
-                                </div>
-                                <div className="text-sm">
-                                  {newCustomEVar ? (
-                                    <input
-                                      type="text"
-                                      value={newCustomEVarValue}
-                                      onChange={(e) => setNewCustomEVarValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && newDimensionValue.trim() && newCustomEVarValue.trim() && (newPropValue.trim() || newCustomPropValue.trim())) {
-                                          e.preventDefault();
-                                          addNewDimension();
-                                        }
-                                        if (e.key === 'Escape') {
-                                          setNewCustomEVar(false);
-                                          setNewCustomEVarValue("");
-                                        }
-                                      }}
-                                      placeholder="Enter custom eVar"
-                                      className="border rounded px-2 py-1 text-sm w-full"
-                                      autoFocus
-                                    />
-                                  ) : (
-                                    <SearchableSelect
-                                      value={newEVarValue}
-                                      onChange={(value) => setNewEVarValue(value)}
-                                      options={availableEVars}
-                                      placeholder="Select eVar"
-                                      className="w-full"
-                                      selectedItems={cardDimensions.flatMap(d => d.evars || [])}
-                                      onCustomSelect={() => {
-                                        setNewCustomEVar(true);
-                                        setNewEVarValue("");
-                                      }}
-                                    />
-                                  )}
-                                </div>
-                                <div className="text-sm flex items-center">
-                                  {newCustomProp ? (
-                                    <input
-                                      type="text"
-                                      value={newCustomPropValue}
-                                      onChange={(e) => setNewCustomPropValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && newCustomPropValue.trim()) {
-                                          e.preventDefault();
-                                          addNewDimension();
-                                        }
-                                        if (e.key === 'Escape') {
-                                          setNewCustomProp(false);
-                                          setNewCustomPropValue("");
-                                        }
-                                      }}
-                                      placeholder="Enter custom prop"
-                                      className="border rounded px-2 py-1 text-sm w-[100px] mr-2"
-                                      autoFocus
-                                    />
-                                  ) : (
-                                    <SearchableSelect
-                                      value={newPropValue}
-                                      onChange={(value) => setNewPropValue(value)}
-                                      options={availableProps}
-                                      placeholder="Select prop"
-                                      className="w-[250px] mr-2"
-                                      selectedItems={cardDimensions.flatMap(d => d.properties || [])}
-                                      onCustomSelect={() => {
-                                        setNewCustomProp(true);
-                                        setNewPropValue("");
-                                      }}
-                                    />
-                                  )}
-                                  <button
-                                    onClick={addNewDimension}
-                                    disabled={!newDimensionValue.trim() || (!newEVarValue.trim() && !newCustomEVarValue.trim()) || (!newPropValue.trim() && !newCustomPropValue.trim())}
-                                    className={`${newDimensionValue.trim() && (newEVarValue.trim() || newCustomEVarValue.trim()) && (newPropValue.trim() || newCustomPropValue.trim())
-                                      ? 'text-green-500 hover:text-green-700'
-                                      : 'text-gray-300 cursor-not-allowed'
-                                      } mr-1`}
-                                    title="Save"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                    </svg>
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      setAddingDimension(false);
-                                      setNewDimensionValue("");
-                                      setNewEVarValue("");
-                                      setNewPropValue("");
-                                      setNewCustomEVar(false);
-                                      setNewCustomEVarValue("");
-                                      setNewCustomProp(false);
-                                      setNewCustomPropValue("");
-                                    }}
-                                    className="text-red-500 hover:text-red-700"
-                                    title="Cancel"
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                  </button>
-                                </div>
-                              </>
-                            ) : (
-                              <div className="col-span-3 mt-2">
-                                {/* <button
-                                  onClick={() => setAddingDimension(true)}
-                                  className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                                  </svg>
-                                  Add Dimension
-                                </button> */}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )
-          }),
-        ),
-      )}
+      {/* Render the deduplicated cards */}
+      {renderCards()}
     </div>
   )
 }
@@ -2390,7 +2426,7 @@ const SearchableSelect = ({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`w-full text-left px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 ${className}`}
+        className={`text-left px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 ${className}`}
       >
         <div className="flex justify-between items-center">
           <span className={value ? "text-black" : "text-gray-400"}>
@@ -2420,10 +2456,10 @@ const SearchableSelect = ({
                 onChange={(e) => setSearchTerm(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder="Search options..."
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full p-[5px] text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
               <svg
-                className="absolute right-3 top-2.5 h-4 w-4 text-gray-400"
+                className="absolute right-3 top-1.5 h-4 w-4 text-gray-400"
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"
                 viewBox="0 0 24 24"
@@ -2468,7 +2504,7 @@ const SearchableSelect = ({
                 </div> */}
               </>
             ) : (
-              <div className="px-4 py-3 text-sm text-gray-500 text-center">
+              <div className="px-4 py-3 text-xs text-gray-500 text-center">
                 {searchTerm ? `No options found matching "${searchTerm}"` : "No available options"}
               </div>
             )}
@@ -2485,6 +2521,138 @@ const SearchableSelect = ({
       )}
     </div>
   )
+}
+
+
+const useToast = () => {
+  const [toasts, setToasts] = useState([])
+
+  const addToast = useCallback((message, type = 'error', duration = 4000) => {
+    const id = Date.now() + Math.random()
+    const toast = { id, message, type, duration }
+
+    setToasts(prev => [...prev, toast])
+
+    // Auto remove toast after duration
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id))
+    }, duration)
+  }, [])
+
+  const removeToast = useCallback((id) => {
+    setToasts(prev => prev.filter(t => t.id !== id))
+  }, [])
+
+  return { toasts, addToast, removeToast }
+}
+
+const ToastContainer = ({ toasts, removeToast }) => {
+  return (
+    <div className="fixed top-4 right-4 z-50 space-y-2">
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          className={`
+            transform transition-all duration-300 ease-in-out
+            animate-slideInFromTop
+            max-w-md p-2 rounded-lg shadow-lg border-l-4
+            ${toast.type === 'error'
+              ? 'bg-red-50 border-red-400 text-red-800'
+              : toast.type === 'warning'
+                ? 'bg-yellow-50 border-yellow-400 text-yellow-800'
+                : toast.type === 'success'
+                  ? 'bg-green-50 border-green-400 text-green-800'
+                  : 'bg-blue-50 border-blue-400 text-blue-800'
+            }
+          `}
+        >
+          <div className="flex items-center ">
+            <div className="flex-shrink-0">
+              {toast.type === 'error' && (
+                <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                </svg>
+              )}
+              {toast.type === 'warning' && (
+                <svg className="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                </svg>
+              )}
+              {toast.type === 'success' && (
+                <svg className="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                </svg>
+              )}
+            </div>
+            <div className="ml-3 flex-1">
+              <p className="text-sm font-medium">{toast.message}</p>
+            </div>
+            <div className="ml-4 flex-shrink-0">
+              <button
+                onClick={() => removeToast(toast.id)}
+                className={`inline-flex rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2
+                  ${toast.type === 'error'
+                    ? 'text-red-500 hover:bg-red-100 focus:ring-red-600'
+                    : toast.type === 'warning'
+                      ? 'text-yellow-500 hover:bg-yellow-100 focus:ring-yellow-600'
+                      : toast.type === 'success'
+                        ? 'text-green-500 hover:bg-green-100 focus:ring-green-600'
+                        : 'text-blue-500 hover:bg-blue-100 focus:ring-blue-600'
+                  }
+                `}
+              >
+                <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const toastStyles = `
+@keyframes slideInFromTop {
+  from {
+    opacity: 0;
+    transform: translateY(-100%) translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translateX(0);
+  }
+}
+
+.animate-slideInFromTop {
+  animation: slideInFromTop 0.3s ease-out;
+}
+`
+const validateSelections = (selectedGoals, selectedCategories, selectedKPIs, selectedMetrics, selectedDimensions) => {
+  const errors = []
+
+  if (selectedGoals.length === 0) {
+    errors.push("Please select at least one Goal")
+  }
+
+  if (selectedGoals.length > 0 && selectedCategories.length === 0) {
+    errors.push("Please select at least one KPI Category")
+  }
+
+  if (selectedCategories.length > 0 && selectedKPIs.length === 0) {
+    errors.push("Please select at least one KPI")
+  }
+
+  if (selectedKPIs.length > 0 && selectedMetrics.length === 0) {
+    errors.push("Please select at least one Metric")
+  }
+
+  if (selectedKPIs.length > 0 && selectedDimensions.length === 0) {
+    errors.push("Please select at least one Dimension")
+  }
+
+  return errors
 }
 
 const ProjectDetailsScreen = () => {
@@ -2530,6 +2698,8 @@ const ProjectDetailsScreen = () => {
   // Show summary state
   const [showSummary, setShowSummary] = useState(false)
 
+  const { toasts, addToast, removeToast } = useToast()
+
   // Fetch project data
   const { data: projects = [], isLoading: isLoadingProjects } = useQuery({
     queryKey: ["projects"],
@@ -2537,6 +2707,10 @@ const ProjectDetailsScreen = () => {
   })
 
   const project = projects.find((p) => p.id?.toString() === projectId)
+
+  const areAllKPIsSelected = () => {
+    return kpis.length > 0 && selectedKPIs.length === kpis.length
+  }
 
   // Fetch goals on component mount
   useEffect(() => {
@@ -3217,17 +3391,17 @@ const ProjectDetailsScreen = () => {
     // Generate implementation sections dynamically from API data
     generateImplementationSections() {
       const sections = []
-
+    
       // Build a comprehensive data structure from the API response
       const eventImplementations = new Map()
-
+    
       // First, collect all events and their details
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
+    
         // Process metrics and their events
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
@@ -3236,7 +3410,7 @@ const ProjectDetailsScreen = () => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.where_when_to_set || ""
                 const description = event.description || ""
-
+    
                 if (eventName && whereWhenToSet) {
                   if (!eventImplementations.has(whereWhenToSet)) {
                     eventImplementations.set(whereWhenToSet, {
@@ -3253,16 +3427,16 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-
+    
       // Now collect all dimensions and their eVars
       const allDimensions = new Map()
-
+    
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
+    
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             if (dimension.evars && dimension.evars.data) {
@@ -3276,10 +3450,10 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-
+    
       // Build event-specific dimension mappings based on the data patterns
       const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
-
+    
       // Sort implementations by a logical order
       const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
         // Define order based on common form flow
@@ -3299,15 +3473,15 @@ const ProjectDetailsScreen = () => {
           'On error': 7,
           'On Validation Error': 7
         }
-
+    
         const orderA = orderMap[a[0]] || 99
         const orderB = orderMap[b[0]] || 99
         return orderA - orderB
       })
-
+    
       // Generate sections with dynamic numbering
       let sectionNumber = 1
-
+    
       sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
         // Section Title with number
         sections.push(
@@ -3323,7 +3497,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: 300, after: 200 }
           })
         )
-
+    
         // Add s.pageName line with description
         sections.push(
           new Paragraph({
@@ -3337,7 +3511,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
+    
         // Event line
         sections.push(
           new Paragraph({
@@ -3351,7 +3525,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
+    
         // Determine which dimensions to include based on the metric/event context
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
@@ -3359,7 +3533,7 @@ const ProjectDetailsScreen = () => {
           allDimensions,
           implementation.techSpecDimension
         )
-
+    
         // Add dimension lines
         dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
@@ -3375,7 +3549,7 @@ const ProjectDetailsScreen = () => {
             })
           )
         })
-
+    
         // Add spacing between sections
         sections.push(
           new Paragraph({
@@ -3383,10 +3557,10 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 200 }
           })
         )
-
+    
         sectionNumber++
       })
-
+    
       return sections
     }
 
@@ -3546,38 +3720,106 @@ const ProjectDetailsScreen = () => {
     // Generate Datalayer sections
     generateDatalayerSections() {
       const sections = []
-
-      // Collect all dimension names for the form object
-      const formDimensions = new Map()
+    
+      // Collect all events and their associated dimensions from the API data
+      const eventMap = new Map() // whereWhenToSet -> { eventName, dimensions }
+      const allDimensions = new Map() // dimension_name -> dimension details
       
-      // Process each KPI's data to extract dimension information
+      // Process each KPI's data to extract events and dimensions
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+    
         const kpiCompleteData = this.completeKpiData[kpiId]
-
-        // Process dimensions to build the form object properties
+    
+        // First, collect all dimensions
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             const dimensionName = dimension.name || dimension.dimension_name || ""
-            
-            // Map dimension names to form properties based on their semantic meaning
-            if (dimensionName.toLowerCase().includes('form name')) {
-              formDimensions.set('name', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('form category')) {
-              formDimensions.set('category', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('application status')) {
-              formDimensions.set('applicationStatus', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
-              formDimensions.set('abandonedField', dimensionName)
-            } else if (dimensionName.toLowerCase().includes('validation error')) {
-              formDimensions.set('validationError', dimensionName)
+            if (dimensionName) {
+              allDimensions.set(dimensionName, dimension)
+            }
+          })
+        }
+    
+        // Process metrics to find events and their "where_when_to_set"
+        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+          kpiCompleteData.metrics.data.forEach((metric) => {
+            if (metric.events && metric.events.data) {
+              metric.events.data.forEach((event) => {
+                const eventName = event.name || event.event_name || ""
+                const whereWhenToSet = event.where_when_to_set || ""
+                
+                if (eventName && whereWhenToSet) {
+                  if (!eventMap.has(whereWhenToSet)) {
+                    eventMap.set(whereWhenToSet, {
+                      eventName: eventName,
+                      dimensions: new Set()
+                    })
+                  }
+                  
+                  // Based on the event context, determine which dimensions to include
+                  const eventLower = whereWhenToSet.toLowerCase()
+                  
+                  // Common dimensions that should appear in most events
+                  const commonDimensions = ['Form Name', 'Form Category', 'Application Status']
+                  
+                  // Add common dimensions
+                  commonDimensions.forEach(dimName => {
+                    if (allDimensions.has(dimName)) {
+                      eventMap.get(whereWhenToSet).dimensions.add(dimName)
+                    }
+                  })
+                  
+                  // Add specific dimensions based on event type
+                  if (eventLower.includes('abandonment') || eventLower.includes('abandon')) {
+                    if (allDimensions.has('Field Abandonment Field Last Interacted')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Field Abandonment Field Last Interacted')
+                    }
+                  }
+                  
+                  if (eventLower.includes('validation error') || eventLower.includes('error')) {
+                    if (allDimensions.has('Validation Error Field Name')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Validation Error Field Name')
+                    }
+                  }
+                  
+                  if (eventLower.includes('step') || eventLower.includes('steps completed')) {
+                    if (allDimensions.has('Form Steps Completed')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Form Steps Completed')
+                    }
+                  }
+                  
+                  if (eventLower.includes('completion time')) {
+                    if (allDimensions.has('Form Completion Time')) {
+                      eventMap.get(whereWhenToSet).dimensions.add('Form Completion Time')
+                    }
+                  }
+                  
+                  // Also check tech_spec_dimension for any specific eVar references
+                  const techSpecDimension = event.tech_spec_dimension || ""
+                  const dimensionMatches = techSpecDimension.match(/eVar\d+/g) || []
+                  
+                  // Add dimensions referenced in tech_spec_dimension
+                  dimensionMatches.forEach(evar => {
+                    // Find the dimension that corresponds to this eVar
+                    allDimensions.forEach((dimension, dimensionName) => {
+                      if (dimension.evars && dimension.evars.data) {
+                        dimension.evars.data.forEach((evarData) => {
+                          if (evarData.name === evar || evarData.evar_name === evar) {
+                            eventMap.get(whereWhenToSet).dimensions.add(dimensionName)
+                          }
+                        })
+                      }
+                    })
+                  })
+                }
+              })
             }
           })
         }
       }
-
+    
       // Add title
       sections.push(
         new Paragraph({
@@ -3585,101 +3827,223 @@ const ProjectDetailsScreen = () => {
             new TextRun({
               text: "Datalayer Structure",
               bold: true,
-              size: 24,
-              color: "2E5F99"
+              size: 28,
+              color: "000000"
             })
           ],
-          spacing: { before: 300, after: 300 }
+          spacing: { before: 300, after: 400 }
         })
       )
-
-      // Create the datalayer array with all events
-      const datalayerArray = []
-
-      // Define the events and their special fields
-      const eventConfigs = [
-        {
-          event: 'formLoad',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formStart',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formComplete',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formStepsComplete',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formAbandonment',
-          includeFields: ['name', 'category', 'applicationStatus', 'abandonedField']
-        },
-        {
-          event: 'formCompletionTime',
-          includeFields: ['name', 'category', 'applicationStatus']
-        },
-        {
-          event: 'formValidationError',
-          includeFields: ['name', 'category', 'applicationStatus', 'validationError']
+    
+      // Convert event map to sorted array for consistent ordering
+      const sortedEvents = Array.from(eventMap.entries()).sort((a, b) => {
+        const orderMap = {
+          'On page load': 1,
+          'On Form Load': 1,
+          'On first input focus': 2,
+          'On Form Start': 2,
+          'On form submission success': 3,
+          'On Form Completion': 3,
+          'On successful submit': 3,
+          'On API failure / reject': 4,
+          'On Form Steps Completed': 5,
+          'Form Steps Completed': 5,
+          'On step completion': 5,
+          'On Abandonment': 6,
+          'On final submit': 7,
+          'On Form Completion Time': 8,
+          'On error': 9,
+          'On Validation Error': 9
         }
-      ]
-
-      // Build each event object
-      eventConfigs.forEach(config => {
-        const eventObject = {
-          event: config.event
-        }
-
-        // Build the form object with specified fields
-        const formObject = {}
-        
-        config.includeFields.forEach(field => {
-          if (formDimensions.has(field)) {
-            // Use the actual dimension name from the API
-            formObject[field] = `<${formDimensions.get(field)}>`
-          }
-        })
-
-        // Add form object to event only if it has properties
-        if (Object.keys(formObject).length > 0) {
-          eventObject.form = formObject
-        }
-
-        datalayerArray.push(eventObject)
+        const orderA = orderMap[a[0]] || 99
+        const orderB = orderMap[b[0]] || 99
+        return orderA - orderB
       })
-
-      // Format the complete datalayer structure
-      const datalayerStructure = {
-        datalayer: datalayerArray
-      }
-
-      const formattedJson = JSON.stringify(datalayerStructure, null, 2)
-      const jsonLines = formattedJson.split('\n')
-
-      // Create paragraphs for each line to maintain formatting
-      jsonLines.forEach((line, index) => {
+    
+      // Generate sections for each event
+      sortedEvents.forEach(([whereWhenToSet, eventData], index) => {
+        // Add section title (without "On" prefix if it exists)
+        const sectionTitle = whereWhenToSet.replace(/^On\s+/, '')
         sections.push(
           new Paragraph({
             children: [
               new TextRun({
-                text: line,
-                size: 16,
-                font: "Courier New",
-                color: "333333"
+                text: sectionTitle,
+                bold: true,
+                size: 20,
+                color: "000000"
               })
             ],
-            spacing: {
-              after: index === jsonLines.length - 1 ? 300 : 0,
-              line: 240
+            spacing: { before: index === 0 ? 200 : 400, after: 200 }
+          })
+        )
+    
+        // Start window.dataLayer.push
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: 'window.dataLayer.push({',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Add event line
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `    "event": "${eventData.eventName}",`,
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Always add form object, even if no dimensions
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '    "form": {',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Convert dimensions to array for consistent ordering
+        const dimensionsArray = Array.from(eventData.dimensions)
+        
+        // If no dimensions, still add the common ones as placeholders
+        if (dimensionsArray.length === 0) {
+          const defaultDimensions = ['Form Name', 'Form Category', 'Application Status']
+          defaultDimensions.forEach((dimName, dimIndex) => {
+            const isLastDimension = dimIndex === defaultDimensions.length - 1
+            const comma = isLastDimension ? '' : ','
+            
+            let propertyName = dimName
+            if (dimName === 'Form Name') {
+              propertyName = 'name'
+            } else if (dimName === 'Form Category') {
+              propertyName = 'category'
+            } else if (dimName === 'Application Status') {
+              propertyName = 'applicationStatus'
             }
+            
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `        "${propertyName}": "<${dimName}>"${comma}`,
+                    size: 18,
+                    font: "Courier New",
+                    color: "000080"
+                  })
+                ],
+                spacing: { after: 100 }
+              })
+            )
+          })
+        } else {
+          // Add actual dimensions
+          dimensionsArray.forEach((dimensionName, dimIndex) => {
+            const isLastDimension = dimIndex === dimensionsArray.length - 1
+            const comma = isLastDimension ? '' : ','
+            
+            // Determine the property name based on dimension name
+            let propertyName = dimensionName
+            if (dimensionName.toLowerCase().includes('form name')) {
+              propertyName = 'name'
+            } else if (dimensionName.toLowerCase().includes('form category')) {
+              propertyName = 'category'
+            } else if (dimensionName.toLowerCase().includes('application status')) {
+              propertyName = 'applicationStatus'
+            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
+              propertyName = 'abandonedField'
+            } else if (dimensionName.toLowerCase().includes('validation error')) {
+              propertyName = 'validationError'
+            } else if (dimensionName.toLowerCase().includes('form steps completed')) {
+              propertyName = 'stepsCompleted'
+            } else if (dimensionName.toLowerCase().includes('form completion time')) {
+              propertyName = 'completionTime'
+            }
+            
+            sections.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `        "${propertyName}": "<${dimensionName}>"${comma}`,
+                    size: 18,
+                    font: "Courier New",
+                    color: "000080"
+                  })
+                ],
+                spacing: { after: 100 }
+              })
+            )
+          })
+        }
+    
+        // Close form object
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '    }',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 100 }
+          })
+        )
+    
+        // Close window.dataLayer.push
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: '});',
+                size: 18,
+                font: "Courier New",
+                color: "000080"
+              })
+            ],
+            spacing: { after: 200 }
           })
         )
       })
-
+    
+      // If no events found, add a note
+      if (sortedEvents.length === 0) {
+        sections.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: "No events with 'where_when_to_set' data found in the selected KPIs.",
+                italic: true,
+                size: 16,
+                color: "666666"
+              })
+            ],
+            spacing: { before: 200 }
+          })
+        )
+      }
+    
       return sections
     }
 
@@ -4870,8 +5234,50 @@ const ProjectDetailsScreen = () => {
   }
   // Toggle summary view
   const toggleSummary = async () => {
-    // If going to summary view, fetch complete KPI details
+    // If going to summary view, validate selections first
     if (!showSummary) {
+      // Check if there are any KPIs available first
+      if (kpis.length === 0) {
+        addToast(
+          'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
+          'error',
+          5000
+        )
+        return
+      }
+
+      // Check if all KPIs are selected
+      if (!areAllKPIsSelected()) {
+        const unselectedCount = kpis.length - selectedKPIs.length
+        const message = selectedKPIs.length === 0
+          ? `Select all ${kpis.length} KPI to continue`
+          : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
+
+
+        addToast(message, 'error', 6000000000)
+        return // Don't proceed to summary
+      }
+
+      // Run the existing validation for other requirements
+      const validationErrors = validateSelections(
+        selectedGoals,
+        selectedCategories,
+        selectedKPIs,
+        selectedMetrics,
+        selectedDimensions
+      )
+
+      if (validationErrors.length > 0) {
+        // Show each validation error as a toast
+        validationErrors.forEach((error, index) => {
+          setTimeout(() => {
+            addToast(error, 'warning', 5000000000)
+          }, index * 200) // Stagger the toasts
+        })
+        return // Don't proceed to summary
+      }
+
+      // If all validations pass, fetch complete KPI details
       setIsLoadingCompleteDetails(true)
       const detailsData = await loadCompleteDetails()
       setCompleteKpiData(detailsData)
@@ -4986,8 +5392,7 @@ const ProjectDetailsScreen = () => {
           <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
           <button
             onClick={toggleSummary}
-            disabled={!hasSelections}
-            className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? "opacity-50 cursor-not-allowed" : ""}`}
+            className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
           >
             {showSummary ? "Back" : "Preview"}
           </button>
@@ -5068,7 +5473,12 @@ const ProjectDetailsScreen = () => {
           {/* KPI Selection - only show if categories selected */}
           {showKpis && (
             <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-              <h3 className="font-medium mb-2 flex-none">KPI</h3>
+              <div className="flex items-center justify-between mb-2 flex-none">
+                <h3 className="font-medium">KPI</h3>
+              </div>
+              {/* Add Select All/Deselect All button */}
+
+              {/* Rest of your existing KPI section code... */}
               {isLoadingKpis ? (
                 <p className="text-gray-500 text-sm">Loading KPIs...</p>
               ) : (
@@ -5188,6 +5598,9 @@ const ProjectDetailsScreen = () => {
           )}
         </div>
       </div>
+
+      <ToastContainer toasts={toasts} removeToast={removeToast} />
+      <style dangerouslySetInnerHTML={{ __html: toastStyles }} />
     </div>
   )
 }

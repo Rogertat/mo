@@ -911,3 +911,63 @@ def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
     db.commit()
     
     return {"message": "KPI deleted successfully"}
+
+@router.get("/api/evars", response_model=Dict)
+def get_evars(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all evars with optional filtering"""
+    statement = select(EvarDB)
+    
+    if is_active is not None:
+        statement = statement.where(EvarDB.is_active == is_active)
+    
+    # Get total count first
+    total_evars = db.exec(statement).all()
+    total_count = len(total_evars)
+    
+    # Apply pagination
+    statement = statement.offset(skip).limit(limit)
+    evars = db.exec(statement).all()
+    
+    return {
+        "count": total_count,
+        "data": [{
+            "id": evar.id,
+            "name": evar.name,
+            "is_active": evar.is_active           
+        } for evar in evars]
+    }
+
+@router.get("/api/props", response_model=Dict)
+def get_properties(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all properties with optional filtering"""
+    statement = select(PropertyDB)
+    
+    if is_active is not None:
+        statement = statement.where(PropertyDB.is_active == is_active)
+    
+    # Get total count first
+    total_properties = db.exec(statement).all()
+    total_count = len(total_properties)
+    
+    # Apply pagination
+    statement = statement.offset(skip).limit(limit)
+    properties = db.exec(statement).all()
+    
+    return {
+        "count": total_count,
+        "data": [{
+            "id": prop.id,
+            "name": prop.name,
+            "is_active": prop.is_active
+        } for prop in properties]
+    }
