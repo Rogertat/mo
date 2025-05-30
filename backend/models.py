@@ -197,7 +197,6 @@ class EventDB(SQLModel, table=True):
     # Relationships
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="event")
-    textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="event")
 
 # Mapping Tables with Foreign Keys
 
@@ -413,34 +412,3 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
 
     # Add this to models.py
 
-# TextSpec model
-class TextSpecDB(SQLModel, table=True):
-    __tablename__ = "textspec"
-    
-    id: Optional[int] = Field(default=None, primary_key=True)
-    textspec_trigger: Optional[str] = Field(default=None, max_length=255)
-    textspec_metric: Optional[str] = Field(default=None, max_length=255)
-    textspec_dimention: Optional[str] = Field(default=None, max_length=255)
-    is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    
-    # Relationships
-    textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="textspec")
-
-# Update EventDB model - add this relationship
-# Add this line to the EventDB class relationships section:
-textspec_event_mappings: List["MapTextSpecEventDB"] = Relationship(back_populates="event")
-
-# TextSpec-Event mapping
-class MapTextSpecEventDB(SQLModel, table=True):
-    __tablename__ = "map_textspec_event"
-    
-    id: Optional[int] = Field(default=None, primary_key=True)
-    textspec_id_bigint: int = Field(foreign_key="textspec.id", index=True)
-    event_id_bigint: int = Field(foreign_key="events.id", index=True)
-    is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    
-    # Relationships
-    textspec: "TextSpecDB" = Relationship(back_populates="textspec_event_mappings")
-    event: "EventDB" = Relationship(back_populates="textspec_event_mappings")
