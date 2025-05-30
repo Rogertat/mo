@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect, useRef } from "react"
+import React, { useState, useEffect, useRef, useCallback } from "react"
 import { useParams, useNavigate } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { fetchProjects } from "../../api/projectsApi"
@@ -1145,7 +1145,7 @@ const SearchableDropdown = ({
           {/* Options list */}
           <div className="max-h-48 overflow-y-auto">
             {/* Clear option */}
-            {value && allowClear && (
+            {/* {value && allowClear && (
               <div
                 className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 text-red-600 font-medium"
                 onClick={handleClear}
@@ -1157,7 +1157,7 @@ const SearchableDropdown = ({
                   Clear selection
                 </div>
               </div>
-            )}
+            )} */}
 
             {filteredOptions.length > 0 ? (
               <>
@@ -1771,7 +1771,7 @@ const SelectionSummary = ({
     if (uniqueCards.length === 0) {
       return (
         <div className="text-center py-8">
-          <p className="text-gray-500">No KPIs selected</p>
+          <p className="text-gray-500">No KPI selected</p>
         </div>
       )
     }
@@ -2523,6 +2523,138 @@ const SearchableSelect = ({
   )
 }
 
+
+const useToast = () => {
+  const [toasts, setToasts] = useState([])
+
+  const addToast = useCallback((message, type = 'error', duration = 4000) => {
+    const id = Date.now() + Math.random()
+    const toast = { id, message, type, duration }
+
+    setToasts(prev => [...prev, toast])
+
+    // Auto remove toast after duration
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id))
+    }, duration)
+  }, [])
+
+  const removeToast = useCallback((id) => {
+    setToasts(prev => prev.filter(t => t.id !== id))
+  }, [])
+
+  return { toasts, addToast, removeToast }
+}
+
+const ToastContainer = ({ toasts, removeToast }) => {
+  return (
+    <div className="fixed top-4 right-4 z-50 space-y-2">
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          className={`
+            transform transition-all duration-300 ease-in-out
+            animate-slideInFromTop
+            max-w-md p-2 rounded-lg shadow-lg border-l-4
+            ${toast.type === 'error'
+              ? 'bg-red-50 border-red-400 text-red-800'
+              : toast.type === 'warning'
+                ? 'bg-yellow-50 border-yellow-400 text-yellow-800'
+                : toast.type === 'success'
+                  ? 'bg-green-50 border-green-400 text-green-800'
+                  : 'bg-blue-50 border-blue-400 text-blue-800'
+            }
+          `}
+        >
+          <div className="flex items-center ">
+            <div className="flex-shrink-0">
+              {toast.type === 'error' && (
+                <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                </svg>
+              )}
+              {toast.type === 'warning' && (
+                <svg className="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
+                </svg>
+              )}
+              {toast.type === 'success' && (
+                <svg className="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                </svg>
+              )}
+            </div>
+            <div className="ml-3 flex-1">
+              <p className="text-sm font-medium">{toast.message}</p>
+            </div>
+            <div className="ml-4 flex-shrink-0">
+              <button
+                onClick={() => removeToast(toast.id)}
+                className={`inline-flex rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2
+                  ${toast.type === 'error'
+                    ? 'text-red-500 hover:bg-red-100 focus:ring-red-600'
+                    : toast.type === 'warning'
+                      ? 'text-yellow-500 hover:bg-yellow-100 focus:ring-yellow-600'
+                      : toast.type === 'success'
+                        ? 'text-green-500 hover:bg-green-100 focus:ring-green-600'
+                        : 'text-blue-500 hover:bg-blue-100 focus:ring-blue-600'
+                  }
+                `}
+              >
+                <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const toastStyles = `
+@keyframes slideInFromTop {
+  from {
+    opacity: 0;
+    transform: translateY(-100%) translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translateX(0);
+  }
+}
+
+.animate-slideInFromTop {
+  animation: slideInFromTop 0.3s ease-out;
+}
+`
+const validateSelections = (selectedGoals, selectedCategories, selectedKPIs, selectedMetrics, selectedDimensions) => {
+  const errors = []
+
+  if (selectedGoals.length === 0) {
+    errors.push("Please select at least one Goal")
+  }
+
+  if (selectedGoals.length > 0 && selectedCategories.length === 0) {
+    errors.push("Please select at least one KPI Category")
+  }
+
+  if (selectedCategories.length > 0 && selectedKPIs.length === 0) {
+    errors.push("Please select at least one KPI")
+  }
+
+  if (selectedKPIs.length > 0 && selectedMetrics.length === 0) {
+    errors.push("Please select at least one Metric")
+  }
+
+  if (selectedKPIs.length > 0 && selectedDimensions.length === 0) {
+    errors.push("Please select at least one Dimension")
+  }
+
+  return errors
+}
+
 const ProjectDetailsScreen = () => {
   const { projectId } = useParams({ from: projectDetailsRoute.id })
   const navigate = useNavigate()
@@ -2566,6 +2698,8 @@ const ProjectDetailsScreen = () => {
   // Show summary state
   const [showSummary, setShowSummary] = useState(false)
 
+  const { toasts, addToast, removeToast } = useToast()
+
   // Fetch project data
   const { data: projects = [], isLoading: isLoadingProjects } = useQuery({
     queryKey: ["projects"],
@@ -2573,6 +2707,10 @@ const ProjectDetailsScreen = () => {
   })
 
   const project = projects.find((p) => p.id?.toString() === projectId)
+
+  const areAllKPIsSelected = () => {
+    return kpis.length > 0 && selectedKPIs.length === kpis.length
+  }
 
   // Fetch goals on component mount
   useEffect(() => {
@@ -4906,8 +5044,50 @@ const ProjectDetailsScreen = () => {
   }
   // Toggle summary view
   const toggleSummary = async () => {
-    // If going to summary view, fetch complete KPI details
+    // If going to summary view, validate selections first
     if (!showSummary) {
+      // Check if there are any KPIs available first
+      if (kpis.length === 0) {
+        addToast(
+          'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
+          'error',
+          5000
+        )
+        return
+      }
+
+      // Check if all KPIs are selected
+      if (!areAllKPIsSelected()) {
+        const unselectedCount = kpis.length - selectedKPIs.length
+        const message = selectedKPIs.length === 0
+          ? `Select all ${kpis.length} KPI to continue`
+          : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
+
+
+        addToast(message, 'error', 6000000000)
+        return // Don't proceed to summary
+      }
+
+      // Run the existing validation for other requirements
+      const validationErrors = validateSelections(
+        selectedGoals,
+        selectedCategories,
+        selectedKPIs,
+        selectedMetrics,
+        selectedDimensions
+      )
+
+      if (validationErrors.length > 0) {
+        // Show each validation error as a toast
+        validationErrors.forEach((error, index) => {
+          setTimeout(() => {
+            addToast(error, 'warning', 5000000000)
+          }, index * 200) // Stagger the toasts
+        })
+        return // Don't proceed to summary
+      }
+
+      // If all validations pass, fetch complete KPI details
       setIsLoadingCompleteDetails(true)
       const detailsData = await loadCompleteDetails()
       setCompleteKpiData(detailsData)
@@ -5022,8 +5202,7 @@ const ProjectDetailsScreen = () => {
           <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
           <button
             onClick={toggleSummary}
-            disabled={!hasSelections}
-            className={`bg-black text-sm text-white py-2 px-3 rounded-md ${!hasSelections ? "opacity-50 cursor-not-allowed" : ""}`}
+            className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
           >
             {showSummary ? "Back" : "Preview"}
           </button>
@@ -5104,7 +5283,12 @@ const ProjectDetailsScreen = () => {
           {/* KPI Selection - only show if categories selected */}
           {showKpis && (
             <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-              <h3 className="font-medium mb-2 flex-none">KPI</h3>
+              <div className="flex items-center justify-between mb-2 flex-none">
+                <h3 className="font-medium">KPI</h3>
+              </div>
+              {/* Add Select All/Deselect All button */}
+
+              {/* Rest of your existing KPI section code... */}
               {isLoadingKpis ? (
                 <p className="text-gray-500 text-sm">Loading KPIs...</p>
               ) : (
@@ -5224,6 +5408,9 @@ const ProjectDetailsScreen = () => {
           )}
         </div>
       </div>
+
+      <ToastContainer toasts={toasts} removeToast={removeToast} />
+      <style dangerouslySetInnerHTML={{ __html: toastStyles }} />
     </div>
   )
 }
