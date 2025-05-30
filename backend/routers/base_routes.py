@@ -938,18 +938,7 @@ def get_evars(
         "data": [{
             "id": evar.id,
             "name": evar.name,
-            "is_active": evar.is_active,
-            "context": evar.Context,
-            "adobe_analytics_name": evar.Adobe_Analytics_Name,
-            "status": evar.Status,
-            "expiration": evar.Expiration,
-            "platforms": evar.Platforms,
-            "description": evar.Description,
-            "where_when_to_set": evar.WhereWhenToSet,
-            "set_example": evar.SetExample,
-            "key_notes": evar.KeyNotes,
-            "allocation": evar.allocation,
-            "type": evar.type
+            "is_active": evar.is_active           
         } for evar in evars]
     }
 
@@ -979,16 +968,6 @@ def get_properties(
         "data": [{
             "id": prop.id,
             "name": prop.name,
-            "is_active": prop.is_active,
-            "context": prop.Context,
-            "adobe_analytics_name": prop.Adobe_Analytics_Name,
-            "status": prop.Status,
-            "platforms": prop.Platforms,
-            "description": prop.Description,
-            "where_when_to_set": prop.WhereWhenToSet,
-            "set_example": prop.SetExample,
-            "key_notes": prop.KeyNotes,
-            "reports_and_analytics": prop.ReportsAndAnalytics,
-            "path": prop.Path
+            "is_active": prop.is_active
         } for prop in properties]
     }
