@@ -428,4 +428,5 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
         sa_column=Column(JSON)
     )
     created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
-    updated_date: Optional[datetime] = Field(default=None)
+    updated_date: Optional[datetime] = Field(default=None) 
+    
