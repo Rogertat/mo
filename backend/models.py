@@ -1,6 +1,6 @@
-from sqlmodel import SQLModel, Field, Relationship
+from sqlmodel import SQLModel, Field, Relationship, Column, JSON
+from typing import Optional, List, Dict
 from datetime import datetime
-from typing import Optional, List
 import warnings
 
 # Suppress bcrypt warnings
@@ -409,6 +409,24 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event: Optional["EventDB"] = Relationship(back_populates="kpi_structured_details")
     evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
     property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
+    
+    
+class ProjectCompleteDetailsDB(SQLModel, table=True):
+    __tablename__ = "project_complete_details"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(index=True, foreign_key="project.id")
+    project_title: str
+    project_data: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    project_details: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    updated_date: Optional[datetime] = Field(default=None)
 
     # Add this to models.py
 
