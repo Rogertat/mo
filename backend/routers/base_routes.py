@@ -16,6 +16,7 @@ from schemas import (
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 
+
 router = APIRouter()
 
 # Sample data for metadata (unchanged)

@@ -983,6 +983,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
             MapDimensionEvarDB.dimension_id_bigint == dimension.id
         )
         
+        
         if is_active is not None:
             evar_mappings = evar_mappings.filter(MapDimensionEvarDB.is_active == is_active)
             

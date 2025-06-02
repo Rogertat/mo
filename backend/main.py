@@ -61,6 +61,7 @@ admin = setup_admin(app)
 app.include_router(base_routes.router)
 app.include_router(mapping_routes.router)
 
+
 # Root endpoint
 @app.get("/", tags=["Root"])
 def read_root():
