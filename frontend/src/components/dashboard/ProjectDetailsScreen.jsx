@@ -5361,7 +5361,7 @@ const ProjectDetailsScreen = () => {
         // Show each validation error as a toast
         validationErrors.forEach((error, index) => {
           setTimeout(() => {
-            addToast(error, 'warning', 5000000000)
+            addToast(error, 'warning', 500)
           }, index * 200) // Stagger the toasts
         })
         return // Don't proceed to summary
