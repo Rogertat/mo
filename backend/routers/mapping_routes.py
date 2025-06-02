@@ -1856,7 +1856,6 @@ def create_or_update_project_complete_details(
             # Update existing record
             existing_details.project_title = project_details.project_title
             existing_details.project_data = project_data
-            existing_details.project_details = project_details.project_details
             existing_details.updated_date = datetime.utcnow()
             
             db.add(existing_details)
@@ -1865,8 +1864,7 @@ def create_or_update_project_complete_details(
             new_details = ProjectCompleteDetailsDB(
                 project_id=project_id,
                 project_title=project_details.project_title,
-                project_data=project_data,
-                project_details=project_details.project_details
+                project_data=project_data
             )
             db.add(new_details)
         

@@ -380,4 +380,3 @@ class GoalDetailsCreate(BaseModel):
 class ProjectCompleteDetailsCreate(BaseModel):
     project_title: str
     goals: List[GoalDetailsCreate] = []
-    project_details: Optional[Dict[str, Any]] = None
