@@ -418,7 +418,7 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
     __tablename__ = "project_complete_details"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: int = Field(index=True, foreign_key="project.id")
+    project_id: int = Field(foreign_key="projects.id", index=True)
     project_title: str
     project_data: Optional[Dict] = Field(
         default=None, 
