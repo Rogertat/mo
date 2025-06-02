@@ -423,5 +423,9 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
         default=None, 
         sa_column=Column(JSON)
     )
+    project_details: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
     created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
     updated_date: Optional[datetime] = Field(default=None)

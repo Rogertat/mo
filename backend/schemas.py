@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, ValidationError, EmailStr
 from datetime import datetime
 
 # User Pydantic models
@@ -326,9 +326,7 @@ class MapGoalKpiCategoryKpiCreate(BaseModel):
 class MapGoalKpiCategoryKpiUpdate(BaseModel):
     is_active: Optional[bool] = None
 
-# Add these to schemas.py
-
-# Project complete details 
+# Project Complete Details Schemas
 class EventDetailsCreate(BaseModel):
     event_id: int
     event_name: str
@@ -372,102 +370,99 @@ class GoalDetailsCreate(BaseModel):
     goal_name: str
     kpi_categories: List[KpiCategoryDetailsCreate] = []
 
+class ProjectCompleteDetailsCreate(BaseModel):
+    project_title: str
+    goals: List[GoalDetailsCreate] = Field(..., min_items=1, description="List of goals (at least one required)")
+    project_details: Optional[Dict[str, Any]] = None
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_title": "Aircraft Traffic Analytics",
+                "goals": [
+                    {
+                        "goal_id": 1,
+                        "goal_name": "Maximize Conversion Rate",
+                        "kpi_categories": [
+                            {
+                                "kpi_category_id": 1,
+                                "kpi_category_name": "Conversion",
+                                "kpis": [
+                                    {
+                                        "kpi_id": 1,
+                                        "kpi_name": "Checkout Conversion",
+                                        "metrics": [
+                                            {
+                                                "metric_id": 1,
+                                                "metric_name": "Form Loaded",
+                                                "events": [
+                                                    {
+                                                        "event_id": 1,
+                                                        "event_name": "event40"
+                                                    }
+                                                ]
+                                            }
+                                        ],
+                                        "dimensions": [
+                                            {
+                                                "dimension_id": 1,
+                                                "dimension_name": "Form Name",
+                                                "evars": [
+                                                    {
+                                                        "evar_id": 1,
+                                                        "evar_name": "eVar41"
+                                                    }
+                                                ],
+                                                "properties": [
+                                                    {
+                                                        "property_id": 1,
+                                                        "property_name": "prop49"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+
+# Add missing response models that are referenced in mapping_routes.py
 class ProjectCompleteDetailsBase(BaseModel):
     project_title: str
-    goals: List[Dict[str, Any]] = []
     project_details: Optional[Dict[str, Any]] = None
 
-class ProjectCompleteDetailsCreate(ProjectCompleteDetailsBase):
-    pass
-
 class ProjectCompleteDetailsResponse(BaseModel):
-    message: str = Field(..., description="Descriptive message about the operation")
-    project_id: int = Field(..., description="ID of the project")
-    
-    class Config:
-        schema_extra = {
-            "example": {
-                "message": "Project complete details saved successfully",
-                "project_id": 1
-            }
-        }
+    message: str
+    project_id: int
 
 class ProjectCompleteDetailsGetResponse(BaseModel):
-    project_id: int = Field(..., description="ID of the project")
-    project_title: str = Field(..., description="Title of the project")
-    details: Dict = Field(..., description="Complete project details")
-    created_date: Optional[datetime] = Field(None, description="Date of creation")
-    updated_date: Optional[datetime] = Field(None, description="Date of last update")
-    
-    class Config:
-        schema_extra = {
-            "example": {
-                "project_id": 1,
-                "project_title": "Aircraft Traffic Analytics",
-                "details": {
-                    "project_title": "Aircraft Traffic Analytics",
-                    "goals": [
-                        {
-                            "goal_id": 1,
-                            "goal_name": "Maximize conversion",
-                            "kpi_categories": [
-                                {
-                                    "kpi_category_id": 1,
-                                    "kpi_category_name": "Conversion",
-                                    "kpis": [
-                                        {
-                                            "kpi_id": 1,
-                                            "kpi_name": "Conversion Rate",
-                                            "metrics": [
-                                                {
-                                                    "metric_id": 1,
-                                                    "metric_name": "Form Loaded",
-                                                    "events": [
-                                                        {
-                                                            "event_id": 1,
-                                                            "event_name": "event40"
-                                                        }
-                                                    ]
-                                                }
-                                            ],
-                                            "dimensions": [
-                                                {
-                                                    "dimension_id": 1,
-                                                    "dimension_name": "Form Name",
-                                                    "dimension_details": {
-                                                        "description": "Tracks purchase sources"
-                                                    },
-                                                    "evars": [
-                                                        {
-                                                            "evar_id": 1,
-                                                            "evar_name": "eVar41"
-                                                        }
-                                                    ],
-                                                    "properties": [
-                                                        {
-                                                            "property_id": 1,
-                                                            "property_name": "prop49"
-                                                        }
-                                                    ]
-                                                }
-                                            ]
-                                        }
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                },
-                "created_date": "2024-01-01T00:00:00Z",
-                "updated_date": None
-            }
-        }
-        
-# Ensure these are added to __all__
+    project_id: int
+    project_title: str
+    details: Optional[Dict[str, Any]] = None
+    created_date: Optional[datetime] = None
+    updated_date: Optional[datetime] = None
+
+# Update __all__ to include all new schemas
 __all__ = [
-    # ... existing exports ...
+    # Base and Create models
     'ProjectCompleteDetailsBase',
     'ProjectCompleteDetailsCreate',
+    
+    # Response models
     'ProjectCompleteDetailsResponse',
-    'ProjectCompleteDetailsGetResponse'
+    'ProjectCompleteDetailsGetResponse',
+    
+    # Detailed schema components
+    'EventDetailsCreate',
+    'PropertyDetailsCreate',
+    'EvarDetailsCreate',
+    'DimensionDetailsCreate',
+    'MetricDetailsCreate',
+    'KpiDetailsCreate',
+    'KpiCategoryDetailsCreate',
+    'GoalDetailsCreate'
 ]

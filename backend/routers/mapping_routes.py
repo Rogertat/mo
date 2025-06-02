@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
+from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, ValidationError
 from sqlmodel import Session, select
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 from database import get_db
@@ -22,10 +24,17 @@ from schemas import (
     ProjectCompleteDetailsBase,
     ProjectCompleteDetailsCreate, 
     ProjectCompleteDetailsResponse, 
-    ProjectCompleteDetailsGetResponse
+    ProjectCompleteDetailsGetResponse,
+    EventDetailsCreate,
+    PropertyDetailsCreate,
+    EvarDetailsCreate,
+    DimensionDetailsCreate,
+    MetricDetailsCreate,
+    KpiDetailsCreate,
+    KpiCategoryDetailsCreate,
+    GoalDetailsCreate
 )
 
-from schemas import ProjectCompleteDetailsCreate, ProjectCompleteDetailsResponse, ProjectCompleteDetailsGetResponse
 
 router = APIRouter(
     prefix="/api",
@@ -361,7 +370,7 @@ def get_kpis_by_categories(
     """
     Get all KPIs associated with multiple KPI categories.
     
-    This endpoint replaces the previous GET /api/kpi-categories/{id}/kpis 
+    This endpoint replaces the previous GET /kpi-categories/{id}/kpis 
     to support multiple KPI category IDs in a single request.
     
     Parameters:
@@ -604,7 +613,7 @@ def get_metrics_and_dimensions_by_kpis(
     """
     Get metrics and dimensions for multiple KPIs.
     
-    This endpoint replaces the previous GET /api/kpis/{id}/metrics-and-dimensions 
+    This endpoint replaces the previous GET /kpis/{id}/metrics-and-dimensions 
     to support multiple KPI IDs in a single request.
     
     Parameters:
@@ -1834,17 +1843,63 @@ def remove_event_from_metric(
     }
 
 # Project Complete details
-@router.post("/api/projects/{project_id}/complete-details", 
-             response_model=ProjectCompleteDetailsResponse, 
-             responses={
-                 200: {"description": "Successful Response"},
-                 400: {"description": "Invalid JSON"},
-                 404: {"description": "Project not found"},
-                 422: {"description": "Validation Error"}
-             })
-async def create_or_update_project_complete_details(
+@router.post("/projects/{project_id}/complete-details", 
+             response_model=ProjectCompleteDetailsResponse)
+def create_or_update_project_complete_details(
     project_id: int,
-    request: Request,
+    project_details: ProjectCompleteDetailsCreate = Body(..., 
+        example={
+            "project_title": "Aircraft Traffic Analytics",
+            "goals": [
+                {
+                    "goal_id": 1,
+                    "goal_name": "Maximize Conversion Rate",
+                    "kpi_categories": [
+                        {
+                            "kpi_category_id": 1,
+                            "kpi_category_name": "Conversion",
+                            "kpis": [
+                                {
+                                    "kpi_id": 1,
+                                    "kpi_name": "Checkout Conversion",
+                                    "metrics": [
+                                        {
+                                            "metric_id": 1,
+                                            "metric_name": "Form Loaded",
+                                            "events": [
+                                                {
+                                                    "event_id": 1,
+                                                    "event_name": "event40"
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                    "dimensions": [
+                                        {
+                                            "dimension_id": 1,
+                                            "dimension_name": "Form Name",
+                                            "evars": [
+                                                {
+                                                    "evar_id": 1,
+                                                    "evar_name": "eVar41"
+                                                }
+                                            ],
+                                            "properties": [
+                                                {
+                                                    "property_id": 1,
+                                                    "property_name": "prop49"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+    ),
     db: Session = Depends(get_db)
 ):
     """
@@ -1859,26 +1914,14 @@ async def create_or_update_project_complete_details(
         raise HTTPException(status_code=404, detail="Project not found")
     
     try:
-        # Parse raw request body
-        project_details_raw = await request.json()
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
-
-    try:
-        # Validate project details structure
-        project_details = ProjectCompleteDetailsCreate(**project_details_raw)
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    
-    try:
+        # Prepare project data
+        project_data = jsonable_encoder(project_details.dict())
+        
         # Check for existing complete details
         statement = select(ProjectCompleteDetailsDB).where(
             ProjectCompleteDetailsDB.project_id == project_id
         )
         existing_details = db.exec(statement).first()
-        
-        # Prepare project data
-        project_data = project_details_raw
         
         if existing_details:
             # Update existing record
@@ -1908,7 +1951,7 @@ async def create_or_update_project_complete_details(
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/api/projects/{project_id}/complete-details", 
+@router.get("/projects/{project_id}/complete-details", 
             response_model=ProjectCompleteDetailsGetResponse, 
             responses={
                 200: {"description": "Successful Response"},
@@ -1943,7 +1986,7 @@ def get_project_complete_details(
         "updated_date": complete_details.updated_date
     }
 
-@router.delete("/api/projects/{project_id}/complete-details", response_model=Dict)
+@router.delete("/projects/{project_id}/complete-details", response_model=Dict)
 def delete_project_complete_details(
     project_id: int,
     db: Session = Depends(get_db)
@@ -1977,7 +2020,7 @@ def delete_project_complete_details(
         "project_id": project_id
     }
 
-@router.get("/api/projects/complete-details", response_model=Dict)
+@router.get("/projects/complete-details", response_model=Dict)
 def list_projects_with_complete_details(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=1000),
@@ -2012,7 +2055,7 @@ def list_projects_with_complete_details(
         "limit": limit
     }
 
-@router.get("/api/projects/{project_id}/hierarchy-summary", response_model=Dict)
+@router.get("/projects/{project_id}/hierarchy-summary", response_model=Dict)
 def get_project_hierarchy_summary(
     project_id: int,
     db: Session = Depends(get_db)
