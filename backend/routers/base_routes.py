@@ -286,12 +286,12 @@ def init_sample_data(db: Session):
         db.add(admin_user)
         db.commit()
 
-# All metadata endpoints remain the same (no changes needed)
-@router.get("/api/industries", response_model=Dict)
+# Metadata endpoints
+@router.get("/api/industries", response_model=Dict, tags=["Metadata"])
 def get_industries():
     return {"data": SAMPLE_METADATA["industries"]}
 
-@router.post("/api/industries", response_model=Industry, status_code=201)
+@router.post("/api/industries", response_model=Industry, status_code=201, tags=["Metadata"])
 def create_industry(industry: Industry):
     """Create a new industry"""
     if any(ind["name"] == industry.name for ind in SAMPLE_METADATA["industries"]):
@@ -303,7 +303,7 @@ def create_industry(industry: Industry):
     
     return new_industry
 
-@router.delete("/api/industries/{industry_id}", response_model=Dict)
+@router.delete("/api/industries/{industry_id}", response_model=Dict, tags=["Metadata"])
 def delete_industry(industry_id: int):
     """Delete an industry by ID"""
     global SAMPLE_METADATA
@@ -316,11 +316,11 @@ def delete_industry(industry_id: int):
     
     return {"message": "Industry deleted successfully"}
 
-@router.get("/api/platforms", response_model=Dict)
+@router.get("/api/platforms", response_model=Dict, tags=["Metadata"])
 def get_platforms():
     return {"data": SAMPLE_METADATA["platforms"]}
 
-@router.post("/api/platforms", response_model=Platform, status_code=201)
+@router.post("/api/platforms", response_model=Platform, status_code=201, tags=["Metadata"])
 def create_platform(platform: Platform):
     """Create a new platform"""
     if any(pl["name"] == platform.name for pl in SAMPLE_METADATA["platforms"]):
@@ -332,7 +332,7 @@ def create_platform(platform: Platform):
     
     return new_platform
 
-@router.delete("/api/platforms/{platform_id}", response_model=Dict)
+@router.delete("/api/platforms/{platform_id}", response_model=Dict, tags=["Metadata"])
 def delete_platform(platform_id: int):
     """Delete a platform by ID"""
     global SAMPLE_METADATA
@@ -345,11 +345,11 @@ def delete_platform(platform_id: int):
     
     return {"message": "Platform deleted successfully"}
 
-@router.get("/api/environments", response_model=Dict)
+@router.get("/api/environments", response_model=Dict, tags=["Metadata"])
 def get_environments():
     return {"data": SAMPLE_METADATA["environments"]}
 
-@router.post("/api/environments", response_model=Environment, status_code=201)
+@router.post("/api/environments", response_model=Environment, status_code=201, tags=["Metadata"])
 def create_environment(environment: Environment):
     """Create a new environment"""
     if any(env["name"] == environment.name for env in SAMPLE_METADATA["environments"]):
@@ -361,7 +361,7 @@ def create_environment(environment: Environment):
     
     return new_environment
 
-@router.delete("/api/environments/{environment_id}", response_model=Dict)
+@router.delete("/api/environments/{environment_id}", response_model=Dict, tags=["Metadata"])
 def delete_environment(environment_id: int):
     """Delete an environment by ID"""
     global SAMPLE_METADATA
@@ -374,11 +374,11 @@ def delete_environment(environment_id: int):
     
     return {"message": "Environment deleted successfully"}
 
-@router.get("/api/analytics-tools", response_model=Dict)
+@router.get("/api/analytics-tools", response_model=Dict, tags=["Metadata"])
 def get_analytics_tools():
     return {"data": SAMPLE_METADATA["analytics_tools"]}
 
-@router.post("/api/analytics-tools", response_model=AnalyticsTool, status_code=201)
+@router.post("/api/analytics-tools", response_model=AnalyticsTool, status_code=201, tags=["Metadata"])
 def create_analytics_tool(analytics_tool: AnalyticsTool):
     """Create a new analytics tool"""
     if any(tool["name"] == analytics_tool.name for tool in SAMPLE_METADATA["analytics_tools"]):
@@ -390,7 +390,7 @@ def create_analytics_tool(analytics_tool: AnalyticsTool):
     
     return new_analytics_tool
 
-@router.delete("/api/analytics-tools/{analytics_tool_id}", response_model=Dict)
+@router.delete("/api/analytics-tools/{analytics_tool_id}", response_model=Dict, tags=["Metadata"])
 def delete_analytics_tool(analytics_tool_id: int):
     """Delete an analytics tool by ID"""
     global SAMPLE_METADATA
@@ -403,8 +403,8 @@ def delete_analytics_tool(analytics_tool_id: int):
     
     return {"message": "Analytics tool deleted successfully"}
 
-# Updated Project API Routes with SQLModel syntax
-@router.get("/api/projects", response_model=Dict)
+# Project Management endpoints
+@router.get("/api/projects", response_model=Dict, tags=["Projects"])
 def get_projects(
     owner: Optional[str] = None,
     project_type: Optional[str] = Query(None, alias="type"),
@@ -462,7 +462,7 @@ def get_projects(
         'projects': result
     }
 
-@router.get("/api/projects/{project_id}", response_model=Dict)
+@router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def get_project(project_id: int, db: Session = Depends(get_db)):
     """Get a specific project by ID"""
     project = db.get(ProjectDB, project_id)
@@ -486,7 +486,7 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
         'project_analytics_tool': project.project_analytics_tool
     }
 
-@router.post("/api/projects", response_model=Dict, status_code=201)
+@router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
     db_project = ProjectDB(
@@ -525,7 +525,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'project_analytics_tool': db_project.project_analytics_tool
     }
 
-@router.put("/api/projects/{project_id}", response_model=Dict)
+@router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
     """Update an existing project"""
     db_project = db.get(ProjectDB, project_id)
@@ -579,7 +579,7 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         'project_analytics_tool': db_project.project_analytics_tool
     }
 
-@router.delete("/api/projects/{project_id}", response_model=Dict)
+@router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(project_id: int, db: Session = Depends(get_db)):
     """Delete a project and its dependent records"""
     try:
@@ -608,8 +608,8 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
             detail=f"Internal server error while deleting project: {str(e)}"
         )
 
-# Updated User endpoints with SQLModel syntax
-@router.post("/api/register", response_model=User)
+# User Management endpoints
+@router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(user: UserCreate, db: Session = Depends(get_db)):
     """Register a new user"""
     # Check if user with email already exists
@@ -621,7 +621,7 @@ def register_user(user: UserCreate, db: Session = Depends(get_db)):
     # Create new user
     return create_user(db, user)
 
-@router.post("/api/login", response_model=User)
+@router.post("/api/login", response_model=User, tags=["Users"])
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
     """Login user"""
     user = authenticate_user(db, user_login.email, user_login.password)
@@ -630,7 +630,7 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
     
     return user
 
-@router.get("/api/users", response_model=List[User])
+@router.get("/api/users", response_model=List[User], tags=["Users"])
 def list_users(
     role: Optional[str] = None,
     skip: int = 0,
@@ -640,8 +640,8 @@ def list_users(
     """List all registered users with optional filtering by role."""
     return get_users(db, skip, limit, role)
 
-# Updated Event endpoints with SQLModel syntax
-@router.get("/api/events", response_model=Dict)
+# Event Management endpoints
+@router.get("/api/events", response_model=Dict, tags=["Events"])
 def get_events(
     is_active: Optional[bool] = None,
     skip: int = 0,
@@ -667,7 +667,7 @@ def get_events(
         "data": [{"id": event.id, "name": event.name, "is_active": event.is_active} for event in events]
     }
 
-@router.get("/api/events/{event_id}", response_model=Dict)
+@router.get("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def get_event(event_id: int, db: Session = Depends(get_db)):
     """Get a specific event by ID"""
     event = db.get(EventDB, event_id)
@@ -676,7 +676,7 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     
     return {"id": event.id, "name": event.name, "is_active": event.is_active}
 
-@router.post("/api/events", response_model=Dict, status_code=201)
+@router.post("/api/events", response_model=Dict, status_code=201, tags=["Events"])
 def create_event(event: EventCreate, db: Session = Depends(get_db)):
     """Create a new event"""
     statement = select(EventDB).where(EventDB.name == event.name)
@@ -691,7 +691,7 @@ def create_event(event: EventCreate, db: Session = Depends(get_db)):
     
     return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
 
-@router.put("/api/events/{event_id}", response_model=Dict)
+@router.put("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
     """Update an existing event"""
     db_event = db.get(EventDB, event_id)
@@ -714,7 +714,7 @@ def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends
     
     return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
 
-@router.delete("/api/events/{event_id}", response_model=Dict)
+@router.delete("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def delete_event(event_id: int, db: Session = Depends(get_db)):
     """Delete an event"""
     db_event = db.get(EventDB, event_id)
@@ -726,8 +726,8 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
     
     return {"message": "Event deleted successfully"}
 
-# Updated Goals API with SQLModel syntax
-@router.get("/api/goals", response_model=Dict)
+# Goals Management endpoints
+@router.get("/api/goals", response_model=Dict, tags=["Goals"])
 def get_goals(db: Session = Depends(get_db)):
     """Get all goals"""
     statement = select(GoalDB)
@@ -737,7 +737,7 @@ def get_goals(db: Session = Depends(get_db)):
         "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
     }
 
-@router.get("/api/goals/{goal_id}", response_model=Dict)
+@router.get("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def get_goal(goal_id: int, db: Session = Depends(get_db)):
     """Get a specific goal by ID"""
     goal = db.get(GoalDB, goal_id)
@@ -746,7 +746,7 @@ def get_goal(goal_id: int, db: Session = Depends(get_db)):
     
     return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
 
-@router.post("/api/goals", response_model=Dict, status_code=201)
+@router.post("/api/goals", response_model=Dict, status_code=201, tags=["Goals"])
 def create_goal(goal: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new goal"""
     db_goal = GoalDB(name=goal.name, is_active=goal.is_active)
@@ -757,7 +757,7 @@ def create_goal(goal: CategoryCreate, db: Session = Depends(get_db)):
     
     return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
 
-@router.put("/api/goals/{goal_id}", response_model=Dict)
+@router.put("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing goal"""
     db_goal = db.get(GoalDB, goal_id)
@@ -776,7 +776,7 @@ def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends
     
     return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
 
-@router.delete("/api/goals/{goal_id}", response_model=Dict)
+@router.delete("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def delete_goal(goal_id: int, db: Session = Depends(get_db)):
     """Delete a goal"""
     db_goal = db.get(GoalDB, goal_id)
@@ -788,8 +788,8 @@ def delete_goal(goal_id: int, db: Session = Depends(get_db)):
     
     return {"message": "Goal deleted successfully"}
 
-# Updated KPI Categories API with SQLModel syntax
-@router.get("/api/kpi-categories", response_model=Dict)
+# KPI Management endpoints
+@router.get("/api/kpi-categories", response_model=Dict, tags=["KPIs"])
 def get_kpi_categories(db: Session = Depends(get_db)):
     """Get all KPI categories"""
     statement = select(KpiCategoryDB)
@@ -799,7 +799,7 @@ def get_kpi_categories(db: Session = Depends(get_db)):
         "data": [{"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in categories]
     }
 
-@router.get("/api/kpi-categories/{category_id}", response_model=Dict)
+@router.get("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI category by ID"""
     category = db.get(KpiCategoryDB, category_id)
@@ -808,7 +808,7 @@ def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
     
     return {"id": category.id, "name": category.name, "is_active": category.is_active}
 
-@router.post("/api/kpi-categories", response_model=Dict, status_code=201)
+@router.post("/api/kpi-categories", response_model=Dict, status_code=201, tags=["KPIs"])
 def create_kpi_category(category: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new KPI category"""
     db_category = KpiCategoryDB(name=category.name, is_active=category.is_active)
@@ -819,7 +819,7 @@ def create_kpi_category(category: CategoryCreate, db: Session = Depends(get_db))
     
     return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
 
-@router.put("/api/kpi-categories/{category_id}", response_model=Dict)
+@router.put("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing KPI category"""
     db_category = db.get(KpiCategoryDB, category_id)
@@ -838,7 +838,7 @@ def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: S
     
     return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
 
-@router.delete("/api/kpi-categories/{category_id}", response_model=Dict)
+@router.delete("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Delete a KPI category"""
     db_category = db.get(KpiCategoryDB, category_id)
@@ -850,8 +850,7 @@ def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
     
     return {"message": "KPI category deleted successfully"}
 
-# Updated KPIs API with SQLModel syntax
-@router.get("/api/kpis", response_model=Dict)
+@router.get("/api/kpis", response_model=Dict, tags=["KPIs"])
 def get_kpis(db: Session = Depends(get_db)):
     """Get all KPIs"""
     statement = select(KpiDB)
@@ -861,7 +860,7 @@ def get_kpis(db: Session = Depends(get_db)):
         "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
     }
 
-@router.get("/api/kpis/{kpi_id}", response_model=Dict)
+@router.get("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI by ID"""
     kpi = db.get(KpiDB, kpi_id)
@@ -870,7 +869,7 @@ def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
     
     return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
 
-@router.post("/api/kpis", response_model=Dict, status_code=201)
+@router.post("/api/kpis", response_model=Dict, status_code=201, tags=["KPIs"])
 def create_kpi(kpi: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new KPI"""
     db_kpi = KpiDB(name=kpi.name, is_active=kpi.is_active)
@@ -881,7 +880,7 @@ def create_kpi(kpi: CategoryCreate, db: Session = Depends(get_db)):
     
     return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
 
-@router.put("/api/kpis/{kpi_id}", response_model=Dict)
+@router.put("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing KPI"""
     db_kpi = db.get(KpiDB, kpi_id)
@@ -900,7 +899,7 @@ def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(ge
     
     return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
 
-@router.delete("/api/kpis/{kpi_id}", response_model=Dict)
+@router.delete("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Delete a KPI"""
     db_kpi = db.get(KpiDB, kpi_id)
@@ -912,7 +911,8 @@ def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
     
     return {"message": "KPI deleted successfully"}
 
-@router.get("/api/evars", response_model=Dict)
+# Analytics Configuration endpoints
+@router.get("/api/evars", response_model=Dict, tags=["Analytics Configuration"])
 def get_evars(
     is_active: Optional[bool] = None,
     skip: int = 0,
@@ -942,7 +942,7 @@ def get_evars(
         } for evar in evars]
     }
 
-@router.get("/api/props", response_model=Dict)
+@router.get("/api/props", response_model=Dict, tags=["Analytics Configuration"])
 def get_properties(
     is_active: Optional[bool] = None,
     skip: int = 0,
