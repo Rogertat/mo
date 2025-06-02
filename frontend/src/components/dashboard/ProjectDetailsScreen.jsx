@@ -1803,7 +1803,7 @@ const SelectionSummary = ({
                 {card.kpi?.kpi_name || card.kpi?.name || 'No KPI name'}
               </p>
             </div>
-            <div className="flex flex-col items-end self-start mr-12 space-y-2">
+            {/* <div className="flex flex-col items-end self-start mr-12 space-y-2">
               {isEditing ? (
                 <div className="flex space-x-2">
                   <button
@@ -1827,7 +1827,7 @@ const SelectionSummary = ({
                   Edit
                 </button>
               )}
-            </div>
+            </div> */}
           </div>
 
           {/* Metrics and Events Section */}
@@ -3408,7 +3408,7 @@ const ProjectDetailsScreen = () => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
                 const eventName = event.name || event.event_name || ""
-                const whereWhenToSet = event.tech_spec_trigger || ""
+                const whereWhenToSet = event.where_when_to_set || ""
                 const description = event.description || ""
     
                 if (eventName && whereWhenToSet) {
@@ -3455,77 +3455,29 @@ const ProjectDetailsScreen = () => {
       const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
     
       // Sort implementations by a logical order
-      // Create dynamic order based on API response
-    const createDynamicOrderMap = () => {
-      const orderMap = {}
-      let orderIndex = 1
-      
-      // First, collect all unique event types from the API response in their natural order
-      const uniqueEventTypes = new Map()
-      
-      for (const kpi of this.selectedKPIs) {
-        const kpiId = kpi.kpi_id
-        if (!kpiId || !this.completeKpiData[kpiId]) continue
-        
-        const kpiCompleteData = this.completeKpiData[kpiId]
-        
-        if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-          kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
-            if (metric.events && metric.events.data) {
-              metric.events.data.forEach((event, eventIndex) => {
-                const whereWhenToSet = event.tech_spec_trigger || ""
-                if (whereWhenToSet && !uniqueEventTypes.has(whereWhenToSet)) {
-                  // Store with metric and event indices to maintain order
-                  uniqueEventTypes.set(whereWhenToSet, {
-                    metricOrder: metricIndex,
-                    eventOrder: eventIndex,
-                    eventId: event.id || 0
-                  })
-                }
-              })
-            }
-          })
+      const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
+        // Define order based on common form flow
+        const orderMap = {
+          'On page load': 1,
+          'On Form Load': 1,
+          'On first input focus': 2,
+          'On Form Start': 2,
+          'On form submission success': 3,
+          'On Form Completion': 3,
+          'On API failure / reject': 4,
+          'On Form Steps Completed': 4,
+          'On step completion': 5,
+          'On Abandonment': 5,
+          'On final submit': 6,
+          'On Form Completion Time': 6,
+          'On error': 7,
+          'On Validation Error': 7
         }
-      }
-      
-      // Sort by metric order first, then by event order
-      const sortedEventTypes = Array.from(uniqueEventTypes.entries())
-        .sort((a, b) => {
-          const aOrder = a[1]
-          const bOrder = b[1]
-          
-          // First sort by metric order
-          if (aOrder.metricOrder !== bOrder.metricOrder) {
-            return aOrder.metricOrder - bOrder.metricOrder
-          }
-          
-          // Then by event order within the same metric
-          if (aOrder.eventOrder !== bOrder.eventOrder) {
-            return aOrder.eventOrder - bOrder.eventOrder
-          }
-          
-          // Finally by event ID as a fallback
-          return aOrder.eventId - bOrder.eventId
-        })
-      
-      // Assign order numbers
-      sortedEventTypes.forEach(([eventType, _]) => {
-        orderMap[eventType] = orderIndex++
+    
+        const orderA = orderMap[a[0]] || 99
+        const orderB = orderMap[b[0]] || 99
+        return orderA - orderB
       })
-      
-      console.log('Dynamic order map created:', orderMap)
-      return orderMap
-    }
-    
-    const dynamicOrderMap = createDynamicOrderMap()
-    
-    // Sort implementations using the dynamic order
-    const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
-      const orderA = dynamicOrderMap[a[0]] || 99
-      const orderB = dynamicOrderMap[b[0]] || 99
-      console.log(`Sorting: "${a[0]}" (${orderA}) vs "${b[0]}" (${orderB})`)
-      return orderA - orderB
-    })
     
       // Generate sections with dynamic numbering
       let sectionNumber = 1
@@ -3796,7 +3748,7 @@ const ProjectDetailsScreen = () => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
                 const eventName = event.name || event.event_name || ""
-                const whereWhenToSet = event.datalayer_trigger || ""
+                const whereWhenToSet = event.where_when_to_set || ""
                 
                 if (eventName && whereWhenToSet) {
                   if (!eventMap.has(whereWhenToSet)) {
@@ -3884,69 +3836,27 @@ const ProjectDetailsScreen = () => {
       )
     
       // Convert event map to sorted array for consistent ordering
-      // Create dynamic order based on API response
-      const createDynamicOrderMap = () => {
-        const orderMap = {}
-        let orderIndex = 1
-        
-        // Collect all unique event types from the API response in their natural order
-        const uniqueEventTypes = new Map()
-        
-        for (const kpi of this.selectedKPIs) {
-          const kpiId = kpi.kpi_id
-          if (!kpiId || !this.completeKpiData[kpiId]) continue
-          
-          const kpiCompleteData = this.completeKpiData[kpiId]
-          
-          if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-            kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
-              if (metric.events && metric.events.data) {
-                metric.events.data.forEach((event, eventIndex) => {
-                  const whereWhenToSet = event.datalayer_trigger || ""
-                  if (whereWhenToSet && !uniqueEventTypes.has(whereWhenToSet)) {
-                    uniqueEventTypes.set(whereWhenToSet, {
-                      metricOrder: metricIndex,
-                      eventOrder: eventIndex,
-                      eventId: event.id || 0
-                    })
-                  }
-                })
-              }
-            })
-          }
-        }
-        
-        // Sort by metric order first, then by event order
-        const sortedEventTypes = Array.from(uniqueEventTypes.entries())
-          .sort((a, b) => {
-            const aOrder = a[1]
-            const bOrder = b[1]
-            
-            if (aOrder.metricOrder !== bOrder.metricOrder) {
-              return aOrder.metricOrder - bOrder.metricOrder
-            }
-            
-            if (aOrder.eventOrder !== bOrder.eventOrder) {
-              return aOrder.eventOrder - bOrder.eventOrder
-            }
-            
-            return aOrder.eventId - bOrder.eventId
-          })
-        
-        // Assign order numbers
-        sortedEventTypes.forEach(([eventType, _]) => {
-          orderMap[eventType] = orderIndex++
-        })
-        
-        return orderMap
-      }
-      
-      const dynamicOrderMap = createDynamicOrderMap()
-      
-      // Convert event map to sorted array using dynamic order
       const sortedEvents = Array.from(eventMap.entries()).sort((a, b) => {
-        const orderA = dynamicOrderMap[a[0]] || 99
-        const orderB = dynamicOrderMap[b[0]] || 99
+        const orderMap = {
+          'On page load': 1,
+          'On Form Load': 1,
+          'On first input focus': 2,
+          'On Form Start': 2,
+          'On form submission success': 3,
+          'On Form Completion': 3,
+          'On successful submit': 3,
+          'On API failure / reject': 4,
+          'On Form Steps Completed': 5,
+          'Form Steps Completed': 5,
+          'On step completion': 5,
+          'On Abandonment': 6,
+          'On final submit': 7,
+          'On Form Completion Time': 8,
+          'On error': 9,
+          'On Validation Error': 9
+        }
+        const orderA = orderMap[a[0]] || 99
+        const orderB = orderMap[b[0]] || 99
         return orderA - orderB
       })
     
@@ -4123,7 +4033,7 @@ const ProjectDetailsScreen = () => {
           new Paragraph({
             children: [
               new TextRun({
-                text: "No events with 'tech_spec_trigger' data found in the selected KPIs.",
+                text: "No events with 'where_when_to_set' data found in the selected KPIs.",
                 italic: true,
                 size: 16,
                 color: "666666"
@@ -5351,7 +5261,7 @@ const ProjectDetailsScreen = () => {
       // Run the existing validation for other requirements
       const validationErrors = validateSelections(
         selectedGoals,
-        selectedCategories, 
+        selectedCategories,
         selectedKPIs,
         selectedMetrics,
         selectedDimensions
