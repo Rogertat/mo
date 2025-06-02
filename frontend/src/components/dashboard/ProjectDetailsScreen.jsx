@@ -3449,7 +3449,7 @@ const ProjectDetailsScreen = () => {
 
     async generateDocument() {
       const children = []
-
+  
       // Title
       children.push(
         new Paragraph({
@@ -3465,7 +3465,7 @@ const ProjectDetailsScreen = () => {
           spacing: { after: 400 }
         })
       )
-
+  
       // Project Title
       if (this.project?.title) {
         children.push(
@@ -3483,7 +3483,7 @@ const ProjectDetailsScreen = () => {
           })
         )
       }
-
+  
       // Underline
       children.push(
         new Paragraph({
@@ -3497,35 +3497,35 @@ const ProjectDetailsScreen = () => {
           spacing: { after: 600 }
         })
       )
-
+  
       // Implementation details sections
       const implementationSections = this.generateImplementationSections()
       children.push(...implementationSections)
-
+  
       const doc = new Document({
         sections: [{
           properties: {},
           children: children
         }]
       })
-
+  
       return await Packer.toBlob(doc)
     }
 
     // Generate implementation sections dynamically from API data
     generateImplementationSections() {
       const sections = []
-
+  
       // Build a comprehensive data structure from the API response
       const eventImplementations = new Map()
-
+  
       // First, collect all events and their details
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+  
         const kpiCompleteData = this.completeKpiData[kpiId]
-
+  
         // Process metrics and their events
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
@@ -3534,7 +3534,7 @@ const ProjectDetailsScreen = () => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.tech_spec_trigger || ""
                 const description = event.description || ""
-
+  
                 if (eventName && whereWhenToSet) {
                   if (!eventImplementations.has(whereWhenToSet)) {
                     eventImplementations.set(whereWhenToSet, {
@@ -3551,48 +3551,21 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-
-      // Now collect all dimensions and their eVars
-      const allDimensions = new Map()
-
-      for (const kpi of this.selectedKPIs) {
-        const kpiId = kpi.kpi_id
-        if (!kpiId || !this.completeKpiData[kpiId]) continue
-
-        const kpiCompleteData = this.completeKpiData[kpiId]
-
-        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-          kpiCompleteData.dimensions.data.forEach((dimension) => {
-            if (dimension.evars && dimension.evars.data) {
-              dimension.evars.data.forEach((evar) => {
-                const evarName = evar.name || ""
-                if (evarName) {
-                  allDimensions.set(evarName, dimension.name || "")
-                }
-              })
-            }
-          })
-        }
-      }
-
-      // Build event-specific dimension mappings based on the data patterns
-      const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
-
-      // Sort implementations by a logical order
+  
       // Create dynamic order based on API response
       const createDynamicOrderMap = () => {
         const orderMap = {}
         let orderIndex = 1
-
+  
         // First, collect all unique event types from the API response in their natural order
         const uniqueEventTypes = new Map()
-
+  
         for (const kpi of this.selectedKPIs) {
           const kpiId = kpi.kpi_id
           if (!kpiId || !this.completeKpiData[kpiId]) continue
-
+  
           const kpiCompleteData = this.completeKpiData[kpiId]
-
+  
           if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
             kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
               if (metric.events && metric.events.data) {
@@ -3611,38 +3584,38 @@ const ProjectDetailsScreen = () => {
             })
           }
         }
-
+  
         // Sort by metric order first, then by event order
         const sortedEventTypes = Array.from(uniqueEventTypes.entries())
           .sort((a, b) => {
             const aOrder = a[1]
             const bOrder = b[1]
-
+  
             // First sort by metric order
             if (aOrder.metricOrder !== bOrder.metricOrder) {
               return aOrder.metricOrder - bOrder.metricOrder
             }
-
+  
             // Then by event order within the same metric
             if (aOrder.eventOrder !== bOrder.eventOrder) {
               return aOrder.eventOrder - bOrder.eventOrder
             }
-
+  
             // Finally by event ID as a fallback
             return aOrder.eventId - bOrder.eventId
           })
-
+  
         // Assign order numbers
         sortedEventTypes.forEach(([eventType, _]) => {
           orderMap[eventType] = orderIndex++
         })
-
+  
         console.log('Dynamic order map created:', orderMap)
         return orderMap
       }
-
+  
       const dynamicOrderMap = createDynamicOrderMap()
-
+  
       // Sort implementations using the dynamic order
       const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
         const orderA = dynamicOrderMap[a[0]] || 99
@@ -3650,10 +3623,10 @@ const ProjectDetailsScreen = () => {
         console.log(`Sorting: "${a[0]}" (${orderA}) vs "${b[0]}" (${orderB})`)
         return orderA - orderB
       })
-
+  
       // Generate sections with dynamic numbering
       let sectionNumber = 1
-
+  
       sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
         // Section Title with number
         sections.push(
@@ -3669,7 +3642,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: 300, after: 200 }
           })
         )
-
+  
         // Add s.pageName line with description
         sections.push(
           new Paragraph({
@@ -3683,7 +3656,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
+  
         // Event line
         sections.push(
           new Paragraph({
@@ -3697,15 +3670,14 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-
-        // Determine which dimensions to include based on the metric/event context
+  
+        // ✅ FIXED: Get dimensions for this specific event
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
           implementation.metricName,
-          allDimensions,
           implementation.techSpecDimension
         )
-
+  
         // Add dimension lines
         dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
@@ -3721,7 +3693,7 @@ const ProjectDetailsScreen = () => {
             })
           )
         })
-
+  
         // Add spacing between sections
         sections.push(
           new Paragraph({
@@ -3729,10 +3701,10 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 200 }
           })
         )
-
+  
         sectionNumber++
       })
-
+  
       return sections
     }
 
@@ -3774,52 +3746,260 @@ const ProjectDetailsScreen = () => {
     }
 
     // Determine which dimensions to include for a specific event
-    getDimensionsForEvent(eventName, metricName, allDimensions, techSpecDimension) {
+    getDimensionsForEvent(eventName, metricName, techSpecDimension) {
       const dimensionsToInclude = new Map()
-
-      // Extract eVar references from tech_spec_dimension
-      const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
-
-      // Based on the metric name, determine additional dimensions
+  
+      console.log(`\n=== Processing Event: ${eventName} ===`)
+      console.log(`Metric: ${metricName}`)
+      console.log(`Tech Spec Dimension: ${techSpecDimension}`)
+  
+      // ✅ Extract all available dimensions from API response
+      const allAvailableDimensions = this.getAllDimensionsFromAPI()
+  
+      console.log(`Found ${allAvailableDimensions.length} total dimensions:`)
+      allAvailableDimensions.forEach(dim => {
+        console.log(`  - ${dim.evarName} -> ${dim.dimensionName} (${dim.context})`)
+      })
+  
+      // ✅ Get common dimensions (Form Name, Form Category, Application Status)
+      const commonDimensions = this.getCommonDimensions(allAvailableDimensions)
+      
+      console.log(`\nCommon dimensions found: ${commonDimensions.length}`)
+      commonDimensions.forEach(dim => {
+        console.log(`  - Adding: ${dim.evarName} -> ${dim.dimensionName}`)
+        dimensionsToInclude.set(dim.evarName, dim.dimensionName)
+      })
+  
+      // ✅ Handle special cases based on metric names
       const metricLower = metricName.toLowerCase()
-
-      // Common dimensions that appear in most events
-      const commonDimensions = ['eVar41', 'eVar42', 'eVar43']
-
-      // Add common dimensions first
-      commonDimensions.forEach(evar => {
-        if (allDimensions.has(evar)) {
-          dimensionsToInclude.set(evar, allDimensions.get(evar))
-        }
-      })
-
-      // Special cases based on metric names
+  
+      // Handle abandonment cases - should add eVar44 first
       if (metricLower.includes('abandonment') || metricLower.includes('field abandonment')) {
-        // For abandonment, add eVar44 first if it exists
-        if (allDimensions.has('eVar44')) {
-          const temp = new Map([['eVar44', allDimensions.get('eVar44')]])
-          dimensionsToInclude.forEach((value, key) => temp.set(key, value))
+        console.log(`\nProcessing abandonment event...`)
+        const abandonmentEVar = this.findEVarByContext(allAvailableDimensions, [
+          'abandonment', 'step progress', 'form progress', 'field abandonment'
+        ])
+  
+        if (abandonmentEVar) {
+          console.log(`Found abandonment eVar: ${abandonmentEVar.evarName} -> ${abandonmentEVar.dimensionName}`)
+          // Create new map with abandonment eVar first
+          const temp = new Map([[abandonmentEVar.evarName, abandonmentEVar.dimensionName]])
+          // Add existing common dimensions after abandonment eVar
+          dimensionsToInclude.forEach((value, key) => {
+            if (key !== abandonmentEVar.evarName) { // Avoid duplicates
+              temp.set(key, value)
+            }
+          })
+          console.log(`Returning abandonment-first dimensions:`, Array.from(temp.entries()))
           return temp
         }
       }
-
+  
+      // Handle validation error cases - should add eVar47 first
       if (metricLower.includes('validation error') || metricLower.includes('error')) {
-        // For validation errors, add eVar47 first if it exists
-        if (allDimensions.has('eVar47')) {
-          const temp = new Map([['eVar47', allDimensions.get('eVar47')]])
-          dimensionsToInclude.forEach((value, key) => temp.set(key, value))
+        console.log(`\nProcessing validation error event...`)
+        const errorEVar = this.findEVarByContext(allAvailableDimensions, [
+          'validation error', 'error', 'sign-up mode', 'signup mode'
+        ])
+  
+        if (errorEVar) {
+          console.log(`Found error eVar: ${errorEVar.evarName} -> ${errorEVar.dimensionName}`)
+          // Create new map with error eVar first
+          const temp = new Map([[errorEVar.evarName, errorEVar.dimensionName]])
+          // Add existing common dimensions after error eVar
+          dimensionsToInclude.forEach((value, key) => {
+            if (key !== errorEVar.evarName) { // Avoid duplicates
+              temp.set(key, value)
+            }
+          })
+          console.log(`Returning error-first dimensions:`, Array.from(temp.entries()))
           return temp
         }
       }
-
-      // Add any additional eVars found in tech_spec_dimension
-      evarMatches.forEach(evar => {
-        if (allDimensions.has(evar) && !dimensionsToInclude.has(evar)) {
-          dimensionsToInclude.set(evar, allDimensions.get(evar))
+  
+      // ✅ Add any additional eVars found in tech_spec_dimension
+      const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
+      console.log(`\nFound eVar matches in tech_spec_dimension: ${evarMatches}`)
+  
+      evarMatches.forEach(evarName => {
+        const matchingEVar = allAvailableDimensions.find(item => item.evarName === evarName)
+        if (matchingEVar && !dimensionsToInclude.has(evarName)) {
+          console.log(`Adding tech spec eVar: ${evarName} -> ${matchingEVar.dimensionName}`)
+          dimensionsToInclude.set(evarName, matchingEVar.dimensionName)
         }
       })
-
+  
+      console.log(`\nFinal dimensions to include:`, Array.from(dimensionsToInclude.entries()))
       return dimensionsToInclude
+    }
+    
+    // ✅ Helper function: Extract all dimensions from API response
+    getAllDimensionsFromAPI() {
+      const allDimensions = []
+  
+      console.log(`\n=== Extracting dimensions from API ===`)
+      console.log(`Processing ${Object.keys(this.completeKpiData).length} KPIs...`)
+  
+      Object.values(this.completeKpiData).forEach((kpiData, kpiIndex) => {
+        console.log(`\nKPI ${kpiIndex + 1}:`, kpiData.kpi_name || 'Unknown')
+        
+        if (kpiData.dimensions?.data) {
+          console.log(`  Found ${kpiData.dimensions.data.length} dimensions`)
+          
+          kpiData.dimensions.data.forEach((dimension, dimIndex) => {
+            const dimensionName = dimension.name || dimension.dimension_name || ''
+            console.log(`    Dimension ${dimIndex + 1}: ${dimensionName}`)
+            
+            if (dimension.evars?.data) {
+              console.log(`      Found ${dimension.evars.data.length} eVars`)
+              
+              dimension.evars.data.forEach((evar, evarIndex) => {
+                const evarData = {
+                  evarName: evar.name || '', // e.g., "eVar41"
+                  dimensionName: dimensionName, // e.g., "Form Name"
+                  context: (evar.context || '').toLowerCase(),
+                  description: (evar.description || '').toLowerCase(),
+                  adobeAnalyticsName: evar.adobe_analytics_name || '',
+                  status: evar.status || '',
+                  expiration: evar.expiration || '',
+                  allocation: evar.allocation || '',
+                  type: evar.type || '',
+                  whereWhenToSet: evar.where_when_to_set || '',
+                  keyNotes: evar.key_notes || ''
+                }
+                
+                console.log(`        eVar ${evarIndex + 1}: ${evarData.evarName} -> ${evarData.dimensionName} (${evarData.context})`)
+                allDimensions.push(evarData)
+              })
+            } else {
+              console.log(`      No eVars found for this dimension`)
+            }
+          })
+        } else {
+          console.log(`  No dimensions data found`)
+        }
+      })
+  
+      console.log(`\nTotal dimensions extracted: ${allDimensions.length}`)
+      return allDimensions
+    }
+    
+    // ✅ Helper function: Get common dimensions that should appear in most events
+    getCommonDimensions(allAvailableDimensions) {
+      console.log(`\n=== Finding common dimensions ===`)
+      
+      // Define patterns for common dimensions based on your API response
+      const commonPatterns = [
+        { pattern: 'form identification', priority: 1 },
+        { pattern: 'form name', priority: 1 },
+        { pattern: 'product category', priority: 2 },
+        { pattern: 'form category', priority: 2 },
+        { pattern: 'flow tracking', priority: 3 },
+        { pattern: 'application status', priority: 3 }
+      ]
+  
+      const foundDimensions = []
+  
+      commonPatterns.forEach(({ pattern, priority }) => {
+        const matchingDimension = allAvailableDimensions.find(item =>
+          item.context.includes(pattern) ||
+          item.description.includes(pattern) ||
+          item.dimensionName.toLowerCase().includes(pattern) ||
+          item.adobeAnalyticsName.toLowerCase().includes(pattern)
+        )
+  
+        if (matchingDimension) {
+          console.log(`Found common dimension for "${pattern}": ${matchingDimension.evarName} -> ${matchingDimension.dimensionName}`)
+          foundDimensions.push({ ...matchingDimension, priority })
+        }
+      })
+  
+      // Sort by priority and return
+      foundDimensions.sort((a, b) => a.priority - b.priority)
+      
+      // If no pattern matches found, return first 3 dimensions as fallback
+      if (foundDimensions.length === 0) {
+        console.log(`No common patterns found, using first 3 dimensions as fallback`)
+        return allAvailableDimensions.slice(0, 3)
+      }
+  
+      console.log(`Returning ${foundDimensions.length} common dimensions`)
+      return foundDimensions
+    }
+    
+    // ✅ Helper function: Find eVar by context keywords
+    findEVarByContext(allAvailableDimensions, contextKeywords) {
+      console.log(`\nSearching for eVar with contexts: ${contextKeywords.join(', ')}`)
+      
+      for (const keyword of contextKeywords) {
+        const matchingEVar = allAvailableDimensions.find(item =>
+          item.context.includes(keyword.toLowerCase()) ||
+          item.description.includes(keyword.toLowerCase()) ||
+          item.adobeAnalyticsName.toLowerCase().includes(keyword.toLowerCase()) ||
+          item.dimensionName.toLowerCase().includes(keyword.toLowerCase())
+        )
+  
+        if (matchingEVar) {
+          console.log(`Found matching eVar for "${keyword}": ${matchingEVar.evarName} -> ${matchingEVar.dimensionName}`)
+          return matchingEVar
+        }
+      }
+  
+      console.log(`No matching eVar found for contexts: ${contextKeywords.join(', ')}`)
+      return null
+    }
+    
+    // ✅ Helper function: Get event-specific dimensions based on event name
+    getEventSpecificDimensions(eventName, allAvailableDimensions) {
+      const eventSpecificDimensions = []
+      const eventLower = eventName.toLowerCase()
+    
+      // Define event-specific dimension mappings
+      const eventDimensionMap = {
+        'form': ['form name', 'form category', 'form identification'],
+        'error': ['validation error', 'error', 'sign-up mode'],
+        'abandonment': ['step progress', 'form progress', 'field abandonment'],
+        'completion': ['form name', 'application status', 'flow tracking'],
+        'validation': ['validation error', 'error name', 'field name']
+      }
+    
+      // Find matching patterns for the event
+      Object.entries(eventDimensionMap).forEach(([eventPattern, dimensionPatterns]) => {
+        if (eventLower.includes(eventPattern)) {
+          dimensionPatterns.forEach(pattern => {
+            const matchingDimension = allAvailableDimensions.find(item =>
+              item.context.includes(pattern) ||
+              item.description.includes(pattern) ||
+              item.dimensionName.toLowerCase().includes(pattern)
+            )
+    
+            if (matchingDimension && !eventSpecificDimensions.includes(matchingDimension)) {
+              eventSpecificDimensions.push(matchingDimension)
+            }
+          })
+        }
+      })
+    
+      return eventSpecificDimensions
+    }
+    
+    // ✅ Helper function: Get dimension name by eVar name (utility function)
+    getDimensionNameByEVar(completeKpiData, evarName) {
+      const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
+      const matchingDimension = allDimensions.find(item => item.evarName === evarName)
+      return matchingDimension ? matchingDimension.dimensionName : ''
+    }
+    
+    // ✅ Helper function: Get all eVar names for dropdown population
+    getAllEVarNames(completeKpiData) {
+      const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
+      return allDimensions.map(item => item.evarName).filter(name => name)
+    }
+    
+    // ✅ Helper function: Get eVar info by name (for dropdown selection)
+    getEVarInfo(completeKpiData, evarName) {
+      const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
+      return allDimensions.find(item => item.evarName === evarName) || null
     }
 
     // NEW METHOD: Generate Datalayer document
