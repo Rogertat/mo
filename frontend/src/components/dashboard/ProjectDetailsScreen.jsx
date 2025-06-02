@@ -3391,26 +3391,26 @@ const ProjectDetailsScreen = () => {
     // Generate implementation sections dynamically from API data
     generateImplementationSections() {
       const sections = []
-    
+
       // Build a comprehensive data structure from the API response
       const eventImplementations = new Map()
-    
+
       // First, collect all events and their details
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-    
+
         const kpiCompleteData = this.completeKpiData[kpiId]
-    
+
         // Process metrics and their events
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
                 const eventName = event.name || event.event_name || ""
-                const whereWhenToSet = event.where_when_to_set || ""
+                const whereWhenToSet = event.tech_spec_trigger || ""
                 const description = event.description || ""
-    
+
                 if (eventName && whereWhenToSet) {
                   if (!eventImplementations.has(whereWhenToSet)) {
                     eventImplementations.set(whereWhenToSet, {
@@ -3427,16 +3427,16 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-    
+
       // Now collect all dimensions and their eVars
       const allDimensions = new Map()
-    
+
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-    
+
         const kpiCompleteData = this.completeKpiData[kpiId]
-    
+
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
             if (dimension.evars && dimension.evars.data) {
@@ -3450,38 +3450,86 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-    
+
       // Build event-specific dimension mappings based on the data patterns
       const eventDimensionPatterns = this.analyzeEventDimensionPatterns()
-    
+
       // Sort implementations by a logical order
-      const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
-        // Define order based on common form flow
-        const orderMap = {
-          'On page load': 1,
-          'On Form Load': 1,
-          'On first input focus': 2,
-          'On Form Start': 2,
-          'On form submission success': 3,
-          'On Form Completion': 3,
-          'On API failure / reject': 4,
-          'On Form Steps Completed': 4,
-          'On step completion': 5,
-          'On Abandonment': 5,
-          'On final submit': 6,
-          'On Form Completion Time': 6,
-          'On error': 7,
-          'On Validation Error': 7
+      // Create dynamic order based on API response
+      const createDynamicOrderMap = () => {
+        const orderMap = {}
+        let orderIndex = 1
+
+        // First, collect all unique event types from the API response in their natural order
+        const uniqueEventTypes = new Map()
+
+        for (const kpi of this.selectedKPIs) {
+          const kpiId = kpi.kpi_id
+          if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+          const kpiCompleteData = this.completeKpiData[kpiId]
+
+          if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+            kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
+              if (metric.events && metric.events.data) {
+                metric.events.data.forEach((event, eventIndex) => {
+                  const whereWhenToSet = event.tech_spec_trigger || ""
+                  if (whereWhenToSet && !uniqueEventTypes.has(whereWhenToSet)) {
+                    // Store with metric and event indices to maintain order
+                    uniqueEventTypes.set(whereWhenToSet, {
+                      metricOrder: metricIndex,
+                      eventOrder: eventIndex,
+                      eventId: event.id || 0
+                    })
+                  }
+                })
+              }
+            })
+          }
         }
-    
-        const orderA = orderMap[a[0]] || 99
-        const orderB = orderMap[b[0]] || 99
+
+        // Sort by metric order first, then by event order
+        const sortedEventTypes = Array.from(uniqueEventTypes.entries())
+          .sort((a, b) => {
+            const aOrder = a[1]
+            const bOrder = b[1]
+
+            // First sort by metric order
+            if (aOrder.metricOrder !== bOrder.metricOrder) {
+              return aOrder.metricOrder - bOrder.metricOrder
+            }
+
+            // Then by event order within the same metric
+            if (aOrder.eventOrder !== bOrder.eventOrder) {
+              return aOrder.eventOrder - bOrder.eventOrder
+            }
+
+            // Finally by event ID as a fallback
+            return aOrder.eventId - bOrder.eventId
+          })
+
+        // Assign order numbers
+        sortedEventTypes.forEach(([eventType, _]) => {
+          orderMap[eventType] = orderIndex++
+        })
+
+        console.log('Dynamic order map created:', orderMap)
+        return orderMap
+      }
+
+      const dynamicOrderMap = createDynamicOrderMap()
+
+      // Sort implementations using the dynamic order
+      const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
+        const orderA = dynamicOrderMap[a[0]] || 99
+        const orderB = dynamicOrderMap[b[0]] || 99
+        console.log(`Sorting: "${a[0]}" (${orderA}) vs "${b[0]}" (${orderB})`)
         return orderA - orderB
       })
-    
+
       // Generate sections with dynamic numbering
       let sectionNumber = 1
-    
+
       sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
         // Section Title with number
         sections.push(
@@ -3497,7 +3545,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: 300, after: 200 }
           })
         )
-    
+
         // Add s.pageName line with description
         sections.push(
           new Paragraph({
@@ -3511,7 +3559,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Event line
         sections.push(
           new Paragraph({
@@ -3525,7 +3573,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Determine which dimensions to include based on the metric/event context
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
@@ -3533,7 +3581,7 @@ const ProjectDetailsScreen = () => {
           allDimensions,
           implementation.techSpecDimension
         )
-    
+
         // Add dimension lines
         dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
@@ -3549,7 +3597,7 @@ const ProjectDetailsScreen = () => {
             })
           )
         })
-    
+
         // Add spacing between sections
         sections.push(
           new Paragraph({
@@ -3557,10 +3605,10 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 200 }
           })
         )
-    
+
         sectionNumber++
       })
-    
+
       return sections
     }
 
@@ -3720,18 +3768,18 @@ const ProjectDetailsScreen = () => {
     // Generate Datalayer sections
     generateDatalayerSections() {
       const sections = []
-    
+
       // Collect all events and their associated dimensions from the API data
       const eventMap = new Map() // whereWhenToSet -> { eventName, dimensions }
       const allDimensions = new Map() // dimension_name -> dimension details
-      
+
       // Process each KPI's data to extract events and dimensions
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-    
+
         const kpiCompleteData = this.completeKpiData[kpiId]
-    
+
         // First, collect all dimensions
         if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
           kpiCompleteData.dimensions.data.forEach((dimension) => {
@@ -3741,15 +3789,15 @@ const ProjectDetailsScreen = () => {
             }
           })
         }
-    
+
         // Process metrics to find events and their "where_when_to_set"
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
                 const eventName = event.name || event.event_name || ""
-                const whereWhenToSet = event.where_when_to_set || ""
-                
+                const whereWhenToSet = event.datalayer_trigger || ""
+
                 if (eventName && whereWhenToSet) {
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
@@ -3757,49 +3805,49 @@ const ProjectDetailsScreen = () => {
                       dimensions: new Set()
                     })
                   }
-                  
+
                   // Based on the event context, determine which dimensions to include
                   const eventLower = whereWhenToSet.toLowerCase()
-                  
+
                   // Common dimensions that should appear in most events
                   const commonDimensions = ['Form Name', 'Form Category', 'Application Status']
-                  
+
                   // Add common dimensions
                   commonDimensions.forEach(dimName => {
                     if (allDimensions.has(dimName)) {
                       eventMap.get(whereWhenToSet).dimensions.add(dimName)
                     }
                   })
-                  
+
                   // Add specific dimensions based on event type
                   if (eventLower.includes('abandonment') || eventLower.includes('abandon')) {
                     if (allDimensions.has('Field Abandonment Field Last Interacted')) {
                       eventMap.get(whereWhenToSet).dimensions.add('Field Abandonment Field Last Interacted')
                     }
                   }
-                  
+
                   if (eventLower.includes('validation error') || eventLower.includes('error')) {
                     if (allDimensions.has('Validation Error Field Name')) {
                       eventMap.get(whereWhenToSet).dimensions.add('Validation Error Field Name')
                     }
                   }
-                  
+
                   if (eventLower.includes('step') || eventLower.includes('steps completed')) {
                     if (allDimensions.has('Form Steps Completed')) {
                       eventMap.get(whereWhenToSet).dimensions.add('Form Steps Completed')
                     }
                   }
-                  
+
                   if (eventLower.includes('completion time')) {
                     if (allDimensions.has('Form Completion Time')) {
                       eventMap.get(whereWhenToSet).dimensions.add('Form Completion Time')
                     }
                   }
-                  
+
                   // Also check tech_spec_dimension for any specific eVar references
                   const techSpecDimension = event.tech_spec_dimension || ""
                   const dimensionMatches = techSpecDimension.match(/eVar\d+/g) || []
-                  
+
                   // Add dimensions referenced in tech_spec_dimension
                   dimensionMatches.forEach(evar => {
                     // Find the dimension that corresponds to this eVar
@@ -3819,7 +3867,7 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-    
+
       // Add title
       sections.push(
         new Paragraph({
@@ -3834,32 +3882,74 @@ const ProjectDetailsScreen = () => {
           spacing: { before: 300, after: 400 }
         })
       )
-    
+
       // Convert event map to sorted array for consistent ordering
-      const sortedEvents = Array.from(eventMap.entries()).sort((a, b) => {
-        const orderMap = {
-          'On page load': 1,
-          'On Form Load': 1,
-          'On first input focus': 2,
-          'On Form Start': 2,
-          'On form submission success': 3,
-          'On Form Completion': 3,
-          'On successful submit': 3,
-          'On API failure / reject': 4,
-          'On Form Steps Completed': 5,
-          'Form Steps Completed': 5,
-          'On step completion': 5,
-          'On Abandonment': 6,
-          'On final submit': 7,
-          'On Form Completion Time': 8,
-          'On error': 9,
-          'On Validation Error': 9
+      // Create dynamic order based on API response
+      const createDynamicOrderMap = () => {
+        const orderMap = {}
+        let orderIndex = 1
+
+        // Collect all unique event types from the API response in their natural order
+        const uniqueEventTypes = new Map()
+
+        for (const kpi of this.selectedKPIs) {
+          const kpiId = kpi.kpi_id
+          if (!kpiId || !this.completeKpiData[kpiId]) continue
+
+          const kpiCompleteData = this.completeKpiData[kpiId]
+
+          if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+            kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
+              if (metric.events && metric.events.data) {
+                metric.events.data.forEach((event, eventIndex) => {
+                  const whereWhenToSet = event.datalayer_trigger || ""
+                  if (whereWhenToSet && !uniqueEventTypes.has(whereWhenToSet)) {
+                    uniqueEventTypes.set(whereWhenToSet, {
+                      metricOrder: metricIndex,
+                      eventOrder: eventIndex,
+                      eventId: event.id || 0
+                    })
+                  }
+                })
+              }
+            })
+          }
         }
-        const orderA = orderMap[a[0]] || 99
-        const orderB = orderMap[b[0]] || 99
+
+        // Sort by metric order first, then by event order
+        const sortedEventTypes = Array.from(uniqueEventTypes.entries())
+          .sort((a, b) => {
+            const aOrder = a[1]
+            const bOrder = b[1]
+
+            if (aOrder.metricOrder !== bOrder.metricOrder) {
+              return aOrder.metricOrder - bOrder.metricOrder
+            }
+
+            if (aOrder.eventOrder !== bOrder.eventOrder) {
+              return aOrder.eventOrder - bOrder.eventOrder
+            }
+
+            return aOrder.eventId - bOrder.eventId
+          })
+
+        // Assign order numbers
+        sortedEventTypes.forEach(([eventType, _]) => {
+          orderMap[eventType] = orderIndex++
+        })
+
+        return orderMap
+      }
+
+      const dynamicOrderMap = createDynamicOrderMap()
+
+      // Convert event map to sorted array using dynamic order
+      const sortedEvents = Array.from(eventMap.entries()).sort((a, b) => {
+        const orderA = dynamicOrderMap[a[0]] || 99
+        const orderB = dynamicOrderMap[b[0]] || 99
         return orderA - orderB
       })
-    
+
       // Generate sections for each event
       sortedEvents.forEach(([whereWhenToSet, eventData], index) => {
         // Add section title (without "On" prefix if it exists)
@@ -3877,7 +3967,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: index === 0 ? 200 : 400, after: 200 }
           })
         )
-    
+
         // Start window.dataLayer.push
         sections.push(
           new Paragraph({
@@ -3892,7 +3982,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Add event line
         sections.push(
           new Paragraph({
@@ -3907,7 +3997,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Always add form object, even if no dimensions
         sections.push(
           new Paragraph({
@@ -3922,17 +4012,17 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Convert dimensions to array for consistent ordering
         const dimensionsArray = Array.from(eventData.dimensions)
-        
+
         // If no dimensions, still add the common ones as placeholders
         if (dimensionsArray.length === 0) {
           const defaultDimensions = ['Form Name', 'Form Category', 'Application Status']
           defaultDimensions.forEach((dimName, dimIndex) => {
             const isLastDimension = dimIndex === defaultDimensions.length - 1
             const comma = isLastDimension ? '' : ','
-            
+
             let propertyName = dimName
             if (dimName === 'Form Name') {
               propertyName = 'name'
@@ -3941,7 +4031,7 @@ const ProjectDetailsScreen = () => {
             } else if (dimName === 'Application Status') {
               propertyName = 'applicationStatus'
             }
-            
+
             sections.push(
               new Paragraph({
                 children: [
@@ -3961,7 +4051,7 @@ const ProjectDetailsScreen = () => {
           dimensionsArray.forEach((dimensionName, dimIndex) => {
             const isLastDimension = dimIndex === dimensionsArray.length - 1
             const comma = isLastDimension ? '' : ','
-            
+
             // Determine the property name based on dimension name
             let propertyName = dimensionName
             if (dimensionName.toLowerCase().includes('form name')) {
@@ -3979,7 +4069,7 @@ const ProjectDetailsScreen = () => {
             } else if (dimensionName.toLowerCase().includes('form completion time')) {
               propertyName = 'completionTime'
             }
-            
+
             sections.push(
               new Paragraph({
                 children: [
@@ -3995,7 +4085,7 @@ const ProjectDetailsScreen = () => {
             )
           })
         }
-    
+
         // Close form object
         sections.push(
           new Paragraph({
@@ -4010,7 +4100,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-    
+
         // Close window.dataLayer.push
         sections.push(
           new Paragraph({
@@ -4026,7 +4116,7 @@ const ProjectDetailsScreen = () => {
           })
         )
       })
-    
+
       // If no events found, add a note
       if (sortedEvents.length === 0) {
         sections.push(
@@ -4043,7 +4133,7 @@ const ProjectDetailsScreen = () => {
           })
         )
       }
-    
+
       return sections
     }
 

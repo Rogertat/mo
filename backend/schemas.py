@@ -1,5 +1,5 @@
-from typing import List, Optional, Dict
-from pydantic import BaseModel, EmailStr
+from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime
 
 # User Pydantic models
@@ -327,3 +327,56 @@ class MapGoalKpiCategoryKpiUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 # Add these to schemas.py
+
+# Project complete details 
+
+class EventDetailsCreate(BaseModel):
+    event_id: int
+    event_name: str
+    event_details: Optional[Dict[str, Any]] = None
+
+class PropertyDetailsCreate(BaseModel):
+    property_id: int
+    property_name: str
+    property_details: Optional[Dict[str, Any]] = None
+
+class EvarDetailsCreate(BaseModel):
+    evar_id: int
+    evar_name: str
+    evar_details: Optional[Dict[str, Any]] = None
+
+class DimensionDetailsCreate(BaseModel):
+    dimension_id: int
+    dimension_name: str
+    evars: List[EvarDetailsCreate] = []
+    properties: List[PropertyDetailsCreate] = []
+    dimension_details: Optional[Dict[str, Any]] = None
+
+class MetricDetailsCreate(BaseModel):
+    metric_id: int
+    metric_name: str
+    events: List[EventDetailsCreate] = []
+    metric_details: Optional[Dict[str, Any]] = None
+
+class KpiDetailsCreate(BaseModel):
+    kpi_id: int
+    kpi_name: str
+    metrics: List[MetricDetailsCreate] = []
+    dimensions: List[DimensionDetailsCreate] = []
+    kpi_details: Optional[Dict[str, Any]] = None
+
+class KpiCategoryDetailsCreate(BaseModel):
+    kpi_category_id: int
+    kpi_category_name: str
+    kpis: List[KpiDetailsCreate] = []
+    kpi_category_details: Optional[Dict[str, Any]] = None
+
+class GoalDetailsCreate(BaseModel):
+    goal_id: int
+    goal_name: str
+    kpi_categories: List[KpiCategoryDetailsCreate] = []
+    goal_details: Optional[Dict[str, Any]] = None
+
+class ProjectCompleteDetailsCreate(BaseModel):
+    project_title: str
+    goals: List[GoalDetailsCreate] = []

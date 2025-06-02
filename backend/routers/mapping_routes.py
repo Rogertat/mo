@@ -6,7 +6,7 @@ from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
-    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest
+    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB
 )
 import json
 from datetime import datetime
@@ -18,13 +18,17 @@ from schemas import (
     MapKpiDimensionCreate, MapKpiDimensionUpdate,
     MapMetricEventCreate, MapMetricEventUpdate,
     MapDimensionEvarCreate, MapDimensionEvarUpdate,
-    MapDimensionPropertyCreate, MapDimensionPropertyUpdate
+    MapDimensionPropertyCreate, MapDimensionPropertyUpdate, ProjectCompleteDetailsCreate
 )
 
-router = APIRouter()
+router = APIRouter(
+    prefix="/api",
+    tags=["Mapping APIs"],
+    responses={404: {"description": "Not found"}},
+)
 
 # Goal-KPI Category Mapping Routes
-@router.get("/api/map-goal-kpi-category", response_model=Dict)
+@router.get("/map-goal-kpi-category", response_model=Dict, tags=["Goal-KPI Category Mapping"])
 def get_map_goal_kpi_categories(
     goal_id: Optional[int] = None,
     kpi_category_id: Optional[int] = None,
@@ -53,7 +57,7 @@ def get_map_goal_kpi_categories(
         } for mapping in mappings]
     }
 
-@router.post("/api/goals/kpi-categories", response_model=Dict)
+@router.post("/goals/kpi-categories", response_model=Dict, tags=["Goal-KPI Category Mapping"])
 def add_kpi_categories_to_goals(
     request: Dict = Body(..., example={"goalIds": [1, 2, 3]}),
     db: Session = Depends(get_db)
@@ -141,7 +145,7 @@ def add_kpi_categories_to_goals(
     }
 
 
-@router.post("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
+@router.post("/goals/{goal_id}/kpi-categories", response_model=Dict, tags=["Goal-KPI Category Mapping"])
 def add_kpi_categories_to_goal(
     goal_id: int, 
     db: Session = Depends(get_db)
@@ -197,7 +201,7 @@ def add_kpi_categories_to_goal(
         "data": result
     }
 
-@router.delete("/api/goals/{goal_id}/kpi-categories", response_model=Dict)
+@router.delete("/goals/{goal_id}/kpi-categories", response_model=Dict, tags=["Goal-KPI Category Mapping"])
 def remove_kpi_categories_from_goal(
     goal_id: int, 
     category_ids: List[int], 
@@ -246,7 +250,7 @@ def remove_kpi_categories_from_goal(
     }
 
 # KPI Category to KPI Mapping Routes
-@router.get("/api/map-kpi-category-kpi", response_model=Dict)
+@router.get("/map-kpi-category-kpi", response_model=Dict, tags=["KPI Category-KPI Mapping"])
 def get_map_kpi_category_kpis(
     kpi_category_id: Optional[int] = None,
     kpi_id: Optional[int] = None,
@@ -283,7 +287,7 @@ def get_map_kpi_category_kpis(
         } for mapping in mappings]
     }
 
-@router.get("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+@router.get("/kpi-categories/{kpi_category_id}/kpis", response_model=Dict, tags=["KPI Category-KPI Mapping"])
 def get_kpis_by_category(
     kpi_category_id: int, 
     is_active: Optional[bool] = None, 
@@ -343,7 +347,7 @@ def get_kpis_by_category(
         "count": len(result),
         "data": result
     }
-@router.post("/api/kpi-categories/kpis", response_model=Dict)
+@router.post("/kpi-categories/kpis", response_model=Dict, tags=["KPI Category-KPI Mapping"])
 def get_kpis_by_categories(
     request: KpiCategoryRequest,
     db: Session = Depends(get_db)
@@ -426,7 +430,7 @@ def get_kpis_by_categories(
         "data": result
     }
 
-@router.post("/api/kpi-categories/{kpi_category_id}/kpis", response_model=Dict)
+@router.post("/kpi-categories/{kpi_category_id}/kpis", response_model=Dict, tags=["KPI Category-KPI Mapping"])
 def add_kpis_to_category(
     kpi_category_id: int, 
     kpi_ids: List[int] = Body(...),  # Change to body parameter
@@ -500,7 +504,7 @@ def add_kpis_to_category(
     }
 
 # KPI to Metric/Dimension and complete hierarchy endpoints
-@router.get("/api/kpis/{kpi_id}/metrics-and-dimensions", response_model=Dict)
+@router.get("/kpis/{kpi_id}/metrics-and-dimensions", response_model=Dict, tags=["KPI-Metric-Dimension Mapping"])
 def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
     """
     Get all metrics and dimensions associated with a specific KPI.
@@ -585,7 +589,7 @@ def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = T
             "data": dimension_result
         }
     }
-@router.post("/api/kpis/metrics-and-dimensions", response_model=Dict)
+@router.post("/kpis/metrics-and-dimensions", response_model=Dict, tags=["KPI-Metric-Dimension Mapping"])
 def get_metrics_and_dimensions_by_kpis(
     kpi_ids: List[int] = Body(..., description="List of KPI IDs"),
     is_active: Optional[bool] = True, 
@@ -698,7 +702,7 @@ def get_metrics_and_dimensions_by_kpis(
     
     return results
 
-@router.post("/api/kpis/{kpi_id}/assign-metric-and-dimension", response_model=Dict)
+@router.post("/kpis/{kpi_id}/assign-metric-and-dimension", response_model=Dict, tags=["KPI-Metric-Dimension Mapping"])
 def assign_metric_and_dimension_to_kpi(
     kpi_id: int,
     metric_id: int,
@@ -804,7 +808,7 @@ def assign_metric_and_dimension_to_kpi(
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error creating mappings: {str(e)}")
 
-@router.get("/api/kpis/{kpi_id}/{project_id}/complete-details", response_model=Dict)
+@router.get("/kpis/{kpi_id}/{project_id}/complete-details", response_model=Dict)
 def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[bool] = True, db: Session = Depends(get_db)):
     """
     Get complete details for a KPI including metrics with events, and dimensions with eVars and properties.
@@ -978,6 +982,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         evar_mappings = db.query(MapDimensionEvarDB).filter(
             MapDimensionEvarDB.dimension_id_bigint == dimension.id
         )
+        
         
         if is_active is not None:
             evar_mappings = evar_mappings.filter(MapDimensionEvarDB.is_active == is_active)
@@ -1334,7 +1339,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         db.rollback()
     return result
 
-@router.get("/api/kpi-structured-details", response_model=Dict)
+@router.get("/kpi-structured-details", response_model=Dict, tags=["KPI Structured Details"])
 def get_all_structured_kpi_details(
     skip: int = 0,
     limit: int = 100,
@@ -1380,7 +1385,7 @@ def get_all_structured_kpi_details(
         "data": results
     }
 
-@router.get("/api/kpi-structured-details/{kpi_id}", response_model=Dict)
+@router.get("/kpi-structured-details/{kpi_id}", response_model=Dict, tags=["KPI Structured Details"])
 def get_structured_kpi_details_by_kpi(
     kpi_id: int,
     db: Session = Depends(get_db)
@@ -1427,7 +1432,7 @@ def get_structured_kpi_details_by_kpi(
         "data": results
     }
 
-@router.delete("/api/kpi-structured-details/{kpi_id}", response_model=Dict)
+@router.delete("/kpi-structured-details/{kpi_id}", response_model=Dict, tags=["KPI Structured Details"])
 def delete_structured_kpi_details(
     kpi_id: int,
     db: Session = Depends(get_db)
@@ -1458,7 +1463,7 @@ def delete_structured_kpi_details(
 # from models import MetricDB, EventDB, MapMetricEventDB
 
 # Metric-Event Mapping Routes
-@router.get("/api/map-metric-event", response_model=Dict)
+@router.get("/map-metric-event", response_model=Dict, tags=["Metric-Event Mapping"])
 def get_map_metric_events(
     metric_id: Optional[int] = None,
     event_id: Optional[int] = None,
@@ -1546,7 +1551,7 @@ def get_events_by_metric(
         "data": result
     }
 
-@router.get("/api/metrics/{metric_id}/events", response_model=Dict)
+@router.get("/metrics/{metric_id}/events", response_model=Dict, tags=["Metric-Event Mapping"])
 def get_events_by_metric(
     metric_id: int, 
     is_active: Optional[bool] = None, 
@@ -1598,7 +1603,7 @@ def get_events_by_metric(
         "data": result
     }
 
-@router.post("/api/metrics/{metric_id}/events", response_model=Dict)
+@router.post("/metrics/{metric_id}/events", response_model=Dict, tags=["Metric-Event Mapping"])
 def add_events_to_metric(
     metric_id: int, 
     event_ids: List[int], 
@@ -1668,7 +1673,7 @@ def add_events_to_metric(
         "already_mapped": already_mapped_details
     }
 
-@router.delete("/api/metrics/{metric_id}/events", response_model=Dict)
+@router.delete("/metrics/{metric_id}/events", response_model=Dict, tags=["Metric-Event Mapping"])
 def remove_events_from_metric(
     metric_id: int, 
     event_ids: List[int], 
@@ -1716,7 +1721,7 @@ def remove_events_from_metric(
         "not_found": not_found_event_ids
     }
 
-@router.post("/api/metrics/{metric_id}/events/{event_id}", response_model=Dict)
+@router.post("/metrics/{metric_id}/events/{event_id}", response_model=Dict, tags=["Metric-Event Mapping"])
 def add_event_to_metric(
     metric_id: int,
     event_id: int,
@@ -1784,7 +1789,7 @@ def add_event_to_metric(
         "mapping_id": new_mapping.id
     }
 
-@router.delete("/api/metrics/{metric_id}/events/{event_id}", response_model=Dict)
+@router.delete("/metrics/{metric_id}/events/{event_id}", response_model=Dict, tags=["Metric-Event Mapping"])
 def remove_event_from_metric(
     metric_id: int,
     event_id: int,
@@ -1820,4 +1825,157 @@ def remove_event_from_metric(
         "metric_name": metric.name,
         "event_id": event_id,
         "event_name": event.name if event else "Unknown"
+    }
+
+# Project Complete details
+@router.post("/api/projects/{project_id}/complete-details", response_model=Dict)
+def create_or_update_project_complete_details(
+    project_id: int,
+    project_details: ProjectCompleteDetailsCreate,
+    db: Session = Depends(get_db)
+):
+    """
+    Create or update complete project details with full hierarchy
+    """
+    # Verify project exists
+    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    try:
+        # Check for existing complete details
+        statement = select(ProjectCompleteDetailsDB).where(
+            ProjectCompleteDetailsDB.project_id == project_id
+        )
+        existing_details = db.exec(statement).first()
+        
+        # Prepare project data
+        project_data = project_details.model_dump()
+        
+        if existing_details:
+            # Update existing record
+            existing_details.project_title = project_details.project_title
+            existing_details.project_data = project_data
+            existing_details.updated_date = datetime.utcnow()
+            
+            db.add(existing_details)
+        else:
+            # Create new record
+            new_details = ProjectCompleteDetailsDB(
+                project_id=project_id,
+                project_title=project_details.project_title,
+                project_data=project_data
+            )
+            db.add(new_details)
+        
+        # Commit changes
+        db.commit()
+        
+        return {
+            "message": "Project complete details saved successfully",
+            "project_id": project_id
+        }
+    
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/api/projects/{project_id}/complete-details", response_model=Dict)
+def get_project_complete_details(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Retrieve complete project details
+    """
+    # Verify project exists
+    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Retrieve complete details
+    statement = select(ProjectCompleteDetailsDB).where(
+        ProjectCompleteDetailsDB.project_id == project_id
+    )
+    complete_details = db.exec(statement).first()
+    
+    if not complete_details:
+        return {
+            "project_id": project_id,
+            "message": "No complete details found",
+            "details": {}
+        }
+    
+    return {
+        "project_id": project_id,
+        "project_title": complete_details.project_title,
+        "details": complete_details.project_data,
+        "additional_details": complete_details.project_details,
+        "created_date": complete_details.created_date,
+        "updated_date": complete_details.updated_date
+    }
+
+@router.delete("/api/projects/{project_id}/complete-details", response_model=Dict)
+def delete_project_complete_details(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Delete complete project details
+    """
+    # Verify project exists
+    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Find and delete complete details
+    statement = select(ProjectCompleteDetailsDB).where(
+        ProjectCompleteDetailsDB.project_id == project_id
+    )
+    complete_details = db.exec(statement).first()
+    
+    if not complete_details:
+        return {
+            "message": "No complete details found to delete",
+            "project_id": project_id
+        }
+    
+    # Delete the record
+    db.delete(complete_details)
+    db.commit()
+    
+    return {
+        "message": "Project complete details deleted successfully",
+        "project_id": project_id
+    }
+
+@router.get("/api/projects/complete-details", response_model=Dict)
+def list_projects_with_complete_details(
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """
+    List all projects with complete details
+    """
+    # Query complete details with pagination
+    statement = select(ProjectCompleteDetailsDB).offset(skip).limit(limit)
+    complete_details = db.exec(statement).all()
+    
+    # Prepare response
+    projects = []
+    for detail in complete_details:
+        projects.append({
+            "project_id": detail.project_id,
+            "project_title": detail.project_title,
+            "created_date": detail.created_date,
+            "updated_date": detail.updated_date
+        })
+    
+    # Get total count
+    total_count = len(db.exec(select(ProjectCompleteDetailsDB)).all())
+    
+    return {
+        "total_count": total_count,
+        "projects": projects
     }
