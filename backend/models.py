@@ -49,7 +49,7 @@ class GoalDB(SQLModel, table=True):
     __tablename__ = "goals"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -94,7 +94,7 @@ class TypeDB(SQLModel, table=True):
     __tablename__ = "types"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
 
 # Metric model
@@ -102,7 +102,7 @@ class MetricDB(SQLModel, table=True):
     __tablename__ = "metrics"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -115,7 +115,7 @@ class DimensionDB(SQLModel, table=True):
     __tablename__ = "dimensions"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     
     # Relationships
@@ -129,7 +129,7 @@ class EvarDB(SQLModel, table=True):
     __tablename__ = "evars"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     Context: Optional[str] = Field(default=None, max_length=255)
     Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
@@ -152,7 +152,7 @@ class PropertyDB(SQLModel, table=True):
     __tablename__ = "properties"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    name: Optional[str] = Field(default=None, max_length=255, unique=True, index=True)
+    name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
     Context: Optional[str] = Field(default=None, max_length=255)
     Adobe_Analytics_Name: Optional[str] = Field(default=None, max_length=255)
@@ -409,27 +409,6 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event: Optional["EventDB"] = Relationship(back_populates="kpi_structured_details")
     evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
     property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
-<<<<<<< HEAD
-=======
-    
-    
-class ProjectCompleteDetailsDB(SQLModel, table=True):
-    __tablename__ = "project_complete_details"
-    
-    id: Optional[int] = Field(default=None, primary_key=True)
-    roject_id: int = Field(foreign_key="projects.id", index=True)
-    project_title: str
-    project_data: Optional[Dict] = Field(
-        default=None, 
-        sa_column=Column(JSON)
-    )
-    project_details: Optional[Dict] = Field(
-        default=None, 
-        sa_column=Column(JSON)
-    )
-    created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
-    updated_date: Optional[datetime] = Field(default=None)
->>>>>>> 22136c5c030754b3a809c7e1754694116ded8287
 
     # Add this to models.py
 
