@@ -5344,7 +5344,7 @@ const ProjectDetailsScreen = () => {
           : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
 
 
-        addToast(message, 'error', 6000000000)
+        addToast(message, 'error', 500)
         return // Don't proceed to summary
       }
 
