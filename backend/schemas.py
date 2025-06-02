@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field, ValidationError, EmailStr
 from datetime import datetime
 
 # User Pydantic models
@@ -326,10 +326,7 @@ class MapGoalKpiCategoryKpiCreate(BaseModel):
 class MapGoalKpiCategoryKpiUpdate(BaseModel):
     is_active: Optional[bool] = None
 
-# Add these to schemas.py
-
-# Project complete details 
-
+# Project Complete Details Schemas
 class EventDetailsCreate(BaseModel):
     event_id: int
     event_name: str
@@ -348,35 +345,124 @@ class EvarDetailsCreate(BaseModel):
 class DimensionDetailsCreate(BaseModel):
     dimension_id: int
     dimension_name: str
+    dimension_details: Optional[Dict[str, Any]] = None
     evars: List[EvarDetailsCreate] = []
     properties: List[PropertyDetailsCreate] = []
-    dimension_details: Optional[Dict[str, Any]] = None
 
 class MetricDetailsCreate(BaseModel):
     metric_id: int
     metric_name: str
     events: List[EventDetailsCreate] = []
-    metric_details: Optional[Dict[str, Any]] = None
 
 class KpiDetailsCreate(BaseModel):
     kpi_id: int
     kpi_name: str
     metrics: List[MetricDetailsCreate] = []
     dimensions: List[DimensionDetailsCreate] = []
-    kpi_details: Optional[Dict[str, Any]] = None
 
 class KpiCategoryDetailsCreate(BaseModel):
     kpi_category_id: int
     kpi_category_name: str
     kpis: List[KpiDetailsCreate] = []
-    kpi_category_details: Optional[Dict[str, Any]] = None
 
 class GoalDetailsCreate(BaseModel):
     goal_id: int
     goal_name: str
     kpi_categories: List[KpiCategoryDetailsCreate] = []
-    goal_details: Optional[Dict[str, Any]] = None
 
 class ProjectCompleteDetailsCreate(BaseModel):
     project_title: str
-    goals: List[GoalDetailsCreate] = []
+    goals: List[GoalDetailsCreate] = Field(..., min_items=1, description="List of goals (at least one required)")
+    project_details: Optional[Dict[str, Any]] = None
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_title": "Aircraft Traffic Analytics",
+                "goals": [
+                    {
+                        "goal_id": 1,
+                        "goal_name": "Maximize Conversion Rate",
+                        "kpi_categories": [
+                            {
+                                "kpi_category_id": 1,
+                                "kpi_category_name": "Conversion",
+                                "kpis": [
+                                    {
+                                        "kpi_id": 1,
+                                        "kpi_name": "Checkout Conversion",
+                                        "metrics": [
+                                            {
+                                                "metric_id": 1,
+                                                "metric_name": "Form Loaded",
+                                                "events": [
+                                                    {
+                                                        "event_id": 1,
+                                                        "event_name": "event40"
+                                                    }
+                                                ]
+                                            }
+                                        ],
+                                        "dimensions": [
+                                            {
+                                                "dimension_id": 1,
+                                                "dimension_name": "Form Name",
+                                                "evars": [
+                                                    {
+                                                        "evar_id": 1,
+                                                        "evar_name": "eVar41"
+                                                    }
+                                                ],
+                                                "properties": [
+                                                    {
+                                                        "property_id": 1,
+                                                        "property_name": "prop49"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+
+# Add missing response models that are referenced in mapping_routes.py
+class ProjectCompleteDetailsBase(BaseModel):
+    project_title: str
+    project_details: Optional[Dict[str, Any]] = None
+
+class ProjectCompleteDetailsResponse(BaseModel):
+    message: str
+    project_id: int
+
+class ProjectCompleteDetailsGetResponse(BaseModel):
+    project_id: int
+    project_title: str
+    details: Optional[Dict[str, Any]] = None
+    created_date: Optional[datetime] = None
+    updated_date: Optional[datetime] = None
+
+# Update __all__ to include all new schemas
+__all__ = [
+    # Base and Create models
+    'ProjectCompleteDetailsBase',
+    'ProjectCompleteDetailsCreate',
+    
+    # Response models
+    'ProjectCompleteDetailsResponse',
+    'ProjectCompleteDetailsGetResponse',
+    
+    # Detailed schema components
+    'EventDetailsCreate',
+    'PropertyDetailsCreate',
+    'EvarDetailsCreate',
+    'DimensionDetailsCreate',
+    'MetricDetailsCreate',
+    'KpiDetailsCreate',
+    'KpiCategoryDetailsCreate',
+    'GoalDetailsCreate'
+]
