@@ -413,7 +413,6 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     # Add this to models.py
 
 # Project Complete details
-
 class ProjectCompleteDetailsDB(SQLModel, table=True):
     __tablename__ = "project_complete_details"
     

@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field, EmailStr
 from datetime import datetime
 
 # User Pydantic models
@@ -329,7 +329,6 @@ class MapGoalKpiCategoryKpiUpdate(BaseModel):
 # Add these to schemas.py
 
 # Project complete details 
-
 class EventDetailsCreate(BaseModel):
     event_id: int
     event_name: str
@@ -348,35 +347,110 @@ class EvarDetailsCreate(BaseModel):
 class DimensionDetailsCreate(BaseModel):
     dimension_id: int
     dimension_name: str
+    dimension_details: Optional[Dict[str, Any]] = None
     evars: List[EvarDetailsCreate] = []
     properties: List[PropertyDetailsCreate] = []
-    dimension_details: Optional[Dict[str, Any]] = None
 
 class MetricDetailsCreate(BaseModel):
     metric_id: int
     metric_name: str
     events: List[EventDetailsCreate] = []
-    metric_details: Optional[Dict[str, Any]] = None
 
 class KpiDetailsCreate(BaseModel):
     kpi_id: int
     kpi_name: str
     metrics: List[MetricDetailsCreate] = []
     dimensions: List[DimensionDetailsCreate] = []
-    kpi_details: Optional[Dict[str, Any]] = None
 
 class KpiCategoryDetailsCreate(BaseModel):
     kpi_category_id: int
     kpi_category_name: str
     kpis: List[KpiDetailsCreate] = []
-    kpi_category_details: Optional[Dict[str, Any]] = None
 
 class GoalDetailsCreate(BaseModel):
     goal_id: int
     goal_name: str
     kpi_categories: List[KpiCategoryDetailsCreate] = []
-    goal_details: Optional[Dict[str, Any]] = None
 
-class ProjectCompleteDetailsCreate(BaseModel):
-    project_title: str
-    goals: List[GoalDetailsCreate] = []
+class ProjectCompleteDetailsResponse(BaseModel):
+    message: str = Field(..., description="Descriptive message about the operation")
+    project_id: int = Field(..., description="ID of the project")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "message": "Project complete details saved successfully",
+                "project_id": 1
+            }
+        }
+
+class ProjectCompleteDetailsGetResponse(BaseModel):
+    project_id: int = Field(..., description="ID of the project")
+    project_title: str = Field(..., description="Title of the project")
+    details: Dict = Field(..., description="Complete project details")
+    created_date: Optional[datetime] = Field(None, description="Date of creation")
+    updated_date: Optional[datetime] = Field(None, description="Date of last update")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_id": 1,
+                "project_title": "Aircraft Traffic Analytics",
+                "details": {
+                    "project_title": "Aircraft Traffic Analytics",
+                    "goals": [
+                        {
+                            "goal_id": 1,
+                            "goal_name": "Maximize conversion",
+                            "kpi_categories": [
+                                {
+                                    "kpi_category_id": 1,
+                                    "kpi_category_name": "Conversion",
+                                    "kpis": [
+                                        {
+                                            "kpi_id": 1,
+                                            "kpi_name": "Conversion Rate",
+                                            "metrics": [
+                                                {
+                                                    "metric_id": 1,
+                                                    "metric_name": "Form Loaded",
+                                                    "events": [
+                                                        {
+                                                            "event_id": 1,
+                                                            "event_name": "event40"
+                                                        }
+                                                    ]
+                                                }
+                                            ],
+                                            "dimensions": [
+                                                {
+                                                    "dimension_id": 1,
+                                                    "dimension_name": "Form Name",
+                                                    "dimension_details": {
+                                                        "description": "Tracks purchase sources"
+                                                    },
+                                                    "evars": [
+                                                        {
+                                                            "evar_id": 1,
+                                                            "evar_name": "eVar41"
+                                                        }
+                                                    ],
+                                                    "properties": [
+                                                        {
+                                                            "property_id": 1,
+                                                            "property_name": "prop49"
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "created_date": "2024-01-01T00:00:00Z",
+                "updated_date": None
+            }
+        }
