@@ -409,6 +409,27 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event: Optional["EventDB"] = Relationship(back_populates="kpi_structured_details")
     evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
     property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
+<<<<<<< HEAD
+=======
+    
+    
+class ProjectCompleteDetailsDB(SQLModel, table=True):
+    __tablename__ = "project_complete_details"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    roject_id: int = Field(foreign_key="projects.id", index=True)
+    project_title: str
+    project_data: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    project_details: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    updated_date: Optional[datetime] = Field(default=None)
+>>>>>>> 22136c5c030754b3a809c7e1754694116ded8287
 
     # Add this to models.py
 
