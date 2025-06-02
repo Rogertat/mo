@@ -191,7 +191,7 @@ class EventDB(SQLModel, table=True):
     tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
     datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
     datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
-    datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
@@ -383,7 +383,7 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event_tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
-    event_datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    event_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     event_unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # eVar details with foreign key

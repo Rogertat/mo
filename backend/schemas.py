@@ -372,6 +372,14 @@ class GoalDetailsCreate(BaseModel):
     goal_name: str
     kpi_categories: List[KpiCategoryDetailsCreate] = []
 
+class ProjectCompleteDetailsBase(BaseModel):
+    project_title: str
+    goals: List[Dict[str, Any]] = []
+    project_details: Optional[Dict[str, Any]] = None
+
+class ProjectCompleteDetailsCreate(ProjectCompleteDetailsBase):
+    pass
+
 class ProjectCompleteDetailsResponse(BaseModel):
     message: str = Field(..., description="Descriptive message about the operation")
     project_id: int = Field(..., description="ID of the project")
@@ -454,3 +462,12 @@ class ProjectCompleteDetailsGetResponse(BaseModel):
                 "updated_date": None
             }
         }
+        
+# Ensure these are added to __all__
+__all__ = [
+    # ... existing exports ...
+    'ProjectCompleteDetailsBase',
+    'ProjectCompleteDetailsCreate',
+    'ProjectCompleteDetailsResponse',
+    'ProjectCompleteDetailsGetResponse'
+]

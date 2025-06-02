@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
 from sqlmodel import Session, select
 from typing import List, Optional, Dict
+from datetime import datetime
+import json
 from database import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
@@ -8,8 +10,6 @@ from models import (
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB
 )
-import json
-from datetime import datetime
 from schemas import (
     MapGoalKpiCreate, MapGoalKpiUpdate,
     MapGoalKpiCategoryCreate, MapGoalKpiCategoryUpdate,
@@ -18,10 +18,14 @@ from schemas import (
     MapKpiDimensionCreate, MapKpiDimensionUpdate,
     MapMetricEventCreate, MapMetricEventUpdate,
     MapDimensionEvarCreate, MapDimensionEvarUpdate,
-    MapDimensionPropertyCreate, MapDimensionPropertyUpdate, ProjectCompleteDetailsCreate, 
+    MapDimensionPropertyCreate, MapDimensionPropertyUpdate,
+    ProjectCompleteDetailsBase,
+    ProjectCompleteDetailsCreate, 
     ProjectCompleteDetailsResponse, 
     ProjectCompleteDetailsGetResponse
 )
+
+from schemas import ProjectCompleteDetailsCreate, ProjectCompleteDetailsResponse, ProjectCompleteDetailsGetResponse
 
 router = APIRouter(
     prefix="/api",
