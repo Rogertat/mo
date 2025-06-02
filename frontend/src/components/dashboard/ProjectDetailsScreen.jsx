@@ -3316,6 +3316,130 @@ const ProjectDetailsScreen = () => {
     }
   }
 
+  function getFieldDisplayName(fieldName, context = '') {
+    // Completely dynamic field name generation based on context and patterns
+
+    // Clean and format the field name
+    let displayName = fieldName
+      // Handle camelCase
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      // Handle numbers
+      .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+      .replace(/(\d)([a-zA-Z])/g, '$1 $2')
+      // Handle underscores and dashes
+      .replace(/[_-]/g, ' ')
+      // Clean up multiple spaces
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Convert to proper title case
+    displayName = displayName
+      .toLowerCase()
+      .split(' ')
+      .map(word => {
+        // Handle common abbreviations that should stay uppercase
+        const upperWords = ['id', 'url', 'api', 'ui', 'ux', 'css', 'html', 'js'];
+        if (upperWords.includes(word.toLowerCase())) {
+          return word.toUpperCase();
+        }
+        return word.charAt(0).toUpperCase() + word.slice(1);
+      })
+      .join(' ');
+
+    // Add context-based prefixes or suffixes if needed
+    if (context) {
+      const contextFormatted = formatFieldName(context);
+      if (!displayName.toLowerCase().includes(contextFormatted.toLowerCase())) {
+        displayName = `${contextFormatted} ${displayName}`;
+      }
+    }
+
+    return displayName;
+  }
+
+  function buildObjectFromPaths(paths, contextInfo = null) {
+    if (!paths || !Array.isArray(paths) || paths.length === 0) {
+      return {};
+    }
+
+    const result = {};
+
+    paths.forEach(path => {
+      if (typeof path !== 'string' || !path.trim()) return;
+
+      const parts = path.split('.');
+      let current = result;
+      const pathContext = contextInfo?.context || '';
+
+      // Build nested structure
+      parts.forEach((part, index) => {
+        const isLast = index === parts.length - 1;
+
+        if (isLast) {
+          // Use enhanced dynamic formatting with context
+          const displayName = getFieldDisplayName(part, pathContext);
+          current[part] = `<${displayName}>`;
+        } else {
+          // For intermediate parts, create nested objects if they don't exist
+          if (!current[part] || typeof current[part] !== 'object') {
+            current[part] = {};
+          }
+          current = current[part];
+        }
+      });
+    });
+
+    return result;
+  }
+
+  function formatFieldName(fieldName) {
+    // Pure dynamic formatting - no static values
+
+    // Handle common word patterns dynamically
+    let formatted = fieldName
+      // Insert space before uppercase letters
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      // Handle numbers
+      .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+      .replace(/(\d)([a-zA-Z])/g, '$1 $2')
+      // Handle acronyms and abbreviations
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+      // Clean up multiple spaces
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Convert to Title Case
+    formatted = formatted
+      .split(' ')
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ');
+
+    return formatted;
+  }
+
+  function formatObjectForDatalayer(obj, indent = 1) {
+    const lines = [];
+    const indentStr = '    '.repeat(indent);
+    const entries = Object.entries(obj);
+
+    entries.forEach(([key, value], index) => {
+      const isLast = index === entries.length - 1;
+      const comma = isLast ? '' : ',';
+
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        // Nested object
+        lines.push(`${indentStr}"${key}": {`);
+        lines.push(...formatObjectForDatalayer(value, indent + 1));
+        lines.push(`${indentStr}}${comma}`);
+      } else {
+        // Leaf value
+        lines.push(`${indentStr}"${key}": "${value}"${comma}`);
+      }
+    });
+
+    return lines;
+  }
+
   class ImplementationDocumentGenerator {
     constructor(project, selectedKPIs, completeKpiData) {
       this.project = project
@@ -3769,98 +3893,43 @@ const ProjectDetailsScreen = () => {
     generateDatalayerSections() {
       const sections = []
 
-      // Collect all events and their associated dimensions from the API data
-      const eventMap = new Map() // whereWhenToSet -> { eventName, dimensions }
-      const allDimensions = new Map() // dimension_name -> dimension details
+      // Collect all events and build dynamic structures from datalayer_path
+      const eventMap = new Map() // whereWhenToSet -> { eventName, structure }
 
-      // Process each KPI's data to extract events and dimensions
+      // Process each KPI's data to extract events and their datalayer paths
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
 
         const kpiCompleteData = this.completeKpiData[kpiId]
 
-        // First, collect all dimensions
-        if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-          kpiCompleteData.dimensions.data.forEach((dimension) => {
-            const dimensionName = dimension.name || dimension.dimension_name || ""
-            if (dimensionName) {
-              allDimensions.set(dimensionName, dimension)
-            }
-          })
-        }
-
-        // Process metrics to find events and their "where_when_to_set"
+        // Process metrics to find events and their datalayer_path
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.datalayer_trigger || ""
+                const datalayerPath = event.datalayer_path || []
 
                 if (eventName && whereWhenToSet) {
+                  // Build dynamic structure from datalayer_path
+                  const structure = buildObjectFromPaths(datalayerPath)
+
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
                       eventName: eventName,
-                      dimensions: new Set()
+                      structure: structure,
+                      paths: new Set(datalayerPath)
                     })
+                  } else {
+                    // Merge paths if the same trigger exists
+                    const existing = eventMap.get(whereWhenToSet)
+                    datalayerPath.forEach(path => existing.paths.add(path))
+
+                    // Rebuild structure with all paths
+                    existing.structure = buildObjectFromPaths(Array.from(existing.paths), { context: whereWhenToSet })
                   }
-
-                  // Based on the event context, determine which dimensions to include
-                  const eventLower = whereWhenToSet.toLowerCase()
-
-                  // Common dimensions that should appear in most events
-                  const commonDimensions = ['Form Name', 'Form Category', 'Application Status']
-
-                  // Add common dimensions
-                  commonDimensions.forEach(dimName => {
-                    if (allDimensions.has(dimName)) {
-                      eventMap.get(whereWhenToSet).dimensions.add(dimName)
-                    }
-                  })
-
-                  // Add specific dimensions based on event type
-                  if (eventLower.includes('abandonment') || eventLower.includes('abandon')) {
-                    if (allDimensions.has('Field Abandonment Field Last Interacted')) {
-                      eventMap.get(whereWhenToSet).dimensions.add('Field Abandonment Field Last Interacted')
-                    }
-                  }
-
-                  if (eventLower.includes('validation error') || eventLower.includes('error')) {
-                    if (allDimensions.has('Validation Error Field Name')) {
-                      eventMap.get(whereWhenToSet).dimensions.add('Validation Error Field Name')
-                    }
-                  }
-
-                  if (eventLower.includes('step') || eventLower.includes('steps completed')) {
-                    if (allDimensions.has('Form Steps Completed')) {
-                      eventMap.get(whereWhenToSet).dimensions.add('Form Steps Completed')
-                    }
-                  }
-
-                  if (eventLower.includes('completion time')) {
-                    if (allDimensions.has('Form Completion Time')) {
-                      eventMap.get(whereWhenToSet).dimensions.add('Form Completion Time')
-                    }
-                  }
-
-                  // Also check tech_spec_dimension for any specific eVar references
-                  const techSpecDimension = event.tech_spec_dimension || ""
-                  const dimensionMatches = techSpecDimension.match(/eVar\d+/g) || []
-
-                  // Add dimensions referenced in tech_spec_dimension
-                  dimensionMatches.forEach(evar => {
-                    // Find the dimension that corresponds to this eVar
-                    allDimensions.forEach((dimension, dimensionName) => {
-                      if (dimension.evars && dimension.evars.data) {
-                        dimension.evars.data.forEach((evarData) => {
-                          if (evarData.name === evar || evarData.evar_name === evar) {
-                            eventMap.get(whereWhenToSet).dimensions.add(dimensionName)
-                          }
-                        })
-                      }
-                    })
-                  })
                 }
               })
             }
@@ -3883,7 +3952,6 @@ const ProjectDetailsScreen = () => {
         })
       )
 
-      // Convert event map to sorted array for consistent ordering
       // Create dynamic order based on API response
       const createDynamicOrderMap = () => {
         const orderMap = {}
@@ -3998,108 +4066,31 @@ const ProjectDetailsScreen = () => {
           })
         )
 
-        // Always add form object, even if no dimensions
-        sections.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: '    "form": {',
-                size: 18,
-                font: "Courier New",
-                color: "000080"
-              })
-            ],
-            spacing: { after: 100 }
-          })
-        )
+        // Add dynamic structure based on datalayer_path
+        const structureLines = formatObjectForDatalayer(eventData.structure)
 
-        // Convert dimensions to array for consistent ordering
-        const dimensionsArray = Array.from(eventData.dimensions)
+        // Add each line of the structure
+        structureLines.forEach((line, lineIndex) => {
+          // Remove trailing comma from the last line before closing brace
+          let formattedLine = line
+          if (lineIndex === structureLines.length - 1 && line.endsWith(',')) {
+            formattedLine = line.slice(0, -1)
+          }
 
-        // If no dimensions, still add the common ones as placeholders
-        if (dimensionsArray.length === 0) {
-          const defaultDimensions = ['Form Name', 'Form Category', 'Application Status']
-          defaultDimensions.forEach((dimName, dimIndex) => {
-            const isLastDimension = dimIndex === defaultDimensions.length - 1
-            const comma = isLastDimension ? '' : ','
-
-            let propertyName = dimName
-            if (dimName === 'Form Name') {
-              propertyName = 'name'
-            } else if (dimName === 'Form Category') {
-              propertyName = 'category'
-            } else if (dimName === 'Application Status') {
-              propertyName = 'applicationStatus'
-            }
-
-            sections.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: `        "${propertyName}": "<${dimName}>"${comma}`,
-                    size: 18,
-                    font: "Courier New",
-                    color: "000080"
-                  })
-                ],
-                spacing: { after: 100 }
-              })
-            )
-          })
-        } else {
-          // Add actual dimensions
-          dimensionsArray.forEach((dimensionName, dimIndex) => {
-            const isLastDimension = dimIndex === dimensionsArray.length - 1
-            const comma = isLastDimension ? '' : ','
-
-            // Determine the property name based on dimension name
-            let propertyName = dimensionName
-            if (dimensionName.toLowerCase().includes('form name')) {
-              propertyName = 'name'
-            } else if (dimensionName.toLowerCase().includes('form category')) {
-              propertyName = 'category'
-            } else if (dimensionName.toLowerCase().includes('application status')) {
-              propertyName = 'applicationStatus'
-            } else if (dimensionName.toLowerCase().includes('field abandonment')) {
-              propertyName = 'abandonedField'
-            } else if (dimensionName.toLowerCase().includes('validation error')) {
-              propertyName = 'validationError'
-            } else if (dimensionName.toLowerCase().includes('form steps completed')) {
-              propertyName = 'stepsCompleted'
-            } else if (dimensionName.toLowerCase().includes('form completion time')) {
-              propertyName = 'completionTime'
-            }
-
-            sections.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: `        "${propertyName}": "<${dimensionName}>"${comma}`,
-                    size: 18,
-                    font: "Courier New",
-                    color: "000080"
-                  })
-                ],
-                spacing: { after: 100 }
-              })
-            )
-          })
-        }
-
-        // Close form object
-        sections.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: '    }',
-                size: 18,
-                font: "Courier New",
-                color: "000080"
-              })
-            ],
-            spacing: { after: 100 }
-          })
-        )
+          sections.push(
+            new Paragraph({
+              children: [
+                new TextRun({
+                  text: formattedLine,
+                  size: 18,
+                  font: "Courier New",
+                  color: "000080"
+                })
+              ],
+              spacing: { after: 100 }
+            })
+          )
+        })
 
         // Close window.dataLayer.push
         sections.push(
@@ -4123,7 +4114,7 @@ const ProjectDetailsScreen = () => {
           new Paragraph({
             children: [
               new TextRun({
-                text: "No events with 'where_when_to_set' data found in the selected KPIs.",
+                text: "No events with datalayer configuration found in the selected KPIs.",
                 italic: true,
                 size: 16,
                 color: "666666"
@@ -5361,7 +5352,7 @@ const ProjectDetailsScreen = () => {
         // Show each validation error as a toast
         validationErrors.forEach((error, index) => {
           setTimeout(() => {
-            addToast(error, 'warning', 500)
+            addToast(error, 'warning', 5000)
           }, index * 200) // Stagger the toasts
         })
         return // Don't proceed to summary
