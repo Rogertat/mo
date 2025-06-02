@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
 from sqlmodel import Session, select
 from typing import List, Optional, Dict
 from database import get_db
@@ -18,7 +18,9 @@ from schemas import (
     MapKpiDimensionCreate, MapKpiDimensionUpdate,
     MapMetricEventCreate, MapMetricEventUpdate,
     MapDimensionEvarCreate, MapDimensionEvarUpdate,
-    MapDimensionPropertyCreate, MapDimensionPropertyUpdate, ProjectCompleteDetailsCreate
+    MapDimensionPropertyCreate, MapDimensionPropertyUpdate, ProjectCompleteDetailsCreate, 
+    ProjectCompleteDetailsResponse, 
+    ProjectCompleteDetailsGetResponse
 )
 
 router = APIRouter(
@@ -1828,19 +1830,41 @@ def remove_event_from_metric(
     }
 
 # Project Complete details
-@router.post("/api/projects/{project_id}/complete-details", response_model=Dict)
-def create_or_update_project_complete_details(
+@router.post("/api/projects/{project_id}/complete-details", 
+             response_model=ProjectCompleteDetailsResponse, 
+             responses={
+                 200: {"description": "Successful Response"},
+                 400: {"description": "Invalid JSON"},
+                 404: {"description": "Project not found"},
+                 422: {"description": "Validation Error"}
+             })
+async def create_or_update_project_complete_details(
     project_id: int,
-    project_details: ProjectCompleteDetailsCreate,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """
     Create or update complete project details with full hierarchy
+    
+    Allows storing comprehensive project details including goals, KPI categories, 
+    KPIs, metrics, events, dimensions, eVars, and properties
     """
     # Verify project exists
-    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
+    
+    try:
+        # Parse raw request body
+        project_details_raw = await request.json()
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+
+    try:
+        # Validate project details structure
+        project_details = ProjectCompleteDetailsCreate(**project_details_raw)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=str(e))
     
     try:
         # Check for existing complete details
@@ -1850,7 +1874,7 @@ def create_or_update_project_complete_details(
         existing_details = db.exec(statement).first()
         
         # Prepare project data
-        project_data = project_details.model_dump()
+        project_data = project_details_raw
         
         if existing_details:
             # Update existing record
@@ -1880,7 +1904,12 @@ def create_or_update_project_complete_details(
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/api/projects/{project_id}/complete-details", response_model=Dict)
+@router.get("/api/projects/{project_id}/complete-details", 
+            response_model=ProjectCompleteDetailsGetResponse, 
+            responses={
+                200: {"description": "Successful Response"},
+                404: {"description": "Project not found or no details found"}
+            })
 def get_project_complete_details(
     project_id: int,
     db: Session = Depends(get_db)
@@ -1889,7 +1918,7 @@ def get_project_complete_details(
     Retrieve complete project details
     """
     # Verify project exists
-    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
@@ -1900,17 +1929,12 @@ def get_project_complete_details(
     complete_details = db.exec(statement).first()
     
     if not complete_details:
-        return {
-            "project_id": project_id,
-            "message": "No complete details found",
-            "details": {}
-        }
+        raise HTTPException(status_code=404, detail="No complete details found")
     
     return {
         "project_id": project_id,
         "project_title": complete_details.project_title,
         "details": complete_details.project_data,
-        "additional_details": complete_details.project_details,
         "created_date": complete_details.created_date,
         "updated_date": complete_details.updated_date
     }
@@ -1924,11 +1948,11 @@ def delete_project_complete_details(
     Delete complete project details
     """
     # Verify project exists
-    project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
+    project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    # Find and delete complete details
+    # Retrieve complete details
     statement = select(ProjectCompleteDetailsDB).where(
         ProjectCompleteDetailsDB.project_id == project_id
     )
@@ -1951,12 +1975,14 @@ def delete_project_complete_details(
 
 @router.get("/api/projects/complete-details", response_model=Dict)
 def list_projects_with_complete_details(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=1000),
     db: Session = Depends(get_db)
 ):
     """
     List all projects with complete details
+    
+    Provides paginated results of projects with their complete details
     """
     # Query complete details with pagination
     statement = select(ProjectCompleteDetailsDB).offset(skip).limit(limit)
@@ -1977,5 +2003,91 @@ def list_projects_with_complete_details(
     
     return {
         "total_count": total_count,
-        "projects": projects
+        "projects": projects,
+        "skip": skip,
+        "limit": limit
+    }
+
+@router.get("/api/projects/{project_id}/hierarchy-summary", response_model=Dict)
+def get_project_hierarchy_summary(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    Get a summary of the project's hierarchy
+    
+    Provides counts of goals, KPI categories, KPIs, metrics, events, etc.
+    """
+    # Verify project exists
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Retrieve complete details
+    statement = select(ProjectCompleteDetailsDB).where(
+        ProjectCompleteDetailsDB.project_id == project_id
+    )
+    complete_details = db.exec(statement).first()
+    
+    if not complete_details:
+        return {
+            "project_id": project_id,
+            "message": "No complete details found",
+            "hierarchy_summary": {}
+        }
+    
+    # Parse project data
+    project_data = complete_details.project_data
+    
+    # Calculate hierarchy summary
+    hierarchy_summary = {
+        "goals_count": len(project_data.get('goals', [])),
+        "kpi_categories_count": sum(
+            len(goal.get('kpi_categories', [])) 
+            for goal in project_data.get('goals', [])
+        ),
+        "kpis_count": sum(
+            len(kpi_category.get('kpis', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+        ),
+        "metrics_count": sum(
+            len(kpi.get('metrics', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+            for kpi in kpi_category.get('kpis', [])
+        ),
+        "events_count": sum(
+            len(metric.get('events', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+            for kpi in kpi_category.get('kpis', [])
+            for metric in kpi.get('metrics', [])
+        ),
+        "dimensions_count": sum(
+            len(kpi.get('dimensions', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+            for kpi in kpi_category.get('kpis', [])
+        ),
+        "evars_count": sum(
+            len(dimension.get('evars', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+            for kpi in kpi_category.get('kpis', [])
+            for dimension in kpi.get('dimensions', [])
+        ),
+        "properties_count": sum(
+            len(dimension.get('properties', [])) 
+            for goal in project_data.get('goals', [])
+            for kpi_category in goal.get('kpi_categories', [])
+            for kpi in kpi_category.get('kpis', [])
+            for dimension in kpi.get('dimensions', [])
+        )
+    }
+    
+    return {
+        "project_id": project_id,
+        "project_title": complete_details.project_title,
+        "hierarchy_summary": hierarchy_summary
     }
