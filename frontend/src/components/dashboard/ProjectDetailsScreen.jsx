@@ -125,7 +125,6 @@ const fetchKpisByCategory = async (categoryIds, goalIds) => {
   }
 }
 
-// Replace the existing fetchKpiRelationships function with this enhanced version:
 const fetchKpiRelationships = async (kpiIds) => {
   try {
     // Convert single ID to array if needed
@@ -233,6 +232,31 @@ const fetchKpiRelationships = async (kpiIds) => {
     return { kpis: [], metrics: [], dimensions: [] }
   }
 }
+
+
+const saveProjectCompleteDetails = async (projectId, completeDetailsData) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${projectId}/complete-details`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(completeDetailsData),
+    })
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    return data
+  } catch (error) {
+    console.error(`Error saving project complete details:`, error)
+    throw error
+  }
+}
+
 
 const fetchMetricsAndDimensions = async (kpiIds) => {
   try {
@@ -1310,6 +1334,8 @@ const SelectionSummary = ({
   props = [],
   onExport,
   isExporting,
+  onSaveAll,
+  isSaving,
   projectTitle,
   onBack,
   onUpdateSelections,
@@ -2406,6 +2432,7 @@ const SelectionSummary = ({
   return (
     <div className="p-6">
       <div className="flex justify-between items-center mb-4">
+        {/* Left side: Back button and title */}
         <div className="flex items-center">
           <button onClick={onBack} className="mr-4 text-gray-500 hover:text-gray-700">
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
@@ -2421,16 +2448,31 @@ const SelectionSummary = ({
             <p className="text-gray-600">Selection Summary</p>
           </div>
         </div>
-        <button
-          onClick={onExport}
-          disabled={isExporting || isAnyCardEditing}
-          className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
-            ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-            : "bg-[#000000] text-white hover:bg-gray-800"
-            }`}
-        >
-          {isExporting ? "Exporting..." : "Download XDR"}
-        </button>
+
+        {/* Right side: Save All and Download XDR buttons */}
+        <div className="flex space-x-2">
+          <button
+            onClick={onSaveAll}
+            disabled={isSaving || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-green-600 text-white hover:bg-green-700"
+              }`}
+          >
+            {isSaving ? "Saving..." : "Save All"}
+          </button>
+
+          <button
+            onClick={onExport}
+            disabled={isExporting || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-[#000000] text-white hover:bg-gray-800"
+              }`}
+          >
+            {isExporting ? "Exporting..." : "Download XDR"}
+          </button>
+        </div>
       </div>
 
       {/* Render the deduplicated cards */}
@@ -2801,6 +2843,7 @@ const ProjectDetailsScreen = () => {
   const { toasts, addToast, removeToast } = useToast()
 
   const [relationshipDataCache, setRelationshipDataCache] = useState({})
+  const [isSaving, setIsSaving] = useState(false)
 
   // Fetch project data
   const { data: projects = [], isLoading: isLoadingProjects } = useQuery({
@@ -2975,13 +3018,65 @@ const ProjectDetailsScreen = () => {
     loadKpis()
   }, [selectedCategories, selectedGoals])
 
+  const clearStoredSelections = () => {
+    try {
+      const keysToRemove = [
+        "selectedGoals",
+        "selectedCategories",
+        "selectedKPIs",
+        "selectedMetrics",
+        "selectedDimensions",
+        "selectedEvents",
+        "selectedEVars",
+        "selectedProps",
+        "completeKpiData"
+      ]
+
+      keysToRemove.forEach(key => {
+        localStorage.removeItem(key)
+      })
+
+      console.log("All stored selections cleared from localStorage")
+
+      // Reset all selections
+      setSelectedGoals([])
+      setSelectedCategories([])
+      setSelectedKPIs([])
+      setSelectedMetrics([])
+      setSelectedDimensions([])
+      setSelectedEvents([])
+      setSelectedEVars([])
+      setSelectedProps([])
+      setCompleteKpiData({})
+    } catch (error) {
+      console.error("Error clearing localStorage:", error)
+    }
+  }
+
+  // ADD this useEffect to clear localStorage on page reload
+  useEffect(() => {
+    const clearStoredSelectionsOnReload = () => {
+      try {
+        localStorage.removeItem("selectedGoals")
+        localStorage.removeItem("selectedCategories")
+        localStorage.removeItem("selectedKPIs")
+
+        console.log("All stored selections cleared from localStorage on page load")
+      } catch (error) {
+        console.error("Error clearing localStorage on reload:", error)
+      }
+    }
+    clearStoredSelectionsOnReload()
+  }, [])
+
+
   // ADD this new function
   const processRelationshipData = (relationshipsData, selectedKPIs) => {
     const processedData = {}
-    
+
     selectedKPIs.forEach(kpi => {
       const kpiId = kpi.kpi_id
-      
+
       // Build structure compatible with existing SelectionSummary component
       processedData[kpiId] = {
         kpi_name: kpi.kpi_name,
@@ -3025,88 +3120,88 @@ const ProjectDetailsScreen = () => {
         }
       }
     })
-    
+
     return processedData
   }
 
   // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   // MODIFY the useEffect where you process relationshipsData
-useEffect(() => {
-  const loadMetricsAndDimensions = async () => {
-    if (!selectedKPIs.length) {
-      setMetrics([])
-      setDimensions([])
-      return
-    }
-
-    setIsLoadingMetricsAndDimensions(true)
-    const metricToKpiMap = {}
-    const dimensionToKpiMap = {}
-
-    try {
-      const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
-      
-      if (kpiIds.length > 0) {
-        const relationshipsData = await fetchKpiRelationships(kpiIds)
-        
-        // Store the raw relationship data
-        setRelationshipDataCache(relationshipsData)
-        
-        // Process and cache the complete data structure FIRST
-        const processedCompleteData = processRelationshipData(relationshipsData, selectedKPIs)
-        setCompleteKpiData(processedCompleteData)
-        
-        // Extract ALL available events, eVars, and props from complete relationship data
-        const { allEvents, allEVars, allProps } = extractAllItemsFromRelationships(relationshipsData)
-        
-        // Process metrics and dimensions (existing code)
-        if (relationshipsData.metrics && relationshipsData.metrics.length > 0) {
-          relationshipsData.metrics.forEach(metric => {
-            if (metric.kpi_id) {
-              metricToKpiMap[metric.metric_id] = metric.kpi_id
-            }
-          })
-          setMetrics(relationshipsData.metrics)
-          setSelectedMetrics(relationshipsData.metrics)
-        } else {
-          setMetrics([])
-          setSelectedMetrics([])
-        }
-
-        if (relationshipsData.dimensions && relationshipsData.dimensions.length > 0) {
-          relationshipsData.dimensions.forEach(dimension => {
-            if (dimension.kpi_id) {
-              dimensionToKpiMap[dimension.dimension_id] = dimension.kpi_id
-            }
-          })
-          setDimensions(relationshipsData.dimensions)
-          setSelectedDimensions(relationshipsData.dimensions)
-        } else {
-          setDimensions([])
-          setSelectedDimensions([])
-        }
-
-        setMetricKpiMap(metricToKpiMap)
-        setDimensionKpiMap(dimensionToKpiMap)
-        
-        // Update the event, evar, and prop states with ALL available items
-        setSelectedEvents(allEvents)
-        setSelectedEVars(allEVars)
-        setSelectedProps(allProps)
+  useEffect(() => {
+    const loadMetricsAndDimensions = async () => {
+      if (!selectedKPIs.length) {
+        setMetrics([])
+        setDimensions([])
+        return
       }
-    } catch (error) {
-      console.error("Error fetching metrics and dimensions:", error)
-      setMetrics([])
-      setDimensions([])
-      setSelectedMetrics([])
-      setSelectedDimensions([])
+
+      setIsLoadingMetricsAndDimensions(true)
+      const metricToKpiMap = {}
+      const dimensionToKpiMap = {}
+
+      try {
+        const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
+
+        if (kpiIds.length > 0) {
+          const relationshipsData = await fetchKpiRelationships(kpiIds)
+
+          // Store the raw relationship data
+          setRelationshipDataCache(relationshipsData)
+
+          // Process and cache the complete data structure FIRST
+          const processedCompleteData = processRelationshipData(relationshipsData, selectedKPIs)
+          setCompleteKpiData(processedCompleteData)
+
+          // Extract ALL available events, eVars, and props from complete relationship data
+          const { allEvents, allEVars, allProps } = extractAllItemsFromRelationships(relationshipsData)
+
+          // Process metrics and dimensions (existing code)
+          if (relationshipsData.metrics && relationshipsData.metrics.length > 0) {
+            relationshipsData.metrics.forEach(metric => {
+              if (metric.kpi_id) {
+                metricToKpiMap[metric.metric_id] = metric.kpi_id
+              }
+            })
+            setMetrics(relationshipsData.metrics)
+            setSelectedMetrics(relationshipsData.metrics)
+          } else {
+            setMetrics([])
+            setSelectedMetrics([])
+          }
+
+          if (relationshipsData.dimensions && relationshipsData.dimensions.length > 0) {
+            relationshipsData.dimensions.forEach(dimension => {
+              if (dimension.kpi_id) {
+                dimensionToKpiMap[dimension.dimension_id] = dimension.kpi_id
+              }
+            })
+            setDimensions(relationshipsData.dimensions)
+            setSelectedDimensions(relationshipsData.dimensions)
+          } else {
+            setDimensions([])
+            setSelectedDimensions([])
+          }
+
+          setMetricKpiMap(metricToKpiMap)
+          setDimensionKpiMap(dimensionToKpiMap)
+
+          // Update the event, evar, and prop states with ALL available items
+          setSelectedEvents(allEvents)
+          setSelectedEVars(allEVars)
+          setSelectedProps(allProps)
+        }
+      } catch (error) {
+        console.error("Error fetching metrics and dimensions:", error)
+        setMetrics([])
+        setDimensions([])
+        setSelectedMetrics([])
+        setSelectedDimensions([])
+      }
+
+      setIsLoadingMetricsAndDimensions(false)
     }
 
-    setIsLoadingMetricsAndDimensions(false)
-  }
-
-  loadMetricsAndDimensions()
-}, [selectedKPIs])
+    loadMetricsAndDimensions()
+  }, [selectedKPIs])
 
   // Extract events, eVars, and props from complete details
 
@@ -3282,9 +3377,286 @@ useEffect(() => {
     }
   }
 
-  // Toggle category selection
-  // Add these useEffect hooks after your existing useEffect for goals loading
-  // This goes after the existing goals loading useEffect
+  // Store metrics in localStorage
+  useEffect(() => {
+    if (selectedMetrics.length > 0) {
+      try {
+        localStorage.setItem("selectedMetrics", JSON.stringify(selectedMetrics))
+        console.log("Metrics saved to localStorage:", selectedMetrics)
+      } catch (error) {
+        console.error("Error storing metrics in localStorage:", error)
+      }
+    }
+  }, [selectedMetrics])
+
+  // Store dimensions in localStorage
+  useEffect(() => {
+    if (selectedDimensions.length > 0) {
+      try {
+        localStorage.setItem("selectedDimensions", JSON.stringify(selectedDimensions))
+        console.log("Dimensions saved to localStorage:", selectedDimensions)
+      } catch (error) {
+        console.error("Error storing dimensions in localStorage:", error)
+      }
+    }
+  }, [selectedDimensions])
+
+  // Store events in localStorage
+  useEffect(() => {
+    if (selectedEvents.length > 0) {
+      try {
+        localStorage.setItem("selectedEvents", JSON.stringify(selectedEvents))
+        console.log("Events saved to localStorage:", selectedEvents)
+      } catch (error) {
+        console.error("Error storing events in localStorage:", error)
+      }
+    }
+  }, [selectedEvents])
+
+  // Store eVars in localStorage
+  useEffect(() => {
+    if (selectedEVars.length > 0) {
+      try {
+        localStorage.setItem("selectedEVars", JSON.stringify(selectedEVars))
+        console.log("EVars saved to localStorage:", selectedEVars)
+      } catch (error) {
+        console.error("Error storing eVars in localStorage:", error)
+      }
+    }
+  }, [selectedEVars])
+
+  // Store props in localStorage
+  useEffect(() => {
+    if (selectedProps.length > 0) {
+      try {
+        localStorage.setItem("selectedProps", JSON.stringify(selectedProps))
+        console.log("Props saved to localStorage:", selectedProps)
+      } catch (error) {
+        console.error("Error storing props in localStorage:", error)
+      }
+    }
+  }, [selectedProps])
+  
+  // Store complete KPI data in localStorage
+  useEffect(() => {
+    if (Object.keys(completeKpiData).length > 0) {
+      try {
+        localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData))
+        console.log("Complete KPI data saved to localStorage")
+      } catch (error) {
+        console.error("Error storing complete KPI data in localStorage:", error)
+      }
+    }
+  }, [completeKpiData])
+
+  // Load stored data on component mount
+  useEffect(() => {
+    const loadStoredData = () => {
+      try {
+        // Load stored metrics
+        const storedMetrics = localStorage.getItem("selectedMetrics")
+        if (storedMetrics) {
+          const parsedMetrics = JSON.parse(storedMetrics)
+          if (validateStoredData("metrics", parsedMetrics, ["metric_id", "metric_name"])) {
+            setSelectedMetrics(parsedMetrics)
+            setMetrics(parsedMetrics)
+          }
+        }
+  
+        // Load stored dimensions
+        const storedDimensions = localStorage.getItem("selectedDimensions")
+        if (storedDimensions) {
+          const parsedDimensions = JSON.parse(storedDimensions)
+          if (validateStoredData("dimensions", parsedDimensions, ["dimension_id", "dimension_name"])) {
+            setSelectedDimensions(parsedDimensions)
+            setDimensions(parsedDimensions)
+          }
+        }
+  
+        // Load stored events
+        const storedEvents = localStorage.getItem("selectedEvents")
+        if (storedEvents) {
+          const parsedEvents = JSON.parse(storedEvents)
+          setSelectedEvents(parsedEvents)
+        }
+  
+        // Load stored eVars
+        const storedEVars = localStorage.getItem("selectedEVars")
+        if (storedEVars) {
+          const parsedEVars = JSON.parse(storedEVars)
+          setSelectedEVars(parsedEVars)
+        }
+  
+        // Load stored props
+        const storedProps = localStorage.getItem("selectedProps")
+        if (storedProps) {
+          const parsedProps = JSON.parse(storedProps)
+          setSelectedProps(parsedProps)
+        }
+  
+        // Load stored complete KPI data
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          const parsedCompleteData = JSON.parse(storedCompleteData)
+          setCompleteKpiData(parsedCompleteData)
+        }
+  
+        // Load stored mapping data
+        const storedCategoryGoalMap = localStorage.getItem("categoryGoalMap")
+        if (storedCategoryGoalMap) {
+          const parsedCategoryGoalMap = JSON.parse(storedCategoryGoalMap)
+          setCategoryGoalMap(parsedCategoryGoalMap)
+        }
+  
+        const storedKpiCategoryMap = localStorage.getItem("kpiCategoryMap")
+        if (storedKpiCategoryMap) {
+          const parsedKpiCategoryMap = JSON.parse(storedKpiCategoryMap)
+          setKpiCategoryMap(parsedKpiCategoryMap)
+        }
+  
+        const storedMetricKpiMap = localStorage.getItem("metricKpiMap")
+        if (storedMetricKpiMap) {
+          const parsedMetricKpiMap = JSON.parse(storedMetricKpiMap)
+          setMetricKpiMap(parsedMetricKpiMap)
+        }
+  
+        const storedDimensionKpiMap = localStorage.getItem("dimensionKpiMap")
+        if (storedDimensionKpiMap) {
+          const parsedDimensionKpiMap = JSON.parse(storedDimensionKpiMap)
+          setDimensionKpiMap(parsedDimensionKpiMap)
+        }
+  
+      } catch (error) {
+        console.error("Error loading stored data:", error)
+      }
+    }
+  
+    loadStoredData()
+  }, [])
+
+  const handleSaveAll = async () => {
+    setIsSaving(true)
+
+    try {
+      // Get data from localStorage instead of state
+      const getStoredData = (key, fallback = []) => {
+        try {
+          const stored = localStorage.getItem(key)
+          return stored ? JSON.parse(stored) : fallback
+        } catch (error) {
+          console.error(`Error getting ${key} from localStorage:`, error)
+          return fallback
+        }
+      }
+
+      // Retrieve all data from localStorage
+      const storedGoals = getStoredData("selectedGoals", selectedGoals)
+      const storedCategories = getStoredData("selectedCategories", selectedCategories)
+      const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
+      const storedMetrics = getStoredData("selectedMetrics", selectedMetrics)
+      const storedDimensions = getStoredData("selectedDimensions", selectedDimensions)
+      const storedEvents = getStoredData("selectedEvents", selectedEvents)
+      const storedEVars = getStoredData("selectedEVars", selectedEVars)
+      const storedProps = getStoredData("selectedProps", selectedProps)
+      const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
+
+      console.log('Using stored data for save:', {
+        goals: storedGoals.length,
+        categories: storedCategories.length,
+        kpis: storedKPIs.length,
+        metrics: storedMetrics.length,
+        dimensions: storedDimensions.length,
+        events: storedEvents.length,
+        evars: storedEVars.length,
+        props: storedProps.length
+      })
+
+      // Build the complete details structure using localStorage data
+      const completeDetailsData = {
+        project_title: project?.title || "",
+        goals: storedGoals.map(goal => ({
+          goal_id: goal.id,
+          goal_name: goal.name || goal.goal_name || "",
+          kpi_categories: storedCategories
+            .filter(category => {
+              // Only include categories that belong to this goal
+              const categoryGoalId = categoryGoalMap[category.kpi_category_id]
+              return categoryGoalId === goal.id
+            })
+            .map(category => ({
+              kpi_category_id: category.kpi_category_id,
+              kpi_category_name: category.kpi_category_name,
+              kpis: storedKPIs
+                .filter(kpi => {
+                  // Only include KPIs that belong to this category
+                  const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
+                  return kpiCategoryId === category.kpi_category_id
+                })
+                .map(kpi => ({
+                  kpi_id: kpi.kpi_id,
+                  kpi_name: kpi.kpi_name,
+                  metrics: storedMetrics
+                    .filter(metric => {
+                      // Only include metrics that belong to this KPI
+                      const metricKpiId = metricKpiMap[metric.metric_id]
+                      return metricKpiId === kpi.kpi_id
+                    })
+                    .map(metric => ({
+                      metric_id: metric.metric_id,
+                      metric_name: metric.metric_name,
+                      events: metric.events?.map(event => ({
+                        event_id: event.id || null,
+                        event_name: event.name || event.event_name || ""
+                      })) || []
+                    })),
+                  dimensions: storedDimensions
+                    .filter(dimension => {
+                      // Only include dimensions that belong to this KPI
+                      const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
+                      return dimensionKpiId === kpi.kpi_id
+                    })
+                    .map(dimension => ({
+                      dimension_id: dimension.dimension_id,
+                      dimension_name: dimension.dimension_name,
+                      evars: dimension.evars?.map(evar => ({
+                        evar_id: evar.id || null,
+                        evar_name: evar.name || evar.evar_name || ""
+                      })) || [],
+                      properties: dimension.properties?.map(property => ({
+                        property_id: property.id || null,
+                        property_name: property.name || property.property_name || ""
+                      })) || []
+                    }))
+                }))
+            }))
+        }))
+      }
+
+      console.log('Saving complete details from localStorage:', completeDetailsData)
+
+      // Make the API call
+      const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
+
+      console.log('Save response:', response)
+
+      // Show success message
+      addToast(
+        `Project details saved successfully!`,
+        'success',
+        3000
+      )
+
+    } catch (error) {
+      console.error("Error saving project details:", error)
+      addToast(
+        `Failed to save project details: ${error.message}`,
+        'error',
+        5000
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
   // Load stored KPI categories from localStorage on component mount
   useEffect(() => {
@@ -3446,25 +3818,10 @@ useEffect(() => {
     }
   }
 
-  // Optional: Add a function to clear all localStorage data (useful for testing/debugging)
-  const clearStoredSelections = () => {
-    try {
-      localStorage.removeItem("selectedGoals")
-      localStorage.removeItem("selectedCategories")
-      localStorage.removeItem("selectedKPIs")
-      console.log("All stored selections cleared from localStorage")
 
-      // Reset all selections
-      setSelectedGoals([])
-      setSelectedCategories([])
-      setSelectedKPIs([])
-      setSelectedMetrics([])
-      setSelectedDimensions([])
-    } catch (error) {
-      console.error("Error clearing localStorage:", error)
-    }
+  const hasRequiredDataInStorage = () => {
+    return checkCanShowSummary()
   }
-
   // Optional: Add localStorage data validation
   const validateStoredData = (key, data, requiredFields = []) => {
     try {
@@ -5761,105 +6118,108 @@ useEffect(() => {
   }
 
   // ADD this new function
-const extractAllItemsFromRelationships = (relationshipsData) => {
-  const allEvents = []
-  const allEVars = []
-  const allProps = []
+  const extractAllItemsFromRelationships = (relationshipsData) => {
+    const allEvents = []
+    const allEVars = []
+    const allProps = []
 
-  console.log('Extracting all items from relationships data:', relationshipsData)
+    console.log('Extracting all items from relationships data:', relationshipsData)
 
-  // Extract events from metrics
-  if (relationshipsData.metrics && Array.isArray(relationshipsData.metrics)) {
-    relationshipsData.metrics.forEach(metric => {
-      if (metric.events && Array.isArray(metric.events)) {
-        metric.events.forEach(event => {
-          const eventName = event.name || ''
-          if (eventName && !allEvents.includes(eventName)) {
-            allEvents.push(eventName)
-          }
-        })
-      }
+    // Extract events from metrics
+    if (relationshipsData.metrics && Array.isArray(relationshipsData.metrics)) {
+      relationshipsData.metrics.forEach(metric => {
+        if (metric.events && Array.isArray(metric.events)) {
+          metric.events.forEach(event => {
+            const eventName = event.name || ''
+            if (eventName && !allEvents.includes(eventName)) {
+              allEvents.push(eventName)
+            }
+          })
+        }
+      })
+    }
+
+    // Extract eVars and props from dimensions
+    if (relationshipsData.dimensions && Array.isArray(relationshipsData.dimensions)) {
+      relationshipsData.dimensions.forEach(dimension => {
+        if (dimension.evars && Array.isArray(dimension.evars)) {
+          dimension.evars.forEach(evar => {
+            const evarName = evar.name || ''
+            if (evarName && !allEVars.includes(evarName)) {
+              allEVars.push(evarName)
+            }
+          })
+        }
+
+        if (dimension.properties && Array.isArray(dimension.properties)) {
+          dimension.properties.forEach(prop => {
+            const propName = prop.name || ''
+            if (propName && !allProps.includes(propName)) {
+              allProps.push(propName)
+            }
+          })
+        }
+      })
+    }
+
+    console.log('Extracted items:', {
+      events: allEvents,
+      eVars: allEVars,
+      props: allProps
     })
+
+    return { allEvents, allEVars, allProps }
   }
 
-  // Extract eVars and props from dimensions
-  if (relationshipsData.dimensions && Array.isArray(relationshipsData.dimensions)) {
-    relationshipsData.dimensions.forEach(dimension => {
-      if (dimension.evars && Array.isArray(dimension.evars)) {
-        dimension.evars.forEach(evar => {
-          const evarName = evar.name || ''
-          if (evarName && !allEVars.includes(evarName)) {
-            allEVars.push(evarName)
-          }
-        })
+  const checkCanShowSummary = () => {
+    try {
+      // Check localStorage for required data
+      const storedGoals = localStorage.getItem("selectedGoals")
+      const storedCategories = localStorage.getItem("selectedCategories")
+      const storedKPIs = localStorage.getItem("selectedKPIs")
+      const storedMetrics = localStorage.getItem("selectedMetrics")
+      const storedDimensions = localStorage.getItem("selectedDimensions")
+
+      if (!storedGoals || !storedCategories || !storedKPIs || !storedMetrics || !storedDimensions) {
+        return false
       }
 
-      if (dimension.properties && Array.isArray(dimension.properties)) {
-        dimension.properties.forEach(prop => {
-          const propName = prop.name || ''
-          if (propName && !allProps.includes(propName)) {
-            allProps.push(propName)
-          }
-        })
-      }
-    })
+      const goals = JSON.parse(storedGoals)
+      const categories = JSON.parse(storedCategories)
+      const kpis = JSON.parse(storedKPIs)
+      const metrics = JSON.parse(storedMetrics)
+      const dimensions = JSON.parse(storedDimensions)
+
+      // Check if all required arrays have data
+      return goals.length > 0 &&
+        categories.length > 0 &&
+        kpis.length > 0 &&
+        metrics.length > 0 &&
+        dimensions.length > 0
+
+    } catch (error) {
+      console.error("Error checking localStorage data:", error)
+      return false
+    }
   }
-
-  console.log('Extracted items:', {
-    events: allEvents,
-    eVars: allEVars,
-    props: allProps
-  })
-
-  return { allEvents, allEVars, allProps }
-}
-
 
   // Toggle summary view
   const toggleSummary = async () => {
     if (!showSummary) {
-      // Check if there are any KPIs available first
-      if (kpis.length === 0) {
+      // Check localStorage data instead of state
+      if (!checkCanShowSummary()) {
         addToast(
-          'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
+          'Required data not found. Please ensure you have completed all selections.',
           'error',
           5000
         )
         return
       }
-  
-      // Check if all KPIs are selected
-      if (!areAllKPIsSelected()) {
-        const message = selectedKPIs.length === 0
-          ? `Select all ${kpis.length} KPI to continue`
-          : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
-  
-        addToast(message, 'error', 500)
-        return
-      }
-  
-      // Run the existing validation for other requirements
-      const validationErrors = validateSelections(
-        selectedGoals,
-        selectedCategories,
-        selectedKPIs,
-        selectedMetrics,
-        selectedDimensions
-      )
-  
-      if (validationErrors.length > 0) {
-        validationErrors.forEach((error, index) => {
-          setTimeout(() => {
-            addToast(error, 'warning', 5000)
-          }, index * 200)
-        })
-        return
-      }
-  
-      // The completeKpiData is already available from the useEffect
-      // No need to fetch additional data
+
+      // Additional validation can be added here if needed
+      console.log('All required data found in localStorage, showing summary')
     }
-  
+
     setShowSummary(!showSummary)
   }
 
@@ -5905,8 +6265,6 @@ const extractAllItemsFromRelationships = (relationshipsData) => {
   const showMetricsAndDimensions = showKpis && selectedKPIs.length > 0
 
   if (showSummary) {
-
-
     return (
       <SelectionSummary
         goals={selectedGoals}
@@ -5919,6 +6277,8 @@ const extractAllItemsFromRelationships = (relationshipsData) => {
         props={selectedProps}
         onExport={handleExport}
         isExporting={isExporting}
+        onSaveAll={handleSaveAll}
+        isSaving={isSaving}
         projectTitle={project.title}
         onBack={toggleSummary}
         onUpdateSelections={handleUpdateSelections}
@@ -5960,7 +6320,11 @@ const extractAllItemsFromRelationships = (relationshipsData) => {
           <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
           <button
             onClick={toggleSummary}
-            className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
+            disabled={!hasRequiredDataInStorage()}
+            className={`text-sm py-2 px-3 rounded-md transition-colors ${hasRequiredDataInStorage()
+                ? "bg-black text-white hover:bg-gray-800"
+                : "bg-gray-300 text-gray-500 cursor-not-allowed"
+              }`}
           >
             {showSummary ? "Back" : "Preview"}
           </button>
