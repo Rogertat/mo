@@ -125,6 +125,74 @@ const fetchKpisByCategory = async (categoryIds, goalIds) => {
   }
 }
 
+const fetchKpiRelationships = async (kpiIds) => {
+  try {
+    // Convert single ID to array if needed
+    const kpiIdsArray = Array.isArray(kpiIds) ? kpiIds : [kpiIds]
+
+    // Filter out any undefined or null values
+    const validKpiIds = kpiIdsArray.filter(id => id != null)
+
+    if (validKpiIds.length === 0) {
+      console.log('No valid KPI IDs provided')
+      return []
+    }
+
+    console.log('Fetching KPI relationships for KPI IDs:', validKpiIds)
+
+    const response = await fetch(`${API_BASE_URL}/kpis/relationships`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        kpi_ids: validKpiIds,
+        is_active: true
+      }),
+    })
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    console.log('KPI relationships response:', data)
+
+    // The new API returns data in the format shown in paste.txt
+    // We need to extract KPI information from this nested structure
+    const kpiList = []
+
+    if (data.success && data.data) {
+      // Iterate through each KPI ID in the response data
+      Object.entries(data.data).forEach(([kpiIdStr, kpiData]) => {
+        const kpiId = parseInt(kpiIdStr)
+        
+        if (kpiData.kpi) {
+          // Create KPI object in the format expected by the existing code
+          const kpiItem = {
+            kpi_id: kpiData.kpi.id || kpiId,
+            kpi_name: kpiData.kpi.name || '',
+            is_active: kpiData.kpi.is_active || true,
+            // We can add category mapping if available in the future
+            kpi_category_id: null // This will need to be set from another source
+          }
+          
+          kpiList.push(kpiItem)
+          console.log(`Processed KPI: ${kpiItem.kpi_name} (ID: ${kpiItem.kpi_id})`)
+        }
+      })
+    }
+
+    console.log(`Returning ${kpiList.length} KPIs from relationships API`)
+    return kpiList
+
+  } catch (error) {
+    console.error(`Error fetching KPI relationships for IDs ${kpiIds}:`, error)
+    return []
+  }
+}
+
 const fetchMetricsAndDimensions = async (kpiIds) => {
   try {
     // Convert single kpiId to array if needed
@@ -2820,47 +2888,74 @@ const ProjectDetailsScreen = () => {
   }, [selectedGoals])
 
   // Updated useEffect for fetching KPIs when categories are selected
-  // Updated useEffect for fetching KPIs when categories are selected
   useEffect(() => {
     const loadKpis = async () => {
       if (!selectedCategories.length || !selectedGoals.length) {
         setKpis([])
         return
       }
-
+  
       setIsLoadingKpis(true)
       const kpiToCategoryMap = {}
-
+  
       try {
         // Extract category IDs from selected categories
         const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
-
+  
         // Extract goal IDs from selected goals
         const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
-
+  
         if (categoryIds.length > 0 && goalIds.length > 0) {
-          // Make API call with both category IDs and goal IDs
-          const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
-
-          // Map each KPI to its parent category
-          fetchedKpis.forEach((kpi) => {
-            // Map to the category ID from the response
-            kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
-          })
-
-          setKpis(fetchedKpis)
-          setKpiCategoryMap(kpiToCategoryMap)
+          // OPTION 1: If you still need to use the old endpoint first to get KPI IDs
+          // then use the new endpoint for detailed data
+          try {
+            // Try the old endpoint first to get KPI IDs
+            const initialKpis = await fetchKpisByCategory(categoryIds, goalIds)
+            
+            if (initialKpis.length > 0) {
+              // Get KPI IDs from the initial response
+              const kpiIds = initialKpis.map(kpi => kpi.kpi_id).filter(id => id)
+              
+              // Now fetch detailed relationships for these KPIs
+              const detailedKpis = await fetchKpiRelationships(kpiIds)
+              
+              // Merge the category information from initial response with detailed data
+              const enrichedKpis = detailedKpis.map(detailedKpi => {
+                const originalKpi = initialKpis.find(kpi => kpi.kpi_id === detailedKpi.kpi_id)
+                return {
+                  ...detailedKpi,
+                  kpi_category_id: originalKpi?.kpi_category_id || null
+                }
+              })
+  
+              // Map each KPI to its parent category
+              enrichedKpis.forEach((kpi) => {
+                if (kpi.kpi_category_id) {
+                  kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
+                }
+              })
+  
+              setKpis(enrichedKpis)
+              setKpiCategoryMap(kpiToCategoryMap)
+            } else {
+              setKpis([])
+            }
+          } catch (error) {
+            console.error("Error in hybrid KPI loading approach:", error)
+            setKpis([])
+          }
+  
         }
       } catch (error) {
         console.error("Error fetching KPIs:", error)
         setKpis([])
       }
-
+  
       setIsLoadingKpis(false)
     }
-
+  
     loadKpis()
-  }, [selectedCategories, selectedGoals]) // Added selectedGoals to the dependency array
+  }, [selectedCategories, selectedGoals])
 
   // Updated useEffect for fetching metrics and dimensions when KPIs are selected
   useEffect(() => {
@@ -3198,6 +3293,50 @@ const ProjectDetailsScreen = () => {
   }
 
   // Toggle category selection
+  // Add these useEffect hooks after your existing useEffect for goals loading
+  // This goes after the existing goals loading useEffect
+
+  // Load stored KPI categories from localStorage on component mount
+  useEffect(() => {
+    const loadStoredCategories = () => {
+      try {
+        const storedCategories = localStorage.getItem("selectedCategories")
+        if (storedCategories) {
+          const parsedCategories = JSON.parse(storedCategories)
+          console.log("Loaded categories from localStorage:", parsedCategories)
+          setSelectedCategories(parsedCategories)
+        }
+      } catch (error) {
+        console.error("Error loading categories from localStorage:", error)
+        // Clear corrupted data
+        localStorage.removeItem("selectedCategories")
+      }
+    }
+
+    loadStoredCategories()
+  }, [])
+
+  // Load stored KPIs from localStorage on component mount
+  useEffect(() => {
+    const loadStoredKPIs = () => {
+      try {
+        const storedKPIs = localStorage.getItem("selectedKPIs")
+        if (storedKPIs) {
+          const parsedKPIs = JSON.parse(storedKPIs)
+          console.log("Loaded KPIs from localStorage:", parsedKPIs)
+          setSelectedKPIs(parsedKPIs)
+        }
+      } catch (error) {
+        console.error("Error loading KPIs from localStorage:", error)
+        // Clear corrupted data
+        localStorage.removeItem("selectedKPIs")
+      }
+    }
+
+    loadStoredKPIs()
+  }, [])
+
+  // Updated handleCategoryToggle function with localStorage persistence
   const handleCategoryToggle = (category) => {
     let newSelectedCategories
 
@@ -3233,6 +3372,14 @@ const ProjectDetailsScreen = () => {
       setSelectedKPIs(newSelectedKPIs)
       setSelectedMetrics(newSelectedMetrics)
       setSelectedDimensions(newSelectedDimensions)
+
+      // Store updated KPIs in localStorage
+      try {
+        localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
+        console.log("Updated KPIs saved to localStorage:", newSelectedKPIs)
+      } catch (error) {
+        console.error("Error storing KPIs in localStorage:", error)
+      }
     } else {
       // Just add this category to selection
       newSelectedCategories = [...selectedCategories, category]
@@ -3240,9 +3387,17 @@ const ProjectDetailsScreen = () => {
 
     // Update categories selection
     setSelectedCategories(newSelectedCategories)
+
+    // Store selected categories in localStorage
+    try {
+      localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
+      console.log("Categories saved to localStorage:", newSelectedCategories)
+    } catch (error) {
+      console.error("Error storing categories in localStorage:", error)
+    }
   }
 
-  // Toggle KPI selection
+  // Updated handleKPIToggle function with localStorage persistence
   const handleKPIToggle = (kpi) => {
     let newSelectedKPIs
 
@@ -3273,7 +3428,110 @@ const ProjectDetailsScreen = () => {
 
     // Update KPIs selection
     setSelectedKPIs(newSelectedKPIs)
+
+    // Store selected KPIs in localStorage
+    try {
+      localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
+      console.log("KPIs saved to localStorage:", newSelectedKPIs)
+    } catch (error) {
+      console.error("Error storing KPIs in localStorage:", error)
+    }
   }
+
+  // Optional: Add a function to clear all localStorage data (useful for testing/debugging)
+  const clearStoredSelections = () => {
+    try {
+      localStorage.removeItem("selectedGoals")
+      localStorage.removeItem("selectedCategories")
+      localStorage.removeItem("selectedKPIs")
+      console.log("All stored selections cleared from localStorage")
+
+      // Reset all selections
+      setSelectedGoals([])
+      setSelectedCategories([])
+      setSelectedKPIs([])
+      setSelectedMetrics([])
+      setSelectedDimensions([])
+    } catch (error) {
+      console.error("Error clearing localStorage:", error)
+    }
+  }
+
+  // Optional: Add localStorage data validation
+  const validateStoredData = (key, data, requiredFields = []) => {
+    try {
+      if (!Array.isArray(data)) {
+        console.warn(`Invalid ${key} data in localStorage: not an array`)
+        return false
+      }
+
+      // Check if required fields exist in each item
+      for (const item of data) {
+        for (const field of requiredFields) {
+          if (!item.hasOwnProperty(field)) {
+            console.warn(`Invalid ${key} data in localStorage: missing ${field}`)
+            return false
+          }
+        }
+      }
+
+      return true
+    } catch (error) {
+      console.error(`Error validating ${key} data:`, error)
+      return false
+    }
+  }
+
+  // Enhanced loading functions with validation (replace the basic ones above)
+  useEffect(() => {
+    const loadStoredCategoriesWithValidation = () => {
+      try {
+        const storedCategories = localStorage.getItem("selectedCategories")
+        if (storedCategories) {
+          const parsedCategories = JSON.parse(storedCategories)
+
+          // Validate the data structure
+          if (validateStoredData("categories", parsedCategories, ["kpi_category_id", "kpi_category_name"])) {
+            console.log("Loaded valid categories from localStorage:", parsedCategories)
+            setSelectedCategories(parsedCategories)
+          } else {
+            console.warn("Invalid categories data found, clearing localStorage")
+            localStorage.removeItem("selectedCategories")
+          }
+        }
+      } catch (error) {
+        console.error("Error loading categories from localStorage:", error)
+        localStorage.removeItem("selectedCategories")
+      }
+    }
+
+    loadStoredCategoriesWithValidation()
+  }, [])
+
+  useEffect(() => {
+    const loadStoredKPIsWithValidation = () => {
+      try {
+        const storedKPIs = localStorage.getItem("selectedKPIs")
+        if (storedKPIs) {
+          const parsedKPIs = JSON.parse(storedKPIs)
+
+          // Validate the data structure
+          if (validateStoredData("KPIs", parsedKPIs, ["kpi_id", "kpi_name"])) {
+            console.log("Loaded valid KPIs from localStorage:", parsedKPIs)
+            setSelectedKPIs(parsedKPIs)
+          } else {
+            console.warn("Invalid KPIs data found, clearing localStorage")
+            localStorage.removeItem("selectedKPIs")
+          }
+        }
+      } catch (error) {
+        console.error("Error loading KPIs from localStorage:", error)
+        localStorage.removeItem("selectedKPIs")
+      }
+    }
+
+    loadStoredKPIsWithValidation()
+  }, [])
 
   // Toggle metric selection
   const handleMetricToggle = (metric) => {
@@ -3449,7 +3707,7 @@ const ProjectDetailsScreen = () => {
 
     async generateDocument() {
       const children = []
-  
+
       // Title
       children.push(
         new Paragraph({
@@ -3465,7 +3723,7 @@ const ProjectDetailsScreen = () => {
           spacing: { after: 400 }
         })
       )
-  
+
       // Project Title
       if (this.project?.title) {
         children.push(
@@ -3483,7 +3741,7 @@ const ProjectDetailsScreen = () => {
           })
         )
       }
-  
+
       // Underline
       children.push(
         new Paragraph({
@@ -3497,35 +3755,35 @@ const ProjectDetailsScreen = () => {
           spacing: { after: 600 }
         })
       )
-  
+
       // Implementation details sections
       const implementationSections = this.generateImplementationSections()
       children.push(...implementationSections)
-  
+
       const doc = new Document({
         sections: [{
           properties: {},
           children: children
         }]
       })
-  
+
       return await Packer.toBlob(doc)
     }
 
     // Generate implementation sections dynamically from API data
     generateImplementationSections() {
       const sections = []
-  
+
       // Build a comprehensive data structure from the API response
       const eventImplementations = new Map()
-  
+
       // First, collect all events and their details
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
-  
+
         const kpiCompleteData = this.completeKpiData[kpiId]
-  
+
         // Process metrics and their events
         if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
           kpiCompleteData.metrics.data.forEach((metric) => {
@@ -3534,7 +3792,7 @@ const ProjectDetailsScreen = () => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.tech_spec_trigger || ""
                 const description = event.description || ""
-  
+
                 if (eventName && whereWhenToSet) {
                   if (!eventImplementations.has(whereWhenToSet)) {
                     eventImplementations.set(whereWhenToSet, {
@@ -3551,21 +3809,21 @@ const ProjectDetailsScreen = () => {
           })
         }
       }
-  
+
       // Create dynamic order based on API response
       const createDynamicOrderMap = () => {
         const orderMap = {}
         let orderIndex = 1
-  
+
         // First, collect all unique event types from the API response in their natural order
         const uniqueEventTypes = new Map()
-  
+
         for (const kpi of this.selectedKPIs) {
           const kpiId = kpi.kpi_id
           if (!kpiId || !this.completeKpiData[kpiId]) continue
-  
+
           const kpiCompleteData = this.completeKpiData[kpiId]
-  
+
           if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
             kpiCompleteData.metrics.data.forEach((metric, metricIndex) => {
               if (metric.events && metric.events.data) {
@@ -3584,38 +3842,38 @@ const ProjectDetailsScreen = () => {
             })
           }
         }
-  
+
         // Sort by metric order first, then by event order
         const sortedEventTypes = Array.from(uniqueEventTypes.entries())
           .sort((a, b) => {
             const aOrder = a[1]
             const bOrder = b[1]
-  
+
             // First sort by metric order
             if (aOrder.metricOrder !== bOrder.metricOrder) {
               return aOrder.metricOrder - bOrder.metricOrder
             }
-  
+
             // Then by event order within the same metric
             if (aOrder.eventOrder !== bOrder.eventOrder) {
               return aOrder.eventOrder - bOrder.eventOrder
             }
-  
+
             // Finally by event ID as a fallback
             return aOrder.eventId - bOrder.eventId
           })
-  
+
         // Assign order numbers
         sortedEventTypes.forEach(([eventType, _]) => {
           orderMap[eventType] = orderIndex++
         })
-  
+
         console.log('Dynamic order map created:', orderMap)
         return orderMap
       }
-  
+
       const dynamicOrderMap = createDynamicOrderMap()
-  
+
       // Sort implementations using the dynamic order
       const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
         const orderA = dynamicOrderMap[a[0]] || 99
@@ -3623,10 +3881,10 @@ const ProjectDetailsScreen = () => {
         console.log(`Sorting: "${a[0]}" (${orderA}) vs "${b[0]}" (${orderB})`)
         return orderA - orderB
       })
-  
+
       // Generate sections with dynamic numbering
       let sectionNumber = 1
-  
+
       sortedImplementations.forEach(([whereWhenToSet, implementation]) => {
         // Section Title with number
         sections.push(
@@ -3642,7 +3900,7 @@ const ProjectDetailsScreen = () => {
             spacing: { before: 300, after: 200 }
           })
         )
-  
+
         // Add s.pageName line with description
         sections.push(
           new Paragraph({
@@ -3656,7 +3914,7 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-  
+
         // Event line
         sections.push(
           new Paragraph({
@@ -3670,14 +3928,14 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 100 }
           })
         )
-  
+
         // ✅ FIXED: Get dimensions for this specific event
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
           implementation.metricName,
           implementation.techSpecDimension
         )
-  
+
         // Add dimension lines
         dimensionsToInclude.forEach((dimensionName, evarName) => {
           sections.push(
@@ -3693,7 +3951,7 @@ const ProjectDetailsScreen = () => {
             })
           )
         })
-  
+
         // Add spacing between sections
         sections.push(
           new Paragraph({
@@ -3701,10 +3959,10 @@ const ProjectDetailsScreen = () => {
             spacing: { after: 200 }
           })
         )
-  
+
         sectionNumber++
       })
-  
+
       return sections
     }
 
@@ -3748,38 +4006,38 @@ const ProjectDetailsScreen = () => {
     // Determine which dimensions to include for a specific event
     getDimensionsForEvent(eventName, metricName, techSpecDimension) {
       const dimensionsToInclude = new Map()
-  
+
       console.log(`\n=== Processing Event: ${eventName} ===`)
       console.log(`Metric: ${metricName}`)
       console.log(`Tech Spec Dimension: ${techSpecDimension}`)
-  
+
       // ✅ Extract all available dimensions from API response
       const allAvailableDimensions = this.getAllDimensionsFromAPI()
-  
+
       console.log(`Found ${allAvailableDimensions.length} total dimensions:`)
       allAvailableDimensions.forEach(dim => {
         console.log(`  - ${dim.evarName} -> ${dim.dimensionName} (${dim.context})`)
       })
-  
+
       // ✅ Get common dimensions (Form Name, Form Category, Application Status)
       const commonDimensions = this.getCommonDimensions(allAvailableDimensions)
-      
+
       console.log(`\nCommon dimensions found: ${commonDimensions.length}`)
       commonDimensions.forEach(dim => {
         console.log(`  - Adding: ${dim.evarName} -> ${dim.dimensionName}`)
         dimensionsToInclude.set(dim.evarName, dim.dimensionName)
       })
-  
+
       // ✅ Handle special cases based on metric names
       const metricLower = metricName.toLowerCase()
-  
+
       // Handle abandonment cases - should add eVar44 first
       if (metricLower.includes('abandonment') || metricLower.includes('field abandonment')) {
         console.log(`\nProcessing abandonment event...`)
         const abandonmentEVar = this.findEVarByContext(allAvailableDimensions, [
           'abandonment', 'step progress', 'form progress', 'field abandonment'
         ])
-  
+
         if (abandonmentEVar) {
           console.log(`Found abandonment eVar: ${abandonmentEVar.evarName} -> ${abandonmentEVar.dimensionName}`)
           // Create new map with abandonment eVar first
@@ -3794,14 +4052,14 @@ const ProjectDetailsScreen = () => {
           return temp
         }
       }
-  
+
       // Handle validation error cases - should add eVar47 first
       if (metricLower.includes('validation error') || metricLower.includes('error')) {
         console.log(`\nProcessing validation error event...`)
         const errorEVar = this.findEVarByContext(allAvailableDimensions, [
           'validation error', 'error', 'sign-up mode', 'signup mode'
         ])
-  
+
         if (errorEVar) {
           console.log(`Found error eVar: ${errorEVar.evarName} -> ${errorEVar.dimensionName}`)
           // Create new map with error eVar first
@@ -3816,11 +4074,11 @@ const ProjectDetailsScreen = () => {
           return temp
         }
       }
-  
+
       // ✅ Add any additional eVars found in tech_spec_dimension
       const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
       console.log(`\nFound eVar matches in tech_spec_dimension: ${evarMatches}`)
-  
+
       evarMatches.forEach(evarName => {
         const matchingEVar = allAvailableDimensions.find(item => item.evarName === evarName)
         if (matchingEVar && !dimensionsToInclude.has(evarName)) {
@@ -3828,31 +4086,31 @@ const ProjectDetailsScreen = () => {
           dimensionsToInclude.set(evarName, matchingEVar.dimensionName)
         }
       })
-  
+
       console.log(`\nFinal dimensions to include:`, Array.from(dimensionsToInclude.entries()))
       return dimensionsToInclude
     }
-    
+
     // ✅ Helper function: Extract all dimensions from API response
     getAllDimensionsFromAPI() {
       const allDimensions = []
-  
+
       console.log(`\n=== Extracting dimensions from API ===`)
       console.log(`Processing ${Object.keys(this.completeKpiData).length} KPIs...`)
-  
+
       Object.values(this.completeKpiData).forEach((kpiData, kpiIndex) => {
         console.log(`\nKPI ${kpiIndex + 1}:`, kpiData.kpi_name || 'Unknown')
-        
+
         if (kpiData.dimensions?.data) {
           console.log(`  Found ${kpiData.dimensions.data.length} dimensions`)
-          
+
           kpiData.dimensions.data.forEach((dimension, dimIndex) => {
             const dimensionName = dimension.name || dimension.dimension_name || ''
             console.log(`    Dimension ${dimIndex + 1}: ${dimensionName}`)
-            
+
             if (dimension.evars?.data) {
               console.log(`      Found ${dimension.evars.data.length} eVars`)
-              
+
               dimension.evars.data.forEach((evar, evarIndex) => {
                 const evarData = {
                   evarName: evar.name || '', // e.g., "eVar41"
@@ -3867,7 +4125,7 @@ const ProjectDetailsScreen = () => {
                   whereWhenToSet: evar.where_when_to_set || '',
                   keyNotes: evar.key_notes || ''
                 }
-                
+
                 console.log(`        eVar ${evarIndex + 1}: ${evarData.evarName} -> ${evarData.dimensionName} (${evarData.context})`)
                 allDimensions.push(evarData)
               })
@@ -3879,15 +4137,15 @@ const ProjectDetailsScreen = () => {
           console.log(`  No dimensions data found`)
         }
       })
-  
+
       console.log(`\nTotal dimensions extracted: ${allDimensions.length}`)
       return allDimensions
     }
-    
+
     // ✅ Helper function: Get common dimensions that should appear in most events
     getCommonDimensions(allAvailableDimensions) {
       console.log(`\n=== Finding common dimensions ===`)
-      
+
       // Define patterns for common dimensions based on your API response
       const commonPatterns = [
         { pattern: 'form identification', priority: 1 },
@@ -3897,9 +4155,9 @@ const ProjectDetailsScreen = () => {
         { pattern: 'flow tracking', priority: 3 },
         { pattern: 'application status', priority: 3 }
       ]
-  
+
       const foundDimensions = []
-  
+
       commonPatterns.forEach(({ pattern, priority }) => {
         const matchingDimension = allAvailableDimensions.find(item =>
           item.context.includes(pattern) ||
@@ -3907,30 +4165,30 @@ const ProjectDetailsScreen = () => {
           item.dimensionName.toLowerCase().includes(pattern) ||
           item.adobeAnalyticsName.toLowerCase().includes(pattern)
         )
-  
+
         if (matchingDimension) {
           console.log(`Found common dimension for "${pattern}": ${matchingDimension.evarName} -> ${matchingDimension.dimensionName}`)
           foundDimensions.push({ ...matchingDimension, priority })
         }
       })
-  
+
       // Sort by priority and return
       foundDimensions.sort((a, b) => a.priority - b.priority)
-      
+
       // If no pattern matches found, return first 3 dimensions as fallback
       if (foundDimensions.length === 0) {
         console.log(`No common patterns found, using first 3 dimensions as fallback`)
         return allAvailableDimensions.slice(0, 3)
       }
-  
+
       console.log(`Returning ${foundDimensions.length} common dimensions`)
       return foundDimensions
     }
-    
+
     // ✅ Helper function: Find eVar by context keywords
     findEVarByContext(allAvailableDimensions, contextKeywords) {
       console.log(`\nSearching for eVar with contexts: ${contextKeywords.join(', ')}`)
-      
+
       for (const keyword of contextKeywords) {
         const matchingEVar = allAvailableDimensions.find(item =>
           item.context.includes(keyword.toLowerCase()) ||
@@ -3938,22 +4196,22 @@ const ProjectDetailsScreen = () => {
           item.adobeAnalyticsName.toLowerCase().includes(keyword.toLowerCase()) ||
           item.dimensionName.toLowerCase().includes(keyword.toLowerCase())
         )
-  
+
         if (matchingEVar) {
           console.log(`Found matching eVar for "${keyword}": ${matchingEVar.evarName} -> ${matchingEVar.dimensionName}`)
           return matchingEVar
         }
       }
-  
+
       console.log(`No matching eVar found for contexts: ${contextKeywords.join(', ')}`)
       return null
     }
-    
+
     // ✅ Helper function: Get event-specific dimensions based on event name
     getEventSpecificDimensions(eventName, allAvailableDimensions) {
       const eventSpecificDimensions = []
       const eventLower = eventName.toLowerCase()
-    
+
       // Define event-specific dimension mappings
       const eventDimensionMap = {
         'form': ['form name', 'form category', 'form identification'],
@@ -3962,7 +4220,7 @@ const ProjectDetailsScreen = () => {
         'completion': ['form name', 'application status', 'flow tracking'],
         'validation': ['validation error', 'error name', 'field name']
       }
-    
+
       // Find matching patterns for the event
       Object.entries(eventDimensionMap).forEach(([eventPattern, dimensionPatterns]) => {
         if (eventLower.includes(eventPattern)) {
@@ -3972,30 +4230,30 @@ const ProjectDetailsScreen = () => {
               item.description.includes(pattern) ||
               item.dimensionName.toLowerCase().includes(pattern)
             )
-    
+
             if (matchingDimension && !eventSpecificDimensions.includes(matchingDimension)) {
               eventSpecificDimensions.push(matchingDimension)
             }
           })
         }
       })
-    
+
       return eventSpecificDimensions
     }
-    
+
     // ✅ Helper function: Get dimension name by eVar name (utility function)
     getDimensionNameByEVar(completeKpiData, evarName) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
       const matchingDimension = allDimensions.find(item => item.evarName === evarName)
       return matchingDimension ? matchingDimension.dimensionName : ''
     }
-    
+
     // ✅ Helper function: Get all eVar names for dropdown population
     getAllEVarNames(completeKpiData) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
       return allDimensions.map(item => item.evarName).filter(name => name)
     }
-    
+
     // ✅ Helper function: Get eVar info by name (for dropdown selection)
     getEVarInfo(completeKpiData, evarName) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
