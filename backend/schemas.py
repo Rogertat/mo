@@ -466,3 +466,15 @@ __all__ = [
     'KpiCategoryDetailsCreate',
     'GoalDetailsCreate'
 ]
+
+class KpiRelationshipRequest(BaseModel):
+    kpi_ids: List[int] = Field(..., description="List of KPI IDs to get relationships for")
+    is_active: Optional[bool] = Field(default=True, description="Filter for active status")
+
+    class Config:
+        schema_extra = {
+            "example": {
+                "kpi_ids": [1, 2, 3],
+                "is_active": True
+            }
+        }
