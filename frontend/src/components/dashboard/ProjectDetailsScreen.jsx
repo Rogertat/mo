@@ -171,7 +171,7 @@ const fetchKpiRelationships = async (kpiIds) => {
       // Iterate through each KPI ID in the response data
       Object.entries(data.data).forEach(([kpiIdStr, kpiData]) => {
         const kpiId = parseInt(kpiIdStr)
-        
+
         // Extract KPI info
         if (kpiData.kpi) {
           const kpiItem = {
@@ -221,7 +221,7 @@ const fetchKpiRelationships = async (kpiIds) => {
     dimensionsList.push(...dimensionsMap.values())
 
     console.log(`Returning ${kpiList.length} KPIs, ${metricsList.length} metrics, ${dimensionsList.length} dimensions from relationships API`)
-    
+
     return {
       kpis: kpiList,
       metrics: metricsList,
@@ -294,57 +294,7 @@ const fetchMetricsAndDimensions = async (kpiIds) => {
   }
 }
 
-const fetchCompleteDetails = async (kpiId, projectId) => {
-  try {
-    // Use the relationships endpoint instead
-    const relationshipsData = await fetchKpiRelationships([kpiId])
-    
-    // Transform the relationships data to match the expected format
-    if (relationshipsData && relationshipsData.metrics && relationshipsData.dimensions) {
-      const kpiData = {
-        kpi_id: kpiId,
-        kpi_name: relationshipsData.kpis[0]?.kpi_name || '',
-        metrics: {
-          data: relationshipsData.metrics.filter(m => m.kpi_id === kpiId).map(metric => ({
-            ...metric,
-            name: metric.metric_name,
-            events: {
-              data: metric.events.map(event => ({
-                ...event,
-                event_name: event.name
-              }))
-            }
-          }))
-        },
-        dimensions: {
-          data: relationshipsData.dimensions.filter(d => d.kpi_id === kpiId).map(dimension => ({
-            ...dimension,
-            name: dimension.dimension_name,
-            evars: {
-              data: dimension.evars.map(evar => ({
-                ...evar,
-                evar_name: evar.name
-              }))
-            },
-            properties: {
-              data: dimension.properties.map(prop => ({
-                ...prop,
-                property_name: prop.name
-              }))
-            }
-          }))
-        }
-      }
-      
-      return kpiData
-    }
-    
-    return { metrics: { data: [] }, dimensions: { data: [] } }
-  } catch (error) {
-    console.error(`Error fetching complete details for KPI ${kpiId}:`, error)
-    return { metrics: { data: [] }, dimensions: { data: [] } }
-  }
-}
+
 
 // Enhanced TagInput component with dropdown support and synchronized deletion
 const TagInput = ({
@@ -2850,6 +2800,8 @@ const ProjectDetailsScreen = () => {
 
   const { toasts, addToast, removeToast } = useToast()
 
+  const [relationshipDataCache, setRelationshipDataCache] = useState({})
+
   // Fetch project data
   const { data: projects = [], isLoading: isLoadingProjects } = useQuery({
     queryKey: ["projects"],
@@ -2976,23 +2928,23 @@ const ProjectDetailsScreen = () => {
         setKpis([])
         return
       }
-  
+
       setIsLoadingKpis(true)
       const kpiToCategoryMap = {}
-  
+
       try {
         // Extract category IDs from selected categories
         const categoryIds = selectedCategories.map(category => category.kpi_category_id).filter(id => id)
-  
+
         // Extract goal IDs from selected goals
         const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
-  
+
         if (categoryIds.length > 0 && goalIds.length > 0) {
           // Use the new endpoint structure
           const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
-          
+
           console.log('Fetched KPIs:', fetchedKpis)
-  
+
           // Transform the response to match our expected format
           const transformedKpis = fetchedKpis.map(kpi => ({
             kpi_id: kpi.kpi_id,
@@ -3001,14 +2953,14 @@ const ProjectDetailsScreen = () => {
             kpi_category_id: kpi.kpi_category_id,
             kpi_goal_id: kpi.kpi_goal_id
           }))
-  
+
           // Map each KPI to its parent category
           transformedKpis.forEach((kpi) => {
             if (kpi.kpi_category_id) {
               kpiToCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
             }
           })
-  
+
           setKpis(transformedKpis)
           setKpiCategoryMap(kpiToCategoryMap)
         }
@@ -3016,213 +2968,151 @@ const ProjectDetailsScreen = () => {
         console.error("Error fetching KPIs:", error)
         setKpis([])
       }
-  
+
       setIsLoadingKpis(false)
     }
-  
+
     loadKpis()
   }, [selectedCategories, selectedGoals])
 
-  // Updated useEffect for fetching metrics and dimensions when KPIs are selected
-  useEffect(() => {
-    const loadMetricsAndDimensions = async () => {
-      if (!selectedKPIs.length) {
-        setMetrics([])
-        setDimensions([])
-        return
-      }
-  
-      setIsLoadingMetricsAndDimensions(true)
-      const metricToKpiMap = {}
-      const dimensionToKpiMap = {}
-  
-      try {
-        // Get all KPI IDs
-        const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
-        
-        if (kpiIds.length > 0) {
-          // Use fetchKpiRelationships to get metrics and dimensions
-          const relationshipsData = await fetchKpiRelationships(kpiIds)
-          
-          console.log('Relationships data:', relationshipsData)
-  
-          // Process metrics
-          if (relationshipsData.metrics && relationshipsData.metrics.length > 0) {
-            // Map metrics to their KPIs
-            relationshipsData.metrics.forEach(metric => {
-              if (metric.kpi_id) {
-                metricToKpiMap[metric.metric_id] = metric.kpi_id
+  // ADD this new function
+  const processRelationshipData = (relationshipsData, selectedKPIs) => {
+    const processedData = {}
+    
+    selectedKPIs.forEach(kpi => {
+      const kpiId = kpi.kpi_id
+      
+      // Build structure compatible with existing SelectionSummary component
+      processedData[kpiId] = {
+        kpi_name: kpi.kpi_name,
+        kpi_id: kpiId,
+        metrics: {
+          data: relationshipsData.metrics
+            .filter(m => m.kpi_id === kpiId)
+            .map(metric => ({
+              ...metric,
+              name: metric.metric_name,
+              events: {
+                data: metric.events.map(event => ({
+                  ...event,
+                  event_name: event.name,
+                  name: event.name
+                }))
               }
-            })
-            
-            setMetrics(relationshipsData.metrics)
-            setSelectedMetrics(relationshipsData.metrics) // Auto-select all
-          } else {
-            setMetrics([])
-            setSelectedMetrics([])
-          }
-  
-          // Process dimensions
-          if (relationshipsData.dimensions && relationshipsData.dimensions.length > 0) {
-            // Map dimensions to their KPIs
-            relationshipsData.dimensions.forEach(dimension => {
-              if (dimension.kpi_id) {
-                dimensionToKpiMap[dimension.dimension_id] = dimension.kpi_id
+            }))
+        },
+        dimensions: {
+          data: relationshipsData.dimensions
+            .filter(d => d.kpi_id === kpiId)
+            .map(dimension => ({
+              ...dimension,
+              name: dimension.dimension_name,
+              evars: {
+                data: dimension.evars.map(evar => ({
+                  ...evar,
+                  evar_name: evar.name,
+                  name: evar.name
+                }))
+              },
+              properties: {
+                data: dimension.properties.map(prop => ({
+                  ...prop,
+                  property_name: prop.name,
+                  name: prop.name
+                }))
               }
-            })
-            
-            setDimensions(relationshipsData.dimensions)
-            setSelectedDimensions(relationshipsData.dimensions) // Auto-select all
-          } else {
-            setDimensions([])
-            setSelectedDimensions([])
-          }
-  
-          // Update the mapping states
-          setMetricKpiMap(metricToKpiMap)
-          setDimensionKpiMap(dimensionToKpiMap)
-  
-          // Also extract events, evars, and props for later use
-          const allEvents = []
-          const allEVars = []
-          const allProps = []
-  
-          // Extract events from metrics
-          relationshipsData.metrics.forEach(metric => {
-            if (metric.events && Array.isArray(metric.events)) {
-              metric.events.forEach(event => {
-                const eventName = event.name || ''
-                if (eventName && !allEvents.includes(eventName)) {
-                  allEvents.push(eventName)
-                }
-              })
-            }
-          })
-  
-          // Extract evars and props from dimensions
-          relationshipsData.dimensions.forEach(dimension => {
-            if (dimension.evars && Array.isArray(dimension.evars)) {
-              dimension.evars.forEach(evar => {
-                const evarName = evar.name || ''
-                if (evarName && !allEVars.includes(evarName)) {
-                  allEVars.push(evarName)
-                }
-              })
-            }
-  
-            if (dimension.properties && Array.isArray(dimension.properties)) {
-              dimension.properties.forEach(prop => {
-                const propName = prop.name || ''
-                if (propName && !allProps.includes(propName)) {
-                  allProps.push(propName)
-                }
-              })
-            }
-          })
-  
-          // Update the event, evar, and prop states
-          setSelectedEvents(allEvents)
-          setSelectedEVars(allEVars)
-          setSelectedProps(allProps)
+            }))
         }
-      } catch (error) {
-        console.error("Error fetching metrics and dimensions:", error)
-        setMetrics([])
-        setDimensions([])
-        setSelectedMetrics([])
-        setSelectedDimensions([])
-      }
-  
-      setIsLoadingMetricsAndDimensions(false)
-    }
-  
-    loadMetricsAndDimensions()
-  }, [selectedKPIs])
-
-  // Extract events, eVars, and props from complete details
-  const extractDetailsData = (completeData) => {
-    const allEvents = []
-    const allEVars = []
-    const allProps = []
-
-    Object.values(completeData).forEach((kpiData) => {
-      // Extract events from metrics
-      if (kpiData.metrics && kpiData.metrics.data) {
-        kpiData.metrics.data.forEach((metric) => {
-          if (metric.events && metric.events.data) {
-            metric.events.data.forEach((event) => {
-              const eventName = event.event_name || event.name || ""
-              if (eventName && !allEvents.includes(eventName)) {
-                allEvents.push(eventName)
-              }
-            })
-          }
-        })
-      }
-
-      // Extract eVars and props from dimensions
-      if (kpiData.dimensions && kpiData.dimensions.data) {
-        kpiData.dimensions.data.forEach((dimension) => {
-          // Extract eVars
-          if (dimension.evars && dimension.evars.data) {
-            dimension.evars.data.forEach((evar) => {
-              const evarName = evar.evar_name || evar.name || ""
-              if (evarName && !allEVars.includes(evarName)) {
-                allEVars.push(evarName)
-              }
-            })
-          }
-
-          // Extract props
-          if (dimension.properties && dimension.properties.data) {
-            dimension.properties.data.forEach((property) => {
-              const propName = property.property_name || property.name || ""
-              if (propName && !allProps.includes(propName)) {
-                allProps.push(propName)
-              }
-            })
-          }
-        })
       }
     })
-
-    return { allEvents, allEVars, allProps }
+    
+    return processedData
   }
 
-  // Fetch complete details for all selected KPIs
-  const loadCompleteDetails = async () => {
-    if (!selectedKPIs.length) return {}
-
-    setIsLoadingCompleteDetails(true)
-    const detailsData = {}
-
-    try {
-      for (const kpi of selectedKPIs) {
-        const kpiId = kpi.kpi_id
-        if (kpiId) {
-          try {
-            const details = await fetchCompleteDetails(kpiId, projectId)
-            if (details) {
-              detailsData[kpiId] = details
-            }
-          } catch (error) {
-            console.error(`Error fetching complete details for KPI ${kpiId}:`, error)
-          }
-        }
-      }
-      // Extract events, eVars, and props from complete details
-      const { allEvents, allEVars, allProps } = extractDetailsData(detailsData)
-      // Update state with extracted data
-      setSelectedEvents(allEvents)
-      setSelectedEVars(allEVars)
-      setSelectedProps(allProps)
-    } catch (error) {
-      console.error("Error in loadCompleteDetails:", error)
+  // Updated useEffect for fetching metrics and dimensions when KPIs are selected
+  // MODIFY the useEffect where you process relationshipsData
+useEffect(() => {
+  const loadMetricsAndDimensions = async () => {
+    if (!selectedKPIs.length) {
+      setMetrics([])
+      setDimensions([])
+      return
     }
 
-    setIsLoadingCompleteDetails(false)
-    return detailsData
+    setIsLoadingMetricsAndDimensions(true)
+    const metricToKpiMap = {}
+    const dimensionToKpiMap = {}
+
+    try {
+      const kpiIds = selectedKPIs.map(kpi => kpi.kpi_id).filter(id => id)
+      
+      if (kpiIds.length > 0) {
+        const relationshipsData = await fetchKpiRelationships(kpiIds)
+        
+        // Store the raw relationship data
+        setRelationshipDataCache(relationshipsData)
+        
+        // Process and cache the complete data structure FIRST
+        const processedCompleteData = processRelationshipData(relationshipsData, selectedKPIs)
+        setCompleteKpiData(processedCompleteData)
+        
+        // Extract ALL available events, eVars, and props from complete relationship data
+        const { allEvents, allEVars, allProps } = extractAllItemsFromRelationships(relationshipsData)
+        
+        // Process metrics and dimensions (existing code)
+        if (relationshipsData.metrics && relationshipsData.metrics.length > 0) {
+          relationshipsData.metrics.forEach(metric => {
+            if (metric.kpi_id) {
+              metricToKpiMap[metric.metric_id] = metric.kpi_id
+            }
+          })
+          setMetrics(relationshipsData.metrics)
+          setSelectedMetrics(relationshipsData.metrics)
+        } else {
+          setMetrics([])
+          setSelectedMetrics([])
+        }
+
+        if (relationshipsData.dimensions && relationshipsData.dimensions.length > 0) {
+          relationshipsData.dimensions.forEach(dimension => {
+            if (dimension.kpi_id) {
+              dimensionToKpiMap[dimension.dimension_id] = dimension.kpi_id
+            }
+          })
+          setDimensions(relationshipsData.dimensions)
+          setSelectedDimensions(relationshipsData.dimensions)
+        } else {
+          setDimensions([])
+          setSelectedDimensions([])
+        }
+
+        setMetricKpiMap(metricToKpiMap)
+        setDimensionKpiMap(dimensionToKpiMap)
+        
+        // Update the event, evar, and prop states with ALL available items
+        setSelectedEvents(allEvents)
+        setSelectedEVars(allEVars)
+        setSelectedProps(allProps)
+      }
+    } catch (error) {
+      console.error("Error fetching metrics and dimensions:", error)
+      setMetrics([])
+      setDimensions([])
+      setSelectedMetrics([])
+      setSelectedDimensions([])
+    }
+
+    setIsLoadingMetricsAndDimensions(false)
   }
+
+  loadMetricsAndDimensions()
+}, [selectedKPIs])
+
+  // Extract events, eVars, and props from complete details
+
+
+  // Fetch complete details for all selected KPIs
+
 
   // Get background color class based on the goal
   const getLeftBorderClass = (itemId, itemType) => {
@@ -3304,61 +3194,61 @@ const ProjectDetailsScreen = () => {
   const handleGoalToggle = (goal) => {
     const goalColor = goalColorMap[goal.id]
     console.log(`Goal "${goal.name}" clicked - Color: ${goalColor}`)
-  
+
     let newSelectedGoals
-  
+
     // Check if we're unchecking
     const isUnchecking = selectedGoals.some((g) => g.id === goal.id)
-  
+
     if (isUnchecking) {
       // Remove this goal
       newSelectedGoals = selectedGoals.filter((g) => g.id !== goal.id)
-  
+
       // Find categories that belong to this goal and filter them out
       const categoriesToRemove = selectedCategories.filter((category) => {
         const categoryGoalId = categoryGoalMap[category.kpi_category_id]
         return categoryGoalId === goal.id
       })
-      
+
       const categoryIdsToRemove = categoriesToRemove.map(c => c.kpi_category_id)
-      
+
       // Remove categories
       const newSelectedCategories = selectedCategories.filter((category) => {
         const categoryGoalId = categoryGoalMap[category.kpi_category_id]
         return categoryGoalId !== goal.id
       })
-  
+
       // Find KPIs that belong to the removed categories
       const kpisToRemove = selectedKPIs.filter((kpi) => {
         const categoryId = kpiCategoryMap[kpi.kpi_id]
         return categoryIdsToRemove.includes(categoryId)
       })
-      
+
       const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
-      
+
       // Remove KPIs
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
         const categoryId = kpiCategoryMap[kpi.kpi_id]
         return !categoryIdsToRemove.includes(categoryId)
       })
-  
+
       // Remove metrics that belong to removed KPIs
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         const kpiId = metricKpiMap[metric.metric_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
-  
+
       // Remove dimensions that belong to removed KPIs
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         const kpiId = dimensionKpiMap[dimension.dimension_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
-  
+
       // Clear events, eVars, and props related to removed items
       const newSelectedEvents = []
       const newSelectedEVars = []
       const newSelectedProps = []
-  
+
       // Update all states
       setSelectedCategories(newSelectedCategories)
       setSelectedKPIs(newSelectedKPIs)
@@ -3367,7 +3257,7 @@ const ProjectDetailsScreen = () => {
       setSelectedEvents(newSelectedEvents)
       setSelectedEVars(newSelectedEVars)
       setSelectedProps(newSelectedProps)
-      
+
       // Clear from localStorage
       try {
         localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
@@ -3379,10 +3269,10 @@ const ProjectDetailsScreen = () => {
       // Just add this goal to selection
       newSelectedGoals = [...selectedGoals, goal]
     }
-  
+
     // Update goals selection
     setSelectedGoals(newSelectedGoals)
-  
+
     // Store selected goals in localStorage
     try {
       localStorage.setItem("selectedGoals", JSON.stringify(newSelectedGoals))
@@ -3439,43 +3329,43 @@ const ProjectDetailsScreen = () => {
   // Updated handleCategoryToggle function with localStorage persistence
   const handleCategoryToggle = (category) => {
     let newSelectedCategories
-  
+
     // Check if we're unchecking
     const isUnchecking = selectedCategories.some((c) => c.kpi_category_id === category.kpi_category_id)
-  
+
     if (isUnchecking) {
       // Remove this category
       newSelectedCategories = selectedCategories.filter((c) => c.kpi_category_id !== category.kpi_category_id)
-  
+
       // Find KPIs that belong to this category
       const kpisToRemove = selectedKPIs.filter((kpi) => {
         return kpiCategoryMap[kpi.kpi_id] === category.kpi_category_id
       })
-      
+
       const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
-      
+
       // Remove KPIs
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
         return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id
       })
-  
+
       // Remove metrics that belong to removed KPIs
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         const kpiId = metricKpiMap[metric.metric_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
-  
+
       // Remove dimensions that belong to removed KPIs
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         const kpiId = dimensionKpiMap[dimension.dimension_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
-  
+
       // Clear events, eVars, and props if no KPIs remain
       const newSelectedEvents = newSelectedKPIs.length > 0 ? selectedEvents : []
       const newSelectedEVars = newSelectedKPIs.length > 0 ? selectedEVars : []
       const newSelectedProps = newSelectedKPIs.length > 0 ? selectedProps : []
-  
+
       // Update all states
       setSelectedKPIs(newSelectedKPIs)
       setSelectedMetrics(newSelectedMetrics)
@@ -3483,7 +3373,7 @@ const ProjectDetailsScreen = () => {
       setSelectedEvents(newSelectedEvents)
       setSelectedEVars(newSelectedEVars)
       setSelectedProps(newSelectedProps)
-  
+
       // Store updated KPIs in localStorage
       try {
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
@@ -3495,10 +3385,10 @@ const ProjectDetailsScreen = () => {
       // Just add this category to selection
       newSelectedCategories = [...selectedCategories, category]
     }
-  
+
     // Update categories selection
     setSelectedCategories(newSelectedCategories)
-  
+
     // Store selected categories in localStorage
     try {
       localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
@@ -3511,28 +3401,28 @@ const ProjectDetailsScreen = () => {
   // Updated handleKPIToggle function with localStorage persistence
   const handleKPIToggle = (kpi) => {
     let newSelectedKPIs
-  
+
     // Check if we're unchecking
     const isUnchecking = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id)
-  
+
     if (isUnchecking) {
       // Remove this KPI
       newSelectedKPIs = selectedKPIs.filter((k) => k.kpi_id !== kpi.kpi_id)
-  
+
       // Remove metrics that belong to this KPI
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         return metricKpiMap[metric.metric_id] !== kpi.kpi_id
       })
-  
+
       // Remove dimensions that belong to this KPI
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id
       })
-  
+
       // Update metric and dimension states
       setSelectedMetrics(newSelectedMetrics)
       setSelectedDimensions(newSelectedDimensions)
-      
+
       // Clear events, eVars, and props if no KPIs remain
       if (newSelectedKPIs.length === 0) {
         setSelectedEvents([])
@@ -3543,10 +3433,10 @@ const ProjectDetailsScreen = () => {
       // Just add this KPI to selection
       newSelectedKPIs = [...selectedKPIs, kpi]
     }
-  
+
     // Update KPIs selection
     setSelectedKPIs(newSelectedKPIs)
-  
+
     // Store selected KPIs in localStorage
     try {
       localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
@@ -5869,9 +5759,64 @@ const ProjectDetailsScreen = () => {
       }
     }
   }
+
+  // ADD this new function
+const extractAllItemsFromRelationships = (relationshipsData) => {
+  const allEvents = []
+  const allEVars = []
+  const allProps = []
+
+  console.log('Extracting all items from relationships data:', relationshipsData)
+
+  // Extract events from metrics
+  if (relationshipsData.metrics && Array.isArray(relationshipsData.metrics)) {
+    relationshipsData.metrics.forEach(metric => {
+      if (metric.events && Array.isArray(metric.events)) {
+        metric.events.forEach(event => {
+          const eventName = event.name || ''
+          if (eventName && !allEvents.includes(eventName)) {
+            allEvents.push(eventName)
+          }
+        })
+      }
+    })
+  }
+
+  // Extract eVars and props from dimensions
+  if (relationshipsData.dimensions && Array.isArray(relationshipsData.dimensions)) {
+    relationshipsData.dimensions.forEach(dimension => {
+      if (dimension.evars && Array.isArray(dimension.evars)) {
+        dimension.evars.forEach(evar => {
+          const evarName = evar.name || ''
+          if (evarName && !allEVars.includes(evarName)) {
+            allEVars.push(evarName)
+          }
+        })
+      }
+
+      if (dimension.properties && Array.isArray(dimension.properties)) {
+        dimension.properties.forEach(prop => {
+          const propName = prop.name || ''
+          if (propName && !allProps.includes(propName)) {
+            allProps.push(propName)
+          }
+        })
+      }
+    })
+  }
+
+  console.log('Extracted items:', {
+    events: allEvents,
+    eVars: allEVars,
+    props: allProps
+  })
+
+  return { allEvents, allEVars, allProps }
+}
+
+
   // Toggle summary view
   const toggleSummary = async () => {
-    // If going to summary view, validate selections first
     if (!showSummary) {
       // Check if there are any KPIs available first
       if (kpis.length === 0) {
@@ -5882,19 +5827,17 @@ const ProjectDetailsScreen = () => {
         )
         return
       }
-
+  
       // Check if all KPIs are selected
       if (!areAllKPIsSelected()) {
-        const unselectedCount = kpis.length - selectedKPIs.length
         const message = selectedKPIs.length === 0
           ? `Select all ${kpis.length} KPI to continue`
           : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
-
-
+  
         addToast(message, 'error', 500)
-        return // Don't proceed to summary
+        return
       }
-
+  
       // Run the existing validation for other requirements
       const validationErrors = validateSelections(
         selectedGoals,
@@ -5903,24 +5846,20 @@ const ProjectDetailsScreen = () => {
         selectedMetrics,
         selectedDimensions
       )
-
+  
       if (validationErrors.length > 0) {
-        // Show each validation error as a toast
         validationErrors.forEach((error, index) => {
           setTimeout(() => {
             addToast(error, 'warning', 5000)
-          }, index * 200) // Stagger the toasts
+          }, index * 200)
         })
-        return // Don't proceed to summary
+        return
       }
-
-      // If all validations pass, fetch complete KPI details
-      setIsLoadingCompleteDetails(true)
-      const detailsData = await loadCompleteDetails()
-      setCompleteKpiData(detailsData)
-      setIsLoadingCompleteDetails(false)
+  
+      // The completeKpiData is already available from the useEffect
+      // No need to fetch additional data
     }
-
+  
     setShowSummary(!showSummary)
   }
 
@@ -5966,15 +5905,7 @@ const ProjectDetailsScreen = () => {
   const showMetricsAndDimensions = showKpis && selectedKPIs.length > 0
 
   if (showSummary) {
-    if (isLoadingCompleteDetails) {
-      return (
-        <div className="p-6">
-          <div className="flex items-center justify-center h-64">
-            <p className="text-gray-500">Loading complete details...</p>
-          </div>
-        </div>
-      )
-    }
+
 
     return (
       <SelectionSummary
