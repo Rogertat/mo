@@ -3061,6 +3061,13 @@ const ProjectDetailsScreen = () => {
         localStorage.removeItem("selectedCategories")
         localStorage.removeItem("selectedKPIs")
 
+        localStorage.removeItem("selectedMetrics")
+        localStorage.removeItem("selectedDimensions")
+        localStorage.removeItem("selectedEvents")
+        localStorage.removeItem("selectedEVars")
+        localStorage.removeItem("selectedProps")
+        localStorage.removeItem("completeKpiData")
+
         console.log("All stored selections cleared from localStorage on page load")
       } catch (error) {
         console.error("Error clearing localStorage on reload:", error)
@@ -3436,7 +3443,7 @@ const ProjectDetailsScreen = () => {
       }
     }
   }, [selectedProps])
-  
+
   // Store complete KPI data in localStorage
   useEffect(() => {
     if (Object.keys(completeKpiData).length > 0) {
@@ -3462,7 +3469,7 @@ const ProjectDetailsScreen = () => {
             setMetrics(parsedMetrics)
           }
         }
-  
+
         // Load stored dimensions
         const storedDimensions = localStorage.getItem("selectedDimensions")
         if (storedDimensions) {
@@ -3472,65 +3479,65 @@ const ProjectDetailsScreen = () => {
             setDimensions(parsedDimensions)
           }
         }
-  
+
         // Load stored events
         const storedEvents = localStorage.getItem("selectedEvents")
         if (storedEvents) {
           const parsedEvents = JSON.parse(storedEvents)
           setSelectedEvents(parsedEvents)
         }
-  
+
         // Load stored eVars
         const storedEVars = localStorage.getItem("selectedEVars")
         if (storedEVars) {
           const parsedEVars = JSON.parse(storedEVars)
           setSelectedEVars(parsedEVars)
         }
-  
+
         // Load stored props
         const storedProps = localStorage.getItem("selectedProps")
         if (storedProps) {
           const parsedProps = JSON.parse(storedProps)
           setSelectedProps(parsedProps)
         }
-  
+
         // Load stored complete KPI data
         const storedCompleteData = localStorage.getItem("completeKpiData")
         if (storedCompleteData) {
           const parsedCompleteData = JSON.parse(storedCompleteData)
           setCompleteKpiData(parsedCompleteData)
         }
-  
+
         // Load stored mapping data
         const storedCategoryGoalMap = localStorage.getItem("categoryGoalMap")
         if (storedCategoryGoalMap) {
           const parsedCategoryGoalMap = JSON.parse(storedCategoryGoalMap)
           setCategoryGoalMap(parsedCategoryGoalMap)
         }
-  
+
         const storedKpiCategoryMap = localStorage.getItem("kpiCategoryMap")
         if (storedKpiCategoryMap) {
           const parsedKpiCategoryMap = JSON.parse(storedKpiCategoryMap)
           setKpiCategoryMap(parsedKpiCategoryMap)
         }
-  
+
         const storedMetricKpiMap = localStorage.getItem("metricKpiMap")
         if (storedMetricKpiMap) {
           const parsedMetricKpiMap = JSON.parse(storedMetricKpiMap)
           setMetricKpiMap(parsedMetricKpiMap)
         }
-  
+
         const storedDimensionKpiMap = localStorage.getItem("dimensionKpiMap")
         if (storedDimensionKpiMap) {
           const parsedDimensionKpiMap = JSON.parse(storedDimensionKpiMap)
           setDimensionKpiMap(parsedDimensionKpiMap)
         }
-  
+
       } catch (error) {
         console.error("Error loading stored data:", error)
       }
     }
-  
+
     loadStoredData()
   }, [])
 
@@ -3561,14 +3568,14 @@ const ProjectDetailsScreen = () => {
       const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
 
       console.log('Using stored data for save:', {
-        goals: storedGoals.length,
-        categories: storedCategories.length,
-        kpis: storedKPIs.length,
-        metrics: storedMetrics.length,
-        dimensions: storedDimensions.length,
-        events: storedEvents.length,
-        evars: storedEVars.length,
-        props: storedProps.length
+        goals: storedGoals,
+        categories: storedCategories,
+        kpis: storedKPIs,
+        metrics: storedMetrics,
+        dimensions: storedDimensions,
+        events: storedEvents,
+        evars: storedEVars,
+        props: storedProps
       })
 
       // Build the complete details structure using localStorage data
@@ -3601,38 +3608,63 @@ const ProjectDetailsScreen = () => {
                       const metricKpiId = metricKpiMap[metric.metric_id]
                       return metricKpiId === kpi.kpi_id
                     })
-                    .map(metric => ({
-                      metric_id: metric.metric_id,
-                      metric_name: metric.metric_name,
-                      events: metric.events?.map(event => ({
-                        event_id: event.id || null,
-                        event_name: event.name || event.event_name || ""
-                      })) || []
-                    })),
+                    .map(metric => {
+                      // Get events from the metric's events array
+                      let metricEvents = []
+
+                      if (metric.events && Array.isArray(metric.events)) {
+                        metricEvents = metric.events.map(event => ({
+                          event_id: event.id || event.event_id || null,
+                          event_name: event.name || event.event_name || ""
+                        }))
+                      }
+
+                      return {
+                        metric_id: metric.metric_id,
+                        metric_name: metric.metric_name,
+                        events: metricEvents
+                      }
+                    }),
                   dimensions: storedDimensions
                     .filter(dimension => {
                       // Only include dimensions that belong to this KPI
                       const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
                       return dimensionKpiId === kpi.kpi_id
                     })
-                    .map(dimension => ({
-                      dimension_id: dimension.dimension_id,
-                      dimension_name: dimension.dimension_name,
-                      evars: dimension.evars?.map(evar => ({
-                        evar_id: evar.id || null,
-                        evar_name: evar.name || evar.evar_name || ""
-                      })) || [],
-                      properties: dimension.properties?.map(property => ({
-                        property_id: property.id || null,
-                        property_name: property.name || property.property_name || ""
-                      })) || []
-                    }))
+                    .map(dimension => {
+                      // Get eVars and props
+                      let dimensionEvars = []
+                      let dimensionProps = []
+
+                      // Check if dimension has evars array
+                      if (dimension.evars && Array.isArray(dimension.evars)) {
+                        dimensionEvars = dimension.evars.map(evar => ({
+                          evar_id: evar.id || evar.evar_id || null,
+                          evar_name: evar.name || evar.evar_name || ""
+                        }))
+                      }
+
+                      // Check if dimension has properties array
+                      if (dimension.properties && Array.isArray(dimension.properties)) {
+                        dimensionProps = dimension.properties.map(property => ({
+                          property_id: property.id || property.property_id || null,
+                          property_name: property.name || property.property_name || ""
+                        }))
+                      }
+
+                      return {
+                        dimension_id: dimension.dimension_id,
+                        dimension_name: dimension.dimension_name,
+                        evars: dimensionEvars,
+                        properties: dimensionProps
+                      }
+                    })
                 }))
             }))
         }))
       }
 
-      console.log('Saving complete details from localStorage:', completeDetailsData)
+      console.log('Saving complete details from localStorage:', JSON.stringify(completeDetailsData, null, 2))
 
       // Make the API call
       const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
@@ -6205,19 +6237,54 @@ const ProjectDetailsScreen = () => {
 
   // Toggle summary view
   const toggleSummary = async () => {
+    // If going to summary view, validate selections first
     if (!showSummary) {
-      // Check localStorage data instead of state
-      if (!checkCanShowSummary()) {
+      // Check if there are any KPIs available first
+      if (kpis.length === 0) {
         addToast(
-          'Required data not found. Please ensure you have completed all selections.',
+          'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
           'error',
           5000
         )
         return
       }
 
-      // Additional validation can be added here if needed
-      console.log('All required data found in localStorage, showing summary')
+      // Check if all KPIs are selected
+      if (!areAllKPIsSelected()) {
+        const unselectedCount = kpis.length - selectedKPIs.length
+        const message = selectedKPIs.length === 0
+          ? `Select all ${kpis.length} KPI to continue`
+          : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
+
+
+        addToast(message, 'error', 500)
+        return // Don't proceed to summary
+      }
+
+      // Run the existing validation for other requirements
+      const validationErrors = validateSelections(
+        selectedGoals,
+        selectedCategories,
+        selectedKPIs,
+        selectedMetrics,
+        selectedDimensions
+      )
+
+      if (validationErrors.length > 0) {
+        // Show each validation error as a toast
+        validationErrors.forEach((error, index) => {
+          setTimeout(() => {
+            addToast(error, 'warning', 5000)
+          }, index * 200) // Stagger the toasts
+        })
+        return // Don't proceed to summary
+      }
+
+      // If all validations pass, fetch complete KPI details
+      // setIsLoadingCompleteDetails(true)
+      // const detailsData = await loadCompleteDetails()
+      // setCompleteKpiData(detailsData)
+      // setIsLoadingCompleteDetails(false)
     }
 
     setShowSummary(!showSummary)
@@ -6320,11 +6387,7 @@ const ProjectDetailsScreen = () => {
           <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
           <button
             onClick={toggleSummary}
-            disabled={!hasRequiredDataInStorage()}
-            className={`text-sm py-2 px-3 rounded-md transition-colors ${hasRequiredDataInStorage()
-                ? "bg-black text-white hover:bg-gray-800"
-                : "bg-gray-300 text-gray-500 cursor-not-allowed"
-              }`}
+            className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
           >
             {showSummary ? "Back" : "Preview"}
           </button>
