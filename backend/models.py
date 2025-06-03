@@ -1,6 +1,6 @@
-from sqlmodel import SQLModel, Field, Relationship
+from sqlmodel import SQLModel, Field, Relationship, Column, JSON
+from typing import Optional, List, Dict
 from datetime import datetime
-from typing import Optional, List
 import warnings
 
 # Suppress bcrypt warnings
@@ -191,7 +191,7 @@ class EventDB(SQLModel, table=True):
     tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
     datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
     datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
-    datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
@@ -383,7 +383,7 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event_tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
-    event_datalayer_path: Optional[str] = Field(default=None, max_length=255)
+    event_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     event_unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     
     # eVar details with foreign key
@@ -412,3 +412,21 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
 
     # Add this to models.py
 
+# Project Complete details
+class ProjectCompleteDetailsDB(SQLModel, table=True):
+    __tablename__ = "project_complete_details"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_title: str
+    project_data: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    project_details: Optional[Dict] = Field(
+        default=None, 
+        sa_column=Column(JSON)
+    )
+    created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    updated_date: Optional[datetime] = Field(default=None) 
+    
