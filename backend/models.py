@@ -429,4 +429,5 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
     )
     created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
     updated_date: Optional[datetime] = Field(default=None) 
+    is_active: bool = Field(default=True)
     
