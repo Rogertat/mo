@@ -1,22 +1,26 @@
 from sqlmodel import create_engine, Session, SQLModel, text
 import urllib.parse
 import warnings
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Suppress bcrypt warnings
 warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # MySQL Configuration - Single database setup
 MYSQL_CONFIG = {
-#    'host': '10.100.21.159',
-#    'user': 'francis',
-#    'password': 'Francis$531',  # Update this with your actual MySQL password
-#    'database': 'acc_xdr',
-#    'port': 3301
-     'host': ${DB_HOST},
-     'user': ${DB_USER},
-     'password': ${DB_PASSWORD},  # Update this with your actual MySQL password
-     'database': ${DB_NAME},
-     'port': ${DB_PORT}
+#     'host': ${DB_HOST},
+#     'user': ${DB_USER},
+#     'password': ${DB_PASSWORD},  # Update this with your actual MySQL password
+#     'database': ${DB_NAME},
+#     'port': ${DB_PORT}
+     'host': os.getenv('DB_HOST'),
+     'user': os.getenv('DB_USER'),
+     'password': os.getenv('DB_PASSWORD'),  # Update this with your actual MySQL password
+     'database': os.getenv('DB_NAME'),
+     'port': os.getenv('DB_PORT')
 
 }
 
