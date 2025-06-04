@@ -32,7 +32,9 @@ from schemas import (
     MetricDetailsCreate,
     KpiDetailsCreate,
     KpiCategoryDetailsCreate,
-    GoalDetailsCreate
+    GoalDetailsCreate, 
+    KpiRelationshipRequest,
+    ProjectStatusUpdate
 )
 
 
@@ -1850,6 +1852,7 @@ def create_or_update_project_complete_details(
     project_details: ProjectCompleteDetailsCreate = Body(..., 
         example={
             "project_title": "Aircraft Traffic Analytics",
+            "is_active": True,
             "goals": [
                 {
                     "goal_id": 1,
@@ -2137,4 +2140,317 @@ def get_project_hierarchy_summary(
         "project_id": project_id,
         "project_title": complete_details.project_title,
         "hierarchy_summary": hierarchy_summary
+    }
+    
+@router.patch("/projects/{project_id}/status", response_model=Dict, tags=["Project Status"])
+def update_project_complete_details_status(
+    project_id: int,
+    status: ProjectStatusUpdate,
+    db: Session = Depends(get_db)
+):
+    """
+    Update project complete details status
+    
+    - Send is_active: false to reset/clear project data
+    - Send is_active: true to reactivate project (data remains cleared until new data is added)
+    """
+    # Verify project exists
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    try:
+        # Check for existing complete details
+        statement = select(ProjectCompleteDetailsDB).where(
+            ProjectCompleteDetailsDB.project_id == project_id
+        )
+        existing_details = db.exec(statement).first()
+        
+        if existing_details:
+            # Update existing record
+            old_status = existing_details.is_active
+            existing_details.is_active = status.is_active
+            existing_details.updated_date = datetime.utcnow()
+            
+            if not status.is_active:
+                # Clear/reset project data when set to inactive
+                existing_details.project_data = None
+                existing_details.project_details = None
+                message = "Project data cleared and set to inactive"
+            else:
+                message = "Project reactivated (data remains cleared until new data is provided)"
+            
+            db.add(existing_details)
+            action = "updated"
+            
+        else:
+            # Create new record if doesn't exist
+            new_details = ProjectCompleteDetailsDB(
+                project_id=project_id,
+                project_title=project.title or f"Project {project_id}",
+                project_data=None if not status.is_active else None,
+                project_details=None if not status.is_active else None,
+                is_active=status.is_active
+            )
+            db.add(new_details)
+            action = "created"
+            message = f"Project record {action} with status: {'active' if status.is_active else 'inactive'}"
+        
+        # Commit changes
+        db.commit()
+        
+        return {
+            "success": True,
+            "message": message,
+            "project_id": project_id,
+            "is_active": status.is_active,
+            "action": action,
+            "data_cleared": not status.is_active
+        }
+    
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
+    
+@router.post("/kpis/relationships", response_model=Dict, tags=["KPI Relationships"])
+def get_kpis_hierarchical_relationships(
+    request: KpiRelationshipRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Get hierarchical relationships for KPIs for frontend rendering:
+    - KPI → Metrics → Events
+    - KPI → Dimensions → eVars & Properties
+    
+    This endpoint only retrieves data from existing relationships,
+    does not store anything in the database.
+    """
+    
+    if not request.kpi_ids:
+        raise HTTPException(status_code=400, detail="At least one KPI ID is required")
+    
+    # Verify KPIs exist
+    existing_kpis = db.query(KpiDB).filter(KpiDB.id.in_(request.kpi_ids)).all()
+    found_kpi_ids = [kpi.id for kpi in existing_kpis]
+    
+    missing_kpi_ids = [kpi_id for kpi_id in request.kpi_ids if kpi_id not in found_kpi_ids]
+    if missing_kpi_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following KPI IDs were not found: {missing_kpi_ids}"
+        )
+    
+    # Create KPI lookup dictionary
+    kpi_dict = {kpi.id: {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in existing_kpis}
+    
+    results = {}
+    
+    for kpi_id in found_kpi_ids:
+        kpi_info = kpi_dict[kpi_id]
+        
+        # Get Metrics for this KPI
+        metric_query = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
+        if request.is_active is not None:
+            metric_query = metric_query.filter(MapKpiMetricDB.is_active == request.is_active)
+        
+        metric_mappings = metric_query.all()
+        metric_ids = [mapping.metric_id_bigint for mapping in metric_mappings]
+        
+        metrics_with_events = []
+        if metric_ids:
+            metrics = db.query(MetricDB).filter(MetricDB.id.in_(metric_ids)).all()
+            
+            for metric in metrics:
+                # Get events for this metric
+                event_query = db.query(MapMetricEventDB).filter(
+                    MapMetricEventDB.metric_id_bigint == metric.id
+                )
+                if request.is_active is not None:
+                    event_query = event_query.filter(MapMetricEventDB.is_active == request.is_active)
+                
+                event_mappings = event_query.all()
+                event_ids = [mapping.event_id_bigint for mapping in event_mappings]
+                
+                events = []
+                if event_ids:
+                    event_entities = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
+                    
+                    for event in event_entities:
+                        event_data = {
+                            "id": event.id,
+                            "name": event.name,
+                            "is_active": event.is_active
+                        }
+                        
+                        # Add all available event fields
+                        if event.Context:
+                            event_data["context"] = event.Context
+                        if event.Adobe_Analytics_Name:
+                            event_data["adobe_analytics_name"] = event.Adobe_Analytics_Name
+                        if event.Status:
+                            event_data["status"] = event.Status
+                        if event.Platforms:
+                            event_data["platforms"] = event.Platforms
+                        if event.Description:
+                            event_data["description"] = event.Description
+                        if event.WhereWhenToSet:
+                            event_data["where_when_to_set"] = event.WhereWhenToSet
+                        if event.SetExample:
+                            event_data["set_example"] = event.SetExample
+                        if event.KeyNotes:
+                            event_data["key_notes"] = event.KeyNotes
+                        if event.Type:
+                            event_data["type"] = event.Type
+                        if event.visibility:
+                            event_data["visibility"] = event.visibility
+                        if event.tech_spec_trigger:
+                            event_data["tech_spec_trigger"] = event.tech_spec_trigger
+                        if event.tech_spec_metric:
+                            event_data["tech_spec_metric"] = event.tech_spec_metric
+                        if event.tech_spec_dimension:
+                            event_data["tech_spec_dimension"] = event.tech_spec_dimension
+                        if event.datalayer_trigger:
+                            event_data["datalayer_trigger"] = event.datalayer_trigger
+                        if event.datalayer_event_name:
+                            event_data["datalayer_event_name"] = event.datalayer_event_name
+                        if event.datalayer_path:
+                            event_data["datalayer_path"] = event.datalayer_path
+                        if event.unique_event_recording:
+                            event_data["unique_event_recording"] = event.unique_event_recording
+                        
+                        events.append(event_data)
+                
+                metrics_with_events.append({
+                    "id": metric.id,
+                    "name": metric.name,
+                    "is_active": metric.is_active,
+                    "events": events
+                })
+        
+        # Get Dimensions for this KPI
+        dimension_query = db.query(MapKpiDimensionDB).filter(MapKpiDimensionDB.kpi_id_bigint == kpi_id)
+        if request.is_active is not None:
+            dimension_query = dimension_query.filter(MapKpiDimensionDB.is_active == request.is_active)
+        
+        dimension_mappings = dimension_query.all()
+        dimension_ids = [mapping.dimension_id_bigint for mapping in dimension_mappings]
+        
+        dimensions_with_evars_props = []
+        if dimension_ids:
+            dimensions = db.query(DimensionDB).filter(DimensionDB.id.in_(dimension_ids)).all()
+            
+            for dimension in dimensions:
+                # Get eVars for this dimension
+                evar_query = db.query(MapDimensionEvarDB).filter(
+                    MapDimensionEvarDB.dimension_id_bigint == dimension.id
+                )
+                if request.is_active is not None:
+                    evar_query = evar_query.filter(MapDimensionEvarDB.is_active == request.is_active)
+                
+                evar_mappings = evar_query.all()
+                evar_ids = [mapping.evar_id_bigint for mapping in evar_mappings]
+                
+                evars = []
+                if evar_ids:
+                    evar_entities = db.query(EvarDB).filter(EvarDB.id.in_(evar_ids)).all()
+                    
+                    for evar in evar_entities:
+                        evar_data = {
+                            "id": evar.id,
+                            "name": evar.name,
+                            "is_active": evar.is_active
+                        }
+                        
+                        # Add all available eVar fields
+                        if evar.Context:
+                            evar_data["context"] = evar.Context
+                        if evar.Adobe_Analytics_Name:
+                            evar_data["adobe_analytics_name"] = evar.Adobe_Analytics_Name
+                        if evar.Status:
+                            evar_data["status"] = evar.Status
+                        if evar.Expiration:
+                            evar_data["expiration"] = evar.Expiration
+                        if evar.Platforms:
+                            evar_data["platforms"] = evar.Platforms
+                        if evar.Description:
+                            evar_data["description"] = evar.Description
+                        if evar.WhereWhenToSet:
+                            evar_data["where_when_to_set"] = evar.WhereWhenToSet
+                        if evar.SetExample:
+                            evar_data["set_example"] = evar.SetExample
+                        if evar.KeyNotes:
+                            evar_data["key_notes"] = evar.KeyNotes
+                        if evar.allocation:
+                            evar_data["allocation"] = evar.allocation
+                        if evar.type:
+                            evar_data["type"] = evar.type
+                        
+                        evars.append(evar_data)
+                
+                # Get Properties for this dimension
+                property_query = db.query(MapDimensionPropertyDB).filter(
+                    MapDimensionPropertyDB.dimension_id_bigint == dimension.id
+                )
+                if request.is_active is not None:
+                    property_query = property_query.filter(MapDimensionPropertyDB.is_active == request.is_active)
+                
+                property_mappings = property_query.all()
+                property_ids = [mapping.property_id_bigint for mapping in property_mappings]
+                
+                properties = []
+                if property_ids:
+                    property_entities = db.query(PropertyDB).filter(PropertyDB.id.in_(property_ids)).all()
+                    
+                    for prop in property_entities:
+                        prop_data = {
+                            "id": prop.id,
+                            "name": prop.name,
+                            "is_active": prop.is_active
+                        }
+                        
+                        # Add all available property fields
+                        if prop.Context:
+                            prop_data["context"] = prop.Context
+                        if prop.Adobe_Analytics_Name:
+                            prop_data["adobe_analytics_name"] = prop.Adobe_Analytics_Name
+                        if prop.Status:
+                            prop_data["status"] = prop.Status
+                        if prop.Platforms:
+                            prop_data["platforms"] = prop.Platforms
+                        if prop.Description:
+                            prop_data["description"] = prop.Description
+                        if prop.WhereWhenToSet:
+                            prop_data["where_when_to_set"] = prop.WhereWhenToSet
+                        if prop.SetExample:
+                            prop_data["set_example"] = prop.SetExample
+                        if prop.KeyNotes:
+                            prop_data["key_notes"] = prop.KeyNotes
+                        if prop.ReportsAndAnalytics:
+                            prop_data["reports_and_analytics"] = prop.ReportsAndAnalytics
+                        if prop.Path:
+                            prop_data["path"] = prop.Path
+                        
+                        properties.append(prop_data)
+                
+                dimensions_with_evars_props.append({
+                    "id": dimension.id,
+                    "name": dimension.name,
+                    "is_active": dimension.is_active,
+                    "evars": evars,
+                    "properties": properties
+                })
+        
+        # Store results for this KPI
+        results[str(kpi_id)] = {
+            "kpi": kpi_info,
+            "metrics": metrics_with_events,
+            "dimensions": dimensions_with_evars_props
+        }
+    
+    return {
+        "success": True,
+        "requested_kpi_count": len(request.kpi_ids),
+        "found_kpi_count": len(results),
+        "missing_kpi_ids": missing_kpi_ids,
+        "data": results
     }
