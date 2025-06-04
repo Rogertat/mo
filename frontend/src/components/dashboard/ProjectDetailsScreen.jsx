@@ -3332,6 +3332,10 @@ const ProjectDetailsScreen = () => {
         3000
       )
 
+      setTimeout(() => {
+        navigate({ to: "/projects" })
+      }, 3000);
+
     } catch (error) {
       console.error("Error saving project details:", error)
       addToast(
