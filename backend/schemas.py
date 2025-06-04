@@ -485,6 +485,6 @@ class ProjectStatusUpdate(BaseModel):
     class Config:
         schema_extra = {
             "example": {
-                "is_active": false
+                "is_active": False  # Changed from false to False
             }
         }
