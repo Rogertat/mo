@@ -62,11 +62,8 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
       Object.entries(data.goals).forEach(([goalIdStr, goalData]) => {
         const goalId = parseInt(goalIdStr)
 
-        console.log(`Processing goal ${goalId}:`, goalData.goal_name)
-
         if (goalData.kpi_categories && Array.isArray(goalData.kpi_categories)) {
           goalData.kpi_categories.forEach(category => {
-            console.log(`  - Category: ${category.kpi_category_name} (ID: ${category.kpi_category_id})`)
 
             // Check if category already exists to avoid duplicates
             if (!allCategories.some(existing => existing && existing.kpi_category_id === category.kpi_category_id)) {
@@ -76,14 +73,11 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
             // Map this category to its parent goal
             if (category.kpi_category_id) {
               categoryToGoalMapping[category.kpi_category_id] = goalId
-              console.log(`  - Mapped category ${category.kpi_category_id} to goal ${goalId}`)
             }
           })
         }
       })
     }
-
-    console.log('Final Category to Goal Mapping:', categoryToGoalMapping)
 
     // Return both categories and their goal mapping
     return { categories: allCategories, categoryGoalMap: categoryToGoalMapping }
@@ -134,11 +128,8 @@ const fetchKpiRelationships = async (kpiIds) => {
     const validKpiIds = kpiIdsArray.filter(id => id != null)
 
     if (validKpiIds.length === 0) {
-      console.log('No valid KPI IDs provided')
       return { kpis: [], metrics: [], dimensions: [] }
     }
-
-    console.log('Fetching KPI relationships for KPI IDs:', validKpiIds)
 
     const response = await fetch(`${API_BASE_URL}/kpis/relationships`, {
       method: "POST",
@@ -157,14 +148,12 @@ const fetchKpiRelationships = async (kpiIds) => {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
     }
 
-    console.log('KPI relationships response:', data)
-
     // Extract KPIs, metrics, and dimensions from the response
     const kpiList = []
     const metricsList = []
     const dimensionsList = []
-    const metricsMap = new Map() // To avoid duplicates
-    const dimensionsMap = new Map() // To avoid duplicates
+    const metricsMap = new Map() 
+    const dimensionsMap = new Map() 
 
     if (data.success && data.data) {
       // Iterate through each KPI ID in the response data
@@ -177,7 +166,7 @@ const fetchKpiRelationships = async (kpiIds) => {
             kpi_id: kpiData.kpi.id || kpiId,
             kpi_name: kpiData.kpi.name || '',
             is_active: kpiData.kpi.is_active || true,
-            kpi_category_id: null // This will need to be set from the selected categories
+            kpi_category_id: null 
           }
           kpiList.push(kpiItem)
         }
@@ -190,8 +179,8 @@ const fetchKpiRelationships = async (kpiIds) => {
                 metric_id: metric.id,
                 metric_name: metric.name || '',
                 is_active: metric.is_active || true,
-                kpi_id: kpiId, // Track which KPI this metric belongs to
-                events: metric.events || [] // Include the events array
+                kpi_id: kpiId, 
+                events: metric.events || [] 
               })
             }
           })
@@ -205,9 +194,9 @@ const fetchKpiRelationships = async (kpiIds) => {
                 dimension_id: dimension.id,
                 dimension_name: dimension.name || '',
                 is_active: dimension.is_active || true,
-                kpi_id: kpiId, // Track which KPI this dimension belongs to
-                evars: dimension.evars || [], // Include the evars array
-                properties: dimension.properties || [] // Include the properties array
+                kpi_id: kpiId, 
+                evars: dimension.evars || [], 
+                properties: dimension.properties || [] 
               })
             }
           })
@@ -218,8 +207,6 @@ const fetchKpiRelationships = async (kpiIds) => {
     // Convert maps to arrays
     metricsList.push(...metricsMap.values())
     dimensionsList.push(...dimensionsMap.values())
-
-    console.log(`Returning ${kpiList.length} KPIs, ${metricsList.length} metrics, ${dimensionsList.length} dimensions from relationships API`)
 
     return {
       kpis: kpiList,
@@ -257,308 +244,6 @@ const saveProjectCompleteDetails = async (projectId, completeDetailsData) => {
   }
 }
 
-
-const fetchMetricsAndDimensions = async (kpiIds) => {
-  try {
-    // Convert single kpiId to array if needed
-    const kpiIdsArray = Array.isArray(kpiIds) ? kpiIds : [kpiIds]
-
-    const response = await fetch(`${API_BASE_URL}/kpis/metrics-and-dimensions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(kpiIdsArray),
-    })
-
-    const data = await response.json()
-
-    if (!response.ok) {
-      throw new Error(data.message || `HTTP error! status: ${response.status}`)
-    }
-
-    // Transform the new response format - extract from each KPI ID key
-    const allMetrics = []
-    const allDimensions = []
-
-    // Iterate through each KPI ID in the response
-    kpiIdsArray.forEach(kpiId => {
-      const kpiData = data[kpiId.toString()] // API returns string keys
-
-      if (kpiData) {
-        // Extract metrics
-        if (kpiData.metrics && kpiData.metrics.data && Array.isArray(kpiData.metrics.data)) {
-          kpiData.metrics.data.forEach(metric => {
-            // Check if metric already exists to avoid duplicates
-            if (!allMetrics.some(existing => existing.metric_id === metric.metric_id)) {
-              allMetrics.push(metric)
-            }
-          })
-        }
-
-        // Extract dimensions
-        if (kpiData.dimensions && kpiData.dimensions.data && Array.isArray(kpiData.dimensions.data)) {
-          kpiData.dimensions.data.forEach(dimension => {
-            // Check if dimension already exists to avoid duplicates
-            if (!allDimensions.some(existing => existing.dimension_id === dimension.dimension_id)) {
-              allDimensions.push(dimension)
-            }
-          })
-        }
-      }
-    })
-
-    return {
-      metrics: allMetrics,
-      dimensions: allDimensions,
-    }
-  } catch (error) {
-    console.error(`Error fetching metrics and dimensions for KPIs ${kpiIds}:`, error)
-    return { metrics: [], dimensions: [] }
-  }
-}
-
-
-
-// Enhanced TagInput component with dropdown support and synchronized deletion
-const TagInput = ({
-  tags = [],
-  setTags,
-  placeholder,
-  disabled,
-  options = [], // List of available options for dropdown
-  useDropdown = false, // Whether to use dropdown mode
-  onDeleteTag = null, // Callback for tag deletion with index
-  dataType = "", // Type of data (metrics, dimensions, events, etc.)
-}) => {
-  const [inputValue, setInputValue] = useState("")
-  const [dropdownOpen, setDropdownOpen] = useState(false)
-  const dropdownRef = useRef(null)
-  const inputRef = useRef(null)
-  const ensuredTags = Array.isArray(tags) ? tags : []
-
-  // Handle outside click to close dropdown
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(event.target) &&
-        inputRef.current &&
-        !inputRef.current.contains(event.target)
-      ) {
-        setDropdownOpen(false)
-      }
-    }
-
-    document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [])
-
-  // Filter options based on input value
-  const filteredOptions = options.filter((option) => {
-
-    const optionValue =
-      typeof option === "string" ? option : option.name || option.metric_name || option.dimension_name || ""
-
-    // Check if this option already exists in the tags
-    const alreadyExists = ensuredTags.some((tag) => {
-      if (typeof tag === "string") return tag === optionValue
-      return tag.name === optionValue || tag.metric_name === optionValue || tag.dimension_name === optionValue
-    })
-
-    return optionValue.toLowerCase().includes(inputValue.toLowerCase()) && !alreadyExists
-  })
-
-  // Handle key down events (Enter, comma)
-  const handleKeyDown = (e) => {
-    if (disabled) return
-
-    if (e.key === "Enter" || e.key === ",") {
-      e.preventDefault()
-      addTag()
-    } else if (e.key === "ArrowDown" && useDropdown) {
-      e.preventDefault()
-      setDropdownOpen(true)
-    } else if (e.key === "Escape") {
-      setDropdownOpen(false)
-    }
-  }
-
-  // Add tag function - properly handling custom data
-  const addTag = () => {
-    if (disabled) return
-
-    const value = inputValue.trim()
-    if (value) {
-      // Check if the tag doesn't already exist
-      const tagExists = ensuredTags.some((tag) => {
-        if (typeof tag === "string") return tag === value
-        return tag.name === value || tag.metric_name === value || tag.dimension_name === value
-      })
-
-      if (!tagExists) {
-        // Create a new custom tag object with is_custom flag
-        const newTag = { name: value, is_custom: true }
-
-        // Use immutable update pattern
-        const updatedTags = [...ensuredTags, newTag]
-        setTags(updatedTags)
-        console.log(`Added custom tag: ${value}`, newTag)
-      }
-      setInputValue("")
-      setDropdownOpen(false)
-    }
-  }
-
-  // Handle blur event to add tag when focus leaves the input
-  const handleBlur = () => {
-    if (!disabled && inputValue.trim()) {
-      addTag()
-    }
-  }
-
-  // Remove a tag with synchronization
-  const removeTag = (tagToRemove, index) => {
-    if (disabled) return
-
-    // Call the parent callback if provided
-    if (onDeleteTag && typeof onDeleteTag === "function") {
-      onDeleteTag(index, dataType)
-    } else {
-      // Default behavior if no callback is provided
-      const newTags = ensuredTags.filter((_, i) => i !== index)
-      setTags(newTags)
-    }
-  }
-
-  // Select an option from dropdown
-  const selectOption = (option) => {
-    // For objects, use them directly; for strings, create custom objects
-    const newTag = typeof option === "string" ? { name: option, is_custom: true } : { ...option } // Create a copy to avoid reference issues
-
-    // Check if tag already exists
-    const tagExists = ensuredTags.some((tag) => {
-      if (typeof tag === "string") return tag === (typeof option === "string" ? option : option.name)
-      if (typeof option === "string") return tag.name === option
-      return (
-        (tag.name && option.name && tag.name === option.name) ||
-        (tag.metric_id && option.metric_id && tag.metric_id === option.metric_id) ||
-        (tag.dimension_id && option.dimension_id && tag.dimension_id === option.dimension_id)
-      )
-    })
-
-    if (!tagExists) {
-      // Use immutable update pattern
-      const updatedTags = [...ensuredTags, newTag]
-      setTags(updatedTags)
-      console.log(`Selected option:`, newTag)
-    }
-
-    setInputValue("")
-    setDropdownOpen(false)
-  }
-
-  // Focus input and open dropdown
-  const handleFocus = () => {
-    if (useDropdown && options.length > 0) {
-      setDropdownOpen(true)
-    }
-  }
-
-  // Helper function
-  function getDisplayName(tag) {
-    if (typeof tag === "string") return tag
-    return tag.name || tag.metric_name || tag.dimension_name || JSON.stringify(tag)
-  }
-
-  return (
-    <div className="border rounded p-2 bg-white w-full relative">
-      <div className="flex flex-wrap gap-1 mb-2">
-        {ensuredTags.map((tag, index) => (
-          <div
-            key={`${dataType}-${index}`}
-            className="bg-gray-100 rounded px-2 py-1 text-xs flex items-center"
-            data-index={index}
-            data-type={dataType}
-          >
-            {getDisplayName(tag)}
-            {!disabled && (
-              <button
-                type="button"
-                onClick={() => removeTag(tag, index)}
-                className="ml-1 text-gray-500 hover:text-gray-700"
-                aria-label={`Remove ${getDisplayName(tag)}`}
-                data-index={index}
-                data-type={dataType}
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 20 20" fill="currentColor">
-                  <path
-                    fillRule="evenodd"
-                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="flex">
-        <input
-          type="text"
-          value={inputValue}
-          onChange={(e) => setInputValue(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onBlur={handleBlur}
-          onFocus={handleFocus}
-          placeholder={placeholder}
-          disabled={disabled}
-          className="w-full px-1 py-1 text-sm border-none focus:outline-none disabled:bg-transparent"
-          ref={inputRef}
-        />
-        {useDropdown && (
-          <button
-            type="button"
-            onClick={() => setDropdownOpen(!dropdownOpen)}
-            className="text-gray-500 hover:text-gray-700"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
-          </button>
-        )}
-      </div>
-
-      {/* Dropdown options */}
-      {useDropdown && dropdownOpen && filteredOptions.length > 0 && (
-        <div
-          className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-y-auto"
-          ref={dropdownRef}
-        >
-          {filteredOptions.map((option, index) => {
-            const value =
-              typeof option === "string" ? option : option.name || option.metric_name || option.dimension_name || ""
-            return (
-              <div
-                key={`option-${index}`}
-                className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer"
-                onClick={() => selectOption(option)}
-              >
-                {value}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
 
 const EnhancedTagInput = ({
   tags = [],
@@ -622,7 +307,6 @@ const EnhancedTagInput = ({
       if (!tagExists) {
         // Create a new custom tag object with is_custom flag
         const newTag = { name: value, is_custom: true }
-        console.log(`Adding custom tag: ${value}`, newTag)
 
         // Create a new array and call the parent setTags function
         const newTags = [...ensuredTags, newTag]
@@ -659,8 +343,6 @@ const EnhancedTagInput = ({
   const removeTag = (tagToRemove, index) => {
     if (disabled) return
 
-    console.log(`Removing tag at index ${index}, type: ${dataType}`)
-
     // Call the parent callback if provided
     if (onDeleteTag && typeof onDeleteTag === "function") {
       onDeleteTag(index, dataType)
@@ -688,7 +370,6 @@ const EnhancedTagInput = ({
     })
 
     if (!tagExists) {
-      console.log(`Selected option:`, newTag)
       const newTags = [...ensuredTags, newTag]
       setTags(newTags)
     }
@@ -698,7 +379,6 @@ const EnhancedTagInput = ({
   }
 
   // The rest of the component remains the same...
-  // Helper function
   function getDisplayName(tag) {
     if (typeof tag === "string") return tag
     return tag.name || tag.metric_name || tag.dimension_name || JSON.stringify(tag)
@@ -795,322 +475,11 @@ const EnhancedTagInput = ({
   )
 }
 
-// Improved SelectionPopup component with multi-column layout and synchronized deletion
-const SelectionPopup = ({
-  isOpen,
-  onClose,
-  title,
-  selectedItems = [],
-  onSave,
-  events = [],
-  eVars = [],
-  props = [],
-  onUpdateEvents,
-  onUpdateEVars,
-  onUpdateProps,
-  popupType,
-  allMetrics = [],
-  allDimensions = [],
-  allEvents = [],
-  allEVars = [],
-  allProps = [],
-}) => {
-  // Use refs to track initial data loading
-  const initializedRef = React.useRef(false)
-  const [selectedNames, setSelectedNames] = useState([])
-  const [selectedEvents, setSelectedEvents] = useState([])
-  const [selectedEVars, setSelectedEVars] = useState([])
-  const [selectedProps, setSelectedProps] = useState([])
-
-  // Initialize data when popup opens
-  useEffect(() => {
-    if (isOpen && !initializedRef.current) {
-      // Deep copy arrays to avoid reference issues
-      setSelectedNames(JSON.parse(JSON.stringify(selectedItems || [])))
-      setSelectedEvents(JSON.parse(JSON.stringify(events || [])))
-      setSelectedEVars(JSON.parse(JSON.stringify(eVars || [])))
-      setSelectedProps(JSON.parse(JSON.stringify(props || [])))
-
-      initializedRef.current = true
-    }
-
-    // Reset the initialization flag when popup closes
-    if (!isOpen) {
-      initializedRef.current = false
-    }
-  }, [isOpen])
-
-  // Simplified handleDeleteTag function with better logging
-  const handleDeleteTag = (index, type) => {
-    console.log(`Attempting to delete ${type} at index ${index}`)
-
-    // Get the tag being deleted to check if it's custom
-    let tagToDelete
-
-    if (type === "metrics") {
-      tagToDelete = selectedNames[index]
-    } else if (type === "events") {
-      tagToDelete = selectedEvents[index]
-    } else if (type === "dimensions") {
-      tagToDelete = selectedNames[index]
-    } else if (type === "eVars") {
-      tagToDelete = selectedEVars[index]
-    } else if (type === "props") {
-      tagToDelete = selectedProps[index]
-    }
-
-    const isCustom = tagToDelete && typeof tagToDelete === "object" && tagToDelete.is_custom
-    console.log("Tag to delete:", tagToDelete, "Is custom:", isCustom)
-
-    // Handle different tag types
-    if (type === "metrics") {
-      setSelectedNames((prev) => {
-        const newArray = [...prev]
-        newArray.splice(index, 1)
-        console.log("New metrics array after deletion:", newArray)
-        return newArray
-      })
-
-      // Only delete the corresponding event if it exists and this isn't a custom tag
-      if (!isCustom && selectedEvents.length > index) {
-        setSelectedEvents((prev) => {
-          const newArray = [...prev]
-          newArray.splice(index, 1)
-          console.log("New events array after deletion:", newArray)
-          return newArray
-        })
-      }
-    } else if (type === "events") {
-      setSelectedEvents((prev) => {
-        const newArray = [...prev]
-        newArray.splice(index, 1)
-        console.log("New events array after deletion:", newArray)
-        return newArray
-      })
-    } else if (type === "dimensions") {
-      setSelectedNames((prev) => {
-        const newArray = [...prev]
-        newArray.splice(index, 1)
-        console.log("New dimensions array after deletion:", newArray)
-        return newArray
-      })
-
-      // Only delete corresponding eVars and props if this isn't a custom tag
-      if (!isCustom) {
-        if (selectedEVars.length > index) {
-          setSelectedEVars((prev) => {
-            const newArray = [...prev]
-            newArray.splice(index, 1)
-            return newArray
-          })
-        }
-
-        if (selectedProps.length > index) {
-          setSelectedProps((prev) => {
-            const newArray = [...prev]
-            newArray.splice(index, 1)
-            return newArray
-          })
-        }
-      }
-    } else if (type === "eVars") {
-      setSelectedEVars((prev) => {
-        const newArray = [...prev]
-        newArray.splice(index, 1)
-        console.log("New eVars array after deletion:", newArray)
-        return newArray
-      })
-    } else if (type === "props") {
-      setSelectedProps((prev) => {
-        const newArray = [...prev]
-        newArray.splice(index, 1)
-        return newArray
-      })
-    }
-  }
-
-  // Simplified handleSave with proper error handling
-  const handleSave = () => {
-    try {
-      // Create deep copies to avoid reference issues
-      const namesCopy = JSON.parse(JSON.stringify(selectedNames))
-
-      // Handle events, eVars, and props - convert to strings if needed
-      const eventsCopy = selectedEvents.map((event) =>
-        typeof event === "object" ? event.name || JSON.stringify(event) : event,
-      )
-
-      const eVarsCopy = selectedEVars.map((eVar) =>
-        typeof eVar === "object" ? eVar.name || JSON.stringify(eVar) : eVar,
-      )
-
-      const propsCopy = selectedProps.map((prop) =>
-        typeof prop === "object" ? prop.name || JSON.stringify(prop) : prop,
-      )
-
-      // Save the data with the processed arrays
-      onSave(namesCopy)
-      if (onUpdateEvents) onUpdateEvents(eventsCopy)
-      if (onUpdateEVars) onUpdateEVars(eVarsCopy)
-      if (onUpdateProps) onUpdateProps(propsCopy)
-
-      onClose()
-    } catch (error) {
-      console.error("Error saving popup data:", error)
-    }
-  }
-
-  if (!isOpen) return null
-
-  // The rest of the component remains the same...
-
-  // But the TagInput component needs to be updated too - pass better handlers
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-[800px] max-h-[95vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex justify-between items-center mb-4">
-          <h3 className="text-lg font-semibold">{title}</h3>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-700">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-6 w-6"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        {popupType === "metrics" ? (
-          /* Metrics Popup - 2 Column Layout */
-          <div className="grid grid-cols-2 gap-6">
-            <div className="col-span-1">
-              <div className="mb-4">
-                <div className="flex justify-between items-center mb-2">
-                  <label className="block text-gray-700 text-sm font-semibold">Metrics:</label>
-                </div>
-                <EnhancedTagInput
-                  tags={selectedNames}
-                  setTags={(newTags) => {
-                    console.log("Setting new metrics:", newTags)
-                    setSelectedNames(newTags)
-                  }}
-                  placeholder="Type and press Enter to add metrics"
-                  options={allMetrics}
-                  useDropdown={true}
-                  onDeleteTag={handleDeleteTag}
-                  dataType="metrics"
-                />
-              </div>
-            </div>
-
-            <div className="col-span-1">
-              <div className="mb-4">
-                <div className="flex justify-between items-center mb-2">
-                  <label className="block text-gray-700 text-sm font-semibold">Events:</label>
-                </div>
-                <EnhancedTagInput
-                  tags={selectedEvents}
-                  setTags={(newTags) => {
-                    console.log("Setting new events:", newTags)
-                    setSelectedEvents(newTags)
-                  }}
-                  placeholder="Type and press Enter to add events"
-                  options={allEvents}
-                  useDropdown={true}
-                  onDeleteTag={handleDeleteTag}
-                  dataType="events"
-                />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="col-span-1">
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-gray-700 text-sm font-semibold">Dimensions:</label>
-                  </div>
-                  <EnhancedTagInput
-                    tags={selectedNames}
-                    setTags={(newTags) => {
-                      console.log("Setting new dimensions:", newTags)
-                      setSelectedNames(newTags)
-                    }}
-                    placeholder="Type and press Enter to add dimensions"
-                    options={allDimensions}
-                    useDropdown={true}
-                    onDeleteTag={handleDeleteTag}
-                    dataType="dimensions"
-                  />
-                </div>
-              </div>
-
-              <div className="col-span-1">
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-gray-700 text-sm font-semibold">eVars:</label>
-                  </div>
-                  <EnhancedTagInput
-                    tags={selectedEVars}
-                    setTags={(newTags) => {
-                      console.log("Setting new eVars:", newTags)
-                      setSelectedEVars(newTags)
-                    }}
-                    placeholder="Type and press Enter to add eVars"
-                    options={allEVars}
-                    useDropdown={true}
-                    onDeleteTag={handleDeleteTag}
-                    dataType="eVars"
-                  />
-                </div>
-              </div>
-
-              <div className="col-span-1">
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-gray-700 text-sm font-semibold">Props:</label>
-                  </div>
-                  <EnhancedTagInput
-                    tags={selectedProps}
-                    setTags={(newTags) => {
-                      console.log("Setting new props:", newTags)
-                      setSelectedProps(newTags)
-                    }}
-                    placeholder="Type and press Enter to add props"
-                    options={allProps}
-                    useDropdown={true}
-                    onDeleteTag={handleDeleteTag}
-                    dataType="props"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="flex justify-end space-x-2 mt-6">
-          <button onClick={onClose} className="px-4 py-2 border rounded-md text-gray-700">
-            Cancel
-          </button>
-          <button onClick={handleSave} className="px-4 py-2 bg-green-500 text-white rounded-md">
-            Update
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 const SearchableDropdown = ({
   value,
   onChange,
   options = [],
-  selectedItems = [], // Items already selected to filter out
+  selectedItems = [],
   placeholder = "Select option",
   allowClear = true,
   className = "",
@@ -1180,7 +549,6 @@ const SearchableDropdown = ({
       handleSelect(filteredOptions[0])
     } else if (e.key === "ArrowDown") {
       e.preventDefault()
-      // Focus first option (could be enhanced with keyboard navigation)
     }
   }
 
@@ -2481,191 +1849,6 @@ const SelectionSummary = ({
   )
 }
 
-const SearchableSelect = ({
-  value,
-  onChange,
-  options = [],
-  placeholder,
-  className = "",
-  selectedItems = [], // Items already selected to filter out
-  customOptionValue = "custom",
-  onCustomSelect = null
-}) => {
-  const [isOpen, setIsOpen] = useState(false)
-  const [searchTerm, setSearchTerm] = useState("")
-  const dropdownRef = useRef(null)
-  const searchInputRef = useRef(null)
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setIsOpen(false)
-        setSearchTerm("")
-      }
-    }
-
-    document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [])
-
-  // Focus search input when dropdown opens
-  useEffect(() => {
-    if (isOpen && searchInputRef.current) {
-      setTimeout(() => {
-        searchInputRef.current.focus()
-      }, 100)
-    }
-  }, [isOpen])
-
-  // Filter options based on search term and exclude already selected items
-  const filteredOptions = options.filter((option) => {
-    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
-
-    // Check if already selected
-    const alreadySelected = selectedItems.some(item => {
-      if (typeof item === "string") return item === optionValue
-      return item.name === optionValue || item.event_name === optionValue || item.evar_name === optionValue || item.property_name === optionValue
-    })
-
-    // Filter by search term and exclude already selected
-    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
-    return matchesSearch && !alreadySelected
-  })
-
-  const handleSelect = (option) => {
-    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
-
-    if (optionValue === customOptionValue) {
-      if (onCustomSelect) {
-        onCustomSelect()
-      }
-    } else {
-      onChange(optionValue)
-    }
-
-    setIsOpen(false)
-    setSearchTerm("")
-  }
-
-  const handleSearchKeyDown = (e) => {
-    if (e.key === "Escape") {
-      setIsOpen(false)
-      setSearchTerm("")
-    } else if (e.key === "Enter" && filteredOptions.length > 0) {
-      e.preventDefault()
-      handleSelect(filteredOptions[0])
-    }
-  }
-
-  const getDisplayValue = () => {
-    if (value) return value
-    return placeholder || "Select option"
-  }
-
-  return (
-    <div className="relative" ref={dropdownRef}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`text-left px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 ${className}`}
-      >
-        <div className="flex justify-between items-center">
-          <span className={value ? "text-black" : "text-gray-400"}>
-            {getDisplayValue()}
-          </span>
-          <svg
-            className={`h-4 w-4 text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
-        </div>
-      </button>
-
-      {isOpen && (
-        <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-hidden">
-          {/* Search input */}
-          <div className="p-2 border-b border-gray-200">
-            <div className="relative">
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="Search options..."
-                className="w-full p-[5px] text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              />
-              <svg
-                className="absolute right-3 top-1.5 h-4 w-4 text-gray-400"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                />
-              </svg>
-            </div>
-          </div>
-
-          {/* Options list */}
-          <div className="max-h-48 overflow-y-auto">
-            {filteredOptions.length > 0 ? (
-              <>
-                {filteredOptions.map((option, index) => {
-                  const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
-                  return (
-                    <div
-                      key={`option-${index}`}
-                      className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
-                      onClick={() => handleSelect(option)}
-                    >
-                      <div className="font-medium">{optionValue}</div>
-                      {/* Show additional info if available */}
-                      {typeof option === "object" && option.description && (
-                        <div className="text-xs text-gray-500 mt-1 truncate">{option.description}</div>
-                      )}
-                    </div>
-                  )
-                })}
-                {/* Custom option */}
-                {/* <div
-                  className="px-4 py-2 text-sm hover:bg-gray-100 cursor-pointer border-t border-gray-200 text-blue-600 font-medium"
-                  onClick={() => handleSelect(customOptionValue)}
-                >
-                  + Custom option
-                </div> */}
-              </>
-            ) : (
-              <div className="px-4 py-3 text-xs text-gray-500 text-center">
-                {searchTerm ? `No options found matching "${searchTerm}"` : "No available options"}
-              </div>
-            )}
-          </div>
-
-          {/* Show count of filtered results */}
-          {filteredOptions.length > 0 && (
-            <div className="px-4 py-2 text-xs text-gray-500 bg-gray-50 border-t">
-              {filteredOptions.length} options available
-              {searchTerm && ` (filtered from ${options.length})`}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-
 const useToast = () => {
   const [toasts, setToasts] = useState([])
 
@@ -2902,10 +2085,8 @@ const ProjectDetailsScreen = () => {
   }, [])
 
   // Fetch KPI categories when goals are selected
-  // Inside the loadKpiCategories function
   useEffect(() => {
     const loadKpiCategories = async () => {
-      // Ensure selectedGoals is an array before proceeding
       if (!selectedGoals || !Array.isArray(selectedGoals) || selectedGoals.length === 0) {
         setKpiCategories([])
         setCategoryGoalMap({})
@@ -2920,28 +2101,21 @@ const ProjectDetailsScreen = () => {
           .filter(goal => goal && goal.id) // Ensure goal exists and has an id
           .map(goal => goal.id)
 
-        console.log('Loading categories for goals:', goalIds)
-
         if (goalIds.length > 0) {
           // Make single API call with all goal IDs
           const result = await fetchKpiCategoriesByGoal(goalIds)
 
           // Check if result has the expected structure
           if (result && result.categories && result.categoryGoalMap) {
-            console.log('Received categories:', result.categories)
-            console.log('Received mapping:', result.categoryGoalMap)
-
             setKpiCategories(result.categories)
             setCategoryGoalMap(result.categoryGoalMap)
           } else {
-            // If the old format is returned (just an array), handle it
             if (Array.isArray(result)) {
               setKpiCategories(result)
-              // Create a basic mapping if needed
               const mapping = {}
               result.forEach(category => {
                 if (category.kpi_category_id) {
-                  mapping[category.kpi_category_id] = goalIds[0] // Fallback to first goal
+                  mapping[category.kpi_category_id] = goalIds[0] 
                 }
               })
               setCategoryGoalMap(mapping)
@@ -2986,8 +2160,6 @@ const ProjectDetailsScreen = () => {
           // Use the new endpoint structure
           const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
 
-          console.log('Fetched KPIs:', fetchedKpis)
-
           // Transform the response to match our expected format
           const transformedKpis = fetchedKpis.map(kpi => ({
             kpi_id: kpi.kpi_id,
@@ -3018,42 +2190,7 @@ const ProjectDetailsScreen = () => {
     loadKpis()
   }, [selectedCategories, selectedGoals])
 
-  const clearStoredSelections = () => {
-    try {
-      const keysToRemove = [
-        "selectedGoals",
-        "selectedCategories",
-        "selectedKPIs",
-        "selectedMetrics",
-        "selectedDimensions",
-        "selectedEvents",
-        "selectedEVars",
-        "selectedProps",
-        "completeKpiData"
-      ]
 
-      keysToRemove.forEach(key => {
-        localStorage.removeItem(key)
-      })
-
-      console.log("All stored selections cleared from localStorage")
-
-      // Reset all selections
-      setSelectedGoals([])
-      setSelectedCategories([])
-      setSelectedKPIs([])
-      setSelectedMetrics([])
-      setSelectedDimensions([])
-      setSelectedEvents([])
-      setSelectedEVars([])
-      setSelectedProps([])
-      setCompleteKpiData({})
-    } catch (error) {
-      console.error("Error clearing localStorage:", error)
-    }
-  }
-
-  // ADD this useEffect to clear localStorage on page reload
   useEffect(() => {
     const clearStoredSelectionsOnReload = () => {
       try {
@@ -3067,8 +2204,6 @@ const ProjectDetailsScreen = () => {
         localStorage.removeItem("selectedEVars")
         localStorage.removeItem("selectedProps")
         localStorage.removeItem("completeKpiData")
-
-        console.log("All stored selections cleared from localStorage on page load")
       } catch (error) {
         console.error("Error clearing localStorage on reload:", error)
       }
@@ -3083,8 +2218,6 @@ const ProjectDetailsScreen = () => {
 
     selectedKPIs.forEach(kpi => {
       const kpiId = kpi.kpi_id
-
-      // Build structure compatible with existing SelectionSummary component
       processedData[kpiId] = {
         kpi_name: kpi.kpi_name,
         kpi_id: kpiId,
@@ -3131,8 +2264,6 @@ const ProjectDetailsScreen = () => {
     return processedData
   }
 
-  // Updated useEffect for fetching metrics and dimensions when KPIs are selected
-  // MODIFY the useEffect where you process relationshipsData
   useEffect(() => {
     const loadMetricsAndDimensions = async () => {
       if (!selectedKPIs.length) {
@@ -3210,27 +2341,17 @@ const ProjectDetailsScreen = () => {
     loadMetricsAndDimensions()
   }, [selectedKPIs])
 
-  // Extract events, eVars, and props from complete details
-
-
-  // Fetch complete details for all selected KPIs
-
-
-  // Get background color class based on the goal
   const getLeftBorderClass = (itemId, itemType) => {
     let goalId
 
     // Determine the parent goal based on the item type
     if (itemType === "goal") {
       goalId = itemId
-      console.log(`Goal ${itemId} - Direct goal`)
     } else if (itemType === "category") {
       goalId = categoryGoalMap[itemId]
-      console.log(`Category ${itemId} mapped to goal ${goalId}, colorMap:`, goalColorMap)
     } else if (itemType === "kpi") {
       const categoryId = kpiCategoryMap[itemId]
       goalId = categoryGoalMap[categoryId]
-      console.log(`KPI ${itemId} -> Category ${categoryId} -> Goal ${goalId}`)
     } else if (itemType === "metric") {
       const kpiId = metricKpiMap[itemId]
       if (kpiId) {
@@ -3249,7 +2370,6 @@ const ProjectDetailsScreen = () => {
     if (goalId && goalColorMap[goalId]) {
       // Get the color class
       const colorName = goalColorMap[goalId]
-      console.log(`Goal ${goalId} has color: ${colorName}`)
 
       // Use a switch statement to return hardcoded Tailwind classes
       switch (colorName) {
@@ -3288,14 +2408,12 @@ const ProjectDetailsScreen = () => {
       }
     }
 
-    console.log(`No color found for ${itemType} ${itemId} (goal: ${goalId})`)
     return "border-l-4 border-transparent pl-2" // Default border
   }
 
   // Toggle goal selection
   const handleGoalToggle = (goal) => {
     const goalColor = goalColorMap[goal.id]
-    console.log(`Goal "${goal.name}" clicked - Color: ${goalColor}`)
 
     let newSelectedGoals
 
@@ -3378,7 +2496,6 @@ const ProjectDetailsScreen = () => {
     // Store selected goals in localStorage
     try {
       localStorage.setItem("selectedGoals", JSON.stringify(newSelectedGoals))
-      console.log("Goals saved to localStorage:", newSelectedGoals)
     } catch (error) {
       console.error("Error storing goals in localStorage:", error)
     }
@@ -3389,7 +2506,6 @@ const ProjectDetailsScreen = () => {
     if (selectedMetrics.length > 0) {
       try {
         localStorage.setItem("selectedMetrics", JSON.stringify(selectedMetrics))
-        console.log("Metrics saved to localStorage:", selectedMetrics)
       } catch (error) {
         console.error("Error storing metrics in localStorage:", error)
       }
@@ -3401,7 +2517,6 @@ const ProjectDetailsScreen = () => {
     if (selectedDimensions.length > 0) {
       try {
         localStorage.setItem("selectedDimensions", JSON.stringify(selectedDimensions))
-        console.log("Dimensions saved to localStorage:", selectedDimensions)
       } catch (error) {
         console.error("Error storing dimensions in localStorage:", error)
       }
@@ -3413,7 +2528,6 @@ const ProjectDetailsScreen = () => {
     if (selectedEvents.length > 0) {
       try {
         localStorage.setItem("selectedEvents", JSON.stringify(selectedEvents))
-        console.log("Events saved to localStorage:", selectedEvents)
       } catch (error) {
         console.error("Error storing events in localStorage:", error)
       }
@@ -3425,7 +2539,6 @@ const ProjectDetailsScreen = () => {
     if (selectedEVars.length > 0) {
       try {
         localStorage.setItem("selectedEVars", JSON.stringify(selectedEVars))
-        console.log("EVars saved to localStorage:", selectedEVars)
       } catch (error) {
         console.error("Error storing eVars in localStorage:", error)
       }
@@ -3437,7 +2550,6 @@ const ProjectDetailsScreen = () => {
     if (selectedProps.length > 0) {
       try {
         localStorage.setItem("selectedProps", JSON.stringify(selectedProps))
-        console.log("Props saved to localStorage:", selectedProps)
       } catch (error) {
         console.error("Error storing props in localStorage:", error)
       }
@@ -3449,7 +2561,6 @@ const ProjectDetailsScreen = () => {
     if (Object.keys(completeKpiData).length > 0) {
       try {
         localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData))
-        console.log("Complete KPI data saved to localStorage")
       } catch (error) {
         console.error("Error storing complete KPI data in localStorage:", error)
       }
@@ -3567,17 +2678,6 @@ const ProjectDetailsScreen = () => {
       const storedProps = getStoredData("selectedProps", selectedProps)
       const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
 
-      console.log('Using stored data for save:', {
-        goals: storedGoals,
-        categories: storedCategories,
-        kpis: storedKPIs,
-        metrics: storedMetrics,
-        dimensions: storedDimensions,
-        events: storedEvents,
-        evars: storedEVars,
-        props: storedProps
-      })
-
       // Build the complete details structure using localStorage data
       const completeDetailsData = {
         project_title: project?.title || "",
@@ -3664,13 +2764,8 @@ const ProjectDetailsScreen = () => {
         }))
       }
 
-      console.log('Saving complete details from localStorage:', JSON.stringify(completeDetailsData, null, 2))
-
       // Make the API call
       const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
-
-      console.log('Save response:', response)
-
       // Show success message
       addToast(
         `Project details saved successfully!`,
@@ -3697,12 +2792,10 @@ const ProjectDetailsScreen = () => {
         const storedCategories = localStorage.getItem("selectedCategories")
         if (storedCategories) {
           const parsedCategories = JSON.parse(storedCategories)
-          console.log("Loaded categories from localStorage:", parsedCategories)
           setSelectedCategories(parsedCategories)
         }
       } catch (error) {
         console.error("Error loading categories from localStorage:", error)
-        // Clear corrupted data
         localStorage.removeItem("selectedCategories")
       }
     }
@@ -3717,7 +2810,6 @@ const ProjectDetailsScreen = () => {
         const storedKPIs = localStorage.getItem("selectedKPIs")
         if (storedKPIs) {
           const parsedKPIs = JSON.parse(storedKPIs)
-          console.log("Loaded KPIs from localStorage:", parsedKPIs)
           setSelectedKPIs(parsedKPIs)
         }
       } catch (error) {
@@ -3781,7 +2873,6 @@ const ProjectDetailsScreen = () => {
       // Store updated KPIs in localStorage
       try {
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
-        console.log("Updated KPIs saved to localStorage:", newSelectedKPIs)
       } catch (error) {
         console.error("Error storing KPIs in localStorage:", error)
       }
@@ -3796,7 +2887,6 @@ const ProjectDetailsScreen = () => {
     // Store selected categories in localStorage
     try {
       localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
-      console.log("Categories saved to localStorage:", newSelectedCategories)
     } catch (error) {
       console.error("Error storing categories in localStorage:", error)
     }
@@ -3844,7 +2934,6 @@ const ProjectDetailsScreen = () => {
     // Store selected KPIs in localStorage
     try {
       localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
-      console.log("KPIs saved to localStorage:", newSelectedKPIs)
     } catch (error) {
       console.error("Error storing KPIs in localStorage:", error)
     }
@@ -3889,7 +2978,6 @@ const ProjectDetailsScreen = () => {
 
           // Validate the data structure
           if (validateStoredData("categories", parsedCategories, ["kpi_category_id", "kpi_category_name"])) {
-            console.log("Loaded valid categories from localStorage:", parsedCategories)
             setSelectedCategories(parsedCategories)
           } else {
             console.warn("Invalid categories data found, clearing localStorage")
@@ -3914,7 +3002,6 @@ const ProjectDetailsScreen = () => {
 
           // Validate the data structure
           if (validateStoredData("KPIs", parsedKPIs, ["kpi_id", "kpi_name"])) {
-            console.log("Loaded valid KPIs from localStorage:", parsedKPIs)
             setSelectedKPIs(parsedKPIs)
           } else {
             console.warn("Invalid KPIs data found, clearing localStorage")
@@ -3930,27 +3017,6 @@ const ProjectDetailsScreen = () => {
     loadStoredKPIsWithValidation()
   }, [])
 
-  // Toggle metric selection
-  const handleMetricToggle = (metric) => {
-    let newSelectedMetrics
-    if (selectedMetrics.some((m) => m.metric_id === metric.metric_id)) {
-      newSelectedMetrics = selectedMetrics.filter((m) => m.metric_id !== metric.metric_id)
-    } else {
-      newSelectedMetrics = [...selectedMetrics, metric]
-    }
-    setSelectedMetrics(newSelectedMetrics)
-  }
-
-  // Toggle dimension selection
-  const handleDimensionToggle = (dimension) => {
-    let newSelectedDimensions
-    if (selectedDimensions.some((d) => d.dimension_id === dimension.dimension_id)) {
-      newSelectedDimensions = selectedDimensions.filter((d) => d.dimension_id !== dimension.dimension_id)
-    } else {
-      newSelectedDimensions = [...selectedDimensions, dimension]
-    }
-    setSelectedDimensions(newSelectedDimensions)
-  }
 
   // Update selections from summary view
   const handleUpdateSelections = (updates) => {
@@ -3972,18 +3038,12 @@ const ProjectDetailsScreen = () => {
   }
 
   function getFieldDisplayName(fieldName, context = '') {
-    // Completely dynamic field name generation based on context and patterns
-
     // Clean and format the field name
     let displayName = fieldName
-      // Handle camelCase
       .replace(/([a-z])([A-Z])/g, '$1 $2')
-      // Handle numbers
       .replace(/([a-zA-Z])(\d)/g, '$1 $2')
       .replace(/(\d)([a-zA-Z])/g, '$1 $2')
-      // Handle underscores and dashes
       .replace(/[_-]/g, ' ')
-      // Clean up multiple spaces
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -4052,14 +3112,10 @@ const ProjectDetailsScreen = () => {
 
     // Handle common word patterns dynamically
     let formatted = fieldName
-      // Insert space before uppercase letters
       .replace(/([a-z])([A-Z])/g, '$1 $2')
-      // Handle numbers
       .replace(/([a-zA-Z])(\d)/g, '$1 $2')
       .replace(/(\d)([a-zA-Z])/g, '$1 $2')
-      // Handle acronyms and abbreviations
       .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-      // Clean up multiple spaces
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -4265,7 +3321,6 @@ const ProjectDetailsScreen = () => {
           orderMap[eventType] = orderIndex++
         })
 
-        console.log('Dynamic order map created:', orderMap)
         return orderMap
       }
 
@@ -4275,7 +3330,6 @@ const ProjectDetailsScreen = () => {
       const sortedImplementations = Array.from(eventImplementations.entries()).sort((a, b) => {
         const orderA = dynamicOrderMap[a[0]] || 99
         const orderB = dynamicOrderMap[b[0]] || 99
-        console.log(`Sorting: "${a[0]}" (${orderA}) vs "${b[0]}" (${orderB})`)
         return orderA - orderB
       })
 
@@ -4326,7 +3380,6 @@ const ProjectDetailsScreen = () => {
           })
         )
 
-        // ✅ FIXED: Get dimensions for this specific event
         const dimensionsToInclude = this.getDimensionsForEvent(
           implementation.eventName,
           implementation.metricName,
@@ -4403,110 +3456,69 @@ const ProjectDetailsScreen = () => {
     // Determine which dimensions to include for a specific event
     getDimensionsForEvent(eventName, metricName, techSpecDimension) {
       const dimensionsToInclude = new Map()
-
-      console.log(`\n=== Processing Event: ${eventName} ===`)
-      console.log(`Metric: ${metricName}`)
-      console.log(`Tech Spec Dimension: ${techSpecDimension}`)
-
-      // ✅ Extract all available dimensions from API response
       const allAvailableDimensions = this.getAllDimensionsFromAPI()
-
-      console.log(`Found ${allAvailableDimensions.length} total dimensions:`)
       allAvailableDimensions.forEach(dim => {
-        console.log(`  - ${dim.evarName} -> ${dim.dimensionName} (${dim.context})`)
       })
 
-      // ✅ Get common dimensions (Form Name, Form Category, Application Status)
       const commonDimensions = this.getCommonDimensions(allAvailableDimensions)
-
-      console.log(`\nCommon dimensions found: ${commonDimensions.length}`)
       commonDimensions.forEach(dim => {
-        console.log(`  - Adding: ${dim.evarName} -> ${dim.dimensionName}`)
         dimensionsToInclude.set(dim.evarName, dim.dimensionName)
       })
 
-      // ✅ Handle special cases based on metric names
       const metricLower = metricName.toLowerCase()
-
-      // Handle abandonment cases - should add eVar44 first
       if (metricLower.includes('abandonment') || metricLower.includes('field abandonment')) {
-        console.log(`\nProcessing abandonment event...`)
         const abandonmentEVar = this.findEVarByContext(allAvailableDimensions, [
           'abandonment', 'step progress', 'form progress', 'field abandonment'
         ])
 
         if (abandonmentEVar) {
-          console.log(`Found abandonment eVar: ${abandonmentEVar.evarName} -> ${abandonmentEVar.dimensionName}`)
-          // Create new map with abandonment eVar first
           const temp = new Map([[abandonmentEVar.evarName, abandonmentEVar.dimensionName]])
-          // Add existing common dimensions after abandonment eVar
           dimensionsToInclude.forEach((value, key) => {
-            if (key !== abandonmentEVar.evarName) { // Avoid duplicates
+            if (key !== abandonmentEVar.evarName) {
               temp.set(key, value)
             }
           })
-          console.log(`Returning abandonment-first dimensions:`, Array.from(temp.entries()))
           return temp
         }
       }
 
       // Handle validation error cases - should add eVar47 first
       if (metricLower.includes('validation error') || metricLower.includes('error')) {
-        console.log(`\nProcessing validation error event...`)
         const errorEVar = this.findEVarByContext(allAvailableDimensions, [
           'validation error', 'error', 'sign-up mode', 'signup mode'
         ])
 
         if (errorEVar) {
-          console.log(`Found error eVar: ${errorEVar.evarName} -> ${errorEVar.dimensionName}`)
-          // Create new map with error eVar first
           const temp = new Map([[errorEVar.evarName, errorEVar.dimensionName]])
-          // Add existing common dimensions after error eVar
           dimensionsToInclude.forEach((value, key) => {
-            if (key !== errorEVar.evarName) { // Avoid duplicates
+            if (key !== errorEVar.evarName) {
               temp.set(key, value)
             }
           })
-          console.log(`Returning error-first dimensions:`, Array.from(temp.entries()))
           return temp
         }
       }
 
-      // ✅ Add any additional eVars found in tech_spec_dimension
       const evarMatches = (techSpecDimension || "").match(/eVar\d+/g) || []
-      console.log(`\nFound eVar matches in tech_spec_dimension: ${evarMatches}`)
-
       evarMatches.forEach(evarName => {
         const matchingEVar = allAvailableDimensions.find(item => item.evarName === evarName)
         if (matchingEVar && !dimensionsToInclude.has(evarName)) {
-          console.log(`Adding tech spec eVar: ${evarName} -> ${matchingEVar.dimensionName}`)
           dimensionsToInclude.set(evarName, matchingEVar.dimensionName)
         }
       })
-
-      console.log(`\nFinal dimensions to include:`, Array.from(dimensionsToInclude.entries()))
       return dimensionsToInclude
     }
 
-    // ✅ Helper function: Extract all dimensions from API response
     getAllDimensionsFromAPI() {
       const allDimensions = []
-
-      console.log(`\n=== Extracting dimensions from API ===`)
-      console.log(`Processing ${Object.keys(this.completeKpiData).length} KPIs...`)
-
       Object.values(this.completeKpiData).forEach((kpiData, kpiIndex) => {
-        console.log(`\nKPI ${kpiIndex + 1}:`, kpiData.kpi_name || 'Unknown')
 
         if (kpiData.dimensions?.data) {
-          console.log(`  Found ${kpiData.dimensions.data.length} dimensions`)
 
           kpiData.dimensions.data.forEach((dimension, dimIndex) => {
             const dimensionName = dimension.name || dimension.dimension_name || ''
-            console.log(`    Dimension ${dimIndex + 1}: ${dimensionName}`)
 
             if (dimension.evars?.data) {
-              console.log(`      Found ${dimension.evars.data.length} eVars`)
 
               dimension.evars.data.forEach((evar, evarIndex) => {
                 const evarData = {
@@ -4522,28 +3534,21 @@ const ProjectDetailsScreen = () => {
                   whereWhenToSet: evar.where_when_to_set || '',
                   keyNotes: evar.key_notes || ''
                 }
-
-                console.log(`        eVar ${evarIndex + 1}: ${evarData.evarName} -> ${evarData.dimensionName} (${evarData.context})`)
                 allDimensions.push(evarData)
               })
             } else {
-              console.log(`      No eVars found for this dimension`)
+              console.log(`No eVars found for this dimension`)
             }
           })
         } else {
-          console.log(`  No dimensions data found`)
+          console.log(`No dimensions data found`)
         }
       })
 
-      console.log(`\nTotal dimensions extracted: ${allDimensions.length}`)
       return allDimensions
     }
 
-    // ✅ Helper function: Get common dimensions that should appear in most events
     getCommonDimensions(allAvailableDimensions) {
-      console.log(`\n=== Finding common dimensions ===`)
-
-      // Define patterns for common dimensions based on your API response
       const commonPatterns = [
         { pattern: 'form identification', priority: 1 },
         { pattern: 'form name', priority: 1 },
@@ -4564,28 +3569,20 @@ const ProjectDetailsScreen = () => {
         )
 
         if (matchingDimension) {
-          console.log(`Found common dimension for "${pattern}": ${matchingDimension.evarName} -> ${matchingDimension.dimensionName}`)
           foundDimensions.push({ ...matchingDimension, priority })
         }
       })
 
-      // Sort by priority and return
       foundDimensions.sort((a, b) => a.priority - b.priority)
 
       // If no pattern matches found, return first 3 dimensions as fallback
       if (foundDimensions.length === 0) {
-        console.log(`No common patterns found, using first 3 dimensions as fallback`)
         return allAvailableDimensions.slice(0, 3)
       }
-
-      console.log(`Returning ${foundDimensions.length} common dimensions`)
       return foundDimensions
     }
 
-    // ✅ Helper function: Find eVar by context keywords
     findEVarByContext(allAvailableDimensions, contextKeywords) {
-      console.log(`\nSearching for eVar with contexts: ${contextKeywords.join(', ')}`)
-
       for (const keyword of contextKeywords) {
         const matchingEVar = allAvailableDimensions.find(item =>
           item.context.includes(keyword.toLowerCase()) ||
@@ -4595,21 +3592,16 @@ const ProjectDetailsScreen = () => {
         )
 
         if (matchingEVar) {
-          console.log(`Found matching eVar for "${keyword}": ${matchingEVar.evarName} -> ${matchingEVar.dimensionName}`)
           return matchingEVar
         }
       }
 
-      console.log(`No matching eVar found for contexts: ${contextKeywords.join(', ')}`)
       return null
     }
 
-    // ✅ Helper function: Get event-specific dimensions based on event name
     getEventSpecificDimensions(eventName, allAvailableDimensions) {
       const eventSpecificDimensions = []
       const eventLower = eventName.toLowerCase()
-
-      // Define event-specific dimension mappings
       const eventDimensionMap = {
         'form': ['form name', 'form category', 'form identification'],
         'error': ['validation error', 'error', 'sign-up mode'],
@@ -4638,26 +3630,22 @@ const ProjectDetailsScreen = () => {
       return eventSpecificDimensions
     }
 
-    // ✅ Helper function: Get dimension name by eVar name (utility function)
     getDimensionNameByEVar(completeKpiData, evarName) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
       const matchingDimension = allDimensions.find(item => item.evarName === evarName)
       return matchingDimension ? matchingDimension.dimensionName : ''
     }
 
-    // ✅ Helper function: Get all eVar names for dropdown population
     getAllEVarNames(completeKpiData) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
       return allDimensions.map(item => item.evarName).filter(name => name)
     }
 
-    // ✅ Helper function: Get eVar info by name (for dropdown selection)
     getEVarInfo(completeKpiData, evarName) {
       const allDimensions = this.getAllDimensionsFromAPI(completeKpiData)
       return allDimensions.find(item => item.evarName === evarName) || null
     }
 
-    // NEW METHOD: Generate Datalayer document
     async generateDatalayerDocument() {
       const children = []
 
@@ -4724,14 +3712,9 @@ const ProjectDetailsScreen = () => {
     }
 
     // Generate Datalayer sections
-    // Generate Datalayer sections
     generateDatalayerSections() {
       const sections = []
-
-      // Collect all events and build dynamic structures from datalayer_path
-      const eventMap = new Map() // whereWhenToSet -> { eventName, structure }
-
-      // Process each KPI's data to extract events and their datalayer paths
+      const eventMap = new Map()
       for (const kpi of this.selectedKPIs) {
         const kpiId = kpi.kpi_id
         if (!kpiId || !this.completeKpiData[kpiId]) continue
@@ -4901,12 +3884,8 @@ const ProjectDetailsScreen = () => {
           })
         )
 
-        // Add dynamic structure based on datalayer_path
         const structureLines = formatObjectForDatalayer(eventData.structure)
-
-        // Add each line of the structure
         structureLines.forEach((line, lineIndex) => {
-          // Remove trailing comma from the last line before closing brace
           let formattedLine = line
           if (lineIndex === structureLines.length - 1 && line.endsWith(',')) {
             formattedLine = line.slice(0, -1)
@@ -4963,24 +3942,17 @@ const ProjectDetailsScreen = () => {
       return sections
     }
 
-    // Helper method to generate JSON structure from datalayer_path
     generateDataLayerJson(datalayerPath) {
       if (!datalayerPath) return {}
-
       try {
-        // Split the path by dots to create nested structure
         const pathParts = datalayerPath.split('.')
         const result = {}
-
-        // Create nested object structure with empty values
         let current = result
         for (let i = 0; i < pathParts.length; i++) {
           const part = pathParts[i].trim()
           if (i === pathParts.length - 1) {
-            // Last part gets empty string value
             current[part] = ""
           } else {
-            // Intermediate parts get empty object
             current[part] = {}
             current = current[part]
           }
@@ -4993,12 +3965,10 @@ const ProjectDetailsScreen = () => {
       }
     }
 
-    // Helper method to format JSON with proper indentation for DOCX
     formatJsonForDocument(jsonObj) {
       return JSON.stringify(jsonObj, null, 2)
         .split('\n')
         .map(line => {
-          // Ensure proper spacing and formatting
           return line
         })
         .join('\n')
@@ -5008,7 +3978,6 @@ const ProjectDetailsScreen = () => {
   class ZipExporter {
     constructor() {
       if (typeof JSZip === 'undefined') {
-        console.error('JSZip library is not loaded. Please include JSZip in your project.')
         throw new Error('JSZip library is required for ZIP export functionality')
       }
       this.zip = new JSZip()
@@ -5050,23 +4019,12 @@ const ProjectDetailsScreen = () => {
         return
       }
 
-      console.log('Starting export with:', {
-        project,
-        selectedKPIs,
-        completeKpiDataKeys: Object.keys(completeKpiData),
-        selectedGoals
-      })
 
       // Create ZIP exporter
       const zipExporter = new ZipExporter()
 
       // Generate Excel file
-      console.log('Generating Excel file...')
       const excelBlob = await generateExcelFile()
-      console.log('Excel file generated successfully')
-
-      // Generate DOCX implementation document
-      console.log('Generating DOCX file...')
       const documentGenerator = new ImplementationDocumentGenerator(
         project,
         selectedKPIs,
@@ -5074,12 +4032,9 @@ const ProjectDetailsScreen = () => {
         selectedGoals
       )
       const docxBlob = await documentGenerator.generateDocument()
-      console.log('DOCX file generated successfully')
 
       // Generate Datalayer DOCX document
-      console.log('Generating Datalayer DOCX file...')
       const datalayerBlob = await documentGenerator.generateDatalayerDocument()
-      console.log('Datalayer DOCX file generated successfully')
 
       // Create filenames
       const now = new Date()
@@ -5096,16 +4051,13 @@ const ProjectDetailsScreen = () => {
       const zipFileName = `${baseFileName}_Export.zip`
 
       // Add files to ZIP
-      console.log('Adding files to ZIP...')
       zipExporter.addExcelFile(excelFileName, excelBlob)
       zipExporter.addDocxFile(docxFileName, docxBlob)
       zipExporter.addDocxFile(datalayerFileName, datalayerBlob)
 
       // Generate and download ZIP
-      console.log('Generating ZIP file...')
       const zipBlob = await zipExporter.generateZip()
       ZipExporter.downloadBlob(zipBlob, zipFileName)
-      console.log('ZIP file downloaded successfully')
 
       setTimeout(() => {
         setIsExporting(false)
@@ -5143,10 +4095,6 @@ const ProjectDetailsScreen = () => {
   // Create eVars sheet with complete details data and rowspan approach
   // Fixed createEvarsSheet function - prints all data on each row
   const createEvarsSheet = (wb) => {
-    console.log("=== Starting createEvarsSheet ===");
-    console.log("completeKpiData:", completeKpiData);
-    console.log("selectedKPIs:", selectedKPIs);
-    console.log("selectedGoals:", selectedGoals);
 
     // Headers for eVars sheet - only the required columns
     const headers = [
@@ -5237,7 +4185,6 @@ const ProjectDetailsScreen = () => {
                         description: evar.description
                       }
 
-                      console.log(`Adding row:`, evar, row);
                       allRows.push(row)
                     })
                   })
@@ -5271,7 +4218,6 @@ const ProjectDetailsScreen = () => {
 
     // Add manually added eVars (from selectedEVars)
     if (selectedEVars && selectedEVars.length > 0) {
-      console.log(`\nAdding ${selectedEVars.length} manually selected eVars`);
 
       selectedEVars.forEach((evarName) => {
         // Handle both string and object formats
@@ -5294,9 +4240,6 @@ const ProjectDetailsScreen = () => {
         }
       })
     }
-
-    console.log(`\nTotal rows before sorting: ${allRows.length}`);
-    console.log("All rows:", allRows);
 
     // Sort the rows for better grouping
     allRows.sort((a, b) => {
@@ -5326,18 +4269,14 @@ const ProjectDetailsScreen = () => {
         row.type,
         row.description
       ]
-
-      console.log(`Row ${index + 1}:`, rowArray);
       data.push(rowArray)
     })
 
     // If no data, add an empty row with a message
     if (data.length === 1) {
-      console.log("No data found, adding empty row");
       data.push(["No eVars data found", "", "", "", "", "", "", ""])
     }
 
-    console.log(`\nFinal data rows: ${data.length}`);
 
     // Create worksheet
     const ws = XLSX.utils.aoa_to_sheet(data)
@@ -5363,86 +4302,97 @@ const ProjectDetailsScreen = () => {
     // Add the sheet to the workbook
     XLSX.utils.book_append_sheet(wb, ws, "eVars")
 
-    console.log("=== Completed createEvarsSheet ===");
   }
 
   // Modified createPropsSheet function to use localStorage goals
-  // Fixed createPropsSheet function - prints all data on each row
-  const createPropsSheet = (wb) => {
-    // Headers for props sheet
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Dimension",
-      "prop",
-      "Context",
-      "Adobe Analytics Name",
-      "Status",
-      "Path",
-      "Platforms",
-      "Description",
-      "Where & When to Set",
-      "Set Example",
-      "Reports & Analytics",
-      "Key Notes",
-      "Description"
-    ]
+// Fixed createPropsSheet function
+const createPropsSheet = (wb) => {
+  // Headers for props sheet
+  const headers = [
+    "Goal",
+    "KPI Category",
+    "KPI",
+    "Dimension",
+    "prop",
+    "Context",
+    "Adobe Analytics Name",
+    "Status",
+    "Path",
+    "Platforms",
+    "Description",
+    "Where & When to Set",
+    "Set Example",
+    "Reports & Analytics",
+    "Key Notes"
+  ]
 
-    // Create a data structure to hold all rows
-    const allRows = []
+  // Create a data structure to hold all rows
+  const allRows = []
 
-    // Track which props we've already processed
-    const processedProps = new Set()
+  // Track which props we've already processed
+  const processedProps = new Set()
 
-    // Get selected goals from localStorage first, fall back to state if not available
-    let storedGoals = []
-    try {
-      const storedGoalsString = localStorage.getItem("selectedGoals")
-      if (storedGoalsString) {
-        storedGoals = JSON.parse(storedGoalsString)
-        console.log("Retrieved goals from localStorage for props sheet:", storedGoals)
-      }
-    } catch (error) {
-      console.error("Error retrieving goals from localStorage:", error)
+  // Get selected goals from localStorage first, fall back to state if not available
+  let storedGoals = []
+  try {
+    const storedGoalsString = localStorage.getItem("selectedGoals")
+    if (storedGoalsString) {
+      storedGoals = JSON.parse(storedGoalsString)
     }
+  } catch (error) {
+    console.error("Error retrieving goals from localStorage:", error)
+  }
 
-    // Use localStorage goals if available, otherwise use state
-    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  // Use localStorage goals if available, otherwise use state
+  const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-    // Process each KPI with complete data
-    for (const kpi of selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !completeKpiData[kpiId]) continue
+  console.log("Processing props - goalsToUse:", goalsToUse.length)
+  console.log("Processing props - selectedKPIs:", selectedKPIs.length)
 
-      // Get complete data for this KPI
-      const kpiCompleteData = completeKpiData[kpiId]
+  // Process each KPI with complete data
+  for (const kpi of selectedKPIs) {
+    const kpiId = kpi.kpi_id
+    if (!kpiId || !completeKpiData[kpiId]) continue
 
-      // Use KPI name from complete data if available, otherwise from selection
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+    // Get complete data for this KPI
+    const kpiCompleteData = completeKpiData[kpiId]
+    console.log(`Processing KPI ${kpiId} for props:`, kpiCompleteData)
 
-      // Get the KPI categories from complete data
-      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+    // Use KPI name from complete data if available, otherwise from selection
+    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-      // Process dimensions for props
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          const dimensionName = dimension.name || ""
+    // Get the goals and categories from complete data
+    const kpiGoals = kpiCompleteData.goals?.data || []
+    const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
-          // For each dimension, process its properties
-          if (dimension.properties && dimension.properties.data) {
-            dimension.properties.data.forEach((prop) => {
-              const propName = prop.property_name || prop.name || ""
+    console.log(`KPI ${kpiId} has ${kpiGoals.length} goals and ${kpiCategories.length} categories`)
 
-              if (propName && !processedProps.has(propName)) {
-                processedProps.add(propName)
+    // Process dimensions for props
+    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+      console.log(`Processing ${kpiCompleteData.dimensions.data.length} dimensions for KPI ${kpiId}`)
+      
+      kpiCompleteData.dimensions.data.forEach((dimension) => {
+        const dimensionName = dimension.dimension_name || dimension.name || ""
+        console.log(`Processing dimension: ${dimensionName}`)
 
-                // For each prop, create rows for goal+category combinations
-                goalsToUse.forEach((goal) => {
-                  const goalName = goal.name || ""
+        // For each dimension, process its properties
+        if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
+          console.log(`Found ${dimension.properties.data.length} properties for dimension ${dimensionName}`)
+          
+          dimension.properties.data.forEach((prop) => {
+            const propName = prop.property_name || prop.name || ""
+            console.log(`Processing prop: ${propName}`)
+
+            if (propName && !processedProps.has(propName)) {
+              processedProps.add(propName)
+
+              // Create rows for each goal and category combination
+              if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+                kpiGoals.forEach((goal) => {
+                  const goalName = goal.goal_name || goal.name || ""
 
                   kpiCategories.forEach((category) => {
-                    const categoryName = category.name || ""
+                    const categoryName = category.kpi_category_name || category.name || ""
 
                     allRows.push({
                       goal: goalName,
@@ -5454,7 +4404,7 @@ const ProjectDetailsScreen = () => {
                       adobe_analytics_name: prop.adobe_analytics_name || "",
                       status: prop.status || "",
                       path: prop.path || "",
-                      platforms: kpiCompleteData.project?.project_platform || "",
+                      platforms: prop.platforms || "",
                       description: prop.description || "",
                       where_when_to_set: prop.where_when_to_set || "",
                       setExample: prop.set_example || "",
@@ -5463,190 +4413,223 @@ const ProjectDetailsScreen = () => {
                     })
                   })
                 })
+              } else {
+                // If no goals or categories in complete data, use the first from selected
+                allRows.push({
+                  goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+                  category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+                  kpi: kpiName,
+                  dimension: dimensionName,
+                  prop: propName,
+                  context: prop.context || "",
+                  adobe_analytics_name: prop.adobe_analytics_name || "",
+                  status: prop.status || "",
+                  path: prop.path || "",
+                  platforms: prop.platforms || "",
+                  description: prop.description || "",
+                  where_when_to_set: prop.where_when_to_set || "",
+                  setExample: prop.set_example || "",
+                  reportsAnalytics: prop.reports_and_analytics || "",
+                  keyNotes: prop.key_notes || ""
+                })
               }
-            })
-          }
-        })
-      }
-    }
-
-    // Add manually added props
-    selectedProps.forEach((propName) => {
-      if (!processedProps.has(propName)) {
-        processedProps.add(propName)
-
-        // For custom props, add one row with project details
-        if (project) {
-          allRows.push({
-            goal: "",
-            category: "",
-            kpi: "",
-            dimension: "",
-            prop: propName,
-            context: "",
-            adobe_analytics_name: "",
-            status: "",
-            path: "",
-            platforms: project.project_platform || "",
-            description: "",
-            where_when_to_set: "",
-            setExample: "",
-            reportsAnalytics: "",
-            keyNotes: "",
+            }
           })
+        } else {
+          console.log(`No properties found for dimension ${dimensionName}`)
         }
-      }
-    })
-
-    // Sort the rows for better grouping
-    allRows.sort((a, b) => {
-      // Sort by goal, category, kpi, dimension, prop
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-      if (a.category !== b.category) return a.category.localeCompare(b.category)
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
-      return a.prop.localeCompare(b.prop)
-    })
-
-    // Set up initial data with headers
-    const data = [headers]
-
-    // FIXED: Convert structured data to array format - ALWAYS print all values
-    allRows.forEach((row) => {
-      const rowArray = []
-
-      // ALWAYS print all values on each row (no rowspan logic)
-      rowArray.push(row.goal)         // Goal - always print
-      rowArray.push(row.category)     // KPI Category - always print
-      rowArray.push(row.kpi)          // KPI - always print
-      rowArray.push(row.dimension)    // Dimension - always print
-      rowArray.push(row.prop)         // prop - always print
-
-      // Add the rest of the fields
-      rowArray.push(
-        row.context,
-        row.adobe_analytics_name,
-        row.status,
-        row.path,
-        row.platforms,
-        row.description,
-        row.where_when_to_set,
-        row.setExample,
-        row.reportsAnalytics,
-        row.keyNotes,
-        row.description
-      )
-
-      data.push(rowArray)
-    })
-
-    // If no data, add an empty row
-    if (data.length === 1) {
-      data.push(Array(headers.length).fill(""))
+      })
+    } else {
+      console.log(`No dimensions data found for KPI ${kpiId}`)
     }
-
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
-
-    // Set column widths
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 20 }, // Dimension
-      { wch: 15 }, // prop
-      { wch: 20 }, // Context
-      { wch: 25 }, // Adobe Analytics Name
-      { wch: 15 }, // Status
-      { wch: 15 }, // Path
-      { wch: 15 }, // Platforms
-      { wch: 30 }, // Description
-      { wch: 30 }, // Where & When to Set
-      { wch: 20 }, // Set Example
-      { wch: 25 }, // Reports & Analytics
-      { wch: 25 }, // Key Notes
-      { wch: 25 }, // Description
-    ]
-
-    // Apply simplified styles (no rowspan styling needed)
-    applySimpleWorksheetStyles(ws, data.length)
-
-    // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
-  // Modified createEventsSheet function to use localStorage goals
-  // Fixed createEventsSheet function - prints all data on each row
-  const createEventsSheet = (wb) => {
-    // Headers for events sheet - only the required columns
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Metric",
-      "Event",
-      "Name",
-      "Type",
-      "Visibility",
-      "Unique Event Recording",
-      "Description"
-    ]
+  // Add manually added props
+  if (selectedProps && selectedProps.length > 0) {
+    console.log(`Adding ${selectedProps.length} manually selected props`)
+    
+    selectedProps.forEach((propName) => {
+      const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
+      
+      if (propNameStr && !processedProps.has(propNameStr)) {
+        processedProps.add(propNameStr)
 
-    // Create a data structure to hold all rows
-    const allRows = []
-
-    // Track which events we've already processed
-    const processedEvents = new Set()
-
-    // Get selected goals from localStorage first, fall back to state if not available
-    let storedGoals = []
-    try {
-      const storedGoalsString = localStorage.getItem("selectedGoals")
-      if (storedGoalsString) {
-        storedGoals = JSON.parse(storedGoalsString)
+        allRows.push({
+          goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+          category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+          kpi: selectedKPIs[0]?.kpi_name || "",
+          dimension: "",
+          prop: propNameStr,
+          context: "",
+          adobe_analytics_name: "",
+          status: "Custom",
+          path: "",
+          platforms: project?.project_platform || "",
+          description: "",
+          where_when_to_set: "",
+          setExample: "",
+          reportsAnalytics: "",
+          keyNotes: ""
+        })
       }
-    } catch (error) {
-      console.error("Error retrieving goals from localStorage:", error)
+    })
+  }
+
+  console.log(`Total props rows created: ${allRows.length}`)
+
+  // Sort the rows for better grouping
+  allRows.sort((a, b) => {
+    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+    if (a.category !== b.category) return a.category.localeCompare(b.category)
+    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
+    return a.prop.localeCompare(b.prop)
+  })
+
+  // Set up initial data with headers
+  const data = [headers]
+
+  // Convert structured data to array format
+  allRows.forEach((row) => {
+    const rowArray = [
+      row.goal || "",
+      row.category || "",
+      row.kpi || "",
+      row.dimension || "",
+      row.prop || "",
+      row.context || "",
+      row.adobe_analytics_name || "",
+      row.status || "",
+      row.path || "",
+      row.platforms || "",
+      row.description || "",
+      row.where_when_to_set || "",
+      row.setExample || "",
+      row.reportsAnalytics || "",
+      row.keyNotes || ""
+    ]
+    data.push(rowArray)
+  })
+
+  // If no data, add an empty row with a message
+  if (data.length === 1) {
+    data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+  }
+
+  console.log(`Final props sheet has ${data.length} rows (including header)`)
+
+  // Create worksheet
+  const ws = XLSX.utils.aoa_to_sheet(data)
+
+  // Set column widths
+  ws["!cols"] = [
+    { wch: 25 }, // Goal
+    { wch: 20 }, // KPI Category
+    { wch: 25 }, // KPI
+    { wch: 20 }, // Dimension
+    { wch: 15 }, // prop
+    { wch: 20 }, // Context
+    { wch: 25 }, // Adobe Analytics Name
+    { wch: 15 }, // Status
+    { wch: 15 }, // Path
+    { wch: 15 }, // Platforms
+    { wch: 30 }, // Description
+    { wch: 30 }, // Where & When to Set
+    { wch: 20 }, // Set Example
+    { wch: 25 }, // Reports & Analytics
+    { wch: 25 }  // Key Notes
+  ]
+
+  // Apply simplified styles
+  applySimpleWorksheetStyles(ws, data.length)
+
+  // Add the sheet to the workbook
+  XLSX.utils.book_append_sheet(wb, ws, "props")
+}
+
+// Fixed createEventsSheet function
+const createEventsSheet = (wb) => {
+  const headers = [
+    "Goal",
+    "KPI Category",
+    "KPI",
+    "Metric",
+    "Event",
+    "Name",
+    "Type",
+    "Visibility",
+    "Unique Event Recording",
+    "Description"
+  ]
+
+  // Create a data structure to hold all rows
+  const allRows = []
+
+  // Track which events we've already processed
+  const processedEvents = new Set()
+
+  // Get selected goals from localStorage first, fall back to state if not available
+  let storedGoals = []
+  try {
+    const storedGoalsString = localStorage.getItem("selectedGoals")
+    if (storedGoalsString) {
+      storedGoals = JSON.parse(storedGoalsString)
     }
+  } catch (error) {
+    console.error("Error retrieving goals from localStorage:", error)
+  }
 
-    // Use localStorage goals if available, otherwise use state
-    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  // Use localStorage goals if available, otherwise use state
+  const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-    // Process each KPI with complete data
-    for (const kpi of selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !completeKpiData[kpiId]) continue
+  console.log("Processing events - goalsToUse:", goalsToUse.length)
+  console.log("Processing events - selectedKPIs:", selectedKPIs.length)
 
-      // Get complete data for this KPI
-      const kpiCompleteData = completeKpiData[kpiId]
+  // Process each KPI with complete data
+  for (const kpi of selectedKPIs) {
+    const kpiId = kpi.kpi_id
+    if (!kpiId || !completeKpiData[kpiId]) continue
 
-      // Use KPI name from complete data if available, otherwise from selection
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+    // Get complete data for this KPI
+    const kpiCompleteData = completeKpiData[kpiId]
+    console.log(`Processing KPI ${kpiId} for events:`, kpiCompleteData)
 
-      // Get the KPI categories from complete data
-      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+    // Use KPI name from complete data if available, otherwise from selection
+    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-      // Process metrics for events
-      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-        kpiCompleteData.metrics.data.forEach((metric) => {
-          const metricName = metric.name || metric.metric_name || ""
+    // Get the goals and categories from complete data
+    const kpiGoals = kpiCompleteData.goals?.data || []
+    const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
-          // For each metric, process its events
-          if (metric.events && metric.events.data) {
-            metric.events.data.forEach((event) => {
-              const eventName = event.event_name || event.name || ""
+    console.log(`KPI ${kpiId} has ${kpiGoals.length} goals and ${kpiCategories.length} categories`)
 
-              if (eventName && !processedEvents.has(eventName)) {
-                processedEvents.add(eventName)
+    // Process metrics for events
+    if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+      console.log(`Processing ${kpiCompleteData.metrics.data.length} metrics for KPI ${kpiId}`)
+      
+      kpiCompleteData.metrics.data.forEach((metric) => {
+        const metricName = metric.name || metric.metric_name || ""
+        console.log(`Processing metric: ${metricName}`)
 
-                // For each event, create rows for goal+category combinations
-                goalsToUse.forEach((goal) => {
-                  const goalName = goal.name || ""
+        // For each metric, process its events
+        if (metric.events && metric.events.data && metric.events.data.length > 0) {
+          console.log(`Found ${metric.events.data.length} events for metric ${metricName}`)
+          
+          metric.events.data.forEach((event) => {
+            const eventName = event.event_name || event.name || ""
+            console.log(`Processing event: ${eventName}`)
+
+            if (eventName && !processedEvents.has(eventName)) {
+              processedEvents.add(eventName)
+
+              // Create rows for each goal and category combination
+              if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+                kpiGoals.forEach((goal) => {
+                  const goalName = goal.goal_name || goal.name || ""
 
                   kpiCategories.forEach((category) => {
-                    const categoryName = category.name || ""
-                    console.log('events2', event.visibility, event.unique_event_recording)
-                    console.log('events', event)
+                    const categoryName = category.kpi_category_name || category.name || ""
+                    
                     allRows.push({
                       goal: goalName,
                       category: categoryName,
@@ -5655,103 +4638,125 @@ const ProjectDetailsScreen = () => {
                       event: eventName,
                       name: event.adobe_analytics_name || event.name || eventName,
                       type: event.type || "",
-                      visibility: event.visibility ? String(event.visibility) : "N/A",
-                      unique_event_recording: event.unique_event_recording ? String(event.unique_event_recording) : "N/A",
-                      description: event.description || "",
+                      visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+                      unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+                      description: event.description || ""
                     })
                   })
                 })
+              } else {
+                // If no goals or categories in complete data, use the first from selected
+                allRows.push({
+                  goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+                  category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+                  kpi: kpiName,
+                  metric: metricName,
+                  event: eventName,
+                  name: event.adobe_analytics_name || event.name || eventName,
+                  type: event.type || "",
+                  visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+                  unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+                  description: event.description || ""
+                })
               }
-            })
-          }
+            }
+          })
+        } else {
+          console.log(`No events found for metric ${metricName}`)
+        }
+      })
+    } else {
+      console.log(`No metrics data found for KPI ${kpiId}`)
+    }
+  }
+
+  // Add manually added events
+  if (selectedEvents && selectedEvents.length > 0) {
+    console.log(`Adding ${selectedEvents.length} manually selected events`)
+    
+    selectedEvents.forEach((eventName) => {
+      const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
+      
+      if (eventNameStr && !processedEvents.has(eventNameStr)) {
+        processedEvents.add(eventNameStr)
+
+        allRows.push({
+          goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+          category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+          kpi: selectedKPIs[0]?.kpi_name || "",
+          metric: "",
+          event: eventNameStr,
+          name: eventNameStr,
+          type: "Custom",
+          visibility: "N/A",
+          unique_event_recording: "N/A",
+          description: ""
         })
       }
-    }
-
-    // Add manually added events
-    selectedEvents.forEach((eventName) => {
-      if (!processedEvents.has(eventName)) {
-        processedEvents.add(eventName)
-
-        // For custom events, add one row with project details
-        if (project) {
-          allRows.push({
-            goal: "",
-            category: "",
-            kpi: "",
-            metric: "",
-            event: eventName,
-            name: eventName,
-            type: ""
-          })
-        }
-      }
     })
-
-    // Sort the rows for better grouping
-    allRows.sort((a, b) => {
-      // Sort by goal, category, kpi, metric, event
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-      if (a.category !== b.category) return a.category.localeCompare(b.category)
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-      if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
-      return a.event.localeCompare(b.event)
-    })
-
-    // Set up initial data with headers
-    const data = [headers]
-
-    // FIXED: Convert structured data to array format - ALWAYS print all values
-    allRows.forEach((row) => {
-      const rowArray = []
-
-      // ALWAYS print all values on each row (no rowspan logic)
-      rowArray.push(row.goal)         // Goal - always print
-      rowArray.push(row.category)     // KPI Category - always print
-      rowArray.push(row.kpi)          // KPI - always print
-      rowArray.push(row.metric)       // Metric - always print
-      rowArray.push(row.event)        // Event - always print
-
-      // Add the remaining required fields
-      rowArray.push(
-        row.name,
-        row.type,
-        row.visibility,
-        row.unique_event_recording,
-        row.description
-      )
-
-      data.push(rowArray)
-    })
-
-    // If no data, add an empty row
-    if (data.length === 1) {
-      data.push(Array(headers.length).fill(""))
-    }
-
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
-
-    // Set column widths - updated for the new column structure
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 15 }, // Metric
-      { wch: 15 }, // Event
-      { wch: 25 }, // Name
-      { wch: 15 }, // Type
-      { wch: 15 }, // Visibility
-      { wch: 20 }, // Unique Event Recording
-      { wch: 20 }  // Description
-    ]
-
-    // Apply simplified styles (no rowspan styling needed)
-    applySimpleWorksheetStyles(ws, data.length)
-
-    // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "events")
   }
+
+  console.log(`Total events rows created: ${allRows.length}`)
+
+  // Sort the rows for better grouping
+  allRows.sort((a, b) => {
+    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+    if (a.category !== b.category) return a.category.localeCompare(b.category)
+    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+    if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
+    return a.event.localeCompare(b.event)
+  })
+
+  // Set up initial data with headers
+  const data = [headers]
+
+  // Convert structured data to array format
+  allRows.forEach((row) => {
+    const rowArray = [
+      row.goal || "",
+      row.category || "",
+      row.kpi || "",
+      row.metric || "",
+      row.event || "",
+      row.name || "",
+      row.type || "",
+      row.visibility || "",
+      row.unique_event_recording || "",
+      row.description || ""
+    ]
+    data.push(rowArray)
+  })
+
+  // If no data, add an empty row with a message
+  if (data.length === 1) {
+    data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
+  }
+
+  console.log(`Final events sheet has ${data.length} rows (including header)`)
+
+  // Create worksheet
+  const ws = XLSX.utils.aoa_to_sheet(data)
+
+  // Set column widths
+  ws["!cols"] = [
+    { wch: 25 }, // Goal
+    { wch: 20 }, // KPI Category
+    { wch: 25 }, // KPI
+    { wch: 20 }, // Metric
+    { wch: 15 }, // Event
+    { wch: 25 }, // Name
+    { wch: 15 }, // Type
+    { wch: 15 }, // Visibility
+    { wch: 20 }, // Unique Event Recording
+    { wch: 30 }  // Description
+  ]
+
+  // Apply simplified styles
+  applySimpleWorksheetStyles(ws, data.length)
+
+  // Add the sheet to the workbook
+  XLSX.utils.book_append_sheet(wb, ws, "events")
+}
 
   // Simplified styling function without rowspan effects
   const applySimpleWorksheetStyles = (ws, rowCount) => {
@@ -5837,8 +4842,6 @@ const ProjectDetailsScreen = () => {
     // We need to track the cell content to determine rowspan visually
     const cellContent = {}
     const isEmptyCell = {}
-
-    // Determine the number of rowspan columns based on the sheet content
     // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
     const rowspanColumns = 4
 
@@ -6155,8 +5158,6 @@ const ProjectDetailsScreen = () => {
     const allEVars = []
     const allProps = []
 
-    console.log('Extracting all items from relationships data:', relationshipsData)
-
     // Extract events from metrics
     if (relationshipsData.metrics && Array.isArray(relationshipsData.metrics)) {
       relationshipsData.metrics.forEach(metric => {
@@ -6193,12 +5194,6 @@ const ProjectDetailsScreen = () => {
         }
       })
     }
-
-    console.log('Extracted items:', {
-      events: allEvents,
-      eVars: allEVars,
-      props: allProps
-    })
 
     return { allEvents, allEVars, allProps }
   }
@@ -6237,9 +5232,7 @@ const ProjectDetailsScreen = () => {
 
   // Toggle summary view
   const toggleSummary = async () => {
-    // If going to summary view, validate selections first
     if (!showSummary) {
-      // Check if there are any KPIs available first
       if (kpis.length === 0) {
         addToast(
           'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
@@ -6280,11 +5273,6 @@ const ProjectDetailsScreen = () => {
         return // Don't proceed to summary
       }
 
-      // If all validations pass, fetch complete KPI details
-      // setIsLoadingCompleteDetails(true)
-      // const detailsData = await loadCompleteDetails()
-      // setCompleteKpiData(detailsData)
-      // setIsLoadingCompleteDetails(false)
     }
 
     setShowSummary(!showSummary)
