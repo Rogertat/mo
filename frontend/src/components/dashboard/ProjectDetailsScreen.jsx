@@ -687,7 +687,7 @@ const SearchableDropdown = ({
                       className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
                       onClick={() => handleSelect(option)}
                     >
-                      <div className="font-medium truncate"  data-id={index + 1}>{optionValue}</div>
+                      <div className="font-medium truncate" data-id={index + 1}>{optionValue}</div>
                       {/* Show additional info if available */}
                       {typeof option === "object" && option.description && (
                         <div className="text-xs text-gray-500 mt-0.5 truncate">{option.description}</div>
@@ -1093,191 +1093,191 @@ const SelectionSummary = ({
 
   // Save changes when edit mode is turned off
   // Updated saveChanges function in SelectionSummary component
-const saveChanges = (cardId) => {
-  // Get the current card's data
-  const currentCardData = cardData[cardId]
-  if (!currentCardData) return
+  const saveChanges = (cardId) => {
+    // Get the current card's data
+    const currentCardData = cardData[cardId]
+    if (!currentCardData) return
 
-  // Extract the KPI ID from the card ID
-  const kpiId = cardId.replace('card-', '')
+    // Extract the KPI ID from the card ID
+    const kpiId = cardId.replace('card-', '')
 
-  try {
-    // Update localStorage completeKpiData first
-    let updatedCompleteData = {}
     try {
-      const storedCompleteData = localStorage.getItem("completeKpiData")
-      if (storedCompleteData) {
-        updatedCompleteData = JSON.parse(storedCompleteData)
-      }
-    } catch (error) {
-      console.error("Error reading completeKpiData from localStorage:", error)
-      updatedCompleteData = {}
-    }
-
-    if (updatedCompleteData[kpiId]) {
-      // Update metrics data
-      if (currentCardData.metrics && currentCardData.metrics.length > 0) {
-        updatedCompleteData[kpiId].metrics = {
-          ...updatedCompleteData[kpiId].metrics,
-          data: currentCardData.metrics.map(metric => ({
-            ...metric,
-            metric_name: metric.name || metric.metric_name,
-            name: metric.name || metric.metric_name,
-            events: {
-              data: metric.events || []
-            }
-          }))
+      // Update localStorage completeKpiData first
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
         }
+      } catch (error) {
+        console.error("Error reading completeKpiData from localStorage:", error)
+        updatedCompleteData = {}
       }
 
-      // Update dimensions data
-      if (currentCardData.dimensions && currentCardData.dimensions.length > 0) {
-        updatedCompleteData[kpiId].dimensions = {
-          ...updatedCompleteData[kpiId].dimensions,
-          data: currentCardData.dimensions.map(dimension => ({
-            ...dimension,
-            dimension_name: dimension.name || dimension.dimension_name,
-            name: dimension.name || dimension.dimension_name,
-            evars: {
-              data: dimension.evars || []
-            },
-            properties: {
-              data: dimension.properties || []
-            }
-          }))
-        }
-      }
-    }
-
-    // Update localStorage with the new complete data
-    localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
-
-    // NOW COLLECT ALL GLOBAL DATA FROM ALL CARDS
-    const updatedGlobalMetrics = []
-    const updatedGlobalDimensions = []
-    const allEvents = new Set()
-    const allEVars = new Set()
-    const allProps = new Set()
-
-    // Process all cards to build global arrays
-    Object.values(cardData).forEach(card => {
-      // Collect metrics
-      if (card.metrics && card.metrics.length > 0) {
-        card.metrics.forEach(metric => {
-          // Check if this metric already exists in global array
-          const existingMetric = updatedGlobalMetrics.find(m => 
-            m.metric_id === metric.metric_id || 
-            (m.name === metric.name && m.metric_name === metric.metric_name)
-          )
-          
-          if (!existingMetric) {
-            updatedGlobalMetrics.push({
+      if (updatedCompleteData[kpiId]) {
+        // Update metrics data
+        if (currentCardData.metrics && currentCardData.metrics.length > 0) {
+          updatedCompleteData[kpiId].metrics = {
+            ...updatedCompleteData[kpiId].metrics,
+            data: currentCardData.metrics.map(metric => ({
               ...metric,
-              metric_id: metric.metric_id || Date.now() + Math.random(),
               metric_name: metric.name || metric.metric_name,
-              name: metric.name || metric.metric_name
-            })
+              name: metric.name || metric.metric_name,
+              events: {
+                data: metric.events || []
+              }
+            }))
           }
-          
-          // Collect events from this metric
-          if (metric.events && Array.isArray(metric.events)) {
-            metric.events.forEach(event => {
-              const eventName = event.name || event.event_name || ""
-              if (eventName) allEvents.add(eventName)
-            })
-          }
-        })
-      }
+        }
 
-      // Collect dimensions
-      if (card.dimensions && card.dimensions.length > 0) {
-        card.dimensions.forEach(dimension => {
-          // Check if this dimension already exists in global array
-          const existingDimension = updatedGlobalDimensions.find(d => 
-            d.dimension_id === dimension.dimension_id || 
-            (d.name === dimension.name && d.dimension_name === dimension.dimension_name)
-          )
-          
-          if (!existingDimension) {
-            updatedGlobalDimensions.push({
+        // Update dimensions data
+        if (currentCardData.dimensions && currentCardData.dimensions.length > 0) {
+          updatedCompleteData[kpiId].dimensions = {
+            ...updatedCompleteData[kpiId].dimensions,
+            data: currentCardData.dimensions.map(dimension => ({
               ...dimension,
-              dimension_id: dimension.dimension_id || Date.now() + Math.random(),
               dimension_name: dimension.name || dimension.dimension_name,
-              name: dimension.name || dimension.dimension_name
-            })
+              name: dimension.name || dimension.dimension_name,
+              evars: {
+                data: dimension.evars || []
+              },
+              properties: {
+                data: dimension.properties || []
+              }
+            }))
           }
-          
-          // Collect eVars from this dimension
-          if (dimension.evars && Array.isArray(dimension.evars)) {
-            dimension.evars.forEach(evar => {
-              const evarName = evar.name || evar.evar_name || ""
-              if (evarName) allEVars.add(evarName)
-            })
-          }
-          
-          // Collect props from this dimension
-          if (dimension.properties && Array.isArray(dimension.properties)) {
-            dimension.properties.forEach(prop => {
-              const propName = prop.name || prop.property_name || ""
-              if (propName) allProps.add(propName)
-            })
-          }
+        }
+      }
+
+      // Update localStorage with the new complete data
+      localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+
+      // NOW COLLECT ALL GLOBAL DATA FROM ALL CARDS
+      const updatedGlobalMetrics = []
+      const updatedGlobalDimensions = []
+      const allEvents = new Set()
+      const allEVars = new Set()
+      const allProps = new Set()
+
+      // Process all cards to build global arrays
+      Object.values(cardData).forEach(card => {
+        // Collect metrics
+        if (card.metrics && card.metrics.length > 0) {
+          card.metrics.forEach(metric => {
+            // Check if this metric already exists in global array
+            const existingMetric = updatedGlobalMetrics.find(m =>
+              m.metric_id === metric.metric_id ||
+              (m.name === metric.name && m.metric_name === metric.metric_name)
+            )
+
+            if (!existingMetric) {
+              updatedGlobalMetrics.push({
+                ...metric,
+                metric_id: metric.metric_id || Date.now() + Math.random(),
+                metric_name: metric.name || metric.metric_name,
+                name: metric.name || metric.metric_name
+              })
+            }
+
+            // Collect events from this metric
+            if (metric.events && Array.isArray(metric.events)) {
+              metric.events.forEach(event => {
+                const eventName = event.name || event.event_name || ""
+                if (eventName) allEvents.add(eventName)
+              })
+            }
+          })
+        }
+
+        // Collect dimensions
+        if (card.dimensions && card.dimensions.length > 0) {
+          card.dimensions.forEach(dimension => {
+            // Check if this dimension already exists in global array
+            const existingDimension = updatedGlobalDimensions.find(d =>
+              d.dimension_id === dimension.dimension_id ||
+              (d.name === dimension.name && d.dimension_name === dimension.dimension_name)
+            )
+
+            if (!existingDimension) {
+              updatedGlobalDimensions.push({
+                ...dimension,
+                dimension_id: dimension.dimension_id || Date.now() + Math.random(),
+                dimension_name: dimension.name || dimension.dimension_name,
+                name: dimension.name || dimension.dimension_name
+              })
+            }
+
+            // Collect eVars from this dimension
+            if (dimension.evars && Array.isArray(dimension.evars)) {
+              dimension.evars.forEach(evar => {
+                const evarName = evar.name || evar.evar_name || ""
+                if (evarName) allEVars.add(evarName)
+              })
+            }
+
+            // Collect props from this dimension
+            if (dimension.properties && Array.isArray(dimension.properties)) {
+              dimension.properties.forEach(prop => {
+                const propName = prop.name || prop.property_name || ""
+                if (propName) allProps.add(propName)
+              })
+            }
+          })
+        }
+      })
+
+      // Convert Sets to Arrays
+      const updatedEventsArray = Array.from(allEvents)
+      const updatedEVarsArray = Array.from(allEVars)
+      const updatedPropsArray = Array.from(allProps)
+
+      // Update localStorage for all global data
+      const updatedData = {
+        metrics: updatedGlobalMetrics,
+        dimensions: updatedGlobalDimensions,
+        events: updatedEventsArray,
+        eVars: updatedEVarsArray,
+        props: updatedPropsArray
+      }
+
+      // Update localStorage items
+      localStorage.setItem("selectedMetrics", JSON.stringify(updatedData.metrics))
+      localStorage.setItem("selectedDimensions", JSON.stringify(updatedData.dimensions))
+      localStorage.setItem("selectedEvents", JSON.stringify(updatedData.events))
+      localStorage.setItem("selectedEVars", JSON.stringify(updatedData.eVars))
+      localStorage.setItem("selectedProps", JSON.stringify(updatedData.props))
+
+      // Call the parent function to update the selections in the main component
+      if (onUpdateSelections) {
+        onUpdateSelections({
+          metrics: updatedData.metrics,
+          dimensions: updatedData.dimensions,
+          events: updatedData.events,
+          eVars: updatedData.eVars,
+          props: updatedData.props,
+          completeData: updatedCompleteData
         })
       }
-    })
 
-    // Convert Sets to Arrays
-    const updatedEventsArray = Array.from(allEvents)
-    const updatedEVarsArray = Array.from(allEVars)
-    const updatedPropsArray = Array.from(allProps)
-
-    // Update localStorage for all global data
-    const updatedData = {
-      metrics: updatedGlobalMetrics,
-      dimensions: updatedGlobalDimensions,
-      events: updatedEventsArray,
-      eVars: updatedEVarsArray,
-      props: updatedPropsArray
-    }
-
-    // Update localStorage items
-    localStorage.setItem("selectedMetrics", JSON.stringify(updatedData.metrics))
-    localStorage.setItem("selectedDimensions", JSON.stringify(updatedData.dimensions))
-    localStorage.setItem("selectedEvents", JSON.stringify(updatedData.events))
-    localStorage.setItem("selectedEVars", JSON.stringify(updatedData.eVars))
-    localStorage.setItem("selectedProps", JSON.stringify(updatedData.props))
-
-    // Call the parent function to update the selections in the main component
-    if (onUpdateSelections) {
-      onUpdateSelections({
-        metrics: updatedData.metrics,
-        dimensions: updatedData.dimensions,
-        events: updatedData.events,
-        eVars: updatedData.eVars,
-        props: updatedData.props,
-        completeData: updatedCompleteData
+      console.log("Changes saved successfully:", {
+        metricsCount: updatedData.metrics.length,
+        dimensionsCount: updatedData.dimensions.length,
+        eventsCount: updatedData.events.length,
+        eVarsCount: updatedData.eVars.length,
+        propsCount: updatedData.props.length
       })
+
+    } catch (error) {
+      console.error("Error saving changes:", error)
+      // You might want to show an error toast here
+      if (addToast) {
+        addToast("Error saving changes: " + error.message, 'error', 5000)
+      }
     }
 
-    console.log("Changes saved successfully:", {
-      metricsCount: updatedData.metrics.length,
-      dimensionsCount: updatedData.dimensions.length,
-      eventsCount: updatedData.events.length,
-      eVarsCount: updatedData.eVars.length,  
-      propsCount: updatedData.props.length
-    })
-
-  } catch (error) {
-    console.error("Error saving changes:", error)
-    // You might want to show an error toast here
-    if (addToast) {
-      addToast("Error saving changes: " + error.message, 'error', 5000)
-    }
+    // Turn off edit mode
+    toggleEditMode(cardId)
   }
-
-  // Turn off edit mode
-  toggleEditMode(cardId)
-}
 
   // Helper function to notify parent of changes
   const notifyParentOfChanges = () => {
@@ -2030,7 +2030,7 @@ const saveChanges = (cardId) => {
                             </div>
                           ) : (
                             <div className="flex items-center justify-between w-full">
-                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {dimension.evars && dimension.evars.length > 0 ? (
                                   dimension.evars.map((eVar, eVarIndex) => (
                                     <div
@@ -2086,7 +2086,7 @@ const saveChanges = (cardId) => {
                             </div>
                           ) : (
                             <div className="flex items-center justify-between w-full">
-                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {dimension.properties && dimension.properties.length > 0 ? (
                                   dimension.properties.map((prop, propIndex) => (
                                     <div
@@ -3130,183 +3130,219 @@ const ProjectDetailsScreen = () => {
   }, [])
 
   const handleSaveAll = async () => {
-  setIsSaving(true)
+    setIsSaving(true)
 
-  try {
-    // Get data from localStorage instead of state
-    const getStoredData = (key, fallback = []) => {
-      try {
-        const stored = localStorage.getItem(key)
-        return stored ? JSON.parse(stored) : fallback
-      } catch (error) {
-        console.error(`Error getting ${key} from localStorage:`, error)
-        return fallback
-      }
-    }
-
-    // Retrieve all data from localStorage
-    const storedGoals = getStoredData("selectedGoals", selectedGoals)
-    const storedCategories = getStoredData("selectedCategories", selectedCategories)
-    const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
-    const storedMetrics = getStoredData("selectedMetrics", selectedMetrics)
-    const storedDimensions = getStoredData("selectedDimensions", selectedDimensions)
-    const storedEvents = getStoredData("selectedEvents", selectedEvents)
-    const storedEVars = getStoredData("selectedEVars", selectedEVars)
-    const storedProps = getStoredData("selectedProps", selectedProps)
-    const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
-
-    // ✅ FIXED: Helper function to get original IDs from completeKpiData
-    const getOriginalEventId = (eventName, kpiId) => {
-      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].metrics?.data) return null
-      
-      for (const metric of storedCompleteData[kpiId].metrics.data) {
-        if (metric.events?.data) {
-          const event = metric.events.data.find(e => 
-            (e.name === eventName || e.event_name === eventName)
-          )
-          if (event) return event.id || event.event_id || null
+    try {
+      // Get data from localStorage instead of state
+      const getStoredData = (key, fallback = []) => {
+        try {
+          const stored = localStorage.getItem(key)
+          return stored ? JSON.parse(stored) : fallback
+        } catch (error) {
+          console.error(`Error getting ${key} from localStorage:`, error)
+          return fallback
         }
       }
-      return null
-    }
 
-    const getOriginalEVarId = (evarName, kpiId) => {
-      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].dimensions?.data) return null
-      
-      for (const dimension of storedCompleteData[kpiId].dimensions.data) {
-        if (dimension.evars?.data) {
-          const evar = dimension.evars.data.find(e => 
-            (e.name === evarName || e.evar_name === evarName)
-          )
-          if (evar) return evar.id || evar.evar_id || null
+      // Retrieve all data from localStorage
+      const storedGoals = getStoredData("selectedGoals", selectedGoals)
+      const storedCategories = getStoredData("selectedCategories", selectedCategories)
+      const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
+      const storedMetrics = getStoredData("selectedMetrics", selectedMetrics)
+      const storedDimensions = getStoredData("selectedDimensions", selectedDimensions)
+      const storedEvents = getStoredData("selectedEvents", selectedEvents)
+      const storedEVars = getStoredData("selectedEVars", selectedEVars)
+      const storedProps = getStoredData("selectedProps", selectedProps)
+      const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
+
+      // ✅ FIXED: Helper function to get original IDs from completeKpiData
+      const getOriginalEventId = (eventName, kpiId) => {
+        // Try from stored data first
+        // Fallback: Try from DOM (assuming `eventName` appears as text and `data-id` is set)
+        const eventDivs = document.querySelectorAll('[data-id]');
+        for (const div of eventDivs) {
+          if (div.textContent.trim() === eventName) {
+            const domId = div.getAttribute('data-id');
+            return domId ? parseInt(domId, 10) : null;
+          }
         }
-      }
-      return null
-    }
+        console.log('domId', domId)
 
-    const getOriginalPropId = (propName, kpiId) => {
-      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].dimensions?.data) return null
-      
-      for (const dimension of storedCompleteData[kpiId].dimensions.data) {
-        if (dimension.properties?.data) {
-          const prop = dimension.properties.data.find(p => 
-            (p.name === propName || p.property_name === propName)
-          )
-          if (prop) return prop.id || prop.property_id || null
+        if (storedCompleteData[kpiId] && storedCompleteData[kpiId].metrics?.data) {
+          for (const metric of storedCompleteData[kpiId].metrics.data) {
+            if (metric.events?.data) {
+              const event = metric.events.data.find(e =>
+                (e.name === eventName || e.event_name === eventName)
+              );
+              if (event) return event.id || event.event_id || domId;
+            }
+          }
         }
+        return null;
       }
-      return null
+
+
+      const getOriginalEVarId = (evarName, kpiId) => {
+
+        const evarDivs = document.querySelectorAll('[data-id]');
+        let domId = "";
+        for (const div of evarDivs) {
+          if (div.textContent.trim() === evarName) {
+            domId = div.getAttribute('data-id');
+            return domId ? parseInt(domId, 10) : null;
+          }
+        }
+
+        if (storedCompleteData[kpiId]?.dimensions?.data) {
+          for (const dimension of storedCompleteData[kpiId].dimensions.data) {
+            if (dimension.evars?.data) {
+              const evar = dimension.evars.data.find(e =>
+                (e.name === evarName || e.evar_name === evarName)
+              );
+              if (evar) return evar.id || evar.evar_id || domId;
+            }
+          }
+        }
+
+        return null;
+      };
+
+
+      const getOriginalPropId = (propName, kpiId) => {
+        const elements = document.querySelectorAll('[data-id]');
+        for (const el of elements) {
+          if (el.textContent.trim() === propName) {
+            const id = el.getAttribute('data-id');
+            return id ? parseInt(id, 10) : null;
+          }
+        }
+        if (storedCompleteData[kpiId]?.dimensions?.data) {
+          for (const dimension of storedCompleteData[kpiId].dimensions.data) {
+            if (dimension.properties?.data) {
+              const prop = dimension.properties.data.find(p =>
+                (p.name === propName || p.property_name === propName)
+              );
+              if (prop) return prop.id || prop.property_id || id;
+            }
+          }
+        }
+
+        // 2. Fallback: try from DOM
+
+
+        return null;
+      };
+
+
+      // Build the complete details structure using localStorage data with preserved IDs
+      const completeDetailsData = {
+        project_title: project?.title || "",
+        goals: storedGoals.map(goal => ({
+          goal_id: goal.id,
+          goal_name: goal.name || goal.goal_name || "",
+          kpi_categories: storedCategories
+            .filter(category => {
+              const categoryGoalId = categoryGoalMap[category.kpi_category_id]
+              return categoryGoalId === goal.id
+            })
+            .map(category => ({
+              kpi_category_id: category.kpi_category_id,
+              kpi_category_name: category.kpi_category_name,
+              kpis: storedKPIs
+                .filter(kpi => {
+                  const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
+                  return kpiCategoryId === category.kpi_category_id
+                })
+                .map(kpi => ({
+                  kpi_id: kpi.kpi_id,
+                  kpi_name: kpi.kpi_name,
+                  metrics: storedMetrics
+                    .filter(metric => {
+                      const metricKpiId = metricKpiMap[metric.metric_id]
+                      return metricKpiId === kpi.kpi_id
+                    })
+                    .map(metric => {
+                      // ✅ FIXED: Preserve event IDs from completeKpiData
+                      let metricEvents = []
+
+                      if (metric.events && Array.isArray(metric.events)) {
+                        metricEvents = metric.events.map(event => {
+                          const eventName = event.name || event.event_name || ""
+                          return {
+                            event_id: getOriginalEventId(eventName, kpi.kpi_id),
+                            event_name: eventName
+                          }
+                        })
+                      }
+
+                      return {
+                        metric_id: metric.metric_id,
+                        metric_name: metric.metric_name,
+                        events: metricEvents
+                      }
+                    }),
+                  dimensions: storedDimensions
+                    .filter(dimension => {
+                      const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
+                      return dimensionKpiId === kpi.kpi_id
+                    })
+                    .map(dimension => {
+                      // ✅ FIXED: Preserve eVar and prop IDs from completeKpiData
+                      let dimensionEvars = []
+                      let dimensionProps = []
+
+                      if (dimension.evars && Array.isArray(dimension.evars)) {
+                        dimensionEvars = dimension.evars.map(evar => {
+                          const evarName = evar.name || evar.evar_name || ""
+                          return {
+                            evar_id: getOriginalEVarId(evarName, kpi.kpi_id),
+                            evar_name: evarName
+                          }
+                        })
+                      }
+
+                      if (dimension.properties && Array.isArray(dimension.properties)) {
+                        dimensionProps = dimension.properties.map(property => {
+                          const propName = property.name || property.property_name || ""
+                          return {
+                            property_id: getOriginalPropId(propName, kpi.kpi_id),
+                            property_name: propName
+                          }
+                        })
+                      }
+
+                      return {
+                        dimension_id: dimension.dimension_id,
+                        dimension_name: dimension.dimension_name,
+                        evars: dimensionEvars,
+                        properties: dimensionProps
+                      }
+                    })
+                }))
+            }))
+        }))
+      }
+
+      // Make the API call
+      const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
+      // Show success message
+      addToast(
+        `Project details saved successfully!`,
+        'success',
+        3000
+      )
+
+    } catch (error) {
+      console.error("Error saving project details:", error)
+      addToast(
+        `Failed to save project details: ${error.message}`,
+        'error',
+        5000
+      )
+    } finally {
+      setIsSaving(false)
     }
-
-    // Build the complete details structure using localStorage data with preserved IDs
-    const completeDetailsData = {
-      project_title: project?.title || "",
-      goals: storedGoals.map(goal => ({
-        goal_id: goal.id,
-        goal_name: goal.name || goal.goal_name || "",
-        kpi_categories: storedCategories
-          .filter(category => {
-            const categoryGoalId = categoryGoalMap[category.kpi_category_id]
-            return categoryGoalId === goal.id
-          })
-          .map(category => ({
-            kpi_category_id: category.kpi_category_id,
-            kpi_category_name: category.kpi_category_name,
-            kpis: storedKPIs
-              .filter(kpi => {
-                const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
-                return kpiCategoryId === category.kpi_category_id
-              })
-              .map(kpi => ({
-                kpi_id: kpi.kpi_id,
-                kpi_name: kpi.kpi_name,
-                metrics: storedMetrics
-                  .filter(metric => {
-                    const metricKpiId = metricKpiMap[metric.metric_id]
-                    return metricKpiId === kpi.kpi_id
-                  })
-                  .map(metric => {
-                    // ✅ FIXED: Preserve event IDs from completeKpiData
-                    let metricEvents = []
-
-                    if (metric.events && Array.isArray(metric.events)) {
-                      metricEvents = metric.events.map(event => {
-                        const eventName = event.name || event.event_name || ""
-                        return {
-                          event_id: getOriginalEventId(eventName, kpi.kpi_id),
-                          event_name: eventName
-                        }
-                      })
-                    }
-
-                    return {
-                      metric_id: metric.metric_id,
-                      metric_name: metric.metric_name,
-                      events: metricEvents
-                    }
-                  }),
-                dimensions: storedDimensions
-                  .filter(dimension => {
-                    const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
-                    return dimensionKpiId === kpi.kpi_id
-                  })
-                  .map(dimension => {
-                    // ✅ FIXED: Preserve eVar and prop IDs from completeKpiData
-                    let dimensionEvars = []
-                    let dimensionProps = []
-
-                    if (dimension.evars && Array.isArray(dimension.evars)) {
-                      dimensionEvars = dimension.evars.map(evar => {
-                        const evarName = evar.name || evar.evar_name || ""
-                        return {
-                          evar_id: getOriginalEVarId(evarName, kpi.kpi_id),
-                          evar_name: evarName
-                        }
-                      })
-                    }
-
-                    if (dimension.properties && Array.isArray(dimension.properties)) {
-                      dimensionProps = dimension.properties.map(property => {
-                        const propName = property.name || property.property_name || ""
-                        return {
-                          property_id: getOriginalPropId(propName, kpi.kpi_id),
-                          property_name: propName
-                        }
-                      })
-                    }
-
-                    return {
-                      dimension_id: dimension.dimension_id,
-                      dimension_name: dimension.dimension_name,
-                      evars: dimensionEvars,
-                      properties: dimensionProps
-                    }
-                  })
-              }))
-          }))
-      }))
-    }
-
-    // Make the API call
-    const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
-    // Show success message
-    addToast(
-      `Project details saved successfully!`,
-      'success',
-      3000
-    )
-
-  } catch (error) {
-    console.error("Error saving project details:", error)
-    addToast(
-      `Failed to save project details: ${error.message}`,
-      'error',
-      5000
-    )
-  } finally {
-    setIsSaving(false)
   }
-}
 
   const handleReset = async () => {
     // Show confirmation dialog
