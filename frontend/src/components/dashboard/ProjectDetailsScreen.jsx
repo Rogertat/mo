@@ -152,8 +152,8 @@ const fetchKpiRelationships = async (kpiIds) => {
     const kpiList = []
     const metricsList = []
     const dimensionsList = []
-    const metricsMap = new Map() 
-    const dimensionsMap = new Map() 
+    const metricsMap = new Map()
+    const dimensionsMap = new Map()
 
     if (data.success && data.data) {
       // Iterate through each KPI ID in the response data
@@ -166,7 +166,7 @@ const fetchKpiRelationships = async (kpiIds) => {
             kpi_id: kpiData.kpi.id || kpiId,
             kpi_name: kpiData.kpi.name || '',
             is_active: kpiData.kpi.is_active || true,
-            kpi_category_id: null 
+            kpi_category_id: null
           }
           kpiList.push(kpiItem)
         }
@@ -179,8 +179,8 @@ const fetchKpiRelationships = async (kpiIds) => {
                 metric_id: metric.id,
                 metric_name: metric.name || '',
                 is_active: metric.is_active || true,
-                kpi_id: kpiId, 
-                events: metric.events || [] 
+                kpi_id: kpiId,
+                events: metric.events || []
               })
             }
           })
@@ -194,9 +194,9 @@ const fetchKpiRelationships = async (kpiIds) => {
                 dimension_id: dimension.id,
                 dimension_name: dimension.name || '',
                 is_active: dimension.is_active || true,
-                kpi_id: kpiId, 
-                evars: dimension.evars || [], 
-                properties: dimension.properties || [] 
+                kpi_id: kpiId,
+                evars: dimension.evars || [],
+                properties: dimension.properties || []
               })
             }
           })
@@ -244,6 +244,30 @@ const saveProjectCompleteDetails = async (projectId, completeDetailsData) => {
   }
 }
 
+const resetProject = async (projectId) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${projectId}/status`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        is_active: false
+      }),
+    })
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+
+    return data
+  } catch (error) {
+    console.error(`Error resetting project:`, error)
+    throw error
+  }
+}
 
 const EnhancedTagInput = ({
   tags = [],
@@ -534,10 +558,15 @@ const SearchableDropdown = ({
     setSearchTerm("")
   }
 
-  const handleClear = () => {
+  const handleClear = (e) => {
+    e.stopPropagation()
     onChange("")
     setIsOpen(false)
     setSearchTerm("")
+  }
+
+  const handleMainClick = () => {
+    setIsOpen(!isOpen)
   }
 
   const handleSearchKeyDown = (e) => {
@@ -567,29 +596,41 @@ const SearchableDropdown = ({
 
   return (
     <div className="relative" ref={dropdownRef}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 w-full max-w-[140px] h-7 flex items-center justify-between ${className}`}
+      {/* FIXED: Changed from nested buttons to div with click handler */}
+      <div
+        onClick={handleMainClick}
+        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 w-full max-w-[140px] h-7 flex items-center justify-between cursor-pointer ${className}`}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            handleMainClick()
+          }
+        }}
       >
         <span className={value ? "text-black truncate" : "text-gray-400 truncate"}>
           {getDisplayValue()}
         </span>
         <div className="flex items-center ml-1 flex-shrink-0">
           {value && allowClear && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                handleClear()
-              }}
-              className="text-gray-400 hover:text-gray-600 mr-1"
+            <div
+              onClick={handleClear}
+              className="text-gray-400 hover:text-gray-600 mr-1 cursor-pointer p-1 rounded hover:bg-gray-100"
               title="Clear selection"
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  handleClear(e)
+                }
+              }}
             >
               <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
-            </button>
+            </div>
           )}
           <svg
             className={`h-3 w-3 text-gray-400 transition-transform ${isOpen ? "rotate-180" : ""}`}
@@ -601,7 +642,7 @@ const SearchableDropdown = ({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
           </svg>
         </div>
-      </button>
+      </div>
 
       {isOpen && (
         <div className="absolute z-10 mt-1 w-full bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-hidden">
@@ -636,21 +677,6 @@ const SearchableDropdown = ({
 
           {/* Options list */}
           <div className="max-h-48 overflow-y-auto">
-            {/* Clear option */}
-            {/* {value && allowClear && (
-              <div
-                className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 text-red-600 font-medium"
-                onClick={handleClear}
-              >
-                <div className="flex items-center">
-                  <svg className="h-3 w-3 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                  Clear selection
-                </div>
-              </div>
-            )} */}
-
             {filteredOptions.length > 0 ? (
               <>
                 {filteredOptions.map((option, index) => {
@@ -661,7 +687,7 @@ const SearchableDropdown = ({
                       className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
                       onClick={() => handleSelect(option)}
                     >
-                      <div className="font-medium truncate">{optionValue}</div>
+                      <div className="font-medium truncate"  data-id={index + 1}>{optionValue}</div>
                       {/* Show additional info if available */}
                       {typeof option === "object" && option.description && (
                         <div className="text-xs text-gray-500 mt-0.5 truncate">{option.description}</div>
@@ -708,6 +734,7 @@ const SelectionSummary = ({
   onBack,
   onUpdateSelections,
   completeData = {},
+  onReset, // Add this new prop
 }) => {
   // State to track which cards are in edit mode
   const [editModeCards, setEditModeCards] = useState({})
@@ -1065,24 +1092,503 @@ const SelectionSummary = ({
   }
 
   // Save changes when edit mode is turned off
-  const saveChanges = (cardId) => {
-    // Get the current card's data
-    const currentCardData = cardData[cardId]
-    if (!currentCardData) return
+  // Updated saveChanges function in SelectionSummary component
+const saveChanges = (cardId) => {
+  // Get the current card's data
+  const currentCardData = cardData[cardId]
+  if (!currentCardData) return
 
-    // Call the parent function to update the selections
+  // Extract the KPI ID from the card ID
+  const kpiId = cardId.replace('card-', '')
+
+  try {
+    // Update localStorage completeKpiData first
+    let updatedCompleteData = {}
+    try {
+      const storedCompleteData = localStorage.getItem("completeKpiData")
+      if (storedCompleteData) {
+        updatedCompleteData = JSON.parse(storedCompleteData)
+      }
+    } catch (error) {
+      console.error("Error reading completeKpiData from localStorage:", error)
+      updatedCompleteData = {}
+    }
+
+    if (updatedCompleteData[kpiId]) {
+      // Update metrics data
+      if (currentCardData.metrics && currentCardData.metrics.length > 0) {
+        updatedCompleteData[kpiId].metrics = {
+          ...updatedCompleteData[kpiId].metrics,
+          data: currentCardData.metrics.map(metric => ({
+            ...metric,
+            metric_name: metric.name || metric.metric_name,
+            name: metric.name || metric.metric_name,
+            events: {
+              data: metric.events || []
+            }
+          }))
+        }
+      }
+
+      // Update dimensions data
+      if (currentCardData.dimensions && currentCardData.dimensions.length > 0) {
+        updatedCompleteData[kpiId].dimensions = {
+          ...updatedCompleteData[kpiId].dimensions,
+          data: currentCardData.dimensions.map(dimension => ({
+            ...dimension,
+            dimension_name: dimension.name || dimension.dimension_name,
+            name: dimension.name || dimension.dimension_name,
+            evars: {
+              data: dimension.evars || []
+            },
+            properties: {
+              data: dimension.properties || []
+            }
+          }))
+        }
+      }
+    }
+
+    // Update localStorage with the new complete data
+    localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+
+    // NOW COLLECT ALL GLOBAL DATA FROM ALL CARDS
+    const updatedGlobalMetrics = []
+    const updatedGlobalDimensions = []
+    const allEvents = new Set()
+    const allEVars = new Set()
+    const allProps = new Set()
+
+    // Process all cards to build global arrays
+    Object.values(cardData).forEach(card => {
+      // Collect metrics
+      if (card.metrics && card.metrics.length > 0) {
+        card.metrics.forEach(metric => {
+          // Check if this metric already exists in global array
+          const existingMetric = updatedGlobalMetrics.find(m => 
+            m.metric_id === metric.metric_id || 
+            (m.name === metric.name && m.metric_name === metric.metric_name)
+          )
+          
+          if (!existingMetric) {
+            updatedGlobalMetrics.push({
+              ...metric,
+              metric_id: metric.metric_id || Date.now() + Math.random(),
+              metric_name: metric.name || metric.metric_name,
+              name: metric.name || metric.metric_name
+            })
+          }
+          
+          // Collect events from this metric
+          if (metric.events && Array.isArray(metric.events)) {
+            metric.events.forEach(event => {
+              const eventName = event.name || event.event_name || ""
+              if (eventName) allEvents.add(eventName)
+            })
+          }
+        })
+      }
+
+      // Collect dimensions
+      if (card.dimensions && card.dimensions.length > 0) {
+        card.dimensions.forEach(dimension => {
+          // Check if this dimension already exists in global array
+          const existingDimension = updatedGlobalDimensions.find(d => 
+            d.dimension_id === dimension.dimension_id || 
+            (d.name === dimension.name && d.dimension_name === dimension.dimension_name)
+          )
+          
+          if (!existingDimension) {
+            updatedGlobalDimensions.push({
+              ...dimension,
+              dimension_id: dimension.dimension_id || Date.now() + Math.random(),
+              dimension_name: dimension.name || dimension.dimension_name,
+              name: dimension.name || dimension.dimension_name
+            })
+          }
+          
+          // Collect eVars from this dimension
+          if (dimension.evars && Array.isArray(dimension.evars)) {
+            dimension.evars.forEach(evar => {
+              const evarName = evar.name || evar.evar_name || ""
+              if (evarName) allEVars.add(evarName)
+            })
+          }
+          
+          // Collect props from this dimension
+          if (dimension.properties && Array.isArray(dimension.properties)) {
+            dimension.properties.forEach(prop => {
+              const propName = prop.name || prop.property_name || ""
+              if (propName) allProps.add(propName)
+            })
+          }
+        })
+      }
+    })
+
+    // Convert Sets to Arrays
+    const updatedEventsArray = Array.from(allEvents)
+    const updatedEVarsArray = Array.from(allEVars)
+    const updatedPropsArray = Array.from(allProps)
+
+    // Update localStorage for all global data
+    const updatedData = {
+      metrics: updatedGlobalMetrics,
+      dimensions: updatedGlobalDimensions,
+      events: updatedEventsArray,
+      eVars: updatedEVarsArray,
+      props: updatedPropsArray
+    }
+
+    // Update localStorage items
+    localStorage.setItem("selectedMetrics", JSON.stringify(updatedData.metrics))
+    localStorage.setItem("selectedDimensions", JSON.stringify(updatedData.dimensions))
+    localStorage.setItem("selectedEvents", JSON.stringify(updatedData.events))
+    localStorage.setItem("selectedEVars", JSON.stringify(updatedData.eVars))
+    localStorage.setItem("selectedProps", JSON.stringify(updatedData.props))
+
+    // Call the parent function to update the selections in the main component
     if (onUpdateSelections) {
       onUpdateSelections({
-        metrics: [...(currentCardData.metrics || [])],
-        dimensions: [...(currentCardData.dimensions || [])],
-        events: [...(currentCardData.events || [])],
-        eVars: [...(currentCardData.eVars || [])],
-        props: [...(currentCardData.props || [])],
+        metrics: updatedData.metrics,
+        dimensions: updatedData.dimensions,
+        events: updatedData.events,
+        eVars: updatedData.eVars,
+        props: updatedData.props,
+        completeData: updatedCompleteData
       })
     }
 
-    // Turn off edit mode
-    toggleEditMode(cardId)
+    console.log("Changes saved successfully:", {
+      metricsCount: updatedData.metrics.length,
+      dimensionsCount: updatedData.dimensions.length,
+      eventsCount: updatedData.events.length,
+      eVarsCount: updatedData.eVars.length,  
+      propsCount: updatedData.props.length
+    })
+
+  } catch (error) {
+    console.error("Error saving changes:", error)
+    // You might want to show an error toast here
+    if (addToast) {
+      addToast("Error saving changes: " + error.message, 'error', 5000)
+    }
+  }
+
+  // Turn off edit mode
+  toggleEditMode(cardId)
+}
+
+  // Helper function to notify parent of changes
+  const notifyParentOfChanges = () => {
+    // Collect all current data from cardData
+    const updatedGlobalMetrics = []
+    const updatedGlobalDimensions = []
+    const allEvents = new Set()
+    const allEVars = new Set()
+    const allProps = new Set()
+
+    Object.values(cardData).forEach(card => {
+      if (card.metrics && card.metrics.length > 0) {
+        updatedGlobalMetrics.push(...card.metrics)
+        card.metrics.forEach(metric => {
+          if (metric.events && Array.isArray(metric.events)) {
+            metric.events.forEach(event => {
+              const eventName = event.name || event.event_name || ""
+              if (eventName) allEvents.add(eventName)
+            })
+          }
+        })
+      }
+
+      if (card.dimensions && card.dimensions.length > 0) {
+        updatedGlobalDimensions.push(...card.dimensions)
+        card.dimensions.forEach(dimension => {
+          if (dimension.evars && Array.isArray(dimension.evars)) {
+            dimension.evars.forEach(evar => {
+              const evarName = evar.name || evar.evar_name || ""
+              if (evarName) allEVars.add(evarName)
+            })
+          }
+          if (dimension.properties && Array.isArray(dimension.properties)) {
+            dimension.properties.forEach(prop => {
+              const propName = prop.name || prop.property_name || ""
+              if (propName) allProps.add(propName)
+            })
+          }
+        })
+      }
+    })
+
+    const updatedData = {
+      metrics: updatedGlobalMetrics,
+      dimensions: updatedGlobalDimensions,
+      events: Array.from(allEvents),
+      eVars: Array.from(allEVars),
+      props: Array.from(allProps)
+    }
+
+    // Update localStorage
+    localStorage.setItem("selectedMetrics", JSON.stringify(updatedData.metrics))
+    localStorage.setItem("selectedDimensions", JSON.stringify(updatedData.dimensions))
+    localStorage.setItem("selectedEvents", JSON.stringify(updatedData.events))
+    localStorage.setItem("selectedEVars", JSON.stringify(updatedData.eVars))
+    localStorage.setItem("selectedProps", JSON.stringify(updatedData.props))
+
+    // Notify parent
+    if (onUpdateSelections) {
+      onUpdateSelections(updatedData)
+    }
+  }
+
+  // Updated deleteMetric function
+  const deleteMetric = (index) => {
+    if (!currentCardId) return
+
+    const updatedMetrics = cardData[currentCardId].metrics.filter((_, i) => i !== index)
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError)
+        updatedCompleteData = {}
+      }
+
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].metrics) {
+        updatedCompleteData[kpiId].metrics.data = updatedMetrics
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after metric deletion:", error)
+    }
+  }
+
+  // Updated deleteDimension function
+  const deleteDimension = (index) => {
+    if (!currentCardId) return
+
+    const updatedDimensions = cardData[currentCardId].dimensions.filter((_, i) => i !== index)
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError)
+        updatedCompleteData = {}
+      }
+
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].dimensions) {
+        updatedCompleteData[kpiId].dimensions.data = updatedDimensions
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after dimension deletion:", error)
+    }
+  }
+
+  // Updated addNewMetric function
+  const addNewMetric = () => {
+    if (!currentCardId || !newMetricValue.trim() || !newEventValue.trim()) {
+      return
+    }
+
+    const newMetric = {
+      name: newMetricValue,
+      metric_name: newMetricValue,
+      is_custom: true,
+      events: [{ name: newEventValue, event_name: newEventValue, is_custom: false }]
+    }
+    const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
+
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      const updatedCompleteData = { ...completeKpiData }
+
+      if (updatedCompleteData[kpiId]) {
+        if (!updatedCompleteData[kpiId].metrics) {
+          updatedCompleteData[kpiId].metrics = { data: [] }
+        }
+        updatedCompleteData[kpiId].metrics.data = updatedMetrics
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after adding new metric:", error)
+    }
+
+    setAddingMetric(false)
+    setNewMetricValue("")
+    setNewEventValue("")
+  }
+
+  // Updated addNewDimension function
+  const addNewDimension = () => {
+    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()) {
+      return
+    }
+
+    const newDimension = {
+      name: newDimensionValue,
+      dimension_name: newDimensionValue,
+      is_custom: true,
+      evars: [{ name: newEVarValue, evar_name: newEVarValue, is_custom: false }],
+      properties: [{ name: newPropValue, property_name: newPropValue, is_custom: false }]
+    }
+    const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
+
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      const updatedCompleteData = { ...completeKpiData }
+
+      if (updatedCompleteData[kpiId]) {
+        if (!updatedCompleteData[kpiId].dimensions) {
+          updatedCompleteData[kpiId].dimensions = { data: [] }
+        }
+        updatedCompleteData[kpiId].dimensions.data = updatedDimensions
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after adding new dimension:", error)
+    }
+
+    setAddingDimension(false)
+    setNewDimensionValue("")
+    setNewEVarValue("")
+    setNewPropValue("")
+  }
+
+  // Updated updateMetricEvent function
+  const updateMetricEvent = (metricIndex, eventValue) => {
+    if (!currentCardId) return
+
+    const updatedMetrics = [...cardData[currentCardId].metrics]
+    const metric = updatedMetrics[metricIndex]
+
+    if (!metric.events) {
+      metric.events = []
+    }
+
+    // Clear existing events and set the new one, or clear if empty
+    metric.events = eventValue ? [{ name: eventValue, event_name: eventValue, is_custom: false }] : []
+    updateCardData(currentCardId, "metrics", updatedMetrics)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError)
+        updatedCompleteData = {}
+      }
+
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].metrics) {
+        updatedCompleteData[kpiId].metrics.data = updatedMetrics
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after metric event update:", error)
+    }
+  }
+
+  // Updated updateDimensionEVar function
+  const updateDimensionEVar = (dimensionIndex, eVarValue) => {
+    if (!currentCardId) return
+
+    const updatedDimensions = [...cardData[currentCardId].dimensions]
+    const dimension = updatedDimensions[dimensionIndex]
+
+    if (!dimension.evars) {
+      dimension.evars = []
+    }
+
+    // Clear existing evars and set the new one, or clear if empty
+    dimension.evars = eVarValue ? [{ name: eVarValue, evar_name: eVarValue, is_custom: false }] : []
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError)
+        updatedCompleteData = {}
+      }
+
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].dimensions) {
+        updatedCompleteData[kpiId].dimensions.data = updatedDimensions
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after dimension eVar update:", error)
+    }
+  }
+
+  // Updated updateDimensionProp function
+  const updateDimensionProp = (dimensionIndex, propValue) => {
+    if (!currentCardId) return
+
+    const updatedDimensions = [...cardData[currentCardId].dimensions]
+    const dimension = updatedDimensions[dimensionIndex]
+
+    if (!dimension.properties) {
+      dimension.properties = []
+    }
+
+    // Clear existing props and set the new one, or clear if empty
+    dimension.properties = propValue ? [{ name: propValue, property_name: propValue, is_custom: false }] : []
+    updateCardData(currentCardId, "dimensions", updatedDimensions)
+
+    // Immediately update localStorage
+    try {
+      const kpiId = currentCardId.replace('card-', '')
+      let updatedCompleteData = {}
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData")
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData)
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError)
+        updatedCompleteData = {}
+      }
+
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].dimensions) {
+        updatedCompleteData[kpiId].dimensions.data = updatedDimensions
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after dimension prop update:", error)
+    }
   }
 
   // Helper functions for editing
@@ -1138,93 +1644,6 @@ const SelectionSummary = ({
   const cancelDimensionEdit = () => {
     setEditingDimensionIndex(null)
     setEditingDimensionValue("")
-  }
-
-  // Update metric's event with enhanced dropdown
-  const updateMetricEvent = (metricIndex, eventValue) => {
-    if (!currentCardId) return
-
-    const updatedMetrics = [...cardData[currentCardId].metrics]
-    const metric = updatedMetrics[metricIndex]
-
-    if (!metric.events) {
-      metric.events = []
-    }
-
-    // Clear existing events and set the new one, or clear if empty
-    metric.events = eventValue ? [{ name: eventValue, is_custom: false }] : []
-    updateCardData(currentCardId, "metrics", updatedMetrics)
-  }
-
-  // Update dimension's eVar with enhanced dropdown
-  const updateDimensionEVar = (dimensionIndex, eVarValue) => {
-    if (!currentCardId) return
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-
-    if (!dimension.evars) {
-      dimension.evars = []
-    }
-
-    // Clear existing evars and set the new one, or clear if empty
-    dimension.evars = eVarValue ? [{ name: eVarValue, is_custom: false }] : []
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-  }
-
-  // Update dimension's prop with enhanced dropdown
-  const updateDimensionProp = (dimensionIndex, propValue) => {
-    if (!currentCardId) return
-
-    const updatedDimensions = [...cardData[currentCardId].dimensions]
-    const dimension = updatedDimensions[dimensionIndex]
-
-    if (!dimension.properties) {
-      dimension.properties = []
-    }
-
-    // Clear existing props and set the new one, or clear if empty
-    dimension.properties = propValue ? [{ name: propValue, is_custom: false }] : []
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-  }
-
-  // Functions for adding new items - simplified without custom input
-  const addNewMetric = () => {
-    if (!currentCardId || !newMetricValue.trim() || !newEventValue.trim()) {
-      return
-    }
-
-    const newMetric = {
-      name: newMetricValue,
-      is_custom: true,
-      events: [{ name: newEventValue, is_custom: false }]
-    }
-    const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
-
-    updateCardData(currentCardId, "metrics", updatedMetrics)
-    setAddingMetric(false)
-    setNewMetricValue("")
-    setNewEventValue("")
-  }
-
-  const addNewDimension = () => {
-    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()) {
-      return
-    }
-
-    const newDimension = {
-      name: newDimensionValue,
-      is_custom: true,
-      evars: [{ name: newEVarValue, is_custom: false }],
-      properties: [{ name: newPropValue, is_custom: false }]
-    }
-    const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
-
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
-    setAddingDimension(false)
-    setNewDimensionValue("")
-    setNewEVarValue("")
-    setNewPropValue("")
   }
 
   const getDisplayName = (item) => {
@@ -1297,7 +1716,7 @@ const SelectionSummary = ({
                 {card.kpi?.kpi_name || card.kpi?.name || 'No KPI name'}
               </p>
             </div>
-            {/* <div className="flex flex-col items-end self-start mr-12 space-y-2">
+            <div className="flex flex-col items-end self-start mr-12 space-y-2">
               {isEditing ? (
                 <div className="flex space-x-2">
                   <button
@@ -1321,7 +1740,7 @@ const SelectionSummary = ({
                   Edit
                 </button>
               )}
-            </div> */}
+            </div>
           </div>
 
           {/* Metrics and Events Section */}
@@ -1399,7 +1818,7 @@ const SelectionSummary = ({
                             </div>
                           ) : (
                             <div className="flex items-center justify-between w-full">
-                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {metric.events && metric.events.length > 0 ? (
                                   metric.events.map((event, eventIndex) => (
                                     <div
@@ -1414,25 +1833,49 @@ const SelectionSummary = ({
                                 )}
                               </div>
                               {isEditing && (
-                                <button
-                                  onClick={() => startMetricEdit(index, getDisplayName(metric))}
-                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
-                                >
-                                  <svg
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    className="h-3 w-3"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => startMetricEdit(index, getDisplayName(metric))}
+                                    className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                    title="Edit"
                                   >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      strokeWidth={2}
-                                      d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                    />
-                                  </svg>
-                                </button>
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    onClick={() => deleteMetric(index)}
+                                    className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                    title="Delete"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                      />
+                                    </svg>
+                                  </button>
+                                </div>
+
                               )}
                             </div>
                           )}
@@ -1658,25 +2101,48 @@ const SelectionSummary = ({
                                 )}
                               </div>
                               {isEditing && (
-                                <button
-                                  onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
-                                  className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
-                                >
-                                  <svg
-                                    xmlns="http://www.w3.org/2000/svg"
-                                    className="h-3 w-3"
-                                    fill="none"
-                                    viewBox="0 0 24 24"
-                                    stroke="currentColor"
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
+                                    className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                    title="Edit"
                                   >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      strokeWidth={2}
-                                      d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                                    />
-                                  </svg>
-                                </button>
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    onClick={() => deleteDimension(index)}
+                                    className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                    title="Delete"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                      />
+                                    </svg>
+                                  </button>
+                                </div>
                               )}
                             </div>
                           )}
@@ -1819,6 +2285,17 @@ const SelectionSummary = ({
 
         {/* Right side: Save All and Download XDR buttons */}
         <div className="flex space-x-2">
+          <button
+            onClick={onReset}
+            disabled={isSaving || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
+              ? "bg-red-400 text-gray-600 cursor-not-allowed"
+              : "bg-red-600 text-white hover:bg-red-700"
+              }`}
+          >
+            {isSaving ? "Resetting..." : "Reset"}
+          </button>
+
           <button
             onClick={onSaveAll}
             disabled={isSaving || isAnyCardEditing}
@@ -2115,7 +2592,7 @@ const ProjectDetailsScreen = () => {
               const mapping = {}
               result.forEach(category => {
                 if (category.kpi_category_id) {
-                  mapping[category.kpi_category_id] = goalIds[0] 
+                  mapping[category.kpi_category_id] = goalIds[0]
                 }
               })
               setCategoryGoalMap(mapping)
@@ -2653,130 +3130,254 @@ const ProjectDetailsScreen = () => {
   }, [])
 
   const handleSaveAll = async () => {
-    setIsSaving(true)
+  setIsSaving(true)
 
-    try {
-      // Get data from localStorage instead of state
-      const getStoredData = (key, fallback = []) => {
-        try {
-          const stored = localStorage.getItem(key)
-          return stored ? JSON.parse(stored) : fallback
-        } catch (error) {
-          console.error(`Error getting ${key} from localStorage:`, error)
-          return fallback
+  try {
+    // Get data from localStorage instead of state
+    const getStoredData = (key, fallback = []) => {
+      try {
+        const stored = localStorage.getItem(key)
+        return stored ? JSON.parse(stored) : fallback
+      } catch (error) {
+        console.error(`Error getting ${key} from localStorage:`, error)
+        return fallback
+      }
+    }
+
+    // Retrieve all data from localStorage
+    const storedGoals = getStoredData("selectedGoals", selectedGoals)
+    const storedCategories = getStoredData("selectedCategories", selectedCategories)
+    const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
+    const storedMetrics = getStoredData("selectedMetrics", selectedMetrics)
+    const storedDimensions = getStoredData("selectedDimensions", selectedDimensions)
+    const storedEvents = getStoredData("selectedEvents", selectedEvents)
+    const storedEVars = getStoredData("selectedEVars", selectedEVars)
+    const storedProps = getStoredData("selectedProps", selectedProps)
+    const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
+
+    // ✅ FIXED: Helper function to get original IDs from completeKpiData
+    const getOriginalEventId = (eventName, kpiId) => {
+      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].metrics?.data) return null
+      
+      for (const metric of storedCompleteData[kpiId].metrics.data) {
+        if (metric.events?.data) {
+          const event = metric.events.data.find(e => 
+            (e.name === eventName || e.event_name === eventName)
+          )
+          if (event) return event.id || event.event_id || null
         }
       }
+      return null
+    }
 
-      // Retrieve all data from localStorage
-      const storedGoals = getStoredData("selectedGoals", selectedGoals)
-      const storedCategories = getStoredData("selectedCategories", selectedCategories)
-      const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
-      const storedMetrics = getStoredData("selectedMetrics", selectedMetrics)
-      const storedDimensions = getStoredData("selectedDimensions", selectedDimensions)
-      const storedEvents = getStoredData("selectedEvents", selectedEvents)
-      const storedEVars = getStoredData("selectedEVars", selectedEVars)
-      const storedProps = getStoredData("selectedProps", selectedProps)
-      const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
-
-      // Build the complete details structure using localStorage data
-      const completeDetailsData = {
-        project_title: project?.title || "",
-        goals: storedGoals.map(goal => ({
-          goal_id: goal.id,
-          goal_name: goal.name || goal.goal_name || "",
-          kpi_categories: storedCategories
-            .filter(category => {
-              // Only include categories that belong to this goal
-              const categoryGoalId = categoryGoalMap[category.kpi_category_id]
-              return categoryGoalId === goal.id
-            })
-            .map(category => ({
-              kpi_category_id: category.kpi_category_id,
-              kpi_category_name: category.kpi_category_name,
-              kpis: storedKPIs
-                .filter(kpi => {
-                  // Only include KPIs that belong to this category
-                  const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
-                  return kpiCategoryId === category.kpi_category_id
-                })
-                .map(kpi => ({
-                  kpi_id: kpi.kpi_id,
-                  kpi_name: kpi.kpi_name,
-                  metrics: storedMetrics
-                    .filter(metric => {
-                      // Only include metrics that belong to this KPI
-                      const metricKpiId = metricKpiMap[metric.metric_id]
-                      return metricKpiId === kpi.kpi_id
-                    })
-                    .map(metric => {
-                      // Get events from the metric's events array
-                      let metricEvents = []
-
-                      if (metric.events && Array.isArray(metric.events)) {
-                        metricEvents = metric.events.map(event => ({
-                          event_id: event.id || event.event_id || null,
-                          event_name: event.name || event.event_name || ""
-                        }))
-                      }
-
-                      return {
-                        metric_id: metric.metric_id,
-                        metric_name: metric.metric_name,
-                        events: metricEvents
-                      }
-                    }),
-                  dimensions: storedDimensions
-                    .filter(dimension => {
-                      // Only include dimensions that belong to this KPI
-                      const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
-                      return dimensionKpiId === kpi.kpi_id
-                    })
-                    .map(dimension => {
-                      // Get eVars and props
-                      let dimensionEvars = []
-                      let dimensionProps = []
-
-                      // Check if dimension has evars array
-                      if (dimension.evars && Array.isArray(dimension.evars)) {
-                        dimensionEvars = dimension.evars.map(evar => ({
-                          evar_id: evar.id || evar.evar_id || null,
-                          evar_name: evar.name || evar.evar_name || ""
-                        }))
-                      }
-
-                      // Check if dimension has properties array
-                      if (dimension.properties && Array.isArray(dimension.properties)) {
-                        dimensionProps = dimension.properties.map(property => ({
-                          property_id: property.id || property.property_id || null,
-                          property_name: property.name || property.property_name || ""
-                        }))
-                      }
-
-                      return {
-                        dimension_id: dimension.dimension_id,
-                        dimension_name: dimension.dimension_name,
-                        evars: dimensionEvars,
-                        properties: dimensionProps
-                      }
-                    })
-                }))
-            }))
-        }))
+    const getOriginalEVarId = (evarName, kpiId) => {
+      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].dimensions?.data) return null
+      
+      for (const dimension of storedCompleteData[kpiId].dimensions.data) {
+        if (dimension.evars?.data) {
+          const evar = dimension.evars.data.find(e => 
+            (e.name === evarName || e.evar_name === evarName)
+          )
+          if (evar) return evar.id || evar.evar_id || null
+        }
       }
+      return null
+    }
 
-      // Make the API call
-      const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
+    const getOriginalPropId = (propName, kpiId) => {
+      if (!storedCompleteData[kpiId] || !storedCompleteData[kpiId].dimensions?.data) return null
+      
+      for (const dimension of storedCompleteData[kpiId].dimensions.data) {
+        if (dimension.properties?.data) {
+          const prop = dimension.properties.data.find(p => 
+            (p.name === propName || p.property_name === propName)
+          )
+          if (prop) return prop.id || prop.property_id || null
+        }
+      }
+      return null
+    }
+
+    // Build the complete details structure using localStorage data with preserved IDs
+    const completeDetailsData = {
+      project_title: project?.title || "",
+      goals: storedGoals.map(goal => ({
+        goal_id: goal.id,
+        goal_name: goal.name || goal.goal_name || "",
+        kpi_categories: storedCategories
+          .filter(category => {
+            const categoryGoalId = categoryGoalMap[category.kpi_category_id]
+            return categoryGoalId === goal.id
+          })
+          .map(category => ({
+            kpi_category_id: category.kpi_category_id,
+            kpi_category_name: category.kpi_category_name,
+            kpis: storedKPIs
+              .filter(kpi => {
+                const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
+                return kpiCategoryId === category.kpi_category_id
+              })
+              .map(kpi => ({
+                kpi_id: kpi.kpi_id,
+                kpi_name: kpi.kpi_name,
+                metrics: storedMetrics
+                  .filter(metric => {
+                    const metricKpiId = metricKpiMap[metric.metric_id]
+                    return metricKpiId === kpi.kpi_id
+                  })
+                  .map(metric => {
+                    // ✅ FIXED: Preserve event IDs from completeKpiData
+                    let metricEvents = []
+
+                    if (metric.events && Array.isArray(metric.events)) {
+                      metricEvents = metric.events.map(event => {
+                        const eventName = event.name || event.event_name || ""
+                        return {
+                          event_id: getOriginalEventId(eventName, kpi.kpi_id),
+                          event_name: eventName
+                        }
+                      })
+                    }
+
+                    return {
+                      metric_id: metric.metric_id,
+                      metric_name: metric.metric_name,
+                      events: metricEvents
+                    }
+                  }),
+                dimensions: storedDimensions
+                  .filter(dimension => {
+                    const dimensionKpiId = dimensionKpiMap[dimension.dimension_id]
+                    return dimensionKpiId === kpi.kpi_id
+                  })
+                  .map(dimension => {
+                    // ✅ FIXED: Preserve eVar and prop IDs from completeKpiData
+                    let dimensionEvars = []
+                    let dimensionProps = []
+
+                    if (dimension.evars && Array.isArray(dimension.evars)) {
+                      dimensionEvars = dimension.evars.map(evar => {
+                        const evarName = evar.name || evar.evar_name || ""
+                        return {
+                          evar_id: getOriginalEVarId(evarName, kpi.kpi_id),
+                          evar_name: evarName
+                        }
+                      })
+                    }
+
+                    if (dimension.properties && Array.isArray(dimension.properties)) {
+                      dimensionProps = dimension.properties.map(property => {
+                        const propName = property.name || property.property_name || ""
+                        return {
+                          property_id: getOriginalPropId(propName, kpi.kpi_id),
+                          property_name: propName
+                        }
+                      })
+                    }
+
+                    return {
+                      dimension_id: dimension.dimension_id,
+                      dimension_name: dimension.dimension_name,
+                      evars: dimensionEvars,
+                      properties: dimensionProps
+                    }
+                  })
+              }))
+          }))
+      }))
+    }
+
+    // Make the API call
+    const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
+    // Show success message
+    addToast(
+      `Project details saved successfully!`,
+      'success',
+      3000
+    )
+
+  } catch (error) {
+    console.error("Error saving project details:", error)
+    addToast(
+      `Failed to save project details: ${error.message}`,
+      'error',
+      5000
+    )
+  } finally {
+    setIsSaving(false)
+  }
+}
+
+  const handleReset = async () => {
+    // Show confirmation dialog
+    const confirmed = window.confirm(
+      "Are you sure you want to reset this project? This will clear all selected data and mark the project as inactive."
+    )
+
+    if (!confirmed) return
+
+    setIsSaving(true) // Reuse existing loading state
+
+    try {
+      // Call the reset API
+      await resetProject(projectId)
+
+      // Clear all localStorage data
+      const keysToRemove = [
+        "selectedGoals",
+        "selectedCategories",
+        "selectedKPIs",
+        "selectedMetrics",
+        "selectedDimensions",
+        "selectedEvents",
+        "selectedEVars",
+        "selectedProps",
+        "completeKpiData",
+        "categoryGoalMap",
+        "kpiCategoryMap",
+        "metricKpiMap",
+        "dimensionKpiMap"
+      ]
+
+      keysToRemove.forEach(key => {
+        try {
+          localStorage.removeItem(key)
+        } catch (error) {
+          console.error(`Error removing ${key} from localStorage:`, error)
+        }
+      })
+
+      // Reset all state variables
+      setSelectedGoals([])
+      setSelectedCategories([])
+      setSelectedKPIs([])
+      setSelectedMetrics([])
+      setSelectedDimensions([])
+      setSelectedEvents([])
+      setSelectedEVars([])
+      setSelectedProps([])
+      setCompleteKpiData({})
+      setCategoryGoalMap({})
+      setKpiCategoryMap({})
+      setMetricKpiMap({})
+      setDimensionKpiMap({})
+
       // Show success message
       addToast(
-        `Project details saved successfully!`,
+        "Project has been reset successfully!",
         'success',
         3000
       )
 
+      // If currently showing summary, go back to main view
+      if (showSummary) {
+        setShowSummary(false)
+      }
+
     } catch (error) {
-      console.error("Error saving project details:", error)
+      console.error("Error resetting project:", error)
       addToast(
-        `Failed to save project details: ${error.message}`,
+        `Failed to reset project: ${error.message}`,
         'error',
         5000
       )
@@ -3019,12 +3620,17 @@ const ProjectDetailsScreen = () => {
 
 
   // Update selections from summary view
+  // Update selections from summary view
   const handleUpdateSelections = (updates) => {
+    console.log("Updating selections with:", updates)
+
     if (updates.metrics) {
       setSelectedMetrics(updates.metrics)
+      setMetrics(updates.metrics) // Also update the base metrics state
     }
     if (updates.dimensions) {
       setSelectedDimensions(updates.dimensions)
+      setDimensions(updates.dimensions) // Also update the base dimensions state
     }
     if (updates.events) {
       setSelectedEvents(updates.events)
@@ -3034,6 +3640,11 @@ const ProjectDetailsScreen = () => {
     }
     if (updates.props) {
       setSelectedProps(updates.props)
+    }
+
+    // Also update the complete KPI data if provided
+    if (updates.completeData) {
+      setCompleteKpiData(updates.completeData)
     }
   }
 
@@ -4305,458 +4916,429 @@ const ProjectDetailsScreen = () => {
   }
 
   // Modified createPropsSheet function to use localStorage goals
-// Fixed createPropsSheet function
-const createPropsSheet = (wb) => {
-  // Headers for props sheet
-  const headers = [
-    "Goal",
-    "KPI Category",
-    "KPI",
-    "Dimension",
-    "prop",
-    "Context",
-    "Adobe Analytics Name",
-    "Status",
-    "Path",
-    "Platforms",
-    "Description",
-    "Where & When to Set",
-    "Set Example",
-    "Reports & Analytics",
-    "Key Notes"
-  ]
+  // Fixed createPropsSheet function
+  const createPropsSheet = (wb) => {
+    // Headers for props sheet
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Dimension",
+      "prop",
+      "Context",
+      "Adobe Analytics Name",
+      "Status",
+      "Path",
+      "Platforms",
+      "Description",
+      "Where & When to Set",
+      "Set Example",
+      "Reports & Analytics",
+      "Key Notes"
+    ]
 
-  // Create a data structure to hold all rows
-  const allRows = []
+    // Create a data structure to hold all rows
+    const allRows = []
 
-  // Track which props we've already processed
-  const processedProps = new Set()
+    // Track which props we've already processed
+    const processedProps = new Set()
 
-  // Get selected goals from localStorage first, fall back to state if not available
-  let storedGoals = []
-  try {
-    const storedGoalsString = localStorage.getItem("selectedGoals")
-    if (storedGoalsString) {
-      storedGoals = JSON.parse(storedGoalsString)
+    // Get selected goals from localStorage first, fall back to state if not available
+    let storedGoals = []
+    try {
+      const storedGoalsString = localStorage.getItem("selectedGoals")
+      if (storedGoalsString) {
+        storedGoals = JSON.parse(storedGoalsString)
+      }
+    } catch (error) {
+      console.error("Error retrieving goals from localStorage:", error)
     }
-  } catch (error) {
-    console.error("Error retrieving goals from localStorage:", error)
-  }
 
-  // Use localStorage goals if available, otherwise use state
-  const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+    // Use localStorage goals if available, otherwise use state
+    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-  console.log("Processing props - goalsToUse:", goalsToUse.length)
-  console.log("Processing props - selectedKPIs:", selectedKPIs.length)
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id
+      if (!kpiId || !completeKpiData[kpiId]) continue
 
-  // Process each KPI with complete data
-  for (const kpi of selectedKPIs) {
-    const kpiId = kpi.kpi_id
-    if (!kpiId || !completeKpiData[kpiId]) continue
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId]
 
-    // Get complete data for this KPI
-    const kpiCompleteData = completeKpiData[kpiId]
-    console.log(`Processing KPI ${kpiId} for props:`, kpiCompleteData)
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-    // Use KPI name from complete data if available, otherwise from selection
-    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+      // Get the goals and categories from complete data
+      const kpiGoals = kpiCompleteData.goals?.data || []
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
-    // Get the goals and categories from complete data
-    const kpiGoals = kpiCompleteData.goals?.data || []
-    const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+      // Process dimensions for props
+      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
 
-    console.log(`KPI ${kpiId} has ${kpiGoals.length} goals and ${kpiCategories.length} categories`)
+        kpiCompleteData.dimensions.data.forEach((dimension) => {
+          const dimensionName = dimension.dimension_name || dimension.name || ""
 
-    // Process dimensions for props
-    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-      console.log(`Processing ${kpiCompleteData.dimensions.data.length} dimensions for KPI ${kpiId}`)
-      
-      kpiCompleteData.dimensions.data.forEach((dimension) => {
-        const dimensionName = dimension.dimension_name || dimension.name || ""
-        console.log(`Processing dimension: ${dimensionName}`)
+          // For each dimension, process its properties
+          if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
 
-        // For each dimension, process its properties
-        if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
-          console.log(`Found ${dimension.properties.data.length} properties for dimension ${dimensionName}`)
-          
-          dimension.properties.data.forEach((prop) => {
-            const propName = prop.property_name || prop.name || ""
-            console.log(`Processing prop: ${propName}`)
+            dimension.properties.data.forEach((prop) => {
+              const propName = prop.property_name || prop.name || ""
 
-            if (propName && !processedProps.has(propName)) {
-              processedProps.add(propName)
+              if (propName && !processedProps.has(propName)) {
+                processedProps.add(propName)
 
-              // Create rows for each goal and category combination
-              if (kpiGoals.length > 0 && kpiCategories.length > 0) {
-                kpiGoals.forEach((goal) => {
-                  const goalName = goal.goal_name || goal.name || ""
+                // Create rows for each goal and category combination
+                if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+                  kpiGoals.forEach((goal) => {
+                    const goalName = goal.goal_name || goal.name || ""
 
-                  kpiCategories.forEach((category) => {
-                    const categoryName = category.kpi_category_name || category.name || ""
+                    kpiCategories.forEach((category) => {
+                      const categoryName = category.kpi_category_name || category.name || ""
 
-                    allRows.push({
-                      goal: goalName,
-                      category: categoryName,
-                      kpi: kpiName,
-                      dimension: dimensionName,
-                      prop: propName,
-                      context: prop.context || "",
-                      adobe_analytics_name: prop.adobe_analytics_name || "",
-                      status: prop.status || "",
-                      path: prop.path || "",
-                      platforms: prop.platforms || "",
-                      description: prop.description || "",
-                      where_when_to_set: prop.where_when_to_set || "",
-                      setExample: prop.set_example || "",
-                      reportsAnalytics: prop.reports_and_analytics || "",
-                      keyNotes: prop.key_notes || ""
+                      allRows.push({
+                        goal: goalName,
+                        category: categoryName,
+                        kpi: kpiName,
+                        dimension: dimensionName,
+                        prop: propName,
+                        context: prop.context || "",
+                        adobe_analytics_name: prop.adobe_analytics_name || "",
+                        status: prop.status || "",
+                        path: prop.path || "",
+                        platforms: prop.platforms || "",
+                        description: prop.description || "",
+                        where_when_to_set: prop.where_when_to_set || "",
+                        setExample: prop.set_example || "",
+                        reportsAnalytics: prop.reports_and_analytics || "",
+                        keyNotes: prop.key_notes || ""
+                      })
                     })
                   })
-                })
-              } else {
-                // If no goals or categories in complete data, use the first from selected
-                allRows.push({
-                  goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-                  category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-                  kpi: kpiName,
-                  dimension: dimensionName,
-                  prop: propName,
-                  context: prop.context || "",
-                  adobe_analytics_name: prop.adobe_analytics_name || "",
-                  status: prop.status || "",
-                  path: prop.path || "",
-                  platforms: prop.platforms || "",
-                  description: prop.description || "",
-                  where_when_to_set: prop.where_when_to_set || "",
-                  setExample: prop.set_example || "",
-                  reportsAnalytics: prop.reports_and_analytics || "",
-                  keyNotes: prop.key_notes || ""
-                })
+                } else {
+                  // If no goals or categories in complete data, use the first from selected
+                  allRows.push({
+                    goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+                    category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+                    kpi: kpiName,
+                    dimension: dimensionName,
+                    prop: propName,
+                    context: prop.context || "",
+                    adobe_analytics_name: prop.adobe_analytics_name || "",
+                    status: prop.status || "",
+                    path: prop.path || "",
+                    platforms: prop.platforms || "",
+                    description: prop.description || "",
+                    where_when_to_set: prop.where_when_to_set || "",
+                    setExample: prop.set_example || "",
+                    reportsAnalytics: prop.reports_and_analytics || "",
+                    keyNotes: prop.key_notes || ""
+                  })
+                }
               }
-            }
+            })
+          } else {
+            console.log(`No properties found for dimension ${dimensionName}`)
+          }
+        })
+      } else {
+        console.log(`No dimensions data found for KPI ${kpiId}`)
+      }
+    }
+
+    // Add manually added props
+    if (selectedProps && selectedProps.length > 0) {
+
+      selectedProps.forEach((propName) => {
+        const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
+
+        if (propNameStr && !processedProps.has(propNameStr)) {
+          processedProps.add(propNameStr)
+
+          allRows.push({
+            goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+            category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+            kpi: selectedKPIs[0]?.kpi_name || "",
+            dimension: "",
+            prop: propNameStr,
+            context: "",
+            adobe_analytics_name: "",
+            status: "Custom",
+            path: "",
+            platforms: project?.project_platform || "",
+            description: "",
+            where_when_to_set: "",
+            setExample: "",
+            reportsAnalytics: "",
+            keyNotes: ""
           })
-        } else {
-          console.log(`No properties found for dimension ${dimensionName}`)
         }
       })
-    } else {
-      console.log(`No dimensions data found for KPI ${kpiId}`)
     }
-  }
 
-  // Add manually added props
-  if (selectedProps && selectedProps.length > 0) {
-    console.log(`Adding ${selectedProps.length} manually selected props`)
-    
-    selectedProps.forEach((propName) => {
-      const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
-      
-      if (propNameStr && !processedProps.has(propNameStr)) {
-        processedProps.add(propNameStr)
-
-        allRows.push({
-          goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-          category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-          kpi: selectedKPIs[0]?.kpi_name || "",
-          dimension: "",
-          prop: propNameStr,
-          context: "",
-          adobe_analytics_name: "",
-          status: "Custom",
-          path: "",
-          platforms: project?.project_platform || "",
-          description: "",
-          where_when_to_set: "",
-          setExample: "",
-          reportsAnalytics: "",
-          keyNotes: ""
-        })
-      }
+    // Sort the rows for better grouping
+    allRows.sort((a, b) => {
+      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+      if (a.category !== b.category) return a.category.localeCompare(b.category)
+      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
+      return a.prop.localeCompare(b.prop)
     })
-  }
 
-  console.log(`Total props rows created: ${allRows.length}`)
+    // Set up initial data with headers
+    const data = [headers]
 
-  // Sort the rows for better grouping
-  allRows.sort((a, b) => {
-    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-    if (a.category !== b.category) return a.category.localeCompare(b.category)
-    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
-    return a.prop.localeCompare(b.prop)
-  })
+    // Convert structured data to array format
+    allRows.forEach((row) => {
+      const rowArray = [
+        row.goal || "",
+        row.category || "",
+        row.kpi || "",
+        row.dimension || "",
+        row.prop || "",
+        row.context || "",
+        row.adobe_analytics_name || "",
+        row.status || "",
+        row.path || "",
+        row.platforms || "",
+        row.description || "",
+        row.where_when_to_set || "",
+        row.setExample || "",
+        row.reportsAnalytics || "",
+        row.keyNotes || ""
+      ]
+      data.push(rowArray)
+    })
 
-  // Set up initial data with headers
-  const data = [headers]
-
-  // Convert structured data to array format
-  allRows.forEach((row) => {
-    const rowArray = [
-      row.goal || "",
-      row.category || "",
-      row.kpi || "",
-      row.dimension || "",
-      row.prop || "",
-      row.context || "",
-      row.adobe_analytics_name || "",
-      row.status || "",
-      row.path || "",
-      row.platforms || "",
-      row.description || "",
-      row.where_when_to_set || "",
-      row.setExample || "",
-      row.reportsAnalytics || "",
-      row.keyNotes || ""
-    ]
-    data.push(rowArray)
-  })
-
-  // If no data, add an empty row with a message
-  if (data.length === 1) {
-    data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
-  }
-
-  console.log(`Final props sheet has ${data.length} rows (including header)`)
-
-  // Create worksheet
-  const ws = XLSX.utils.aoa_to_sheet(data)
-
-  // Set column widths
-  ws["!cols"] = [
-    { wch: 25 }, // Goal
-    { wch: 20 }, // KPI Category
-    { wch: 25 }, // KPI
-    { wch: 20 }, // Dimension
-    { wch: 15 }, // prop
-    { wch: 20 }, // Context
-    { wch: 25 }, // Adobe Analytics Name
-    { wch: 15 }, // Status
-    { wch: 15 }, // Path
-    { wch: 15 }, // Platforms
-    { wch: 30 }, // Description
-    { wch: 30 }, // Where & When to Set
-    { wch: 20 }, // Set Example
-    { wch: 25 }, // Reports & Analytics
-    { wch: 25 }  // Key Notes
-  ]
-
-  // Apply simplified styles
-  applySimpleWorksheetStyles(ws, data.length)
-
-  // Add the sheet to the workbook
-  XLSX.utils.book_append_sheet(wb, ws, "props")
-}
-
-// Fixed createEventsSheet function
-const createEventsSheet = (wb) => {
-  const headers = [
-    "Goal",
-    "KPI Category",
-    "KPI",
-    "Metric",
-    "Event",
-    "Name",
-    "Type",
-    "Visibility",
-    "Unique Event Recording",
-    "Description"
-  ]
-
-  // Create a data structure to hold all rows
-  const allRows = []
-
-  // Track which events we've already processed
-  const processedEvents = new Set()
-
-  // Get selected goals from localStorage first, fall back to state if not available
-  let storedGoals = []
-  try {
-    const storedGoalsString = localStorage.getItem("selectedGoals")
-    if (storedGoalsString) {
-      storedGoals = JSON.parse(storedGoalsString)
+    // If no data, add an empty row with a message
+    if (data.length === 1) {
+      data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
     }
-  } catch (error) {
-    console.error("Error retrieving goals from localStorage:", error)
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data)
+
+    // Set column widths
+    ws["!cols"] = [
+      { wch: 25 }, // Goal
+      { wch: 20 }, // KPI Category
+      { wch: 25 }, // KPI
+      { wch: 20 }, // Dimension
+      { wch: 15 }, // prop
+      { wch: 20 }, // Context
+      { wch: 25 }, // Adobe Analytics Name
+      { wch: 15 }, // Status
+      { wch: 15 }, // Path
+      { wch: 15 }, // Platforms
+      { wch: 30 }, // Description
+      { wch: 30 }, // Where & When to Set
+      { wch: 20 }, // Set Example
+      { wch: 25 }, // Reports & Analytics
+      { wch: 25 }  // Key Notes
+    ]
+
+    // Apply simplified styles
+    applySimpleWorksheetStyles(ws, data.length)
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
-  // Use localStorage goals if available, otherwise use state
-  const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  // Fixed createEventsSheet function
+  const createEventsSheet = (wb) => {
+    const headers = [
+      "Goal",
+      "KPI Category",
+      "KPI",
+      "Metric",
+      "Event",
+      "Name",
+      "Type",
+      "Visibility",
+      "Unique Event Recording",
+      "Description"
+    ]
 
-  console.log("Processing events - goalsToUse:", goalsToUse.length)
-  console.log("Processing events - selectedKPIs:", selectedKPIs.length)
+    // Create a data structure to hold all rows
+    const allRows = []
 
-  // Process each KPI with complete data
-  for (const kpi of selectedKPIs) {
-    const kpiId = kpi.kpi_id
-    if (!kpiId || !completeKpiData[kpiId]) continue
+    // Track which events we've already processed
+    const processedEvents = new Set()
 
-    // Get complete data for this KPI
-    const kpiCompleteData = completeKpiData[kpiId]
-    console.log(`Processing KPI ${kpiId} for events:`, kpiCompleteData)
+    // Get selected goals from localStorage first, fall back to state if not available
+    let storedGoals = []
+    try {
+      const storedGoalsString = localStorage.getItem("selectedGoals")
+      if (storedGoalsString) {
+        storedGoals = JSON.parse(storedGoalsString)
+      }
+    } catch (error) {
+      console.error("Error retrieving goals from localStorage:", error)
+    }
 
-    // Use KPI name from complete data if available, otherwise from selection
-    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+    // Use localStorage goals if available, otherwise use state
+    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-    // Get the goals and categories from complete data
-    const kpiGoals = kpiCompleteData.goals?.data || []
-    const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+    // Process each KPI with complete data
+    for (const kpi of selectedKPIs) {
+      const kpiId = kpi.kpi_id
+      if (!kpiId || !completeKpiData[kpiId]) continue
 
-    console.log(`KPI ${kpiId} has ${kpiGoals.length} goals and ${kpiCategories.length} categories`)
+      // Get complete data for this KPI
+      const kpiCompleteData = completeKpiData[kpiId]
 
-    // Process metrics for events
-    if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
-      console.log(`Processing ${kpiCompleteData.metrics.data.length} metrics for KPI ${kpiId}`)
-      
-      kpiCompleteData.metrics.data.forEach((metric) => {
-        const metricName = metric.name || metric.metric_name || ""
-        console.log(`Processing metric: ${metricName}`)
+      // Use KPI name from complete data if available, otherwise from selection
+      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-        // For each metric, process its events
-        if (metric.events && metric.events.data && metric.events.data.length > 0) {
-          console.log(`Found ${metric.events.data.length} events for metric ${metricName}`)
-          
-          metric.events.data.forEach((event) => {
-            const eventName = event.event_name || event.name || ""
-            console.log(`Processing event: ${eventName}`)
+      // Get the goals and categories from complete data
+      const kpiGoals = kpiCompleteData.goals?.data || []
+      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
-            if (eventName && !processedEvents.has(eventName)) {
-              processedEvents.add(eventName)
 
-              // Create rows for each goal and category combination
-              if (kpiGoals.length > 0 && kpiCategories.length > 0) {
-                kpiGoals.forEach((goal) => {
-                  const goalName = goal.goal_name || goal.name || ""
+      // Process metrics for events
+      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
 
-                  kpiCategories.forEach((category) => {
-                    const categoryName = category.kpi_category_name || category.name || ""
-                    
-                    allRows.push({
-                      goal: goalName,
-                      category: categoryName,
-                      kpi: kpiName,
-                      metric: metricName,
-                      event: eventName,
-                      name: event.adobe_analytics_name || event.name || eventName,
-                      type: event.type || "",
-                      visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
-                      unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
-                      description: event.description || ""
+        kpiCompleteData.metrics.data.forEach((metric) => {
+          const metricName = metric.name || metric.metric_name || ""
+
+          // For each metric, process its events
+          if (metric.events && metric.events.data && metric.events.data.length > 0) {
+
+            metric.events.data.forEach((event) => {
+              const eventName = event.event_name || event.name || ""
+
+              if (eventName && !processedEvents.has(eventName)) {
+                processedEvents.add(eventName)
+
+                // Create rows for each goal and category combination
+                if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+                  kpiGoals.forEach((goal) => {
+                    const goalName = goal.goal_name || goal.name || ""
+
+                    kpiCategories.forEach((category) => {
+                      const categoryName = category.kpi_category_name || category.name || ""
+
+                      allRows.push({
+                        goal: goalName,
+                        category: categoryName,
+                        kpi: kpiName,
+                        metric: metricName,
+                        event: eventName,
+                        name: event.adobe_analytics_name || event.name || eventName,
+                        type: event.type || "",
+                        visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+                        unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+                        description: event.description || ""
+                      })
                     })
                   })
-                })
-              } else {
-                // If no goals or categories in complete data, use the first from selected
-                allRows.push({
-                  goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-                  category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-                  kpi: kpiName,
-                  metric: metricName,
-                  event: eventName,
-                  name: event.adobe_analytics_name || event.name || eventName,
-                  type: event.type || "",
-                  visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
-                  unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
-                  description: event.description || ""
-                })
+                } else {
+                  // If no goals or categories in complete data, use the first from selected
+                  allRows.push({
+                    goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+                    category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+                    kpi: kpiName,
+                    metric: metricName,
+                    event: eventName,
+                    name: event.adobe_analytics_name || event.name || eventName,
+                    type: event.type || "",
+                    visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+                    unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+                    description: event.description || ""
+                  })
+                }
               }
-            }
+            })
+          } else {
+            console.log(`No events found for metric ${metricName}`)
+          }
+        })
+      } else {
+        console.log(`No metrics data found for KPI ${kpiId}`)
+      }
+    }
+
+    // Add manually added events
+    if (selectedEvents && selectedEvents.length > 0) {
+
+      selectedEvents.forEach((eventName) => {
+        const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
+
+        if (eventNameStr && !processedEvents.has(eventNameStr)) {
+          processedEvents.add(eventNameStr)
+
+          allRows.push({
+            goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+            category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+            kpi: selectedKPIs[0]?.kpi_name || "",
+            metric: "",
+            event: eventNameStr,
+            name: eventNameStr,
+            type: "Custom",
+            visibility: "N/A",
+            unique_event_recording: "N/A",
+            description: ""
           })
-        } else {
-          console.log(`No events found for metric ${metricName}`)
         }
       })
-    } else {
-      console.log(`No metrics data found for KPI ${kpiId}`)
     }
-  }
 
-  // Add manually added events
-  if (selectedEvents && selectedEvents.length > 0) {
-    console.log(`Adding ${selectedEvents.length} manually selected events`)
-    
-    selectedEvents.forEach((eventName) => {
-      const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
-      
-      if (eventNameStr && !processedEvents.has(eventNameStr)) {
-        processedEvents.add(eventNameStr)
-
-        allRows.push({
-          goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-          category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-          kpi: selectedKPIs[0]?.kpi_name || "",
-          metric: "",
-          event: eventNameStr,
-          name: eventNameStr,
-          type: "Custom",
-          visibility: "N/A",
-          unique_event_recording: "N/A",
-          description: ""
-        })
-      }
+    // Sort the rows for better grouping
+    allRows.sort((a, b) => {
+      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+      if (a.category !== b.category) return a.category.localeCompare(b.category)
+      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+      if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
+      return a.event.localeCompare(b.event)
     })
-  }
 
-  console.log(`Total events rows created: ${allRows.length}`)
+    // Set up initial data with headers
+    const data = [headers]
 
-  // Sort the rows for better grouping
-  allRows.sort((a, b) => {
-    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-    if (a.category !== b.category) return a.category.localeCompare(b.category)
-    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-    if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
-    return a.event.localeCompare(b.event)
-  })
+    // Convert structured data to array format
+    allRows.forEach((row) => {
+      const rowArray = [
+        row.goal || "",
+        row.category || "",
+        row.kpi || "",
+        row.metric || "",
+        row.event || "",
+        row.name || "",
+        row.type || "",
+        row.visibility || "",
+        row.unique_event_recording || "",
+        row.description || ""
+      ]
+      data.push(rowArray)
+    })
 
-  // Set up initial data with headers
-  const data = [headers]
+    // If no data, add an empty row with a message
+    if (data.length === 1) {
+      data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
+    }
 
-  // Convert structured data to array format
-  allRows.forEach((row) => {
-    const rowArray = [
-      row.goal || "",
-      row.category || "",
-      row.kpi || "",
-      row.metric || "",
-      row.event || "",
-      row.name || "",
-      row.type || "",
-      row.visibility || "",
-      row.unique_event_recording || "",
-      row.description || ""
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(data)
+
+    // Set column widths
+    ws["!cols"] = [
+      { wch: 25 }, // Goal
+      { wch: 20 }, // KPI Category
+      { wch: 25 }, // KPI
+      { wch: 20 }, // Metric
+      { wch: 15 }, // Event
+      { wch: 25 }, // Name
+      { wch: 15 }, // Type
+      { wch: 15 }, // Visibility
+      { wch: 20 }, // Unique Event Recording
+      { wch: 30 }  // Description
     ]
-    data.push(rowArray)
-  })
 
-  // If no data, add an empty row with a message
-  if (data.length === 1) {
-    data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
+    // Apply simplified styles
+    applySimpleWorksheetStyles(ws, data.length)
+
+    // Add the sheet to the workbook
+    XLSX.utils.book_append_sheet(wb, ws, "events")
   }
-
-  console.log(`Final events sheet has ${data.length} rows (including header)`)
-
-  // Create worksheet
-  const ws = XLSX.utils.aoa_to_sheet(data)
-
-  // Set column widths
-  ws["!cols"] = [
-    { wch: 25 }, // Goal
-    { wch: 20 }, // KPI Category
-    { wch: 25 }, // KPI
-    { wch: 20 }, // Metric
-    { wch: 15 }, // Event
-    { wch: 25 }, // Name
-    { wch: 15 }, // Type
-    { wch: 15 }, // Visibility
-    { wch: 20 }, // Unique Event Recording
-    { wch: 30 }  // Description
-  ]
-
-  // Apply simplified styles
-  applySimpleWorksheetStyles(ws, data.length)
-
-  // Add the sheet to the workbook
-  XLSX.utils.book_append_sheet(wb, ws, "events")
-}
 
   // Simplified styling function without rowspan effects
   const applySimpleWorksheetStyles = (ws, rowCount) => {
@@ -5338,6 +5920,7 @@ const createEventsSheet = (wb) => {
         onBack={toggleSummary}
         onUpdateSelections={handleUpdateSelections}
         completeData={completeKpiData}
+        onReset={handleReset} // Add this line
       />
     )
   }
