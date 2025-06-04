@@ -1852,6 +1852,7 @@ def create_or_update_project_complete_details(
     project_details: ProjectCompleteDetailsCreate = Body(..., 
         example={
             "project_title": "Aircraft Traffic Analytics",
+            "is_active": True,
             "goals": [
                 {
                     "goal_id": 1,
