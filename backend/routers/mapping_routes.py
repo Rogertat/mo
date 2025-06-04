@@ -33,7 +33,8 @@ from schemas import (
     KpiDetailsCreate,
     KpiCategoryDetailsCreate,
     GoalDetailsCreate, 
-    KpiRelationshipRequest  
+    KpiRelationshipRequest,
+    ProjectStatusUpdate
 )
 
 
@@ -2139,6 +2140,76 @@ def get_project_hierarchy_summary(
         "project_title": complete_details.project_title,
         "hierarchy_summary": hierarchy_summary
     }
+    
+@router.patch("/projects/{project_id}/status", response_model=Dict, tags=["Project Status"])
+def update_project_complete_details_status(
+    project_id: int,
+    status: ProjectStatusUpdate,
+    db: Session = Depends(get_db)
+):
+    """
+    Update project complete details status
+    
+    - Send is_active: false to reset/clear project data
+    - Send is_active: true to reactivate project (data remains cleared until new data is added)
+    """
+    # Verify project exists
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    try:
+        # Check for existing complete details
+        statement = select(ProjectCompleteDetailsDB).where(
+            ProjectCompleteDetailsDB.project_id == project_id
+        )
+        existing_details = db.exec(statement).first()
+        
+        if existing_details:
+            # Update existing record
+            old_status = existing_details.is_active
+            existing_details.is_active = status.is_active
+            existing_details.updated_date = datetime.utcnow()
+            
+            if not status.is_active:
+                # Clear/reset project data when set to inactive
+                existing_details.project_data = None
+                existing_details.project_details = None
+                message = "Project data cleared and set to inactive"
+            else:
+                message = "Project reactivated (data remains cleared until new data is provided)"
+            
+            db.add(existing_details)
+            action = "updated"
+            
+        else:
+            # Create new record if doesn't exist
+            new_details = ProjectCompleteDetailsDB(
+                project_id=project_id,
+                project_title=project.title or f"Project {project_id}",
+                project_data=None if not status.is_active else None,
+                project_details=None if not status.is_active else None,
+                is_active=status.is_active
+            )
+            db.add(new_details)
+            action = "created"
+            message = f"Project record {action} with status: {'active' if status.is_active else 'inactive'}"
+        
+        # Commit changes
+        db.commit()
+        
+        return {
+            "success": True,
+            "message": message,
+            "project_id": project_id,
+            "is_active": status.is_active,
+            "action": action,
+            "data_cleared": not status.is_active
+        }
+    
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
     
 @router.post("/kpis/relationships", response_model=Dict, tags=["KPI Relationships"])
 def get_kpis_hierarchical_relationships(

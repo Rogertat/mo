@@ -478,3 +478,13 @@ class KpiRelationshipRequest(BaseModel):
                 "is_active": True
             }
         }
+        
+class ProjectStatusUpdate(BaseModel):
+    is_active: bool = Field(..., description="Active status - if false, will reset/clear project data")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "is_active": False
+            }
+        }
