@@ -7,11 +7,17 @@ warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # MySQL Configuration - Single database setup
 MYSQL_CONFIG = {
-    'host': '10.100.21.159',
-    'user': 'francis',
-    'password': 'Francis$531',  # Update this with your actual MySQL password
-    'database': 'acc_xdr',
-    'port': 3301
+#    'host': '10.100.21.159',
+#    'user': 'francis',
+#    'password': 'Francis$531',  # Update this with your actual MySQL password
+#    'database': 'acc_xdr',
+#    'port': 3301
+     'host': ${DB_HOST},
+     'user': ${DB_USER},
+     'password': ${DB_PASSWORD},  # Update this with your actual MySQL password
+     'database': ${DB_NAME},
+     'port': ${DB_PORT}
+
 }
 
 def create_connection_string():
