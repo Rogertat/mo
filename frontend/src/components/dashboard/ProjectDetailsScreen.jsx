@@ -27,13 +27,19 @@ const fetchGoals = async () => {
 
 const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
+    console.log('=== fetchKpiCategoriesByGoal START ===')
+    console.log('Input goalIds:', goalIds)
+    
     // Ensure goalIds is an array
     const goalIdsArray = Array.isArray(goalIds) ? goalIds : [goalIds]
+    console.log('goalIdsArray:', goalIdsArray)
 
     // Filter out any undefined or null values
     const validGoalIds = goalIdsArray.filter(id => id != null)
+    console.log('validGoalIds:', validGoalIds)
 
     if (validGoalIds.length === 0) {
+      console.log('No valid goal IDs, returning empty')
       return { categories: [], categoryGoalMap: {} }
     }
 
@@ -48,6 +54,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
     })
 
     const data = await response.json()
+    console.log('Raw API response:', JSON.stringify(data, null, 2))
 
     if (!response.ok) {
       throw new Error(data.message || `HTTP error! status: ${response.status}`)
@@ -56,28 +63,74 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
     // Transform the new response format to array format with proper goal mapping
     const allCategories = []
     const categoryToGoalMapping = {}
+    const processedCategories = new Set() // Track unique categories
 
     if (data && data.goals) {
+      console.log('Processing goals from API response...')
+      
       // Iterate through each goal in the response
       Object.entries(data.goals).forEach(([goalIdStr, goalData]) => {
         const goalId = parseInt(goalIdStr)
+        console.log(`\n--- Processing Goal ID: ${goalId} ---`)
+        console.log('Goal data:', goalData)
 
         if (goalData.kpi_categories && Array.isArray(goalData.kpi_categories)) {
-          goalData.kpi_categories.forEach(category => {
+          console.log(`Found ${goalData.kpi_categories.length} categories for goal ${goalId}`)
+          
+          goalData.kpi_categories.forEach((category, index) => {
+            console.log(`\n  Category ${index + 1}:`, category)
+            
+            const categoryKey = `${category.kpi_category_id}_${goalId}` // Create unique key
+            console.log(`  Generated categoryKey: ${categoryKey}`)
 
-            // Check if category already exists to avoid duplicates
-            if (!allCategories.some(existing => existing && existing.kpi_category_id === category.kpi_category_id)) {
-              allCategories.push(category)
+            // Check if we've already processed this exact category-goal combination
+            if (!processedCategories.has(categoryKey)) {
+              console.log(`  ✓ New category-goal combination, adding to results`)
+              processedCategories.add(categoryKey)
+              
+              // Create a unique category object for each goal-category combination
+              const uniqueCategory = {
+                ...category,
+                // Add a unique identifier that combines category ID and goal ID
+                unique_id: categoryKey,
+                associated_goal_id: goalId, // Store which goal this category belongs to
+                display_name: `${category.kpi_category_name} (Goal: ${goalData.goal_name || goalId})`
+              }
+              
+              console.log(`  Created unique category:`, uniqueCategory)
+              allCategories.push(uniqueCategory)
+            } else {
+              console.log(`  ✗ Already processed this category-goal combination`)
             }
 
             // Map this category to its parent goal
             if (category.kpi_category_id) {
-              categoryToGoalMapping[category.kpi_category_id] = goalId
+              const mappingKey = `${category.kpi_category_id}_${goalId}`
+              categoryToGoalMapping[mappingKey] = goalId
+              console.log(`  Added mapping: ${mappingKey} -> ${goalId}`)
+              
+              // Also keep the original mapping for backward compatibility
+              // But only if it doesn't exist yet (first occurrence wins)
+              if (!categoryToGoalMapping[category.kpi_category_id]) {
+                categoryToGoalMapping[category.kpi_category_id] = goalId
+                console.log(`  Added backward compatibility mapping: ${category.kpi_category_id} -> ${goalId}`)
+              } else {
+                console.log(`  Skipped backward compatibility mapping (already exists): ${category.kpi_category_id} -> ${categoryToGoalMapping[category.kpi_category_id]}`)
+              }
             }
           })
+        } else {
+          console.log(`No kpi_categories found for goal ${goalId}`)
         }
       })
+    } else {
+      console.log('No goals found in API response')
     }
+
+    console.log('\n=== FINAL RESULTS ===')
+    console.log('All categories:', allCategories)
+    console.log('Category to goal mapping:', categoryToGoalMapping)
+    console.log('=== fetchKpiCategoriesByGoal END ===\n')
 
     // Return both categories and their goal mapping
     return { categories: allCategories, categoryGoalMap: categoryToGoalMapping }
@@ -86,6 +139,7 @@ const fetchKpiCategoriesByGoal = async (goalIds) => {
     return { categories: [], categoryGoalMap: {} }
   }
 }
+
 
 const fetchKpisByCategory = async (categoryIds, goalIds) => {
   try {
@@ -735,18 +789,28 @@ const SelectionSummary = ({
   onUpdateSelections,
   completeData = {},
   onReset, // Add this new prop
+  categoryGoalMap = {},
+  kpiCategoryMap = {},
+  selectedGoals = [],
 }) => {
   // State to track which cards are in edit mode
   const [editModeCards, setEditModeCards] = useState({})
 
   // Card-specific state for storing changes during edit mode
   const [cardData, setCardData] = useState({})
+  const [apiEvents, setApiEvents] = useState([])
+  const [apiEVars, setApiEVars] = useState([])
+  const [apiProps, setApiProps] = useState([])
+  const [isLoadingApiEvents, setIsLoadingApiEvents] = useState(false)
+  const [isLoadingApiEVars, setIsLoadingApiEVars] = useState(false)
+  const [isLoadingApiProps, setIsLoadingApiProps] = useState(false)
 
   // State for inline editing
   const [editingMetricIndex, setEditingMetricIndex] = useState(null)
   const [editingMetricValue, setEditingMetricValue] = useState("")
   const [editingDimensionIndex, setEditingDimensionIndex] = useState(null)
   const [editingDimensionValue, setEditingDimensionValue] = useState("")
+  const [originalCardData, setOriginalCardData] = useState({})
 
   // State for adding new items
   const [addingMetric, setAddingMetric] = useState(false)
@@ -766,6 +830,148 @@ const SelectionSummary = ({
   const [availableEvents, setAvailableEvents] = useState([])
   const [availableEVars, setAvailableEVars] = useState([])
   const [availableProps, setAvailableProps] = useState([])
+
+  useEffect(() => {
+    const loadApiEvents = async () => {
+      setIsLoadingApiEvents(true)
+      try {
+        const events = await fetchEvents()
+        setApiEvents(events)
+        console.log('Loaded API events:', events)
+      } catch (error) {
+        console.error('Error loading API events:', error)
+      } finally {
+        setIsLoadingApiEvents(false)
+      }
+    }
+
+    loadApiEvents()
+  }, [])
+
+  useEffect(() => {
+    const loadApiEVars = async () => {
+      setIsLoadingApiEVars(true)
+      try {
+        const evars = await fetchEVars()
+        setApiEVars(evars)
+        console.log('Loaded API eVars:', evars)
+      } catch (error) {
+        console.error('Error loading API eVars:', error)
+      } finally {
+        setIsLoadingApiEVars(false)
+      }
+    }
+
+    loadApiEVars()
+  }, [])
+
+  useEffect(() => {
+    const loadApiProps = async () => {
+      setIsLoadingApiProps(true)
+      try {
+        const props = await fetchProps()
+        setApiProps(props)
+        console.log('Loaded API props:', props)
+      } catch (error) {
+        console.error('Error loading API props:', error)
+      } finally {
+        setIsLoadingApiProps(false)
+      }
+    }
+
+    loadApiProps()
+  }, [])
+
+useEffect(() => {
+    // Combine existing events with API events
+    const combinedEvents = [...(events || []), ...apiEvents]
+    
+    // Remove duplicates based on name
+    const uniqueEvents = combinedEvents.filter((event, index, self) => {
+      const eventName = typeof event === 'string' ? event : (event.name || event.event_name || '')
+      return index === self.findIndex(e => {
+        const eName = typeof e === 'string' ? e : (e.name || e.event_name || '')
+        return eName === eventName
+      })
+    })
+    
+    setAvailableEvents(uniqueEvents)
+
+    const combinedEVars = [...(eVars || []), ...apiEVars]
+    
+    // Remove duplicates based on name
+    const uniqueEVars = combinedEVars.filter((evar, index, self) => {
+      const evarName = typeof evar === 'string' ? evar : (evar.name || evar.evar_name || '')
+      return index === self.findIndex(e => {
+        const eName = typeof e === 'string' ? e : (e.name || e.evar_name || '')
+        return eName === evarName
+      })
+    })
+    
+    setAvailableEVars(uniqueEVars)
+    
+    // Combine existing props with API props
+    const combinedProps = [...(props || []), ...apiProps]
+    
+    // Remove duplicates based on name
+    const uniqueProps = combinedProps.filter((prop, index, self) => {
+      const propName = typeof prop === 'string' ? prop : (prop.name || prop.property_name || '')
+      return index === self.findIndex(p => {
+        const pName = typeof p === 'string' ? p : (p.name || p.property_name || '')
+        return pName === propName
+      })
+    })
+    
+    setAvailableProps(uniqueProps)
+
+    setAvailableMetrics(metrics || [])
+    setAvailableDimensions(dimensions || [])
+
+    // Extract additional events, eVars, and props from complete data
+    const allEVars = [...(eVars || [])]
+    const allProps = [...(props || [])]
+
+    // Extract from complete data
+    Object.values(completeData).forEach((kpiData) => {
+      // Extract eVars and props from dimensions
+      if (kpiData.dimensions && kpiData.dimensions.data) {
+        kpiData.dimensions.data.forEach((dimension) => {
+          // Extract eVars (these are now handled above with API data)
+          if (dimension.evars && dimension.evars.data) {
+            dimension.evars.data.forEach((evar) => {
+              const evarName = evar.evar_name || evar.name || ""
+              if (evarName && !uniqueEVars.some(e => {
+                const eName = typeof e === 'string' ? e : (e.name || e.evar_name || '')
+                return eName === evarName
+              })) {
+                uniqueEVars.push(evarName)
+              }
+            })
+          }
+
+          // Extract props (these are now handled above with API data)
+          if (dimension.properties && dimension.properties.data) {
+            dimension.properties.data.forEach((property) => {
+              const propName = property.property_name || property.name || ""
+              if (propName && !uniqueProps.some(p => {
+                const pName = typeof p === 'string' ? p : (p.name || p.property_name || '')
+                return pName === propName
+              })) {
+                uniqueProps.push(propName)
+              }
+            })
+          }
+        })
+      }
+    })
+
+    // Update the final available arrays
+    setAvailableEVars(uniqueEVars)
+    setAvailableProps(uniqueProps)
+  }, [metrics, dimensions, events, eVars, props, completeData, apiEvents, apiEVars, apiProps])
+
+
+
 
   // Initialize available items for dropdowns
   useEffect(() => {
@@ -824,66 +1030,154 @@ const SelectionSummary = ({
     setAvailableProps(allProps)
   }, [metrics, dimensions, events, eVars, props, completeData])
 
+
+  
+
   // Create unique cards based on actual KPI data instead of combinations
-  const createUniqueCards = () => {
-    const uniqueCards = []
-    const processedKPIs = new Set()
+  // Create unique cards based on actual KPI data instead of combinations
+// Simple fix: Use the kpi_goal_id from the KPI data to find the correct associations
+const createUniqueCards = () => {
+  console.log('\n=== createUniqueCards START ===')
+  console.log('Input kpis:', kpis)
+  console.log('Available goals:', goals)
+  console.log('Available categories:', categories)
+  console.log('categoryGoalMap:', categoryGoalMap)
+  console.log('kpiCategoryMap:', kpiCategoryMap)
 
-    // Process each selected KPI only once
-    kpis.forEach((kpi) => {
-      const kpiId = kpi.kpi_id
+  const uniqueCards = []
+  const processedKPIs = new Set()
 
-      // Skip if we've already processed this KPI
-      if (processedKPIs.has(kpiId)) {
-        return
+  // Process each selected KPI only once
+  kpis.forEach((kpi, index) => {
+    const kpiId = kpi.kpi_id
+    console.log(`\n--- Processing KPI ${index + 1}: ${kpiId} (${kpi.kpi_name}) ---`)
+    console.log('Full KPI object:', kpi)
+
+    // Skip if we've already processed this KPI
+    if (processedKPIs.has(kpiId)) {
+      console.log('✗ Already processed, skipping')
+      return
+    }
+    processedKPIs.add(kpiId)
+
+    // Find the associated goal and category for this KPI
+    let associatedGoal = null
+    let associatedCategory = null
+
+    // Method 1: Use kpi_goal_id from the KPI object (this should be the most reliable)
+    console.log('Method 1: Using kpi_goal_id from KPI object...')
+    if (kpi.kpi_goal_id || kpi.goal_id) {
+      const goalId = kpi.kpi_goal_id || kpi.goal_id
+      console.log('Goal ID from KPI:', goalId)
+      
+      // Find the goal object
+      associatedGoal = goals.find(g => g.id === goalId)
+      console.log('Associated goal found:', associatedGoal)
+      
+      // Find the category that belongs to this specific goal
+      const categoryId = kpi.kpi_category_id || kpiCategoryMap[kpiId]
+      console.log('Category ID for this KPI:', categoryId)
+      
+      if (categoryId) {
+        // Look for the category that matches both the category ID and the goal ID
+        associatedCategory = categories.find(cat => 
+          cat.kpi_category_id === categoryId && 
+          cat.associated_goal_id === goalId
+        )
+        console.log('Associated category found by goal-category match:', associatedCategory)
+        
+        // If no specific match, use the unique mapping key
+        if (!associatedCategory) {
+          const mappingKey = `${categoryId}_${goalId}`
+          if (categoryGoalMap[mappingKey] === goalId) {
+            associatedCategory = categories.find(cat => cat.unique_id === mappingKey)
+            console.log('Associated category found by mapping key:', associatedCategory)
+          }
+        }
       }
-      processedKPIs.add(kpiId)
+    }
 
-      // Find the associated goal and category for this KPI
-      let associatedGoal = null
-      let associatedCategory = null
-
-      // Method 1: Try to get from complete data first
-      if (completeData[kpiId]) {
-        const kpiCompleteData = completeData[kpiId]
-
-        // Get goal from complete data or find matching goal
-        if (kpiCompleteData.goals && kpiCompleteData.goals.data && kpiCompleteData.goals.data.length > 0) {
-          const goalFromComplete = kpiCompleteData.goals.data[0]
-          associatedGoal = goals.find(g => g.id === goalFromComplete.id) || goalFromComplete
+    // Method 2: Fallback to mapping objects if Method 1 didn't work
+    if (!associatedGoal || !associatedCategory) {
+      console.log('Method 2: Fallback to mapping objects...')
+      
+      const categoryId = kpiCategoryMap[kpiId]
+      console.log('Category ID from kpiCategoryMap:', categoryId)
+      
+      if (categoryId) {
+        // Use the backward compatibility mapping (this will get the first goal)
+        const goalId = categoryGoalMap[categoryId]
+        console.log('Goal ID from categoryGoalMap:', goalId)
+        
+        if (goalId && !associatedGoal) {
+          const goalObj = goals.find(goal => goal.id === goalId)
+          if (goalObj) {
+            associatedGoal = goalObj
+            console.log('Associated goal set from mapping:', associatedGoal)
+          }
         }
 
-        // Get category from complete data
-        if (kpiCompleteData.kpi_categories && kpiCompleteData.kpi_categories.data && kpiCompleteData.kpi_categories.data.length > 0) {
-          associatedCategory = kpiCompleteData.kpi_categories.data[0]
+        if (!associatedCategory) {
+          // Try to find the category for this specific goal
+          const targetCategory = categories.find(cat => 
+            cat.kpi_category_id === categoryId && 
+            cat.associated_goal_id === goalId
+          )
+          
+          if (targetCategory) {
+            associatedCategory = targetCategory
+            console.log('Associated category found:', associatedCategory)
+          } else {
+            // Last resort: use the first category with matching ID
+            associatedCategory = categories.find(cat => cat.kpi_category_id === categoryId)
+            console.log('Using first matching category as last resort:', associatedCategory)
+          }
         }
       }
+    }
 
-      // Method 2: Final fallback - use first available goal/category
-      if (!associatedGoal && goals.length > 0) {
-        associatedGoal = goals[0]
-      }
-      if (!associatedCategory && categories.length > 0) {
-        associatedCategory = categories[0]
-      }
+    console.log('Final associations:')
+    console.log('- Associated goal:', associatedGoal)
+    console.log('- Associated category:', associatedCategory)
 
-      // Create the card data
-      const cardData = {
-        id: kpiId,
-        goal: associatedGoal,
-        category: associatedCategory,
-        kpi: kpi,
-        // Get metrics and dimensions specific to this KPI
-        metrics: getMetricsForKPI(kpiId),
-        dimensions: getDimensionsForKPI(kpiId)
-      }
+    // Create card with current associations
+    const cardData = {
+      id: kpiId,
+      goal: associatedGoal || { id: null, name: 'Unknown Goal', goal_name: 'Unknown Goal' },
+      category: associatedCategory || { kpi_category_id: null, kpi_category_name: 'Unknown Category', name: 'Unknown Category' },
+      kpi: kpi,
+      metrics: getMetricsForKPI(kpiId),
+      dimensions: getDimensionsForKPI(kpiId)
+    }
 
-      uniqueCards.push(cardData)
-    })
+    console.log('Created card:', cardData)
+    uniqueCards.push(cardData)
+  })
 
-    return uniqueCards
-  }
+  console.log('\n=== createUniqueCards FINAL RESULT ===')
+  uniqueCards.forEach((card, index) => {
+    console.log(`Card ${index + 1}:`)
+    console.log(`  KPI: ${card.kpi.kpi_name}`)
+    console.log(`  Goal: ${card.goal.name || card.goal.goal_name}`)
+    console.log(`  Category: ${card.category.kpi_category_name} (unique_id: ${card.category.unique_id})`)
+  })
+  console.log('=== createUniqueCards END ===\n')
 
+  return uniqueCards
+}
+useEffect(() => {
+  console.log('\n=== KPI LOADING DEBUG ===')
+  console.log('Loaded KPIs:', kpis)
+  kpis.forEach((kpi, index) => {
+    console.log(`KPI ${index + 1}:`, kpi)
+    console.log(`  - kpi_id: ${kpi.kpi_id}`)
+    console.log(`  - kpi_name: ${kpi.kpi_name}`)
+    console.log(`  - kpi_category_id: ${kpi.kpi_category_id}`)
+    console.log(`  - kpi_goal_id: ${kpi.kpi_goal_id}`)
+    console.log(`  - goal_id: ${kpi.goal_id}`)
+  })
+  console.log('=== KPI LOADING DEBUG END ===\n')
+}, [kpis])
   // Helper function to get metrics for a specific KPI
   const getMetricsForKPI = (kpiId) => {
     // First try to get from complete data
@@ -1055,10 +1349,22 @@ const SelectionSummary = ({
   // Toggle edit mode for a specific card
   const toggleEditMode = (cardId) => {
     setCurrentCardId(cardId)
+    
+    const isCurrentlyEditing = editModeCards[cardId]
+    
+    if (!isCurrentlyEditing) {
+      // Entering edit mode - store original data
+      setOriginalCardData(prev => ({
+        ...prev,
+        [cardId]: JSON.parse(JSON.stringify(cardData[cardId])) // Deep copy
+      }))
+    }
+    
     setEditModeCards((prev) => ({
       ...prev,
       [cardId]: !prev[cardId],
     }))
+    
     // Reset all editing states when toggling edit mode
     setAddingMetric(false)
     setAddingDimension(false)
@@ -1070,6 +1376,41 @@ const SelectionSummary = ({
     setEditingMetricIndex(null)
     setEditingDimensionIndex(null)
   }
+
+const handleCancel = (cardId) => {
+    // Restore original data
+    if (originalCardData[cardId]) {
+      setCardData(prev => ({
+        ...prev,
+        [cardId]: JSON.parse(JSON.stringify(originalCardData[cardId])) // Deep copy
+      }))
+      
+      // Remove original data from storage
+      setOriginalCardData(prev => {
+        const updated = { ...prev }
+        delete updated[cardId]
+        return updated
+      })
+    }
+    
+    // Turn off edit mode (this will not store original data since we're going from editing to non-editing)
+    setEditModeCards((prev) => ({
+      ...prev,
+      [cardId]: false,
+    }))
+    
+    // Reset all editing states
+    setAddingMetric(false)
+    setAddingDimension(false)
+    setNewMetricValue("")
+    setNewEventValue("")
+    setNewDimensionValue("")
+    setNewEVarValue("")
+    setNewPropValue("")
+    setEditingMetricIndex(null)
+    setEditingDimensionIndex(null)
+  }
+
 
   // Update card data for a specific field
   const updateCardData = (cardId, field, value) => {
@@ -1274,6 +1615,12 @@ const SelectionSummary = ({
         addToast("Error saving changes: " + error.message, 'error', 5000)
       }
     }
+
+    setOriginalCardData(prev => {
+      const updated = { ...prev }
+      delete updated[cardId]
+      return updated
+    })
 
     // Turn off edit mode
     toggleEditMode(cardId)
@@ -1677,6 +2024,87 @@ const SelectionSummary = ({
     return ""
   }
 
+
+  const fetchEvents = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/events?skip=0`)
+    const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+    
+    // Filter for active events and return in the expected format
+    const activeEvents = (data.data || [])
+      .filter(event => event.is_active === true)
+      .map(event => ({
+        id: event.id,
+        name: event.name,
+        event_name: event.name,
+        is_active: event.is_active
+      }))
+    
+    return activeEvents
+  } catch (error) {
+    console.error("Error fetching events:", error)
+    return []
+  }
+}
+
+
+
+  const fetchEVars = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/evars?skip=0`)
+    const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+    
+    // Filter for active eVars and return in the expected format
+    const activeEVars = (data.data || [])
+      .filter(evar => evar.is_active === true)
+      .map(evar => ({
+        id: evar.id,
+        name: evar.name,
+        evar_name: evar.name,
+        is_active: evar.is_active
+      }))
+    
+    return activeEVars
+  } catch (error) {
+    console.error("Error fetching eVars:", error)
+    return []
+  }
+}
+
+const fetchProps = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/props?skip=0`)
+    const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`)
+    }
+    
+    // Filter for active props and return in the expected format
+    const activeProps = (data.data || [])
+      .filter(prop => prop.is_active === true)
+      .map(prop => ({
+        id: prop.id,
+        name: prop.name,
+        property_name: prop.name,
+        is_active: prop.is_active
+      }))
+    
+    return activeProps
+  } catch (error) {
+    console.error("Error fetching props:", error)
+    return []
+  }
+}
+
   // Render unique cards instead of nested loops
   const renderCards = () => {
     const uniqueCards = createUniqueCards()
@@ -1726,7 +2154,7 @@ const SelectionSummary = ({
                     Save
                   </button>
                   <button
-                    onClick={() => toggleEditMode(cardId)}
+                    onClick={() => handleCancel(cardId)}
                     className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
                   >
                     Cancel
@@ -1781,20 +2209,21 @@ const SelectionSummary = ({
 
                         {/* Events column */}
                         {/* Events column */}
-                        <div className="flex items-center  w-full">
-                          {isEditing && editingMetricIndex === index ? (
-                            <div className="flex items-center w-full gap-1">
-                              <div className="flex-1 min-w-0">
-                                <SearchableDropdown
-                                  value={getCurrentEvent(metric)}
-                                  onChange={(value) => updateMetricEvent(index, value)}
-                                  options={availableEvents}
-                                  selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
-                                  placeholder="Select event"
-                                  allowClear={true}
-                                  className="w-full text-xs"
-                                />
-                              </div>
+                        <div className="flex items-center w-full">
+    {isEditing && editingMetricIndex === index ? (
+      <div className="flex items-center w-full gap-1">
+        <div className="flex-1 min-w-0">
+          <SearchableDropdown
+            value={getCurrentEvent(metric)}
+            onChange={(value) => updateMetricEvent(index, value)}
+            options={availableEvents} // This now includes API events
+            selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+            placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+            allowClear={true}
+            className="w-full text-xs"
+            disabled={isLoadingApiEvents}
+          />
+        </div>
                               <div className="flex items-center gap-0.5 flex-shrink-0">
                                 <button
                                   onClick={() => saveMetricEdit(index)}
@@ -1896,36 +2325,50 @@ const SelectionSummary = ({
                   {/* Add new metric row */}
                   {isEditing && (
                     <>
-                      {addingMetric ? (
-                        <>
-                          <div className="text-sm">
-                            <input
-                              type="text"
-                              value={newMetricValue}
-                              onChange={(e) => setNewMetricValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newMetricValue.trim() && newEventValue.trim()) addNewMetric();
-                                if (e.key === 'Escape') {
-                                  setAddingMetric(false);
-                                  setNewMetricValue("");
-                                  setNewEventValue("");
-                                }
-                              }}
-                              placeholder="Enter metric name*"
-                              className="border rounded px-2 py-1 text-sm w-full"
-                              autoFocus
-                            />
-                          </div>
-                          <div className="text-sm flex items-center">
-                            <SearchableDropdown
-                              value={newEventValue}
-                              onChange={(value) => setNewEventValue(value)}
-                              options={availableEvents}
-                              selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
-                              placeholder="Select event"
-                              allowClear={false}
-                              className="w-[180px] mr-2"
-                            />
+                      {addingDimension ? (
+    <>
+      <div className="text-sm">
+        <input
+          type="text"
+          value={newDimensionValue}
+          onChange={(e) => setNewDimensionValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
+            if (e.key === 'Escape') {
+              setAddingDimension(false);
+              setNewDimensionValue("");
+              setNewEVarValue("");
+              setNewPropValue("");
+            }
+          }}
+          placeholder="Enter dimension*"
+          className="border rounded px-2 py-1 text-sm w-full"
+          autoFocus
+        />
+      </div>
+      <div className="text-sm">
+        <SearchableDropdown
+          value={newEVarValue}
+          onChange={(value) => setNewEVarValue(value)}
+          options={availableEVars} // This now includes API eVars
+          selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+          placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+          allowClear={false}
+          className="w-full"
+          disabled={isLoadingApiEVars}
+        />
+      </div>
+      <div className="text-sm flex items-center">
+        <SearchableDropdown
+          value={newPropValue}
+          onChange={(value) => setNewPropValue(value)}
+          options={availableProps} // This now includes API props
+          selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+          placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
+          allowClear={false}
+          className="w-[140px] mr-2"
+          disabled={isLoadingApiProps}
+        />
                             <button
                               onClick={addNewMetric}
                               disabled={!newMetricValue.trim() || !newEventValue.trim()}
@@ -2013,22 +2456,23 @@ const SelectionSummary = ({
 
                         {/* eVars column */}
                         {/* eVars column */}
-                        <div className="flex items-center  w-full">
-                          {isEditing && editingDimensionIndex === index ? (
-                            <div className="flex items-center w-full gap-1">
-                              <div className="flex-1 min-w-0">
-                                <SearchableDropdown
-                                  value={getCurrentEVar(dimension)}
-                                  onChange={(value) => updateDimensionEVar(index, value)}
-                                  options={availableEVars}
-                                  selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
-                                  placeholder="Select eVar"
-                                  allowClear={true}
-                                  className="w-full text-xs"
-                                />
-                              </div>
-                            </div>
-                          ) : (
+                        <div className="flex items-center w-full">
+    {isEditing && editingDimensionIndex === index ? (
+      <div className="flex items-center w-full gap-1">
+        <div className="flex-1 min-w-0">
+          <SearchableDropdown
+            value={getCurrentEVar(dimension)}
+            onChange={(value) => updateDimensionEVar(index, value)}
+            options={availableEVars} // This now includes API eVars
+            selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+            placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+            allowClear={true}
+            className="w-full text-xs"
+            disabled={isLoadingApiEVars}
+          />
+        </div>
+      </div>
+    ) : (
                             <div className="flex items-center justify-between w-full">
                               <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {dimension.evars && dimension.evars.length > 0 ? (
@@ -2049,42 +2493,43 @@ const SelectionSummary = ({
                         </div>
 
                         {/* Props column */}
-                        <div className="flex items-center  w-full">
-                          {isEditing && editingDimensionIndex === index ? (
-                            <div className="flex items-center w-full gap-1">
-                              <div className="flex-1 min-w-0">
-                                <SearchableDropdown
-                                  value={getCurrentProp(dimension)}
-                                  onChange={(value) => updateDimensionProp(index, value)}
-                                  options={availableProps}
-                                  selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
-                                  placeholder="Select prop"
-                                  allowClear={true}
-                                  className="w-full text-xs"
-                                />
-                              </div>
-                              <div className="flex items-center gap-0.5 flex-shrink-0">
-                                <button
-                                  onClick={() => saveDimensionEdit(index)}
-                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-                                  title="Save"
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                  </svg>
-                                </button>
-                                <button
-                                  onClick={cancelDimensionEdit}
-                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                                  title="Cancel"
-                                >
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                  </svg>
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
+                        <div className="flex items-center w-full">
+    {isEditing && editingDimensionIndex === index ? (
+      <div className="flex items-center w-full gap-1">
+        <div className="flex-1 min-w-0">
+          <SearchableDropdown
+            value={getCurrentProp(dimension)}
+            onChange={(value) => updateDimensionProp(index, value)}
+            options={availableProps} // This now includes API props
+            selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+            placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
+            allowClear={true}
+            className="w-full text-xs"
+            disabled={isLoadingApiProps}
+          />
+        </div>
+        <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            onClick={() => saveDimensionEdit(index)}
+            className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+            title="Save"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+          </button>
+          <button
+            onClick={cancelDimensionEdit}
+            className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+            title="Cancel"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    ) : (
                             <div className="flex items-center justify-between w-full">
                               <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {dimension.properties && dimension.properties.length > 0 ? (
@@ -2167,47 +2612,49 @@ const SelectionSummary = ({
                   {isEditing && (
                     <>
                       {addingDimension ? (
-                        <>
-                          <div className="text-sm">
-                            <input
-                              type="text"
-                              value={newDimensionValue}
-                              onChange={(e) => setNewDimensionValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
-                                if (e.key === 'Escape') {
-                                  setAddingDimension(false);
-                                  setNewDimensionValue("");
-                                  setNewEVarValue("");
-                                  setNewPropValue("");
-                                }
-                              }}
-                              placeholder="Enter dimension*"
-                              className="border rounded px-2 py-1 text-sm w-full"
-                              autoFocus
-                            />
-                          </div>
-                          <div className="text-sm">
-                            <SearchableDropdown
-                              value={newEVarValue}
-                              onChange={(value) => setNewEVarValue(value)}
-                              options={availableEVars}
-                              selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
-                              placeholder="Select eVar"
-                              allowClear={false}
-                              className="w-full"
-                            />
-                          </div>
-                          <div className="text-sm flex items-center">
-                            <SearchableDropdown
-                              value={newPropValue}
-                              onChange={(value) => setNewPropValue(value)}
-                              options={availableProps}
-                              selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
-                              placeholder="Select prop"
-                              allowClear={false}
-                              className="w-[140px] mr-2"
-                            />
+    <>
+      <div className="text-sm">
+        <input
+          type="text"
+          value={newDimensionValue}
+          onChange={(e) => setNewDimensionValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
+            if (e.key === 'Escape') {
+              setAddingDimension(false);
+              setNewDimensionValue("");
+              setNewEVarValue("");
+              setNewPropValue("");
+            }
+          }}
+          placeholder="Enter dimension*"
+          className="border rounded px-2 py-1 text-sm w-full"
+          autoFocus
+        />
+      </div>
+      <div className="text-sm">
+        <SearchableDropdown
+          value={newEVarValue}
+          onChange={(value) => setNewEVarValue(value)}
+          options={availableEVars} // This now includes API eVars
+          selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+          placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+          allowClear={false}
+          className="w-full"
+          disabled={isLoadingApiEVars}
+        />
+      </div>
+      <div className="text-sm flex items-center">
+        <SearchableDropdown
+          value={newPropValue}
+          onChange={(value) => setNewPropValue(value)}
+          options={availableProps} // This now includes API props
+          selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
+          placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
+          allowClear={false}
+          className="w-[140px] mr-2"
+          disabled={isLoadingApiProps}
+        />
                             <button
                               onClick={addNewDimension}
                               disabled={!newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()}
@@ -3464,74 +3911,197 @@ const ProjectDetailsScreen = () => {
   }, [])
 
   // Updated handleCategoryToggle function with localStorage persistence
-  const handleCategoryToggle = (category) => {
-    let newSelectedCategories
+  // Fixed category rendering in ProjectDetailsScreen component
+// Replace your category rendering JSX with this:
 
-    // Check if we're unchecking
-    const isUnchecking = selectedCategories.some((c) => c.kpi_category_id === category.kpi_category_id)
+{kpiCategories.map((category) => {
+  // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+  const categoryIdentifier = category.unique_id || category.kpi_category_id
+  
+  const isSelected = selectedCategories.some((c) => {
+    const cIdentifier = c.unique_id || c.kpi_category_id
+    return cIdentifier === categoryIdentifier
+  })
 
-    if (isUnchecking) {
-      // Remove this category
-      newSelectedCategories = selectedCategories.filter((c) => c.kpi_category_id !== category.kpi_category_id)
+  // Get associated goal name for display
+  const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
+  const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
 
-      // Find KPIs that belong to this category
-      const kpisToRemove = selectedKPIs.filter((kpi) => {
-        return kpiCategoryMap[kpi.kpi_id] === category.kpi_category_id
-      })
+  return (
+    <div
+      key={categoryIdentifier} // Use unique identifier instead of kpi_category_id
+      data-id={category.kpi_category_id}
+      className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+    >
+      <input
+        type="checkbox"
+        id={`category-${categoryIdentifier}`} // Use unique identifier
+        checked={isSelected}
+        onChange={() => handleCategoryToggle(category)}
+        className="mt-[2px] mr-2"
+      />
+      <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+        <div>{category.kpi_category_name}</div>
+        {goalName && (
+          <div className="text-xs text-gray-500 mt-1">
+            {goalName.substring(0, 50)}{goalName.length > 50 ? '...' : ''}
+          </div>
+        )}
+      </label>
+    </div>
+  )
+})}
 
-      const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
+// Also update your handleCategoryToggle function:
+const handleCategoryToggle = (category) => {
+  console.log('\n=== handleCategoryToggle START ===')
+  console.log('Toggling category:', category)
+  
+  let newSelectedCategories
 
-      // Remove KPIs
-      const newSelectedKPIs = selectedKPIs.filter((kpi) => {
-        return kpiCategoryMap[kpi.kpi_id] !== category.kpi_category_id
-      })
+  // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+  const categoryIdentifier = category.unique_id || category.kpi_category_id
+  console.log('Category identifier:', categoryIdentifier)
+  
+  // Check if we're unchecking
+  const isUnchecking = selectedCategories.some((c) => {
+    const cIdentifier = c.unique_id || c.kpi_category_id
+    return cIdentifier === categoryIdentifier
+  })
 
-      // Remove metrics that belong to removed KPIs
-      const newSelectedMetrics = selectedMetrics.filter((metric) => {
-        const kpiId = metricKpiMap[metric.metric_id]
-        return !kpiIdsToRemove.includes(kpiId)
-      })
+  console.log('Is unchecking:', isUnchecking)
+  console.log('Current selected categories:', selectedCategories)
 
-      // Remove dimensions that belong to removed KPIs
-      const newSelectedDimensions = selectedDimensions.filter((dimension) => {
-        const kpiId = dimensionKpiMap[dimension.dimension_id]
-        return !kpiIdsToRemove.includes(kpiId)
-      })
+  if (isUnchecking) {
+    // Remove this category
+    newSelectedCategories = selectedCategories.filter((c) => {
+      const cIdentifier = c.unique_id || c.kpi_category_id
+      return cIdentifier !== categoryIdentifier
+    })
 
-      // Clear events, eVars, and props if no KPIs remain
-      const newSelectedEvents = newSelectedKPIs.length > 0 ? selectedEvents : []
-      const newSelectedEVars = newSelectedKPIs.length > 0 ? selectedEVars : []
-      const newSelectedProps = newSelectedKPIs.length > 0 ? selectedProps : []
+    console.log('New selected categories after removal:', newSelectedCategories)
 
-      // Update all states
-      setSelectedKPIs(newSelectedKPIs)
-      setSelectedMetrics(newSelectedMetrics)
-      setSelectedDimensions(newSelectedDimensions)
-      setSelectedEvents(newSelectedEvents)
-      setSelectedEVars(newSelectedEVars)
-      setSelectedProps(newSelectedProps)
+    // Find KPIs that belong to this specific category-goal combination
+    const kpisToRemove = selectedKPIs.filter((kpi) => {
+      const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
+      const associatedGoalId = category.associated_goal_id
+      
+      console.log(`Checking KPI ${kpi.kpi_id}: categoryId=${kpiCategoryId}, goalId=${associatedGoalId}`)
+      
+      // Check if this KPI belongs to this specific category
+      return kpiCategoryId === category.kpi_category_id
+    })
 
-      // Store updated KPIs in localStorage
-      try {
-        localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
-      } catch (error) {
-        console.error("Error storing KPIs in localStorage:", error)
-      }
-    } else {
-      // Just add this category to selection
-      newSelectedCategories = [...selectedCategories, category]
-    }
+    console.log('KPIs to remove:', kpisToRemove)
 
-    // Update categories selection
-    setSelectedCategories(newSelectedCategories)
+    const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
 
-    // Store selected categories in localStorage
+    // Remove KPIs
+    const newSelectedKPIs = selectedKPIs.filter((kpi) => {
+      return !kpiIdsToRemove.includes(kpi.kpi_id)
+    })
+
+    // Remove metrics that belong to removed KPIs
+    const newSelectedMetrics = selectedMetrics.filter((metric) => {
+      const kpiId = metricKpiMap[metric.metric_id]
+      return !kpiIdsToRemove.includes(kpiId)
+    })
+
+    // Remove dimensions that belong to removed KPIs
+    const newSelectedDimensions = selectedDimensions.filter((dimension) => {
+      const kpiId = dimensionKpiMap[dimension.dimension_id]
+      return !kpiIdsToRemove.includes(kpiId)
+    })
+
+    // Clear events, eVars, and props if no KPIs remain
+    const newSelectedEvents = newSelectedKPIs.length > 0 ? selectedEvents : []
+    const newSelectedEVars = newSelectedKPIs.length > 0 ? selectedEVars : []
+    const newSelectedProps = newSelectedKPIs.length > 0 ? selectedProps : []
+
+    // Update all states
+    setSelectedKPIs(newSelectedKPIs)
+    setSelectedMetrics(newSelectedMetrics)
+    setSelectedDimensions(newSelectedDimensions)
+    setSelectedEvents(newSelectedEvents)
+    setSelectedEVars(newSelectedEVars)
+    setSelectedProps(newSelectedProps)
+
+    // Store updated KPIs in localStorage
     try {
-      localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
+      localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
     } catch (error) {
-      console.error("Error storing categories in localStorage:", error)
+      console.error("Error storing KPIs in localStorage:", error)
     }
+  } else {
+    // Just add this category to selection
+    newSelectedCategories = [...selectedCategories, category]
+    console.log('Adding category, new selected categories:', newSelectedCategories)
   }
+
+  // Update categories selection
+  setSelectedCategories(newSelectedCategories)
+
+  // Store selected categories in localStorage
+  try {
+    localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
+  } catch (error) {
+    console.error("Error storing categories in localStorage:", error)
+  }
+
+  console.log('=== handleCategoryToggle END ===\n')
+}
+
+const checkKpiGoalAssociation = (kpiId, goalId) => {
+  // Check through the complete data if available
+  if (completeKpiData[kpiId] && completeKpiData[kpiId].goals) {
+    return completeKpiData[kpiId].goals.data.some(goal => goal.id === goalId)
+  }
+  
+  // Fallback to mapping check
+  const categoryId = kpiCategoryMap[kpiId]
+  const mappingKey = `${categoryId}_${goalId}`
+  return categoryGoalMap[mappingKey] === goalId
+}
+
+// Updated category rendering in the UI to show goal association
+// In your JSX where categories are rendered:
+{kpiCategories.map((category) => {
+  // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+  const categoryIdentifier = category.unique_id || category.kpi_category_id
+  
+  const isSelected = selectedCategories.some((c) => {
+    const cIdentifier = c.unique_id || c.kpi_category_id
+    return cIdentifier === categoryIdentifier
+  })
+
+  // Get associated goal name for display
+  const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
+  const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
+
+  return (
+    <div
+      key={categoryIdentifier} // Use unique identifier instead of kpi_category_id
+      data-id={category.kpi_category_id}
+      className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+    >
+      <input
+        type="checkbox"
+        id={`category-${categoryIdentifier}`} // Use unique identifier
+        checked={isSelected}
+        onChange={() => handleCategoryToggle(category)}
+        className="mt-[2px] mr-2"
+      />
+      <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+        <div>{category.kpi_category_name}</div>
+        {goalName && (
+          <div className="text-xs text-gray-500 mt-1">
+            {goalName.substring(0, 50)}{goalName.length > 50 ? '...' : ''}
+          </div>
+        )}
+      </label>
+    </div>
+  )
+})}
 
   // Updated handleKPIToggle function with localStorage persistence
   const handleKPIToggle = (kpi) => {
@@ -5942,28 +6512,33 @@ const ProjectDetailsScreen = () => {
   const showMetricsAndDimensions = showKpis && selectedKPIs.length > 0
 
   if (showSummary) {
-    return (
-      <SelectionSummary
-        goals={selectedGoals}
-        categories={selectedCategories}
-        kpis={selectedKPIs}
-        metrics={selectedMetrics}
-        dimensions={selectedDimensions}
-        events={selectedEvents}
-        eVars={selectedEVars}
-        props={selectedProps}
-        onExport={handleExport}
-        isExporting={isExporting}
-        onSaveAll={handleSaveAll}
-        isSaving={isSaving}
-        projectTitle={project.title}
-        onBack={toggleSummary}
-        onUpdateSelections={handleUpdateSelections}
-        completeData={completeKpiData}
-        onReset={handleReset} // Add this line
-      />
-    )
-  }
+  return (
+    <SelectionSummary
+      goals={selectedGoals}
+      categories={selectedCategories}
+      kpis={selectedKPIs}
+      metrics={selectedMetrics}
+      dimensions={selectedDimensions}
+      events={selectedEvents}
+      eVars={selectedEVars}
+      props={selectedProps}
+      onExport={handleExport}
+      isExporting={isExporting}
+      onSaveAll={handleSaveAll}
+      isSaving={isSaving}
+      projectTitle={project.title}
+      onBack={toggleSummary}
+      onUpdateSelections={handleUpdateSelections}
+      completeData={completeKpiData}
+      onReset={handleReset}
+      // Add these mapping props:
+      categoryGoalMap={categoryGoalMap}
+      kpiCategoryMap={kpiCategoryMap}
+    />
+  )
+}
+
+
 
   return (
     <div className="p-6">
@@ -6051,27 +6626,42 @@ const ProjectDetailsScreen = () => {
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {kpiCategories.map((category) => {
-                      const isSelected = selectedCategories.some((c) => c.kpi_category_id === category.kpi_category_id)
+  // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+  const categoryIdentifier = category.unique_id || category.kpi_category_id
+  
+  const isSelected = selectedCategories.some((c) => {
+    const cIdentifier = c.unique_id || c.kpi_category_id
+    return cIdentifier === categoryIdentifier
+  })
 
-                      return (
-                        <div
-                          key={category.kpi_category_id}
-                          data-id={category.kpi_category_id}
-                          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-                        >
-                          <input
-                            type="checkbox"
-                            id={`category-${category.kpi_category_id}`}
-                            checked={isSelected}
-                            onChange={() => handleCategoryToggle(category)}
-                            className="mt-[2px] mr-2"
-                          />
-                          <label htmlFor={`category-${category.kpi_category_id}`} className="cursor-pointer text-xs">
-                            {category.kpi_category_name}
-                          </label>
-                        </div>
-                      )
-                    })}
+  // Get associated goal name for display
+  const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
+  const goalName = associatedGoal ? (associatedGoal.name || associatedGoal.goal_name) : ''
+
+  return (
+    <div
+      key={categoryIdentifier}  // <-- FIXED: Use unique identifier
+      data-id={category.kpi_category_id}
+      className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+    >
+      <input
+        type="checkbox"
+        id={`category-${categoryIdentifier}`}  // <-- FIXED: Use unique identifier
+        checked={isSelected}
+        onChange={() => handleCategoryToggle(category)}
+        className="mt-[2px] mr-2"
+      />
+      <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+        <div>{category.kpi_category_name}</div>
+        {goalName && (
+          <div className="text-xs text-gray-500 mt-1">
+            {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
+          </div>
+        )}
+      </label>
+    </div>
+  )
+})}
                   </div>
                 </div>
               )}
