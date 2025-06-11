@@ -59,6 +59,8 @@ const ProjectsListing = () => {
 
     const closeModal = () => {
         setIsModalOpen(false);
+        // Refetch projects after modal closes
+        refetch();
     };
 
     const openEditModal = (project) => {
