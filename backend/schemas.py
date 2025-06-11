@@ -27,9 +27,14 @@ class Platform(BaseModel):
     id: int
     name: str
 
-class Industry(BaseModel):
+class IndustryCreateRequest(BaseModel):
+    name: str
+    is_active: bool = True
+
+class IndustryResponse(BaseModel):
     id: int
     name: str
+    is_active: bool = True
 
 class Environment(BaseModel):
     id: int
