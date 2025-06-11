@@ -1,6 +1,7 @@
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
 from typing import Optional, List, Dict
 from datetime import datetime
+import pytz
 import warnings
 
 # Suppress bcrypt warnings
@@ -16,6 +17,21 @@ class UserDB(SQLModel, table=True):
     role: str = Field(max_length=50)
     hashed_password: str = Field(max_length=255)
     created_date: datetime = Field(default_factory=datetime.utcnow)
+    
+class Industry(SQLModel, table=True):
+    """Industry table with minimal fields."""
+    
+    __tablename__ = "industries"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(max_length=100, unique=True, index=True)
+    is_active: bool = Field(default=True)
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<Industry(id={self.id}, name='{self.name}', active={self.is_active})>"
 
 class KpiCategoryRequest(SQLModel):
     kpi_category_ids: List[int] = Field(..., description="List of KPI category IDs")

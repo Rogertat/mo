@@ -6,13 +6,13 @@ from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
-    UserDB, KpiStructuredDetailsDB
+    UserDB, KpiStructuredDetailsDB, Industry
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
     CategoryCreate, CategoryUpdate, Platform, Industry,
     Environment, AnalyticsTool, User, UserCreate, UserLogin,
-    EventCreate, EventUpdate, Category
+    EventCreate, EventUpdate, Category, IndustryCreate, IndustryResponse
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 
@@ -972,3 +972,88 @@ def get_properties(
             "is_active": prop.is_active
         } for prop in properties]
     }
+    
+# Industry endpoints
+@router.get("/api/industries", response_model=Dict, tags=["Analytics Configuration"])
+def get_industries(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all industries with optional filtering"""
+    statement = select(Industry)
+    
+    if is_active is not None:
+        statement = statement.where(Industry.is_active == is_active)
+    
+    # Get total count first
+    total_industries = db.exec(statement).all()
+    total_count = len(total_industries)
+    
+    # Apply pagination
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
+    industries = db.exec(statement).all()
+    
+    # Convert to dict format
+    industries_data = []
+    for industry in industries:
+        industries_data.append({
+            "id": industry.id,
+            "name": industry.name,
+            "is_active": industry.is_active
+        })
+    
+    return {
+        "industries": industries_data,
+        "total_count": total_count,
+        "skip": skip,
+        "limit": limit,
+        "returned_count": len(industries_data)
+    }
+
+@router.post("/api/industries", response_model=Dict, tags=["Analytics Configuration"])
+def create_industry(
+    industry_data: IndustryCreate,
+    db: Session = Depends(get_db)
+):
+    """Create a new industry"""
+    try:
+        # Check if industry with same name already exists
+        existing_statement = select(Industry).where(Industry.name.ilike(f"%{industry_data.name}%"))
+        existing_industry = db.exec(existing_statement).first()
+        
+        if existing_industry:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Industry '{industry_data.name}' already exists"
+            )
+        
+        # Create new industry
+        new_industry = Industry(
+            name=industry_data.name,
+            is_active=industry_data.is_active
+        )
+        
+        db.add(new_industry)
+        db.commit()
+        db.refresh(new_industry)
+        
+        return {
+            "message": "Industry created successfully",
+            "industry": {
+                "id": new_industry.id,
+                "name": new_industry.name,
+                "is_active": new_industry.is_active
+            },
+            "success": True
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error creating industry: {str(e)}"
+        )
