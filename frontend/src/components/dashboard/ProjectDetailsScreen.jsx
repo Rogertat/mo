@@ -4950,6 +4950,7 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.datalayer_trigger || ""
                 const datalayerPath = event.datalayer_path || []
+                const datalayerEventName = event.datalayer_event_name || eventName
 
                 if (eventName && whereWhenToSet) {
                   // Build dynamic structure from datalayer_path
@@ -4957,7 +4958,7 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
 
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
-                      eventName: eventName,
+                      eventName: datalayerEventName,
                       structure: structure,
                       paths: new Set(datalayerPath)
                     })
