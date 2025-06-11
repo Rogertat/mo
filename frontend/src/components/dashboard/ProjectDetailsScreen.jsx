@@ -2427,7 +2427,7 @@ const fetchProps = async () => {
                     <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
                   </div>
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>
+                    {/* <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>  */}
                   </div>
 
                   {cardDimensions.length > 0 ? (
@@ -2531,7 +2531,7 @@ const fetchProps = async () => {
       </div>
     ) : (
                             <div className="flex items-center justify-between w-full">
-                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
+                              {/* <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
                                 {dimension.properties && dimension.properties.length > 0 ? (
                                   dimension.properties.map((prop, propIndex) => (
                                     <div
@@ -2544,7 +2544,7 @@ const fetchProps = async () => {
                                 ) : (
                                   <span className="text-gray-400 text-xs italic">No prop</span>
                                 )}
-                              </div>
+                              </div> */}
                               {isEditing && (
                                 <div className="flex items-center gap-1">
                                   <button
@@ -4950,7 +4950,6 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.datalayer_trigger || ""
                 const datalayerPath = event.datalayer_path || []
-                const datalayerEventName = event.datalayer_event_name || eventName
 
                 if (eventName && whereWhenToSet) {
                   // Build dynamic structure from datalayer_path
@@ -4958,7 +4957,7 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
 
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
-                      eventName: datalayerEventName,
+                      eventName: eventName,
                       structure: structure,
                       paths: new Set(datalayerPath)
                     })
@@ -5316,640 +5315,981 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
 
   // Create eVars sheet with complete details data and rowspan approach
   // Fixed createEvarsSheet function - prints all data on each row
-  const createEvarsSheet = (wb) => {
+// Fixed createEvarsSheet function
+const createEvarsSheet = (wb) => {
+  const headers = [
+    "Goal",
+    "KPI Category", 
+    "KPI",
+    "Dimension",
+    "eVar",
+    "Adobe Analytics Name",
+    "Status",
+    "Expiration",
+    "Allocation",
+    "Type",
+    "Description"
+  ]
 
-    // Headers for eVars sheet - only the required columns
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Dimension",
-      "eVar",
-      "Adobe Analytics Name",
-      "Status",
-      "Expiration",
-      "Allocation",
-      "Type",
-      "Description"
-    ]
+  const allRows = []
+  const processedEVars = new Set()
 
-    // Create a data structure to hold all rows
-    const allRows = []
-
-    // Track which eVars we've already processed to avoid duplicates
-    const processedEVars = new Set()
-
-    // Get selected goals from localStorage first, fall back to state if not available
-    let storedGoals = []
+  // Get stored data with better error handling
+  const getStoredData = (key, fallback = []) => {
     try {
-      const storedGoalsString = localStorage.getItem("selectedGoals")
-      if (storedGoalsString) {
-        storedGoals = JSON.parse(storedGoalsString)
-      }
+      const stored = localStorage.getItem(key)
+      return stored ? JSON.parse(stored) : fallback
     } catch (error) {
-      console.error("Error retrieving goals from localStorage:", error)
+      console.error(`Error getting ${key} from localStorage:`, error)
+      return fallback
     }
+  }
 
-    // Use localStorage goals if available, otherwise use state
-    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  const storedGoals = getStoredData("selectedGoals", selectedGoals)
+  const storedCategories = getStoredData("selectedCategories", selectedCategories) 
+  const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
+  const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
 
-    // Process each KPI with complete data and prepare rows
-    for (const kpi of selectedKPIs) {
-      const kpiId = kpi.kpi_id
+  // Create a mapping for easier lookup
+  const goalMap = new Map()
+  storedGoals.forEach(goal => {
+    goalMap.set(goal.id, goal.name || goal.goal_name || "")
+  })
 
-      if (!kpiId || !completeKpiData[kpiId]) {
-        continue
-      }
+  const categoryMap = new Map()
+  storedCategories.forEach(category => {
+    categoryMap.set(category.kpi_category_id, category.kpi_category_name || category.name || "")
+  })
 
-      // Get complete data for this KPI
-      const kpiCompleteData = completeKpiData[kpiId]
+  // Process each KPI
+  for (const kpi of storedKPIs) {
+    const kpiId = kpi.kpi_id
+    if (!kpiId || !storedCompleteData[kpiId]) continue
 
-      // Use KPI name from complete data if available, otherwise from selection
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+    const kpiCompleteData = storedCompleteData[kpiId]
+    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-      // Get the KPI categories from complete data
-      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+    // Get goal and category names using direct mapping
+    const goalId = kpi.kpi_goal_id || kpi.goal_id
+    const categoryId = kpi.kpi_category_id
+    
+    const goalName = goalMap.get(goalId) || storedGoals[0]?.name || storedGoals[0]?.goal_name || ""
+    const categoryName = categoryMap.get(categoryId) || storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || ""
 
-      // Process dimensions for eVars
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+    // Process dimensions for eVars
+    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+      kpiCompleteData.dimensions.data.forEach((dimension) => {
+        const dimensionName = dimension.dimension_name || dimension.name || ""
 
-        kpiCompleteData.dimensions.data.forEach((dimension, dimIndex) => {
-          const dimensionName = dimension.dimension_name || dimension.name || ""
+        if (dimension.evars && dimension.evars.data && dimension.evars.data.length > 0) {
+          dimension.evars.data.forEach((evar) => {
+            const evarName = evar.evar_name || evar.name || ""
+            
+            if (evarName && !processedEVars.has(evarName)) {
+              processedEVars.add(evarName)
 
-          // For each dimension, process its eVars
-          if (dimension.evars && dimension.evars.data && dimension.evars.data.length > 0) {
-
-            dimension.evars.data.forEach((evar, evarIndex) => {
-              // Get eVar name - check multiple possible fields
-              const evarName = evar.evar_name || evar.name || ""
-              if (evarName && !processedEVars.has(evarName)) {
-                processedEVars.add(evarName)
-
-                // Create rows for each goal and category combination
-                if (goalsToUse.length > 0 && kpiCategories.length > 0) {
-                  goalsToUse.forEach((goal) => {
-                    const goalName = goal.goal_name || goal.name || ""
-
-                    kpiCategories.forEach((category) => {
-                      const categoryName = category.kpi_category_name || category.name || ""
-
-                      const row = {
-                        goal: goalName,
-                        category: categoryName,
-                        kpi: kpiName,
-                        dimension: dimensionName,
-                        eVar: evarName,
-                        adobe_analytics_name: evar.adobe_analytics_name || "",
-                        status: evar.status || "",
-                        expiration: evar.expiration || "",
-                        allocation: evar.allocation,
-                        type: evar.type,
-                        description: evar.description
-                      }
-
-                      allRows.push(row)
-                    })
-                  })
-                } else {
-                  // If no goals or categories, still add the eVar with available info
-                  const row = {
-                    goal: goalsToUse[0]?.name || "",
-                    category: kpiCategories[0]?.name || "",
-                    kpi: kpiName,
-                    dimension: dimensionName,
-                    eVar: evarName,
-                    adobe_analytics_name: evar.adobe_analytics_name || "",
-                    status: evar.status || "",
-                    expiration: evar.expiration || "",
-                    allocation: evar.allocation,
-                    type: evar.type,
-                    description: evar.description
-                  }
-                  allRows.push(row)
-                }
+              const row = {
+                goal: goalName,
+                category: categoryName,
+                kpi: kpiName,
+                dimension: dimensionName,
+                eVar: evarName,
+                adobe_analytics_name: evar.adobe_analytics_name || "",
+                status: evar.status || "",
+                expiration: evar.expiration || "",
+                allocation: evar.allocation || "",
+                type: evar.type || "",
+                description: evar.description || ""
               }
-            })
-          } else {
-            console.log(`No eVars found for dimension ${dimensionName}`);
-          }
-        })
-      } else {
-        console.log(`No dimensions data found for KPI ${kpiId}`);
-      }
-    }
 
-    // Add manually added eVars (from selectedEVars)
-    if (selectedEVars && selectedEVars.length > 0) {
-
-      selectedEVars.forEach((evarName) => {
-        // Handle both string and object formats
-        const evarNameStr = typeof evarName === 'string' ? evarName : (evarName.name || evarName.evar_name || "")
-
-        if (evarNameStr && !processedEVars.has(evarNameStr)) {
-          processedEVars.add(evarNameStr)
-
-          // For custom eVars, add one row with basic info
-          allRows.push({
-            goal: goalsToUse[0]?.name || "",
-            category: selectedCategories[0]?.kpi_category_name || "",
-            kpi: selectedKPIs[0]?.kpi_name || "",
-            dimension: "",
-            eVar: evarNameStr,
-            adobe_analytics_name: "",
-            status: "Custom",
-            expiration: ""
+              allRows.push(row)
+            }
           })
         }
       })
     }
-
-    // Sort the rows for better grouping
-    allRows.sort((a, b) => {
-      // Sort by goal, category, kpi, dimension, eVar
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-      if (a.category !== b.category) return a.category.localeCompare(b.category)
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
-      return a.eVar.localeCompare(b.eVar)
-    })
-
-    // Set up initial data with headers
-    const data = [headers]
-
-    // Convert structured data to array format
-    allRows.forEach((row, index) => {
-      const rowArray = [
-        row.goal || "",
-        row.category || "",
-        row.kpi || "",
-        row.dimension || "",
-        row.eVar || "",
-        row.adobe_analytics_name || "",
-        row.status || "",
-        row.expiration || "",
-        row.allocation,
-        row.type,
-        row.description
-      ]
-      data.push(rowArray)
-    })
-
-    // If no data, add an empty row with a message
-    if (data.length === 1) {
-      data.push(["No eVars data found", "", "", "", "", "", "", ""])
-    }
-
-
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
-
-    // Set column widths - updated for the new column structure
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 20 }, // Dimension
-      { wch: 15 }, // eVar
-      { wch: 25 }, // Adobe Analytics Name
-      { wch: 15 }, // Status
-      { wch: 15 },  // Expiration
-      { wch: 15 },  // Allocation
-      { wch: 15 },  // Type
-      { wch: 15 }  // Description
-    ]
-
-    // Apply simplified styles (no rowspan styling needed)
-    applySimpleWorksheetStyles(ws, data.length)
-
-    // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "eVars")
-
   }
+
+  // Add manually added eVars
+  if (selectedEVars && selectedEVars.length > 0) {
+    selectedEVars.forEach((evarName) => {
+      const evarNameStr = typeof evarName === 'string' ? evarName : (evarName.name || evarName.evar_name || "")
+
+      if (evarNameStr && !processedEVars.has(evarNameStr)) {
+        processedEVars.add(evarNameStr)
+
+        allRows.push({
+          goal: storedGoals[0]?.name || storedGoals[0]?.goal_name || "",
+          category: storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || "",
+          kpi: storedKPIs[0]?.kpi_name || "",
+          dimension: "",
+          eVar: evarNameStr,
+          adobe_analytics_name: "",
+          status: "Custom",
+          expiration: "",
+          allocation: "",
+          type: "",
+          description: ""
+        })
+      }
+    })
+  }
+
+  // Sort rows
+  allRows.sort((a, b) => {
+    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+    if (a.category !== b.category) return a.category.localeCompare(b.category)
+    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
+    return a.eVar.localeCompare(b.eVar)
+  })
+
+  // Set up initial data with headers
+  const data = [headers]
+
+  // Convert structured data to array format
+  allRows.forEach((row) => {
+    const rowArray = [
+      row.goal || "",
+      row.category || "",
+      row.kpi || "",
+      row.dimension || "",
+      row.eVar || "",
+      row.adobe_analytics_name || "",
+      row.status || "",
+      row.expiration || "",
+      row.allocation || "",
+      row.type || "",
+      row.description || ""
+    ]
+    data.push(rowArray)
+  })
+
+  // If no data, add an empty row with a message
+  if (data.length === 1) {
+    data.push(["No eVars data found", "", "", "", "", "", "", "", "", "", ""])
+  }
+
+  // Create worksheet
+  const ws = XLSX.utils.aoa_to_sheet(data)
+
+  // Set column widths
+  ws["!cols"] = [
+    { wch: 25 }, // Goal
+    { wch: 20 }, // KPI Category
+    { wch: 25 }, // KPI
+    { wch: 20 }, // Dimension
+    { wch: 15 }, // eVar
+    { wch: 25 }, // Adobe Analytics Name
+    { wch: 15 }, // Status
+    { wch: 15 }, // Expiration
+    { wch: 15 }, // Allocation
+    { wch: 15 }, // Type
+    { wch: 30 }  // Description
+  ]
+
+  // Apply simplified styles
+  applySimpleWorksheetStyles(ws, data.length)
+
+  // Add the sheet to the workbook
+  XLSX.utils.book_append_sheet(wb, ws, "XDR-Evar")
+}
+
+// Fixed createPropsSheet function
+const createPropsSheet = (wb) => {
+  const headers = [
+    "Goal",
+    "KPI Category",
+    "KPI", 
+    "Dimension",
+    "prop",
+    "Context",
+    "Adobe Analytics Name",
+    "Status",
+    "Path",
+    "Platforms",
+    "Description",
+    "Where & When to Set",
+    "Set Example",
+    "Reports & Analytics",
+    "Key Notes"
+  ]
+
+  const allRows = []
+  const processedProps = new Set()
+
+  // Get stored data with better error handling
+  const getStoredData = (key, fallback = []) => {
+    try {
+      const stored = localStorage.getItem(key)
+      return stored ? JSON.parse(stored) : fallback
+    } catch (error) {
+      console.error(`Error getting ${key} from localStorage:`, error)
+      return fallback
+    }
+  }
+
+  const storedGoals = getStoredData("selectedGoals", selectedGoals)
+  const storedCategories = getStoredData("selectedCategories", selectedCategories)
+  const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)
+  const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
+
+  // Create mappings for easier lookup
+  const goalMap = new Map()
+  storedGoals.forEach(goal => {
+    goalMap.set(goal.id, goal.name || goal.goal_name || "")
+  })
+
+  const categoryMap = new Map()
+  storedCategories.forEach(category => {
+    categoryMap.set(category.kpi_category_id, category.kpi_category_name || category.name || "")
+  })
+
+  // Process each KPI
+  for (const kpi of storedKPIs) {
+    const kpiId = kpi.kpi_id
+    if (!kpiId || !storedCompleteData[kpiId]) continue
+
+    const kpiCompleteData = storedCompleteData[kpiId]
+    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+
+    // Get goal and category names using direct mapping
+    const goalId = kpi.kpi_goal_id || kpi.goal_id
+    const categoryId = kpi.kpi_category_id
+    
+    const goalName = goalMap.get(goalId) || storedGoals[0]?.name || storedGoals[0]?.goal_name || ""
+    const categoryName = categoryMap.get(categoryId) || storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || ""
+
+    // Process dimensions for props
+    if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+      kpiCompleteData.dimensions.data.forEach((dimension) => {
+        const dimensionName = dimension.dimension_name || dimension.name || ""
+
+        if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
+          dimension.properties.data.forEach((prop) => {
+            const propName = prop.property_name || prop.name || ""
+
+            if (propName && !processedProps.has(propName)) {
+              processedProps.add(propName)
+
+              allRows.push({
+                goal: goalName,
+                category: categoryName,
+                kpi: kpiName,
+                dimension: dimensionName,
+                prop: propName,
+                context: prop.context || "",
+                adobe_analytics_name: prop.adobe_analytics_name || "",
+                status: prop.status || "",
+                path: prop.path || "",
+                platforms: prop.platforms || "",
+                description: prop.description || "",
+                where_when_to_set: prop.where_when_to_set || "",
+                setExample: prop.set_example || "",
+                reportsAnalytics: prop.reports_and_analytics || "",
+                keyNotes: prop.key_notes || ""
+              })
+            }
+          })
+        }
+      })
+    }
+  }
+
+  // Add manually added props
+  if (selectedProps && selectedProps.length > 0) {
+    selectedProps.forEach((propName) => {
+      const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
+
+      if (propNameStr && !processedProps.has(propNameStr)) {
+        processedProps.add(propNameStr)
+
+        allRows.push({
+          goal: storedGoals[0]?.name || storedGoals[0]?.goal_name || "",
+          category: storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || "", 
+          kpi: storedKPIs[0]?.kpi_name || "",
+          dimension: "",
+          prop: propNameStr,
+          context: "",
+          adobe_analytics_name: "",
+          status: "Custom",
+          path: "",
+          platforms: project?.project_platform || "",
+          description: "",
+          where_when_to_set: "",
+          setExample: "",
+          reportsAnalytics: "",
+          keyNotes: ""
+        })
+      }
+    })
+  }
+
+  // Sort rows
+  allRows.sort((a, b) => {
+    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+    if (a.category !== b.category) return a.category.localeCompare(b.category)
+    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+    if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
+    return a.prop.localeCompare(b.prop)
+  })
+
+  // Set up initial data with headers
+  const data = [headers]
+
+  // Convert structured data to array format
+  allRows.forEach((row) => {
+    const rowArray = [
+      row.goal || "",
+      row.category || "",
+      row.kpi || "",
+      row.dimension || "",
+      row.prop || "",
+      row.context || "",
+      row.adobe_analytics_name || "",
+      row.status || "",
+      row.path || "",
+      row.platforms || "",
+      row.description || "",
+      row.where_when_to_set || "",
+      row.setExample || "",
+      row.reportsAnalytics || "",
+      row.keyNotes || ""
+    ]
+    data.push(rowArray)
+  })
+
+  // If no data, add an empty row with a message
+  if (data.length === 1) {
+    data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+  }
+
+  // Create worksheet
+  const ws = XLSX.utils.aoa_to_sheet(data)
+
+  // Set column widths
+  ws["!cols"] = [
+    { wch: 25 }, // Goal
+    { wch: 20 }, // KPI Category
+    { wch: 25 }, // KPI
+    { wch: 20 }, // Dimension
+    { wch: 15 }, // prop
+    { wch: 20 }, // Context
+    { wch: 25 }, // Adobe Analytics Name
+    { wch: 15 }, // Status
+    { wch: 15 }, // Path
+    { wch: 15 }, // Platforms
+    { wch: 30 }, // Description
+    { wch: 30 }, // Where & When to Set
+    { wch: 20 }, // Set Example
+    { wch: 25 }, // Reports & Analytics
+    { wch: 25 }  // Key Notes
+  ]
+
+  // Apply simplified styles
+  applySimpleWorksheetStyles(ws, data.length)
+
+  // Add the sheet to the workbook
+  //XLSX.utils.book_append_sheet(wb, ws, "props")
+}
+
+// Fixed createEventsSheet function
+const createEventsSheet = (wb) => {
+  const headers = [
+    "Goal",
+    "KPI Category",
+    "KPI",
+    "Metric",
+    "Event",
+    "Name",
+    "Type",
+    "Visibility",
+    "Unique Event Recording",
+    "Description"
+  ]
+
+  const allRows = []
+  const processedEvents = new Set()
+
+  // Get stored data with better error handling
+  const getStoredData = (key, fallback = []) => {
+    try {
+      const stored = localStorage.getItem(key)
+      return stored ? JSON.parse(stored) : fallback
+    } catch (error) {
+      console.error(`Error getting ${key} from localStorage:`, error)
+      return fallback
+    }
+  }
+
+  const storedGoals = getStoredData("selectedGoals", selectedGoals)
+  const storedCategories = getStoredData("selectedCategories", selectedCategories)
+  const storedKPIs = getStoredData("selectedKPIs", selectedKPIs)  
+  const storedCompleteData = getStoredData("completeKpiData", completeKpiData)
+
+  // Create mappings for easier lookup
+  const goalMap = new Map()
+  storedGoals.forEach(goal => {
+    goalMap.set(goal.id, goal.name || goal.goal_name || "")
+  })
+
+  const categoryMap = new Map()
+  storedCategories.forEach(category => {
+    categoryMap.set(category.kpi_category_id, category.kpi_category_name || category.name || "")
+  })
+
+  // Process each KPI
+  for (const kpi of storedKPIs) {
+    const kpiId = kpi.kpi_id
+    if (!kpiId || !storedCompleteData[kpiId]) continue
+
+    const kpiCompleteData = storedCompleteData[kpiId]
+    const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+
+    // Get goal and category names using direct mapping
+    const goalId = kpi.kpi_goal_id || kpi.goal_id
+    const categoryId = kpi.kpi_category_id
+    
+    const goalName = goalMap.get(goalId) || storedGoals[0]?.name || storedGoals[0]?.goal_name || ""
+    const categoryName = categoryMap.get(categoryId) || storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || ""
+
+    // Process metrics for events
+    if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+      kpiCompleteData.metrics.data.forEach((metric) => {
+        const metricName = metric.name || metric.metric_name || ""
+
+        if (metric.events && metric.events.data && metric.events.data.length > 0) {
+          metric.events.data.forEach((event) => {
+            const eventName = event.event_name || event.name || ""
+
+            if (eventName && !processedEvents.has(eventName)) {
+              processedEvents.add(eventName)
+
+              allRows.push({
+                goal: goalName,
+                category: categoryName,
+                kpi: kpiName,
+                metric: metricName,
+                event: eventName,
+                name: event.adobe_analytics_name || event.name || eventName,
+                type: event.type || "",
+                visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+                unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+                description: event.description || ""
+              })
+            }
+          })
+        }
+      })
+    }
+  }
+
+  // Add manually added events
+  if (selectedEvents && selectedEvents.length > 0) {
+    selectedEvents.forEach((eventName) => {
+      const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
+
+      if (eventNameStr && !processedEvents.has(eventNameStr)) {
+        processedEvents.add(eventNameStr)
+
+        allRows.push({
+          goal: storedGoals[0]?.name || storedGoals[0]?.goal_name || "",
+          category: storedCategories[0]?.kpi_category_name || storedCategories[0]?.name || "",
+          kpi: storedKPIs[0]?.kpi_name || "",
+          metric: "",
+          event: eventNameStr,
+          name: eventNameStr,
+          type: "Custom",
+          visibility: "N/A",
+          unique_event_recording: "N/A",
+          description: ""
+        })
+      }
+    })
+  }
+
+  // Sort rows
+  allRows.sort((a, b) => {
+    if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+    if (a.category !== b.category) return a.category.localeCompare(b.category)
+    if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+    if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
+    return a.event.localeCompare(b.event)
+  })
+
+  // Set up initial data with headers
+  const data = [headers]
+
+  // Convert structured data to array format
+  allRows.forEach((row) => {
+    const rowArray = [
+      row.goal || "",
+      row.category || "",
+      row.kpi || "",
+      row.metric || "",
+      row.event || "",
+      row.name || "",
+      row.type || "",
+      row.visibility || "",
+      row.unique_event_recording || "",
+      row.description || ""
+    ]
+    data.push(rowArray)
+  })
+
+  // If no data, add an empty row with a message
+  if (data.length === 1) {
+    data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
+  }
+
+  // Create worksheet
+  const ws = XLSX.utils.aoa_to_sheet(data)
+
+  // Set column widths
+  ws["!cols"] = [
+    { wch: 25 }, // Goal
+    { wch: 20 }, // KPI Category
+    { wch: 25 }, // KPI
+    { wch: 20 }, // Metric
+    { wch: 15 }, // Event
+    { wch: 25 }, // Name
+    { wch: 15 }, // Type
+    { wch: 15 }, // Visibility
+    { wch: 20 }, // Unique Event Recording
+    { wch: 30 }  // Description
+  ]
+
+  // Apply simplified styles
+  applySimpleWorksheetStyles(ws, data.length)
+
+  // Add the sheet to the workbook
+  XLSX.utils.book_append_sheet(wb, ws, "XDR-Events")
+}
 
   // Modified createPropsSheet function to use localStorage goals
   // Fixed createPropsSheet function
-  const createPropsSheet = (wb) => {
-    // Headers for props sheet
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Dimension",
-      "prop",
-      "Context",
-      "Adobe Analytics Name",
-      "Status",
-      "Path",
-      "Platforms",
-      "Description",
-      "Where & When to Set",
-      "Set Example",
-      "Reports & Analytics",
-      "Key Notes"
-    ]
+  // const createPropsSheet = (wb) => {
+  //   // Headers for props sheet
+  //   const headers = [
+  //     "Goal",
+  //     "KPI Category",
+  //     "KPI",
+  //     "Dimension",
+  //     "prop",
+  //     "Context",
+  //     "Adobe Analytics Name",
+  //     "Status",
+  //     "Path",
+  //     "Platforms",
+  //     "Description",
+  //     "Where & When to Set",
+  //     "Set Example",
+  //     "Reports & Analytics",
+  //     "Key Notes"
+  //   ]
 
-    // Create a data structure to hold all rows
-    const allRows = []
+  //   // Create a data structure to hold all rows
+  //   const allRows = []
 
-    // Track which props we've already processed
-    const processedProps = new Set()
+  //   // Track which props we've already processed
+  //   const processedProps = new Set()
 
-    // Get selected goals from localStorage first, fall back to state if not available
-    let storedGoals = []
-    try {
-      const storedGoalsString = localStorage.getItem("selectedGoals")
-      if (storedGoalsString) {
-        storedGoals = JSON.parse(storedGoalsString)
-      }
-    } catch (error) {
-      console.error("Error retrieving goals from localStorage:", error)
-    }
+  //   // Get selected goals from localStorage first, fall back to state if not available
+  //   let storedGoals = []
+  //   try {
+  //     const storedGoalsString = localStorage.getItem("selectedGoals")
+  //     if (storedGoalsString) {
+  //       storedGoals = JSON.parse(storedGoalsString)
+  //     }
+  //   } catch (error) {
+  //     console.error("Error retrieving goals from localStorage:", error)
+  //   }
 
-    // Use localStorage goals if available, otherwise use state
-    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  //   // Use localStorage goals if available, otherwise use state
+  //   const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-    // Process each KPI with complete data
-    for (const kpi of selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !completeKpiData[kpiId]) continue
+  //   // Process each KPI with complete data
+  //   for (const kpi of selectedKPIs) {
+  //     const kpiId = kpi.kpi_id
+  //     if (!kpiId || !completeKpiData[kpiId]) continue
 
-      // Get complete data for this KPI
-      const kpiCompleteData = completeKpiData[kpiId]
+  //     // Get complete data for this KPI
+  //     const kpiCompleteData = completeKpiData[kpiId]
 
-      // Use KPI name from complete data if available, otherwise from selection
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+  //     // Use KPI name from complete data if available, otherwise from selection
+  //     const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-      // Get the goals and categories from complete data
-      const kpiGoals = kpiCompleteData.goals?.data || []
-      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+  //     // Get the goals and categories from complete data
+  //     const kpiGoals = kpiCompleteData.goals?.data || []
+  //     const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
-      // Process dimensions for props
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
+  //     // Process dimensions for props
+  //     if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
 
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          const dimensionName = dimension.dimension_name || dimension.name || ""
+  //       kpiCompleteData.dimensions.data.forEach((dimension) => {
+  //         const dimensionName = dimension.dimension_name || dimension.name || ""
 
-          // For each dimension, process its properties
-          if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
+  //         // For each dimension, process its properties
+  //         if (dimension.properties && dimension.properties.data && dimension.properties.data.length > 0) {
 
-            dimension.properties.data.forEach((prop) => {
-              const propName = prop.property_name || prop.name || ""
+  //           dimension.properties.data.forEach((prop) => {
+  //             const propName = prop.property_name || prop.name || ""
 
-              if (propName && !processedProps.has(propName)) {
-                processedProps.add(propName)
+  //             if (propName && !processedProps.has(propName)) {
+  //               processedProps.add(propName)
 
-                // Create rows for each goal and category combination
-                if (kpiGoals.length > 0 && kpiCategories.length > 0) {
-                  kpiGoals.forEach((goal) => {
-                    const goalName = goal.goal_name || goal.name || ""
+  //               // Create rows for each goal and category combination
+  //               if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+  //                 kpiGoals.forEach((goal) => {
+  //                   const goalName = goal.goal_name || goal.name || ""
 
-                    kpiCategories.forEach((category) => {
-                      const categoryName = category.kpi_category_name || category.name || ""
+  //                   kpiCategories.forEach((category) => {
+  //                     const categoryName = category.kpi_category_name || category.name || ""
 
-                      allRows.push({
-                        goal: goalName,
-                        category: categoryName,
-                        kpi: kpiName,
-                        dimension: dimensionName,
-                        prop: propName,
-                        context: prop.context || "",
-                        adobe_analytics_name: prop.adobe_analytics_name || "",
-                        status: prop.status || "",
-                        path: prop.path || "",
-                        platforms: prop.platforms || "",
-                        description: prop.description || "",
-                        where_when_to_set: prop.where_when_to_set || "",
-                        setExample: prop.set_example || "",
-                        reportsAnalytics: prop.reports_and_analytics || "",
-                        keyNotes: prop.key_notes || ""
-                      })
-                    })
-                  })
-                } else {
-                  // If no goals or categories in complete data, use the first from selected
-                  allRows.push({
-                    goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-                    category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-                    kpi: kpiName,
-                    dimension: dimensionName,
-                    prop: propName,
-                    context: prop.context || "",
-                    adobe_analytics_name: prop.adobe_analytics_name || "",
-                    status: prop.status || "",
-                    path: prop.path || "",
-                    platforms: prop.platforms || "",
-                    description: prop.description || "",
-                    where_when_to_set: prop.where_when_to_set || "",
-                    setExample: prop.set_example || "",
-                    reportsAnalytics: prop.reports_and_analytics || "",
-                    keyNotes: prop.key_notes || ""
-                  })
-                }
-              }
-            })
-          } else {
-            console.log(`No properties found for dimension ${dimensionName}`)
-          }
-        })
-      } else {
-        console.log(`No dimensions data found for KPI ${kpiId}`)
-      }
-    }
+  //                     allRows.push({
+  //                       goal: goalName,
+  //                       category: categoryName,
+  //                       kpi: kpiName,
+  //                       dimension: dimensionName,
+  //                       prop: propName,
+  //                       context: prop.context || "",
+  //                       adobe_analytics_name: prop.adobe_analytics_name || "",
+  //                       status: prop.status || "",
+  //                       path: prop.path || "",
+  //                       platforms: prop.platforms || "",
+  //                       description: prop.description || "",
+  //                       where_when_to_set: prop.where_when_to_set || "",
+  //                       setExample: prop.set_example || "",
+  //                       reportsAnalytics: prop.reports_and_analytics || "",
+  //                       keyNotes: prop.key_notes || ""
+  //                     })
+  //                   })
+  //                 })
+  //               } else {
+  //                 // If no goals or categories in complete data, use the first from selected
+  //                 allRows.push({
+  //                   goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+  //                   category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+  //                   kpi: kpiName,
+  //                   dimension: dimensionName,
+  //                   prop: propName,
+  //                   context: prop.context || "",
+  //                   adobe_analytics_name: prop.adobe_analytics_name || "",
+  //                   status: prop.status || "",
+  //                   path: prop.path || "",
+  //                   platforms: prop.platforms || "",
+  //                   description: prop.description || "",
+  //                   where_when_to_set: prop.where_when_to_set || "",
+  //                   setExample: prop.set_example || "",
+  //                   reportsAnalytics: prop.reports_and_analytics || "",
+  //                   keyNotes: prop.key_notes || ""
+  //                 })
+  //               }
+  //             }
+  //           })
+  //         } else {
+  //           console.log(`No properties found for dimension ${dimensionName}`)
+  //         }
+  //       })
+  //     } else {
+  //       console.log(`No dimensions data found for KPI ${kpiId}`)
+  //     }
+  //   }
 
-    // Add manually added props
-    if (selectedProps && selectedProps.length > 0) {
+  //   // Add manually added props
+  //   if (selectedProps && selectedProps.length > 0) {
 
-      selectedProps.forEach((propName) => {
-        const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
+  //     selectedProps.forEach((propName) => {
+  //       const propNameStr = typeof propName === 'string' ? propName : (propName.name || propName.property_name || "")
 
-        if (propNameStr && !processedProps.has(propNameStr)) {
-          processedProps.add(propNameStr)
+  //       if (propNameStr && !processedProps.has(propNameStr)) {
+  //         processedProps.add(propNameStr)
 
-          allRows.push({
-            goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-            category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-            kpi: selectedKPIs[0]?.kpi_name || "",
-            dimension: "",
-            prop: propNameStr,
-            context: "",
-            adobe_analytics_name: "",
-            status: "Custom",
-            path: "",
-            platforms: project?.project_platform || "",
-            description: "",
-            where_when_to_set: "",
-            setExample: "",
-            reportsAnalytics: "",
-            keyNotes: ""
-          })
-        }
-      })
-    }
+  //         allRows.push({
+  //           goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+  //           category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+  //           kpi: selectedKPIs[0]?.kpi_name || "",
+  //           dimension: "",
+  //           prop: propNameStr,
+  //           context: "",
+  //           adobe_analytics_name: "",
+  //           status: "Custom",
+  //           path: "",
+  //           platforms: project?.project_platform || "",
+  //           description: "",
+  //           where_when_to_set: "",
+  //           setExample: "",
+  //           reportsAnalytics: "",
+  //           keyNotes: ""
+  //         })
+  //       }
+  //     })
+  //   }
 
-    // Sort the rows for better grouping
-    allRows.sort((a, b) => {
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-      if (a.category !== b.category) return a.category.localeCompare(b.category)
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-      if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
-      return a.prop.localeCompare(b.prop)
-    })
+  //   // Sort the rows for better grouping
+  //   allRows.sort((a, b) => {
+  //     if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+  //     if (a.category !== b.category) return a.category.localeCompare(b.category)
+  //     if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+  //     if (a.dimension !== b.dimension) return a.dimension.localeCompare(b.dimension)
+  //     return a.prop.localeCompare(b.prop)
+  //   })
 
-    // Set up initial data with headers
-    const data = [headers]
+  //   // Set up initial data with headers
+  //   const data = [headers]
 
-    // Convert structured data to array format
-    allRows.forEach((row) => {
-      const rowArray = [
-        row.goal || "",
-        row.category || "",
-        row.kpi || "",
-        row.dimension || "",
-        row.prop || "",
-        row.context || "",
-        row.adobe_analytics_name || "",
-        row.status || "",
-        row.path || "",
-        row.platforms || "",
-        row.description || "",
-        row.where_when_to_set || "",
-        row.setExample || "",
-        row.reportsAnalytics || "",
-        row.keyNotes || ""
-      ]
-      data.push(rowArray)
-    })
+  //   // Convert structured data to array format
+  //   allRows.forEach((row) => {
+  //     const rowArray = [
+  //       row.goal || "",
+  //       row.category || "",
+  //       row.kpi || "",
+  //       row.dimension || "",
+  //       row.prop || "",
+  //       row.context || "",
+  //       row.adobe_analytics_name || "",
+  //       row.status || "",
+  //       row.path || "",
+  //       row.platforms || "",
+  //       row.description || "",
+  //       row.where_when_to_set || "",
+  //       row.setExample || "",
+  //       row.reportsAnalytics || "",
+  //       row.keyNotes || ""
+  //     ]
+  //     data.push(rowArray)
+  //   })
 
-    // If no data, add an empty row with a message
-    if (data.length === 1) {
-      data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
-    }
+  //   // If no data, add an empty row with a message
+  //   if (data.length === 1) {
+  //     data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+  //   }
 
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
+  //   // Create worksheet
+  //   const ws = XLSX.utils.aoa_to_sheet(data)
 
-    // Set column widths
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 20 }, // Dimension
-      { wch: 15 }, // prop
-      { wch: 20 }, // Context
-      { wch: 25 }, // Adobe Analytics Name
-      { wch: 15 }, // Status
-      { wch: 15 }, // Path
-      { wch: 15 }, // Platforms
-      { wch: 30 }, // Description
-      { wch: 30 }, // Where & When to Set
-      { wch: 20 }, // Set Example
-      { wch: 25 }, // Reports & Analytics
-      { wch: 25 }  // Key Notes
-    ]
+  //   // Set column widths
+  //   ws["!cols"] = [
+  //     { wch: 25 }, // Goal
+  //     { wch: 20 }, // KPI Category
+  //     { wch: 25 }, // KPI
+  //     { wch: 20 }, // Dimension
+  //     { wch: 15 }, // prop
+  //     { wch: 20 }, // Context
+  //     { wch: 25 }, // Adobe Analytics Name
+  //     { wch: 15 }, // Status
+  //     { wch: 15 }, // Path
+  //     { wch: 15 }, // Platforms
+  //     { wch: 30 }, // Description
+  //     { wch: 30 }, // Where & When to Set
+  //     { wch: 20 }, // Set Example
+  //     { wch: 25 }, // Reports & Analytics
+  //     { wch: 25 }  // Key Notes
+  //   ]
 
-    // Apply simplified styles
-    applySimpleWorksheetStyles(ws, data.length)
+  //   // Apply simplified styles
+  //   applySimpleWorksheetStyles(ws, data.length)
 
-    // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "props")
-  }
+  //   // Add the sheet to the workbook
+  //   XLSX.utils.book_append_sheet(wb, ws, "props")
+  // }
 
-  // Fixed createEventsSheet function
-  const createEventsSheet = (wb) => {
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Metric",
-      "Event",
-      "Name",
-      "Type",
-      "Visibility",
-      "Unique Event Recording",
-      "Description"
-    ]
+  // // Fixed createEventsSheet function
+  // const createEventsSheet = (wb) => {
+  //   const headers = [
+  //     "Goal",
+  //     "KPI Category",
+  //     "KPI",
+  //     "Metric",
+  //     "Event",
+  //     "Name",
+  //     "Type",
+  //     "Visibility",
+  //     "Unique Event Recording",
+  //     "Description"
+  //   ]
 
-    // Create a data structure to hold all rows
-    const allRows = []
+  //   // Create a data structure to hold all rows
+  //   const allRows = []
 
-    // Track which events we've already processed
-    const processedEvents = new Set()
+  //   // Track which events we've already processed
+  //   const processedEvents = new Set()
 
-    // Get selected goals from localStorage first, fall back to state if not available
-    let storedGoals = []
-    try {
-      const storedGoalsString = localStorage.getItem("selectedGoals")
-      if (storedGoalsString) {
-        storedGoals = JSON.parse(storedGoalsString)
-      }
-    } catch (error) {
-      console.error("Error retrieving goals from localStorage:", error)
-    }
+  //   // Get selected goals from localStorage first, fall back to state if not available
+  //   let storedGoals = []
+  //   try {
+  //     const storedGoalsString = localStorage.getItem("selectedGoals")
+  //     if (storedGoalsString) {
+  //       storedGoals = JSON.parse(storedGoalsString)
+  //     }
+  //   } catch (error) {
+  //     console.error("Error retrieving goals from localStorage:", error)
+  //   }
 
-    // Use localStorage goals if available, otherwise use state
-    const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
+  //   // Use localStorage goals if available, otherwise use state
+  //   const goalsToUse = storedGoals.length > 0 ? storedGoals : selectedGoals
 
-    // Process each KPI with complete data
-    for (const kpi of selectedKPIs) {
-      const kpiId = kpi.kpi_id
-      if (!kpiId || !completeKpiData[kpiId]) continue
+  //   // Process each KPI with complete data
+  //   for (const kpi of selectedKPIs) {
+  //     const kpiId = kpi.kpi_id
+  //     if (!kpiId || !completeKpiData[kpiId]) continue
 
-      // Get complete data for this KPI
-      const kpiCompleteData = completeKpiData[kpiId]
+  //     // Get complete data for this KPI
+  //     const kpiCompleteData = completeKpiData[kpiId]
 
-      // Use KPI name from complete data if available, otherwise from selection
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
+  //     // Use KPI name from complete data if available, otherwise from selection
+  //     const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || ""
 
-      // Get the goals and categories from complete data
-      const kpiGoals = kpiCompleteData.goals?.data || []
-      const kpiCategories = kpiCompleteData.kpi_categories?.data || []
+  //     // Get the goals and categories from complete data
+  //     const kpiGoals = kpiCompleteData.goals?.data || []
+  //     const kpiCategories = kpiCompleteData.kpi_categories?.data || []
 
 
-      // Process metrics for events
-      if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
+  //     // Process metrics for events
+  //     if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
 
-        kpiCompleteData.metrics.data.forEach((metric) => {
-          const metricName = metric.name || metric.metric_name || ""
+  //       kpiCompleteData.metrics.data.forEach((metric) => {
+  //         const metricName = metric.name || metric.metric_name || ""
 
-          // For each metric, process its events
-          if (metric.events && metric.events.data && metric.events.data.length > 0) {
+  //         // For each metric, process its events
+  //         if (metric.events && metric.events.data && metric.events.data.length > 0) {
 
-            metric.events.data.forEach((event) => {
-              const eventName = event.event_name || event.name || ""
+  //           metric.events.data.forEach((event) => {
+  //             const eventName = event.event_name || event.name || ""
 
-              if (eventName && !processedEvents.has(eventName)) {
-                processedEvents.add(eventName)
+  //             if (eventName && !processedEvents.has(eventName)) {
+  //               processedEvents.add(eventName)
 
-                // Create rows for each goal and category combination
-                if (kpiGoals.length > 0 && kpiCategories.length > 0) {
-                  kpiGoals.forEach((goal) => {
-                    const goalName = goal.goal_name || goal.name || ""
+  //               // Create rows for each goal and category combination
+  //               if (kpiGoals.length > 0 && kpiCategories.length > 0) {
+  //                 kpiGoals.forEach((goal) => {
+  //                   const goalName = goal.goal_name || goal.name || ""
 
-                    kpiCategories.forEach((category) => {
-                      const categoryName = category.kpi_category_name || category.name || ""
+  //                   kpiCategories.forEach((category) => {
+  //                     const categoryName = category.kpi_category_name || category.name || ""
 
-                      allRows.push({
-                        goal: goalName,
-                        category: categoryName,
-                        kpi: kpiName,
-                        metric: metricName,
-                        event: eventName,
-                        name: event.adobe_analytics_name || event.name || eventName,
-                        type: event.type || "",
-                        visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
-                        unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
-                        description: event.description || ""
-                      })
-                    })
-                  })
-                } else {
-                  // If no goals or categories in complete data, use the first from selected
-                  allRows.push({
-                    goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-                    category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-                    kpi: kpiName,
-                    metric: metricName,
-                    event: eventName,
-                    name: event.adobe_analytics_name || event.name || eventName,
-                    type: event.type || "",
-                    visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
-                    unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
-                    description: event.description || ""
-                  })
-                }
-              }
-            })
-          } else {
-            console.log(`No events found for metric ${metricName}`)
-          }
-        })
-      } else {
-        console.log(`No metrics data found for KPI ${kpiId}`)
-      }
-    }
+  //                     allRows.push({
+  //                       goal: goalName,
+  //                       category: categoryName,
+  //                       kpi: kpiName,
+  //                       metric: metricName,
+  //                       event: eventName,
+  //                       name: event.adobe_analytics_name || event.name || eventName,
+  //                       type: event.type || "",
+  //                       visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+  //                       unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+  //                       description: event.description || ""
+  //                     })
+  //                   })
+  //                 })
+  //               } else {
+  //                 // If no goals or categories in complete data, use the first from selected
+  //                 allRows.push({
+  //                   goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+  //                   category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+  //                   kpi: kpiName,
+  //                   metric: metricName,
+  //                   event: eventName,
+  //                   name: event.adobe_analytics_name || event.name || eventName,
+  //                   type: event.type || "",
+  //                   visibility: event.visibility !== undefined ? String(event.visibility) : "N/A",
+  //                   unique_event_recording: event.unique_event_recording !== undefined ? String(event.unique_event_recording) : "N/A",
+  //                   description: event.description || ""
+  //                 })
+  //               }
+  //             }
+  //           })
+  //         } else {
+  //           console.log(`No events found for metric ${metricName}`)
+  //         }
+  //       })
+  //     } else {
+  //       console.log(`No metrics data found for KPI ${kpiId}`)
+  //     }
+  //   }
 
-    // Add manually added events
-    if (selectedEvents && selectedEvents.length > 0) {
+  //   // Add manually added events
+  //   if (selectedEvents && selectedEvents.length > 0) {
 
-      selectedEvents.forEach((eventName) => {
-        const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
+  //     selectedEvents.forEach((eventName) => {
+  //       const eventNameStr = typeof eventName === 'string' ? eventName : (eventName.name || eventName.event_name || "")
 
-        if (eventNameStr && !processedEvents.has(eventNameStr)) {
-          processedEvents.add(eventNameStr)
+  //       if (eventNameStr && !processedEvents.has(eventNameStr)) {
+  //         processedEvents.add(eventNameStr)
 
-          allRows.push({
-            goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
-            category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
-            kpi: selectedKPIs[0]?.kpi_name || "",
-            metric: "",
-            event: eventNameStr,
-            name: eventNameStr,
-            type: "Custom",
-            visibility: "N/A",
-            unique_event_recording: "N/A",
-            description: ""
-          })
-        }
-      })
-    }
+  //         allRows.push({
+  //           goal: goalsToUse[0]?.name || goalsToUse[0]?.goal_name || "",
+  //           category: selectedCategories[0]?.kpi_category_name || selectedCategories[0]?.name || "",
+  //           kpi: selectedKPIs[0]?.kpi_name || "",
+  //           metric: "",
+  //           event: eventNameStr,
+  //           name: eventNameStr,
+  //           type: "Custom",
+  //           visibility: "N/A",
+  //           unique_event_recording: "N/A",
+  //           description: ""
+  //         })
+  //       }
+  //     })
+  //   }
 
-    // Sort the rows for better grouping
-    allRows.sort((a, b) => {
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
-      if (a.category !== b.category) return a.category.localeCompare(b.category)
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
-      if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
-      return a.event.localeCompare(b.event)
-    })
+  //   // Sort the rows for better grouping
+  //   allRows.sort((a, b) => {
+  //     if (a.goal !== b.goal) return a.goal.localeCompare(b.goal)
+  //     if (a.category !== b.category) return a.category.localeCompare(b.category)
+  //     if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi)
+  //     if (a.metric !== b.metric) return a.metric.localeCompare(b.metric)
+  //     return a.event.localeCompare(b.event)
+  //   })
 
-    // Set up initial data with headers
-    const data = [headers]
+  //   // Set up initial data with headers
+  //   const data = [headers]
 
-    // Convert structured data to array format
-    allRows.forEach((row) => {
-      const rowArray = [
-        row.goal || "",
-        row.category || "",
-        row.kpi || "",
-        row.metric || "",
-        row.event || "",
-        row.name || "",
-        row.type || "",
-        row.visibility || "",
-        row.unique_event_recording || "",
-        row.description || ""
-      ]
-      data.push(rowArray)
-    })
+  //   // Convert structured data to array format
+  //   allRows.forEach((row) => {
+  //     const rowArray = [
+  //       row.goal || "",
+  //       row.category || "",
+  //       row.kpi || "",
+  //       row.metric || "",
+  //       row.event || "",
+  //       row.name || "",
+  //       row.type || "",
+  //       row.visibility || "",
+  //       row.unique_event_recording || "",
+  //       row.description || ""
+  //     ]
+  //     data.push(rowArray)
+  //   })
 
-    // If no data, add an empty row with a message
-    if (data.length === 1) {
-      data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
-    }
+  //   // If no data, add an empty row with a message
+  //   if (data.length === 1) {
+  //     data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
+  //   }
 
-    // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
+  //   // Create worksheet
+  //   const ws = XLSX.utils.aoa_to_sheet(data)
 
-    // Set column widths
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 20 }, // Metric
-      { wch: 15 }, // Event
-      { wch: 25 }, // Name
-      { wch: 15 }, // Type
-      { wch: 15 }, // Visibility
-      { wch: 20 }, // Unique Event Recording
-      { wch: 30 }  // Description
-    ]
+  //   // Set column widths
+  //   ws["!cols"] = [
+  //     { wch: 25 }, // Goal
+  //     { wch: 20 }, // KPI Category
+  //     { wch: 25 }, // KPI
+  //     { wch: 20 }, // Metric
+  //     { wch: 15 }, // Event
+  //     { wch: 25 }, // Name
+  //     { wch: 15 }, // Type
+  //     { wch: 15 }, // Visibility
+  //     { wch: 20 }, // Unique Event Recording
+  //     { wch: 30 }  // Description
+  //   ]
 
-    // Apply simplified styles
-    applySimpleWorksheetStyles(ws, data.length)
+  //   // Apply simplified styles
+  //   applySimpleWorksheetStyles(ws, data.length)
 
-    // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "events")
-  }
+  //   // Add the sheet to the workbook
+  //   XLSX.utils.book_append_sheet(wb, ws, "events")
+  // }
 
   // Simplified styling function without rowspan effects
   const applySimpleWorksheetStyles = (ws, rowCount) => {
