@@ -2039,7 +2039,7 @@ const handleCancel = (cardId) => {
       .filter(event => event.is_active === true)
       .map(event => ({
         id: event.id,
-        name: event.datalayer_event_name,
+        name: event.name,
         event_name: event.name,
         is_active: event.is_active
       }))
@@ -3155,7 +3155,7 @@ const ProjectDetailsScreen = () => {
                 data: metric.events.map(event => ({
                   ...event,
                   event_name: event.name,
-                  name: event.datalayer_event_name
+                  name: event.name
                 }))
               }
             }))
@@ -4947,7 +4947,6 @@ const checkKpiGoalAssociation = (kpiId, goalId) => {
           kpiCompleteData.metrics.data.forEach((metric) => {
             if (metric.events && metric.events.data) {
               metric.events.data.forEach((event) => {
-                console.log("event----->", event)
                 const eventName = event.name || event.event_name || ""
                 const whereWhenToSet = event.datalayer_trigger || ""
                 const datalayerPath = event.datalayer_path || []
