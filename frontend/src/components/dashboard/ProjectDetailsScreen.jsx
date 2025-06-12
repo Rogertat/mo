@@ -5965,7 +5965,7 @@ const ProjectDetailsScreen = () => {
     applySimpleWorksheetStyles(ws, data.length)
 
     // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "props")
+    //XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
   // Fixed createEventsSheet function
