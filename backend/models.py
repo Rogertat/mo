@@ -68,6 +68,11 @@ class ProjectDB(SQLModel, table=True):
     
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
+    
+    complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
+        back_populates="project",
+        sa_relationship_kwargs={"uselist": False}
+    )
 
     def __str__(self):
         return self.title or f"Project {self.id}"
@@ -486,6 +491,7 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
     created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
     updated_date: Optional[datetime] = Field(default=None) 
     is_active: bool = Field(default=True)
+    project: Optional["ProjectDB"] = Relationship(back_populates="complete_details")
     
 class MapGoalIndustryDB(SQLModel, table=True):
     """Mapping table between Goals and Industries."""

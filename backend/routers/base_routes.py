@@ -540,7 +540,8 @@ def get_projects(
             'project_platform': project.project_platform,
             'project_domain_url': project.project_domain_url,
             'project_environment': project.project_environment,
-            'project_analytics_tool': project.project_analytics_tool
+            'project_analytics_tool': project.project_analytics_tool,
+            "has_details": project.complete_details is not None
         }
         result.append(project_dict)
     
