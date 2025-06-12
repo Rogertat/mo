@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchProjects, deleteProject } from '../../api/projectsApi';
@@ -13,6 +13,8 @@ const ProjectsListing = () => {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [projectToEdit, setProjectToEdit] = useState(null);
+    const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+    const [projectToDelete, setProjectToDelete] = useState(null);
 
     // Fetch projects data
    const { data: projects = [], isLoading, refetch } = useQuery({
@@ -32,20 +34,46 @@ const ProjectsListing = () => {
     });
 
     const handleDeleteProject = (id) => {
-        if (window.confirm('Are you sure you want to delete this project?')) {
-            deleteProjectMutation.mutate(id);
-            setActiveDropdown(null);
+        setProjectToDelete(id);
+        setShowDeleteConfirmation(true);
+        setActiveDropdown(null);
+    };
+
+    const handleConfirmDelete = () => {
+        if (projectToDelete) {
+            deleteProjectMutation.mutate(projectToDelete);
+            setShowDeleteConfirmation(false);
+            setProjectToDelete(null);
         }
     };
 
+    const handleCancelDelete = () => {
+        setShowDeleteConfirmation(false);
+        setProjectToDelete(null);
+    };
+
     const toggleDropdown = (id) => {
-        console.log(id)
         if (activeDropdown === id) {
             setActiveDropdown(null);
         } else {
             setActiveDropdown(id);
         }
     };
+
+    // Add click handler to close dropdown when clicking outside
+    const handleClickOutside = (e) => {
+        if (!e.target.closest('.dropdown-container')) {
+            setActiveDropdown(null);
+        }
+    };
+
+    // Add event listener when component mounts
+    useEffect(() => {
+        document.addEventListener('click', handleClickOutside);
+        return () => {
+            document.removeEventListener('click', handleClickOutside);
+        };
+    }, []);
 
     // Calculate progress value (for demo purposes)
     const getRandomProgress = () => {
@@ -215,16 +243,12 @@ const ProjectsListing = () => {
                                         <h3 className="text-lg font-semibold"></h3>
 
                                         {/* Three dots menu */}
-                                        <div className="relative flex items-center gap-x-2">
-                                            {/* <button
-                                                className="text-gray-500 hover:text-gray-700"
-                                            >
-                                                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M12 2a10 10 0 100 20 10 10 0 000-20z" />
-                                                </svg>
-                                            </button> */}
+                                        <div className="relative flex items-center gap-x-2 dropdown-container">
                                             <button
-                                                onClick={() => toggleDropdown(project.id)}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    toggleDropdown(project.id);
+                                                }}
                                                 className="text-gray-500 hover:text-gray-700"
                                             >
                                                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -234,7 +258,10 @@ const ProjectsListing = () => {
 
                                             {/* Dropdown menu */}
                                             {activeDropdown === project.id && (
-                                                <div className="absolute right-0 top-[97%] mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
+                                                <div 
+                                                    className="absolute right-0 top-[97%] mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
                                                     <div className="py-1 flex flex-col">
                                                         <button
                                                             onClick={() => openEditModal(project)}
@@ -262,10 +289,13 @@ const ProjectsListing = () => {
 
                                     {/* Project Banner Image */}
                                     <div
-                                        className="h-36 bg-[#ddd] bg-cover bg-no-repeat flex items-center justify-center"
+                                        className="h-36 bg-cover bg-no-repeat flex items-center justify-center"
+                                        style={{
+                                            backgroundImage: 'linear-gradient(97.04deg, rgb(44, 60, 137) 0%, rgb(44, 221, 133) 100%)'
+                                        }}
                                     >
-                                        <div className="text-center p-4 text-gray-500">
-                                            <p className="text-xl font-bold ">{project.title || 'xerago.com'}</p>
+                                        <div className="text-center p-4 text-white">
+                                            <p className="text-xl font-bold">{project.title || 'xerago.com'}</p>
                                         </div>
                                     </div>
 
@@ -363,6 +393,32 @@ const ProjectsListing = () => {
                         </table>
                     </div>
                 )
+            )}
+
+            {/* Delete Confirmation Modal */}
+            {showDeleteConfirmation && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                    <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+                        <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Are you sure you want to delete this project? This action cannot be undone.
+                        </p>
+                        <div className="flex justify-end space-x-2">
+                            <button
+                                onClick={handleCancelDelete}
+                                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
+                            >
+                                Delete
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
 
             <NewProjectModal isOpen={isModalOpen} onClose={closeModal} />
