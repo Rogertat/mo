@@ -2365,105 +2365,69 @@ const SelectionSummary = ({
                       </React.Fragment>
                     ))
                   ) : (
-                    <React.Fragment>
-                      <div>
-                        <p className="text-gray-500 text-sm italic">No metrics selected</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500 text-sm italic">No events added</p>
-                      </div>
-                    </React.Fragment>
+                    <div className="text-gray-400 text-xs italic">No metrics added</div>
                   )}
 
-                  {/* Add new metric row */}
+                  {/* Add New Metric Button */}
                   {isEditing && (
-                    <>
-                      {addingDimension ? (
-                        <>
-                          <div className="text-sm">
+                    <div className="mt-2">
+                      {addingMetric ? (
+                        <div className="flex items-center gap-2">
                             <input
                               type="text"
-                              value={newDimensionValue}
-                              onChange={(e) => setNewDimensionValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
-                                if (e.key === 'Escape') {
-                                  setAddingDimension(false);
-                                  setNewDimensionValue("");
-                                  setNewEVarValue("");
-                                  setNewPropValue("");
-                                }
-                              }}
-                              placeholder="Enter dimension*"
-                              className="border rounded px-2 py-1 text-sm w-full"
-                              autoFocus
-                            />
-                          </div>
-                          <div className="text-sm">
+                            value={newMetricValue}
+                            onChange={(e) => setNewMetricValue(e.target.value)}
+                            placeholder="Enter metric name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                          />
                             <SearchableDropdown
-                              value={newEVarValue}
-                              onChange={(value) => setNewEVarValue(value)}
-                              options={availableEVars} // This now includes API eVars
-                              selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
-                              placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
-                              allowClear={false}
-                              className="w-full"
-                              disabled={isLoadingApiEVars}
-                            />
-                          </div>
-                          <div className="text-sm flex items-center">
-                            <SearchableDropdown
-                              value={newPropValue}
-                              onChange={(value) => setNewPropValue(value)}
-                              options={availableProps} // This now includes API props
-                              selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
-                              placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
-                              allowClear={false}
-                              className="w-[140px] mr-2"
-                              disabled={isLoadingApiProps}
-                            />
+                            value={newEventValue}
+                            onChange={(value) => setNewEventValue(value)}
+                            options={availableEvents}
+                            selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                            placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+                            allowClear={true}
+                            className="w-full text-xs"
+                            disabled={isLoadingApiEvents}
+                          />
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
                             <button
                               onClick={addNewMetric}
-                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
-                              className={`${newMetricValue.trim() && newEventValue.trim()
-                                ? 'text-green-500 hover:text-green-700'
-                                : 'text-gray-300 cursor-not-allowed'
-                                } mr-1`}
+                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
                               title="Save"
+                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
                             >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                               </svg>
                             </button>
                             <button
                               onClick={() => {
-                                setAddingMetric(false);
-                                setNewMetricValue("");
-                                setNewEventValue("");
+                                setAddingMetric(false)
+                                setNewMetricValue("")
+                                setNewEventValue("")
                               }}
-                              className="text-red-500 hover:text-red-700"
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
                               title="Cancel"
                             >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                               </svg>
                             </button>
                           </div>
-                        </>
+                        </div>
                       ) : (
-                        <div className="col-span-2 mt-2">
-                          {/* <button
+                        <button
                             onClick={() => setAddingMetric(true)}
-                            className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                             </svg>
                             Add Metric
-                          </button> */}
-                        </div>
+                        </button>
                       )}
-                    </>
+                        </div>
                   )}
                 </div>
               </div>
@@ -2471,16 +2435,13 @@ const SelectionSummary = ({
 
             {/* Dimensions, eVars, and Props Section */}
             <div className="flex flex-col w-[60%]">
-              <div className="mb-4 pl-[20px]">
-                <div className="grid grid-cols-[30%,28%,28%] items-start gap-2">
+              <div className="mb-4">
+                <div className="grid grid-cols-[45%,45%] items-start gap-2">
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-700 mb-1 ml-[-20px]">Dimensions:</h4>
+                    <h4 className="text-sm font-semibold text-gray-700 mb-1">Dimensions:</h4>
                   </div>
                   <div>
                     <h4 className="text-sm font-semibold text-gray-700 mb-1">eVars:</h4>
-                  </div>
-                  <div>
-                    {/* <h4 className="text-sm font-semibold text-gray-700 mb-1">Props:</h4>  */}
                   </div>
 
                   {cardDimensions.length > 0 ? (
@@ -2508,7 +2469,6 @@ const SelectionSummary = ({
                         </div>
 
                         {/* eVars column */}
-                        {/* eVars column */}
                         <div className="flex items-center w-full">
                           {isEditing && editingDimensionIndex === index ? (
                             <div className="flex items-center w-full gap-1">
@@ -2516,7 +2476,7 @@ const SelectionSummary = ({
                                 <SearchableDropdown
                                   value={getCurrentEVar(dimension)}
                                   onChange={(value) => updateDimensionEVar(index, value)}
-                                  options={availableEVars} // This now includes API eVars
+                                  options={availableEVars}
                                   selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
                                   placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
                                   allowClear={true}
@@ -2524,43 +2484,6 @@ const SelectionSummary = ({
                                   disabled={isLoadingApiEVars}
                                 />
                               </div>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between w-full">
-                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
-                                {dimension.evars && dimension.evars.length > 0 ? (
-                                  dimension.evars.map((eVar, eVarIndex) => (
-                                    <div
-                                      key={`evar-${eVarIndex}`}
-                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
-                                    >
-                                      {eVar.name || eVar.evar_name || eVar}
-                                    </div>
-                                  ))
-                                ) : (
-                                  <span className="text-gray-400 text-xs italic">No eVar</span>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Props column */}
-                        <div className="flex items-center w-full test">
-                          {isEditing && editingDimensionIndex === index ? (
-                            <div className="flex items-center w-full gap-1">
-                              {/* <div className="flex-1 min-w-0">
-                                <SearchableDropdown
-                                  value={getCurrentProp(dimension)}
-                                  onChange={(value) => updateDimensionProp(index, value)}
-                                  options={availableProps} // This now includes API props
-                                  selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
-                                  placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
-                                  allowClear={true}
-                                  className="w-full text-xs"
-                                  disabled={isLoadingApiProps}
-                                />
-                              </div> */}
                               <div className="flex items-center gap-0.5 flex-shrink-0">
                                 <button
                                   onClick={() => saveDimensionEdit(index)}
@@ -2584,20 +2507,20 @@ const SelectionSummary = ({
                             </div>
                           ) : (
                             <div className="flex items-center justify-between w-full">
-                              {/* <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
-                                {dimension.properties && dimension.properties.length > 0 ? (
-                                  dimension.properties.map((prop, propIndex) => (
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {dimension.evars && dimension.evars.length > 0 ? (
+                                  dimension.evars.map((evar, evarIndex) => (
                                     <div
-                                      key={`prop-${propIndex}`}
+                                      key={`evar-${evarIndex}`}
                                       className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
                                     >
-                                      {prop.name || prop.property_name || prop}
+                                      {evar.name || evar.evar_name || evar}
                                     </div>
                                   ))
                                 ) : (
-                                  <span className="text-gray-400 text-xs italic">No prop</span>
+                                  <span className="text-gray-400 text-xs italic">No eVar</span>
                                 )}
-                              </div> */}
+                              </div>
                               {isEditing && (
                                 <div className="flex items-center gap-1">
                                   <button
@@ -2648,109 +2571,69 @@ const SelectionSummary = ({
                       </React.Fragment>
                     ))
                   ) : (
-                    <React.Fragment>
-                      <div>
-                        <p className="text-gray-500 text-sm italic">No dimensions selected</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500 text-sm italic">No eVars added</p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500 text-sm italic">No props added</p>
-                      </div>
-                    </React.Fragment>
+                    <div className="text-gray-400 text-xs italic">No dimensions added</div>
                   )}
 
-                  {/* Add new dimension row */}
+                  {/* Add New Dimension Button */}
                   {isEditing && (
-                    <>
+                    <div className="mt-2 col-span-2">
                       {addingDimension ? (
-                        <>
-                          <div className="text-sm">
+                        <div className="flex items-center gap-2">
                             <input
                               type="text"
                               value={newDimensionValue}
                               onChange={(e) => setNewDimensionValue(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()) addNewDimension();
-                                if (e.key === 'Escape') {
-                                  setAddingDimension(false);
-                                  setNewDimensionValue("");
-                                  setNewEVarValue("");
-                                  setNewPropValue("");
-                                }
-                              }}
-                              placeholder="Enter dimension*"
-                              className="border rounded px-2 py-1 text-sm w-full"
-                              autoFocus
-                            />
-                          </div>
-                          <div className="text-sm">
+                            placeholder="Enter dimension name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                          />
                             <SearchableDropdown
                               value={newEVarValue}
                               onChange={(value) => setNewEVarValue(value)}
-                              options={availableEVars} // This now includes API eVars
+                            options={availableEVars}
                               selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
                               placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
-                              allowClear={false}
-                              className="w-full"
+                            allowClear={true}
+                            className="w-full text-xs"
                               disabled={isLoadingApiEVars}
                             />
-                          </div>
-                          <div className="text-sm flex items-center">
-                            <SearchableDropdown
-                              value={newPropValue}
-                              onChange={(value) => setNewPropValue(value)}
-                              options={availableProps} // This now includes API props
-                              selectedItems={cardDimensions.flatMap(d => d.properties || []).map(p => p.name || p.property_name || "")}
-                              placeholder={isLoadingApiProps ? "Loading props..." : "Select prop"}
-                              allowClear={false}
-                              className="w-[140px] mr-2"
-                              disabled={isLoadingApiProps}
-                            />
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
                             <button
                               onClick={addNewDimension}
-                              disabled={!newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()}
-                              className={`${newDimensionValue.trim() && newEVarValue.trim() && newPropValue.trim()
-                                ? 'text-green-500 hover:text-green-700'
-                                : 'text-gray-300 cursor-not-allowed'
-                                } mr-1`}
+                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
                               title="Save"
+                              disabled={!newDimensionValue.trim() || !newEVarValue.trim()}
                             >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                               </svg>
                             </button>
                             <button
                               onClick={() => {
-                                setAddingDimension(false);
-                                setNewDimensionValue("");
-                                setNewEVarValue("");
-                                setNewPropValue("");
+                                setAddingDimension(false)
+                                setNewDimensionValue("")
+                                setNewEVarValue("")
                               }}
-                              className="text-red-500 hover:text-red-700"
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
                               title="Cancel"
                             >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                               </svg>
                             </button>
                           </div>
-                        </>
+                        </div>
                       ) : (
-                        <div className="col-span-3 mt-2">
-                          {/* <button
+                        <button
                             onClick={() => setAddingDimension(true)}
-                            className="text-blue-600 hover:text-blue-800 text-sm flex items-center"
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                             </svg>
                             Add Dimension
-                          </button> */}
-                        </div>
+                        </button>
                       )}
-                    </>
+                        </div>
                   )}
                 </div>
               </div>
@@ -5965,7 +5848,7 @@ const ProjectDetailsScreen = () => {
     applySimpleWorksheetStyles(ws, data.length)
 
     // Add the sheet to the workbook
-    //XLSX.utils.book_append_sheet(wb, ws, "props")
+    // XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
   // Fixed createEventsSheet function
