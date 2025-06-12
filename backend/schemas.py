@@ -27,9 +27,14 @@ class Platform(BaseModel):
     id: int
     name: str
 
-class Industry(BaseModel):
+class IndustryCreateRequest(BaseModel):
+    name: str
+    is_active: bool = True
+
+class IndustryResponse(BaseModel):
     id: int
     name: str
+    is_active: bool = True
 
 class Environment(BaseModel):
     id: int
@@ -38,6 +43,35 @@ class Environment(BaseModel):
 class AnalyticsTool(BaseModel):
     id: int
     name: str
+    
+class IndustryBase(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100, description="Industry name")
+    is_active: Optional[bool] = Field(True, description="Whether the industry is active")
+    
+class IndustryCreate(IndustryBase):
+    # @validator('name')
+    def validate_name(cls, v):
+        if not v or not v.strip():
+            raise ValueError('Industry name cannot be empty')
+        return v.strip().title()
+
+class IndustryUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=100)
+    is_active: Optional[bool] = None
+    
+    # @validator('name')
+    def validate_name(cls, v):
+        if v is not None:
+            if not v or not v.strip():
+                raise ValueError('Industry name cannot be empty')
+            return v.strip().title()
+        return v
+
+class IndustryResponse(IndustryBase):
+    id: int
+    
+    class Config:
+        from_attributes = True
 
 # Event Pydantic Models for API
 class EventBase(BaseModel):
