@@ -120,7 +120,8 @@ const ProjectsListing = () => {
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
                 <div>
-                    <h1 className="text-2xl font-bold">Projects ({projects.length})</h1>
+                    <h1 className="text-2xl font-bold">All Projects ({projects.length})</h1>
+                    <p className="text-gray-600">List of all projects created</p>
                 </div>
 
                 <div className="flex items-center space-x-4">
@@ -261,10 +262,10 @@ const ProjectsListing = () => {
 
                                     {/* Project Banner Image */}
                                     <div
-                                        className="h-36 bg-[#9b9b9bbf] bg-cover bg-no-repeat flex items-center justify-center"
+                                        className="h-36 bg-[#ddd] bg-cover bg-no-repeat flex items-center justify-center"
                                     >
-                                        <div className="text-center p-4 text-white">
-                                            <p className="text-xl font-bold">{project.title || 'xerago.com'}</p>
+                                        <div className="text-center p-4 text-gray-500">
+                                            <p className="text-xl font-bold ">{project.title || 'xerago.com'}</p>
                                         </div>
                                     </div>
 
@@ -275,46 +276,18 @@ const ProjectsListing = () => {
                                         </div>
 
                                         <div className="mt-2 pt-2 border-t">
-                                            <h4 className="font-medium line-clamp-2">{project.project_description}</h4>
-
-                                            {/* Progress Bars */}
-                                            <div className="mt-2 space-y-3 border-t pt-3">
-                                                <div className="flex items-center gap-3">
-                                                    <span className="text-sm whitespace-nowrap w-32">XDR Status</span>
-
-                                                    <div className="flex items-center gap-2 flex-1">
-                                                        <div className="bg-gray-200 rounded-full h-2.5 w-full">
-                                                            <div
-                                                                className="h-2.5 rounded-full"
-                                                                style={{
-                                                                    width: `${project.xdr_status}%`,
-                                                                    backgroundImage: 'linear-gradient(97.04deg, #2C3C89 0%, #2CDD85 100%)',
-                                                                }}
-                                                            ></div>
-                                                        </div>
-                                                        <span className="text-sm text-gray-700 w-[40px] text-right">
-                                                            {project.xdr_status}%
-                                                        </span>
+                                            <div className="group relative">
+                                                <h4 className="font-medium line-clamp-2 cursor-help">
+                                                    {project.project_description ? project.project_description : 
+                                                        <span className="text-gray-500 text-md italic">No Description</span>
+                                                    }
+                                                </h4>
+                                                <div className="invisible group-hover:visible absolute z-10 p-2 bg-gray-300 text-black text-sm rounded shadow-lg max-w-md -top-2 left-0 transform -translate-y-full  z-5">
+                                                    {project.project_description || "No Description"}
+                                                    <div className="absolute bottom-0 left-4 transform translate-y-full">
+                                                        <div className="border-8 border-transparent border-t-gray-300 z-5"></div>
                                                     </div>
                                                 </div>
-
-                                                {/* <div className="flex items-center gap-3 mt-2">
-                                                    <span className="text-sm whitespace-nowrap w-32">TagXpert Status</span>
-                                                    <div className="flex items-center gap-2 flex-1">
-                                                        <div className="bg-gray-200 rounded-full h-2.5 w-full">
-                                                            <div
-                                                                className="h-2.5 rounded-full"
-                                                                style={{
-                                                                    width: `${project.tagxpert_status}%`,
-                                                                    backgroundImage: 'linear-gradient(97.04deg, #2C3C89 0%, #2CDD85 100%)',
-                                                                }}
-                                                            ></div>
-                                                        </div>
-                                                        <span className="text-sm text-gray-700 w-[40px] text-right">
-                                                            {project.tagxpert_status}%
-                                                        </span>
-                                                    </div>
-                                                </div> */}
                                             </div>
                                         </div>
                                     </div>

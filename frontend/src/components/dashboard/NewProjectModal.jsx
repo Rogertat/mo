@@ -309,7 +309,7 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg w-full max-w-3xl max-h-[90vh] overflow-y-auto">
                 <div className="sticky top-0 bg-white p-4 border-b flex justify-between items-center">
-                    <h2 className="text-xl font-bold">Create New Project</h2>
+                    <h2 className="text-xl text-blue font-bold">Create New Project</h2>
                     <button
                         onClick={onClose}
                         className="text-gray-500 hover:text-gray-700"
@@ -372,14 +372,18 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 name="description"
                                 value={formData.description}
                                 onChange={handleChange}
-                                rows={1}
+                                maxLength={500}
+                                rows={3}
                                 className={`w-full px-3 py-2 border rounded-md ${errors.description ? 'border-red-500' : 'border-gray-300'}`}
                                 placeholder="Enter project description"
                             />
                             {errors.description && (
                                 <p className="mt-1 text-sm text-red-500">{errors.description}</p>
                             )}
-                            <p className="mt-1 text-xs text-gray-500">Max 500 characters</p>
+                            <div className="flex justify-between items-center mt-1">
+                                <p className="text-xs text-gray-500">Max 500 characters</p>
+                                <p className="text-xs text-gray-500">{formData.description.length}/500</p>
+                            </div>
                         </div>
 
                         <div className="flex gap-4">
