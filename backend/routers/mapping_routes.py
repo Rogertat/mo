@@ -2468,7 +2468,7 @@ def get_map_goal_industries(
     industry_id: Optional[int] = None,
     is_active: Optional[bool] = None,
     skip: int = 0,
-    limit: int = 100,
+    limit: int = 100, 
     db: Session = Depends(get_db)
 ):
     """Get all goal-industry mappings with optional filtering"""
