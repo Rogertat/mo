@@ -8,7 +8,8 @@ from models import (
     EvarDB, PropertyDB, EventDB, MapGoalKpiDB, MapGoalKpiCategoryDB, 
     MapKpiCategoryKpiDB, MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB, 
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,
-    UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB
+    UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB, Industry,
+    MapGoalIndustryDB
 )
 
 from schemas import (
@@ -52,6 +53,17 @@ class UserAdmin(ModelView, model=UserDB):
     column_sortable_list = [UserDB.id, UserDB.name, UserDB.email, UserDB.created_date]
     column_details_exclude_list = [UserDB.hashed_password]  # Hide password
     column_default_sort = ("created_date", True)
+    
+class IndustryAdmin(ModelView, model=Industry):
+    name = "Industry"
+    icon_type = "fa"
+    icon = "fa-building"
+    column_list = [Industry.id, Industry.name, Industry.is_active]
+    column_searchable_list = [Industry.name]
+    column_sortable_list = [Industry.id, Industry.name]
+    column_filters = [Industry.is_active]
+    column_default_sort = ("id", True)
+
 
 # Enhanced Project Admin with new columns and relationships
 class ProjectAdmin(ModelView, model=ProjectDB):
@@ -235,6 +247,32 @@ class EventAdmin(ModelView, model=EventDB):
     ]
 
 # Enhanced Mapping Admins with better relationship display
+
+class MapGoalIndustryAdmin(ModelView, model=MapGoalIndustryDB):
+    name = "Goal-Industry Mapping"
+    icon_type = "fa"
+    icon = "fa-link"
+    
+    column_list = [
+        MapGoalIndustryDB.id,
+        "goal.name",           # requires relationship setup
+        "industry.name",       # requires relationship setup
+        MapGoalIndustryDB.is_active,
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_searchable_list = ["goal.name", "industry.name"]
+    column_sortable_list = [
+        MapGoalIndustryDB.id,
+        "goal.name",
+        "industry.name",
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_filters = [MapGoalIndustryDB.is_active]
+    column_default_sort = ("created_date", True)
+
+
 class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
     name = "Goal-KPI Mapping"
     icon_type = "fa"
@@ -531,6 +569,7 @@ def setup_admin(app):
     
     # Core entities
     admin.add_view(UserAdmin)        # Add Users first
+    admin.add_view(IndustryAdmin)
     admin.add_view(ProjectAdmin)
     admin.add_view(GoalAdmin)
     admin.add_view(KpiCategoryAdmin)
@@ -548,6 +587,7 @@ def setup_admin(app):
     admin.add_view(KpiStructuredDetailsAdmin)
     
     # Mapping entities (relationships)
+    admin.add_view(MapGoalIndustryAdmin)
     admin.add_view(MapGoalKpiAdmin)
     admin.add_view(MapGoalKpiCategoryAdmin)
     admin.add_view(MapKpiCategoryKpiAdmin)

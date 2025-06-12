@@ -30,6 +30,8 @@ class Industry(SQLModel, table=True):
     name: str = Field(max_length=100, unique=True, index=True)
     is_active: bool = Field(default=True)
     
+    industry_goals: List["MapGoalIndustryDB"] = Relationship(back_populates="industry")
+    
     class Config:
         from_attributes = True
     
@@ -83,6 +85,7 @@ class GoalDB(SQLModel, table=True):
     goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="goal")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="goal")
     kpi_category_kpi_goal_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="goal")
+    goal_industries: List["MapGoalIndustryDB"] = Relationship(back_populates="goal")
 
     def __str__(self):
         return self.name
@@ -496,6 +499,9 @@ class MapGoalIndustryDB(SQLModel, table=True):
         default_factory=lambda: datetime.now(pytz.UTC),
         description="When this mapping was created"
     )
+    
+    goal: Optional["GoalDB"] = Relationship(back_populates="goal_industries")
+    industry: Optional["Industry"] = Relationship(back_populates="industry_goals")
     
     class Config:
         from_attributes = True
