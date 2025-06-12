@@ -15,6 +15,8 @@ const ProjectsListing = () => {
     const [projectToEdit, setProjectToEdit] = useState(null);
     const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
     const [projectToDelete, setProjectToDelete] = useState(null);
+    const [currentPage, setCurrentPage] = useState(1);
+    const pageSize = 9; // Fixed 9 per page
 
     // Fetch projects data
    const { data: projects = [], isLoading, refetch } = useQuery({
@@ -144,6 +146,17 @@ const ProjectsListing = () => {
         }
     };
 
+    // Calculate pagination
+    const totalPages = Math.ceil(projects.length / pageSize);
+    const paginatedProjects = projects.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+    // Reset to first page if projects or pageSize changes and currentPage is out of range
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(1);
+        }
+    }, [projects.length]);
+
     return (
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
@@ -235,8 +248,9 @@ const ProjectsListing = () => {
                 </div>
             ) : (
                 viewMode === 'grid' ? (
+                    <>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {projects.map(project => (
+                        {paginatedProjects.map(project => (
                             <div key={project.id} className="bg-white rounded-md shadow-sm overflow-hidden border border-gray-200">
                                 <div className="bg-white relative">
                                     <div className="flex justify-between items-start p-2">
@@ -324,7 +338,33 @@ const ProjectsListing = () => {
                                 </div>
                             </div>
                         ))}
+                        {paginatedProjects.length === 0 && (
+                            <div className="col-span-full text-center text-gray-500 italic py-8">No projects found.</div>
+                        )}
                     </div>
+                    {/* Pagination Controls */}
+                    <div className="flex justify-end items-center mt-4">
+                        <div className="flex items-center space-x-2">
+                            <button
+                                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                disabled={currentPage === 1}
+                                className="p-2 rounded border disabled:opacity-50"
+                            >
+                                Prev
+                            </button>
+                            <span className="text-sm">
+                                Page {totalPages === 0 ? 0 : currentPage} of {totalPages}
+                            </span>
+                            <button
+                                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                disabled={currentPage === totalPages || totalPages === 0}
+                                className="p-2 rounded border disabled:opacity-50"
+                            >
+                                Next
+                            </button>
+                        </div>
+                    </div>
+                    </>
                 ) : (
                     <div className="bg-white rounded-md shadow-sm overflow-hidden">
                         <table className="min-w-full divide-y divide-gray-200">
