@@ -5,7 +5,7 @@ from typing import List, Optional, Dict
 from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
-    MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
+    MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
     UserDB, KpiStructuredDetailsDB, Industry
 )
 from schemas import (
@@ -314,17 +314,15 @@ def get_industries(
     db: Session = Depends(get_db)
 ):
     """Get all industries from database with optional filtering"""
-    statement = select(IndustryDB)
-    
-    if is_active is not None:
-        statement = statement.where(IndustryDB.is_active == is_active)
+    statement = select(Industry)
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
     
     # Get total count first
     total_industries = db.exec(statement).all()
     total_count = len(total_industries)
     
     # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(IndustryDB.name)
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
     industries = db.exec(statement).all()
     
     # Format response to match your existing pattern
@@ -346,14 +344,14 @@ def create_industry(
     """Create a new industry in database"""
     try:
         # Check if industry already exists
-        statement = select(IndustryDB).where(IndustryDB.name.ilike(f"%{industry_data.name}%"))
+        statement = select(Industry).where(Industry.name.ilike(f"%{industry_data.name}%"))
         existing_industry = db.exec(statement).first()
         
         if existing_industry:
             raise HTTPException(status_code=400, detail="Industry already exists")
         
         # Create new industry
-        new_industry = IndustryDB(
+        new_industry = Industry(
             name=industry_data.name,
             is_active=industry_data.is_active
         )
