@@ -64,6 +64,7 @@ class ProjectDB(SQLModel, table=True):
     project_domain_url: Optional[str] = Field(default=None, max_length=255)
     project_environment: Optional[str] = Field(default=None, max_length=50)
     project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
+    is_active: bool = Field(default=True)
     
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
