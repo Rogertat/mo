@@ -43,7 +43,7 @@ class AdminAuth(AuthenticationBackend):
 class UserAdmin(ModelView, model=UserDB):
     name = "User"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         UserDB.id, UserDB.name, UserDB.email, UserDB.role, 
         UserDB.created_date
@@ -57,7 +57,7 @@ class UserAdmin(ModelView, model=UserDB):
 class ProjectAdmin(ModelView, model=ProjectDB):
     name = "Project"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
         ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
@@ -80,6 +80,8 @@ class ProjectAdmin(ModelView, model=ProjectDB):
 # Enhanced Goal Admin
 class GoalAdmin(ModelView, model=GoalDB):
     name = "Goal"
+    icon_type = "fa"
+    icon = "fa-plus"
     column_list = [GoalDB.id, GoalDB.name, GoalDB.is_active]
     column_searchable_list = [GoalDB.name]
     column_sortable_list = [GoalDB.id, GoalDB.name]
@@ -88,7 +90,7 @@ class GoalAdmin(ModelView, model=GoalDB):
 class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
     name = "KPI Categorie"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [KpiCategoryDB.id, KpiCategoryDB.name, KpiCategoryDB.is_active]
     column_searchable_list = [KpiCategoryDB.name]
     column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
@@ -98,7 +100,7 @@ class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
 class KpiAdmin(ModelView, model=KpiDB):
     name = "KPI"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [KpiDB.id, KpiDB.name, KpiDB.is_active]
     column_searchable_list = [KpiDB.name]
     column_sortable_list = [KpiDB.id, KpiDB.name]
@@ -107,7 +109,7 @@ class KpiAdmin(ModelView, model=KpiDB):
 class TypeAdmin(ModelView, model=TypeDB):
     name = "Type"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [TypeDB.id, TypeDB.name, TypeDB.is_active]
     column_searchable_list = [TypeDB.name]
     column_sortable_list = [TypeDB.id, TypeDB.name]
@@ -116,7 +118,7 @@ class TypeAdmin(ModelView, model=TypeDB):
 class MetricAdmin(ModelView, model=MetricDB):
     name = "Metric"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [MetricDB.id, MetricDB.name, MetricDB.is_active]
     column_searchable_list = [MetricDB.name]
     column_sortable_list = [MetricDB.id, MetricDB.name]
@@ -125,7 +127,7 @@ class MetricAdmin(ModelView, model=MetricDB):
 class DimensionAdmin(ModelView, model=DimensionDB):
     name = "Dimension"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [DimensionDB.id, DimensionDB.name, DimensionDB.is_active]
     column_searchable_list = [DimensionDB.name]
     column_sortable_list = [DimensionDB.id, DimensionDB.name]
@@ -134,7 +136,7 @@ class DimensionAdmin(ModelView, model=DimensionDB):
 class EvarAdmin(ModelView, model=EvarDB):
     name = "EVar"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         EvarDB.id, EvarDB.name, EvarDB.is_active, EvarDB.Context,
         EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Platforms, EvarDB.allocation, EvarDB.type
@@ -152,7 +154,7 @@ class EvarAdmin(ModelView, model=EvarDB):
 class PropertyAdmin(ModelView, model=PropertyDB):
     name = "Propertie"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         PropertyDB.id, PropertyDB.name, PropertyDB.is_active, PropertyDB.Context,
         PropertyDB.Adobe_Analytics_Name, PropertyDB.Status, PropertyDB.Platforms
@@ -170,7 +172,7 @@ class PropertyAdmin(ModelView, model=PropertyDB):
 class EventAdmin(ModelView, model=EventDB):
     name = "Event"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
         EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type,EventDB.visibility, EventDB.tech_spec_trigger, EventDB.unique_event_recording
@@ -189,7 +191,7 @@ class EventAdmin(ModelView, model=EventDB):
 class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
     name = "Goal-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapGoalKpiDB.id,
         "goal.name",
@@ -210,7 +212,7 @@ class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
 class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
     name = "Goal-KPI Category Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapGoalKpiCategoryDB.id,
         "goal.name",
@@ -231,7 +233,7 @@ class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
 class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
     name = "KPI Category-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapKpiCategoryKpiDB.id,
         "kpi_category.name",
@@ -254,7 +256,7 @@ class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
 class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
     name = "KPI-Metric Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapKpiMetricDB.id,
         "kpi.name",
@@ -275,7 +277,7 @@ class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
 class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
     name = "KPI-Dimension Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapKpiDimensionDB.id,
         "kpi.name",
@@ -296,7 +298,7 @@ class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
 class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
     name = "Metric-Event Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapMetricEventDB.id,
         "metric.name",
@@ -317,7 +319,7 @@ class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
 class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
     name = "Dimension-EVar Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapDimensionEvarDB.id,
         "dimension.name",
@@ -338,7 +340,7 @@ class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
 class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
     name = "Dimension-Property Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         MapDimensionPropertyDB.id,
         "dimension.name",
@@ -359,7 +361,7 @@ class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     column_list = [
         KpiStructuredDetailsDB.id,
         KpiStructuredDetailsDB.kpi_name,
@@ -392,7 +394,7 @@ class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
 class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
     name = "Goal-KPI Category-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-hashtag"
+    icon = "fa-plus"
     
     column_list = [
         MapGoalKpiCategoryKpiDB.id,
@@ -427,7 +429,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
 # class ProjectGoalsAdmin(ModelView, model=ProjectGoalsDB):
 #     name = "Project Goals"
 #     icon_type = "fa"
-#     icon = "fa-hashtag"
+#     icon = "fa-plus"
 #     column_list = [
 #         "id", "project_id", "goal_id", "priority", "status",
 #         "target_date", "actual_date", "is_active", "created_date"
