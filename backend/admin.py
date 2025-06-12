@@ -76,6 +76,9 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     ]
     column_details_exclude_list = []
     column_default_sort = ("created_date", True)
+    form_excluded_columns = [
+        "kpi_structured_details"
+    ]
 
 # Enhanced Goal Admin
 class GoalAdmin(ModelView, model=GoalDB):
@@ -86,6 +89,13 @@ class GoalAdmin(ModelView, model=GoalDB):
     column_searchable_list = [GoalDB.name]
     column_sortable_list = [GoalDB.id, GoalDB.name]
     column_filters = [GoalDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "goal_kpi_category_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details",
+        "kpi_category_kpi_goal_mappings"
+    ]
 
 class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
     name = "KPI Categorie"
@@ -95,6 +105,12 @@ class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
     column_searchable_list = [KpiCategoryDB.name]
     column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
     column_filters = [KpiCategoryDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_category_mappings",
+        "kpi_category_kpi_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
 
 # Enhanced KPI Admin with new columns
 class KpiAdmin(ModelView, model=KpiDB):
@@ -105,6 +121,14 @@ class KpiAdmin(ModelView, model=KpiDB):
     column_searchable_list = [KpiDB.name]
     column_sortable_list = [KpiDB.id, KpiDB.name]
     column_filters = [KpiDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "kpi_category_kpi_mappings",
+        "kpi_metric_mappings",
+        "kpi_dimension_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
 
 class TypeAdmin(ModelView, model=TypeDB):
     name = "Type"
@@ -123,6 +147,11 @@ class MetricAdmin(ModelView, model=MetricDB):
     column_searchable_list = [MetricDB.name]
     column_sortable_list = [MetricDB.id, MetricDB.name]
     column_filters = [MetricDB.is_active]
+    form_excluded_columns = [
+        "kpi_metric_mappings",
+        "metric_event_mappings",
+        "kpi_structured_details"
+    ]
 
 class DimensionAdmin(ModelView, model=DimensionDB):
     name = "Dimension"
@@ -132,6 +161,12 @@ class DimensionAdmin(ModelView, model=DimensionDB):
     column_searchable_list = [DimensionDB.name]
     column_sortable_list = [DimensionDB.id, DimensionDB.name]
     column_filters = [DimensionDB.is_active]
+    form_excluded_columns = [
+        "kpi_dimension_mappings",
+        "dimension_evar_mappings",
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
 
 class EvarAdmin(ModelView, model=EvarDB):
     name = "EVar"
@@ -149,6 +184,10 @@ class EvarAdmin(ModelView, model=EvarDB):
         EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Expiration,
         EvarDB.Platforms, EvarDB.Description, EvarDB.WhereWhenToSet,
         EvarDB.SetExample, EvarDB.KeyNotes
+    ]
+    form_excluded_columns = [
+        "dimension_evar_mappings",
+        "kpi_structured_details"
     ]
 
 class PropertyAdmin(ModelView, model=PropertyDB):
@@ -168,6 +207,10 @@ class PropertyAdmin(ModelView, model=PropertyDB):
         PropertyDB.Description, PropertyDB.WhereWhenToSet, PropertyDB.SetExample,
         PropertyDB.KeyNotes, PropertyDB.ReportsAndAnalytics, PropertyDB.Path
     ]
+    form_excluded_columns = [
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
 
 class EventAdmin(ModelView, model=EventDB):
     name = "Event"
@@ -185,6 +228,10 @@ class EventAdmin(ModelView, model=EventDB):
         EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Platforms,
         EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
         EventDB.KeyNotes, EventDB.Type
+    ]
+    form_excluded_columns = [
+        "metric_event_mappings",
+        "kpi_structured_details"
     ]
 
 # Enhanced Mapping Admins with better relationship display
