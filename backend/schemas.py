@@ -138,9 +138,11 @@ class ProjectBase(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    is_active: Optional[bool] = None
 
 class ProjectCreate(ProjectBase):
     pass
+    is_active: Optional[bool] = True
 
 class ProjectUpdate(BaseModel):
     title: Optional[str] = None
@@ -155,6 +157,7 @@ class ProjectUpdate(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    is_active: Optional[bool] = None
 
 class Project(ProjectBase):
     id: int

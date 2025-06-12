@@ -496,6 +496,7 @@ def get_projects(
     platform: Optional[str] = None,
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
+    is_active: Optional[bool] = True,
     db: Session = Depends(get_db)
 ):
     """Get all projects or filter by query parameters"""
@@ -514,6 +515,8 @@ def get_projects(
         statement = statement.where(ProjectDB.project_environment == environment)
     if analytics_tool:
         statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
+    if is_active is not None:
+        statement = statement.where(ProjectDB.is_active == is_active)
 
     # Sort by creation date descending
     statement = statement.order_by(desc(ProjectDB.created_date))
@@ -585,7 +588,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_platform=project.project_platform,
         project_domain_url=project.project_domain_url,
         project_environment=project.project_environment,
-        project_analytics_tool=project.project_analytics_tool
+        project_analytics_tool=project.project_analytics_tool,
+        is_active=project.is_active
     )
     
     db.add(db_project)
@@ -641,6 +645,8 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         db_project.project_environment = project_update.project_environment
     if project_update.project_analytics_tool is not None:
         db_project.project_analytics_tool = project_update.project_analytics_tool
+    if project_update.is_active is not None:
+        db_project.is_active = project_update.is_active
     
     db.add(db_project)
     db.commit()
@@ -665,28 +671,27 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(project_id: int, db: Session = Depends(get_db)):
-    """Delete a project and its dependent records"""
+    """Soft delete a project by marking it inactive, and delete dependent KPI structured details."""
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        # Step 2: Delete dependent KPI structured details first
+        # Step 2: Delete dependent KPI structured details (optional)
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+
+        # Step 3: Soft delete the project
+        db_project.is_active = False
         db.commit()
 
-        # Step 3: Now delete the project
-        db.delete(db_project)
-        db.commit()
-
-        return {"message": "Project deleted successfully"}
+        return {"message": f"Project ID {project_id} marked as inactive instead of deletion."}
 
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        print(f"Error deleting project {project_id}: {str(e)}")
+        print(f"Error updating project {project_id}: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error while deleting project: {str(e)}"
