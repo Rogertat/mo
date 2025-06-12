@@ -176,6 +176,22 @@ export const fetchProjectById = async (id) => {
   }
 };
 
+export const fetchProjectCompleteDetails = async (projectId) => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/projects/${projectId}/complete-details`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    
+    const data = await response.json();
+    return data;
+  } catch (error) {
+    console.error(`Error fetching complete details for project ${projectId}:`, error);
+    throw error;
+  }
+};
+
 /**
  * Fetch all available analytics tools
  * @returns {Promise<Array>} Array of analytics tools objects

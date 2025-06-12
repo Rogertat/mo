@@ -8,7 +8,8 @@ from models import (
     EvarDB, PropertyDB, EventDB, MapGoalKpiDB, MapGoalKpiCategoryDB, 
     MapKpiCategoryKpiDB, MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB, 
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,
-    UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB
+    UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB, Industry,
+    MapGoalIndustryDB
 )
 
 from schemas import (
@@ -41,27 +42,34 @@ class AdminAuth(AuthenticationBackend):
 
 # Enhanced User Admin with new columns
 class UserAdmin(ModelView, model=UserDB):
-    name = "Users"
+    name = "User"
     icon_type = "fa"
-    icon = "fa-users"
+    icon = "fa-plus"
     column_list = [
         UserDB.id, UserDB.name, UserDB.email, UserDB.role, 
         UserDB.created_date
     ]
-    # Add new columns if they exist (after running relationship_manager.py)
-    # Uncomment these after adding the columns:
-    # column_list.extend([UserDB.department, UserDB.is_active])
-    
     column_searchable_list = [UserDB.name, UserDB.email, UserDB.role]
     column_sortable_list = [UserDB.id, UserDB.name, UserDB.email, UserDB.created_date]
     column_details_exclude_list = [UserDB.hashed_password]  # Hide password
     column_default_sort = ("created_date", True)
+    
+class IndustryAdmin(ModelView, model=Industry):
+    name = "Industry"
+    icon_type = "fa"
+    icon = "fa-building"
+    column_list = [Industry.id, Industry.name, Industry.is_active]
+    column_searchable_list = [Industry.name]
+    column_sortable_list = [Industry.id, Industry.name]
+    column_filters = [Industry.is_active]
+    column_default_sort = ("id", True)
+
 
 # Enhanced Project Admin with new columns and relationships
 class ProjectAdmin(ModelView, model=ProjectDB):
-    name = "Projects"
+    name = "Project"
     icon_type = "fa"
-    icon = "fa-project-diagram"
+    icon = "fa-plus"
     column_list = [
         ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
         ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
@@ -69,10 +77,6 @@ class ProjectAdmin(ModelView, model=ProjectDB):
         ProjectDB.project_industry, ProjectDB.project_platform, ProjectDB.project_domain_url,
         ProjectDB.project_environment, ProjectDB.project_analytics_tool
     ]
-    # Add new columns if they exist (after running relationship_manager.py)
-    # Uncomment these after adding the columns:
-    # column_list.extend([ProjectDB.assigned_user_id, ProjectDB.priority, ProjectDB.status])
-    
     column_searchable_list = [
         ProjectDB.title, ProjectDB.owner, ProjectDB.project_type, 
         ProjectDB.project_name, ProjectDB.project_industry,
@@ -84,81 +88,102 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     ]
     column_details_exclude_list = []
     column_default_sort = ("created_date", True)
-    
-    # Enable filtering by new columns (uncomment after adding columns)
-    # column_filters = [
-    #     ProjectDB.priority,
-    #     ProjectDB.status,
-    #     ProjectDB.assigned_user_id
-    # ]
+    form_excluded_columns = [
+        "kpi_structured_details"
+    ]
 
 # Enhanced Goal Admin
 class GoalAdmin(ModelView, model=GoalDB):
-    name = "Goals"
+    name = "Goal"
     icon_type = "fa"
-    icon = "fa-bullseye"
+    icon = "fa-plus"
     column_list = [GoalDB.id, GoalDB.name, GoalDB.is_active]
     column_searchable_list = [GoalDB.name]
     column_sortable_list = [GoalDB.id, GoalDB.name]
     column_filters = [GoalDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "goal_kpi_category_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details",
+        "kpi_category_kpi_goal_mappings"
+    ]
 
 class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
-    name = "KPI Categories"
+    name = "KPI Categorie"
     icon_type = "fa"
-    icon = "fa-layer-group"
+    icon = "fa-plus"
     column_list = [KpiCategoryDB.id, KpiCategoryDB.name, KpiCategoryDB.is_active]
     column_searchable_list = [KpiCategoryDB.name]
     column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
     column_filters = [KpiCategoryDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_category_mappings",
+        "kpi_category_kpi_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
 
 # Enhanced KPI Admin with new columns
 class KpiAdmin(ModelView, model=KpiDB):
-    name = "KPIs"
+    name = "KPI"
     icon_type = "fa"
-    icon = "fa-chart-line"
+    icon = "fa-plus"
     column_list = [KpiDB.id, KpiDB.name, KpiDB.is_active]
-    # Add new columns if they exist (after running relationship_manager.py)
-    # Uncomment these after adding the columns:
-    # column_list.extend([KpiDB.owner_id, KpiDB.target_value])
-    
     column_searchable_list = [KpiDB.name]
     column_sortable_list = [KpiDB.id, KpiDB.name]
     column_filters = [KpiDB.is_active]
-    
-    # Enable filtering by owner (uncomment after adding columns)
-    # column_filters.append(KpiDB.owner_id)
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "kpi_category_kpi_mappings",
+        "kpi_metric_mappings",
+        "kpi_dimension_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
 
 class TypeAdmin(ModelView, model=TypeDB):
-    name = "Types"
+    name = "Type"
     icon_type = "fa"
-    icon = "fa-tag"
+    icon = "fa-plus"
     column_list = [TypeDB.id, TypeDB.name, TypeDB.is_active]
     column_searchable_list = [TypeDB.name]
     column_sortable_list = [TypeDB.id, TypeDB.name]
     column_filters = [TypeDB.is_active]
 
 class MetricAdmin(ModelView, model=MetricDB):
-    name = "Metrics"
+    name = "Metric"
     icon_type = "fa"
-    icon = "fa-tachometer-alt"
+    icon = "fa-plus"
     column_list = [MetricDB.id, MetricDB.name, MetricDB.is_active]
     column_searchable_list = [MetricDB.name]
     column_sortable_list = [MetricDB.id, MetricDB.name]
     column_filters = [MetricDB.is_active]
+    form_excluded_columns = [
+        "kpi_metric_mappings",
+        "metric_event_mappings",
+        "kpi_structured_details"
+    ]
 
 class DimensionAdmin(ModelView, model=DimensionDB):
-    name = "Dimensions"
+    name = "Dimension"
     icon_type = "fa"
-    icon = "fa-cube"
+    icon = "fa-plus"
     column_list = [DimensionDB.id, DimensionDB.name, DimensionDB.is_active]
     column_searchable_list = [DimensionDB.name]
     column_sortable_list = [DimensionDB.id, DimensionDB.name]
     column_filters = [DimensionDB.is_active]
+    form_excluded_columns = [
+        "kpi_dimension_mappings",
+        "dimension_evar_mappings",
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
 
 class EvarAdmin(ModelView, model=EvarDB):
-    name = "EVars"
+    name = "EVar"
     icon_type = "fa"
-    icon = "fa-code"
+    icon = "fa-plus"
     column_list = [
         EvarDB.id, EvarDB.name, EvarDB.is_active, EvarDB.Context,
         EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Platforms, EvarDB.allocation, EvarDB.type
@@ -172,11 +197,15 @@ class EvarAdmin(ModelView, model=EvarDB):
         EvarDB.Platforms, EvarDB.Description, EvarDB.WhereWhenToSet,
         EvarDB.SetExample, EvarDB.KeyNotes
     ]
+    form_excluded_columns = [
+        "dimension_evar_mappings",
+        "kpi_structured_details"
+    ]
 
 class PropertyAdmin(ModelView, model=PropertyDB):
-    name = "Properties"
+    name = "Propertie"
     icon_type = "fa"
-    icon = "fa-cubes"
+    icon = "fa-plus"
     column_list = [
         PropertyDB.id, PropertyDB.name, PropertyDB.is_active, PropertyDB.Context,
         PropertyDB.Adobe_Analytics_Name, PropertyDB.Status, PropertyDB.Platforms
@@ -190,11 +219,15 @@ class PropertyAdmin(ModelView, model=PropertyDB):
         PropertyDB.Description, PropertyDB.WhereWhenToSet, PropertyDB.SetExample,
         PropertyDB.KeyNotes, PropertyDB.ReportsAndAnalytics, PropertyDB.Path
     ]
+    form_excluded_columns = [
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
 
 class EventAdmin(ModelView, model=EventDB):
-    name = "Events"
+    name = "Event"
     icon_type = "fa"
-    icon = "fa-bolt"
+    icon = "fa-plus"
     column_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
         EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type,EventDB.visibility, EventDB.tech_spec_trigger, EventDB.unique_event_recording
@@ -208,19 +241,54 @@ class EventAdmin(ModelView, model=EventDB):
         EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
         EventDB.KeyNotes, EventDB.Type
     ]
+    form_excluded_columns = [
+        "metric_event_mappings",
+        "kpi_structured_details"
+    ]
 
 # Enhanced Mapping Admins with better relationship display
+
+class MapGoalIndustryAdmin(ModelView, model=MapGoalIndustryDB):
+    name = "Goal-Industry Mapping"
+    icon_type = "fa"
+    icon = "fa-link"
+    
+    column_list = [
+        MapGoalIndustryDB.id,
+        "goal.name",           # requires relationship setup
+        "industry.name",       # requires relationship setup
+        MapGoalIndustryDB.is_active,
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_searchable_list = ["goal.name", "industry.name"]
+    column_sortable_list = [
+        MapGoalIndustryDB.id,
+        "goal.name",
+        "industry.name",
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_filters = [MapGoalIndustryDB.is_active]
+    column_default_sort = ("created_date", True)
+
+
 class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
     name = "Goal-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-project-diagram"
+    icon = "fa-plus"
     column_list = [
-        MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint, 
-        MapGoalKpiDB.is_active, MapGoalKpiDB.created_date
+        MapGoalKpiDB.id,
+        "goal.name",
+        "kpi.name",
+        MapGoalKpiDB.is_active,
+        MapGoalKpiDB.created_date
     ]
-    column_searchable_list = [MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint]
+    column_searchable_list = ["goal.name", "kpi.name"]
     column_sortable_list = [
-        MapGoalKpiDB.id, MapGoalKpiDB.goal_id_bigint, MapGoalKpiDB.kpi_id_bigint,
+        MapGoalKpiDB.id,
+        "goal.name",
+        "kpi.name",
         MapGoalKpiDB.created_date
     ]
     column_filters = [MapGoalKpiDB.is_active]
@@ -229,18 +297,20 @@ class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
 class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
     name = "Goal-KPI Category Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapGoalKpiCategoryDB.id, MapGoalKpiCategoryDB.goal_id_bigint, 
-        MapGoalKpiCategoryDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryDB.is_active, MapGoalKpiCategoryDB.created_date
+        MapGoalKpiCategoryDB.id,
+        "goal.name",
+        "kpi_category.name",
+        MapGoalKpiCategoryDB.is_active,
+        MapGoalKpiCategoryDB.created_date
     ]
-    column_searchable_list = [
-        MapGoalKpiCategoryDB.goal_id_bigint, MapGoalKpiCategoryDB.kpi_category_id_bigint
-    ]
+    column_searchable_list = ["goal.name", "kpi_category.name"]
     column_sortable_list = [
-        MapGoalKpiCategoryDB.id, MapGoalKpiCategoryDB.goal_id_bigint, 
-        MapGoalKpiCategoryDB.kpi_category_id_bigint, MapGoalKpiCategoryDB.created_date
+        MapGoalKpiCategoryDB.id,
+        "goal.name",
+        "kpi_category.name",
+        MapGoalKpiCategoryDB.created_date
     ]
     column_filters = [MapGoalKpiCategoryDB.is_active]
     column_default_sort = ("created_date", True)
@@ -248,25 +318,21 @@ class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
 class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
     name = "KPI Category-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapKpiCategoryKpiDB.id, 
-        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapKpiCategoryKpiDB.kpi_id_bigint, 
-        MapKpiCategoryKpiDB.kpi_goal_id,
+        MapKpiCategoryKpiDB.id,
+        "kpi_category.name",
+        "kpi.name",
+        "goal.name",
         MapKpiCategoryKpiDB.is_active,
         MapKpiCategoryKpiDB.created_date
     ]
-    column_searchable_list = [
-        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapKpiCategoryKpiDB.kpi_id_bigint,
-        MapKpiCategoryKpiDB.kpi_goal_id
-    ]
+    column_searchable_list = ["kpi_category.name", "kpi.name", "goal.name"]
     column_sortable_list = [
-        MapKpiCategoryKpiDB.id, 
-        MapKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapKpiCategoryKpiDB.kpi_id_bigint,
-        MapKpiCategoryKpiDB.kpi_goal_id,
+        MapKpiCategoryKpiDB.id,
+        "kpi_category.name",
+        "kpi.name",
+        "goal.name",
         MapKpiCategoryKpiDB.created_date
     ]
     column_filters = [MapKpiCategoryKpiDB.is_active]
@@ -275,16 +341,20 @@ class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
 class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
     name = "KPI-Metric Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
-        MapKpiMetricDB.metric_id_bigint, MapKpiMetricDB.is_active,
+        MapKpiMetricDB.id,
+        "kpi.name",
+        "metric.name",
+        MapKpiMetricDB.is_active,
         MapKpiMetricDB.created_date
     ]
-    column_searchable_list = [MapKpiMetricDB.kpi_id_bigint, MapKpiMetricDB.metric_id_bigint]
+    column_searchable_list = ["kpi.name", "metric.name"]
     column_sortable_list = [
-        MapKpiMetricDB.id, MapKpiMetricDB.kpi_id_bigint, 
-        MapKpiMetricDB.metric_id_bigint, MapKpiMetricDB.created_date
+        MapKpiMetricDB.id,
+        "kpi.name",
+        "metric.name",
+        MapKpiMetricDB.created_date
     ]
     column_filters = [MapKpiMetricDB.is_active]
     column_default_sort = ("created_date", True)
@@ -292,16 +362,20 @@ class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
 class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
     name = "KPI-Dimension Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
-        MapKpiDimensionDB.dimension_id_bigint, MapKpiDimensionDB.is_active,
+        MapKpiDimensionDB.id,
+        "kpi.name",
+        "dimension.name",
+        MapKpiDimensionDB.is_active,
         MapKpiDimensionDB.created_date
     ]
-    column_searchable_list = [MapKpiDimensionDB.kpi_id_bigint, MapKpiDimensionDB.dimension_id_bigint]
+    column_searchable_list = ["kpi.name", "dimension.name"]
     column_sortable_list = [
-        MapKpiDimensionDB.id, MapKpiDimensionDB.kpi_id_bigint, 
-        MapKpiDimensionDB.dimension_id_bigint, MapKpiDimensionDB.created_date
+        MapKpiDimensionDB.id,
+        "kpi.name",
+        "dimension.name",
+        MapKpiDimensionDB.created_date
     ]
     column_filters = [MapKpiDimensionDB.is_active]
     column_default_sort = ("created_date", True)
@@ -309,16 +383,20 @@ class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
 class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
     name = "Metric-Event Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
-        MapMetricEventDB.event_id_bigint, MapMetricEventDB.is_active,
+        MapMetricEventDB.id,
+        "metric.name",
+        "event.name",
+        MapMetricEventDB.is_active,
         MapMetricEventDB.created_date
     ]
-    column_searchable_list = [MapMetricEventDB.metric_id_bigint, MapMetricEventDB.event_id_bigint]
+    column_searchable_list = ["metric.name", "event.name"]
     column_sortable_list = [
-        MapMetricEventDB.id, MapMetricEventDB.metric_id_bigint, 
-        MapMetricEventDB.event_id_bigint, MapMetricEventDB.created_date
+        MapMetricEventDB.id,
+        "metric.name",
+        "event.name",
+        MapMetricEventDB.created_date
     ]
     column_filters = [MapMetricEventDB.is_active]
     column_default_sort = ("created_date", True)
@@ -326,16 +404,20 @@ class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
 class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
     name = "Dimension-EVar Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
-        MapDimensionEvarDB.evar_id_bigint, MapDimensionEvarDB.is_active,
+        MapDimensionEvarDB.id,
+        "dimension.name",
+        "evar.name",
+        MapDimensionEvarDB.is_active,
         MapDimensionEvarDB.created_date
     ]
-    column_searchable_list = [MapDimensionEvarDB.dimension_id_bigint, MapDimensionEvarDB.evar_id_bigint]
+    column_searchable_list = ["dimension.name", "evar.name"]
     column_sortable_list = [
-        MapDimensionEvarDB.id, MapDimensionEvarDB.dimension_id_bigint, 
-        MapDimensionEvarDB.evar_id_bigint, MapDimensionEvarDB.created_date
+        MapDimensionEvarDB.id,
+        "dimension.name",
+        "evar.name",
+        MapDimensionEvarDB.created_date
     ]
     column_filters = [MapDimensionEvarDB.is_active]
     column_default_sort = ("created_date", True)
@@ -343,18 +425,20 @@ class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
 class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
     name = "Dimension-Property Mapping"
     icon_type = "fa"
-    icon = "fa-sitemap"
+    icon = "fa-plus"
     column_list = [
-        MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
-        MapDimensionPropertyDB.property_id_bigint, MapDimensionPropertyDB.is_active,
+        MapDimensionPropertyDB.id,
+        "dimension.name",
+        "property.name",
+        MapDimensionPropertyDB.is_active,
         MapDimensionPropertyDB.created_date
     ]
-    column_searchable_list = [
-        MapDimensionPropertyDB.dimension_id_bigint, MapDimensionPropertyDB.property_id_bigint
-    ]
+    column_searchable_list = ["dimension.name", "property.name"]
     column_sortable_list = [
-        MapDimensionPropertyDB.id, MapDimensionPropertyDB.dimension_id_bigint, 
-        MapDimensionPropertyDB.property_id_bigint, MapDimensionPropertyDB.created_date
+        MapDimensionPropertyDB.id,
+        "dimension.name",
+        "property.name",
+        MapDimensionPropertyDB.created_date
     ]
     column_filters = [MapDimensionPropertyDB.is_active]
     column_default_sort = ("created_date", True)
@@ -362,7 +446,7 @@ class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"
     icon_type = "fa"
-    icon = "fa-file-alt"
+    icon = "fa-plus"
     column_list = [
         KpiStructuredDetailsDB.id,
         KpiStructuredDetailsDB.kpi_name,
@@ -395,29 +479,25 @@ class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
 class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
     name = "Goal-KPI Category-KPI Mapping"
     icon_type = "fa"
-    icon = "fa-project-diagram"
+    icon = "fa-plus"
     
     column_list = [
-        MapGoalKpiCategoryKpiDB.id, 
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint,
+        MapGoalKpiCategoryKpiDB.id,
+        "goal.name",
+        "kpi_category.name",
+        "kpi.name",
         MapGoalKpiCategoryKpiDB.is_active,
         MapGoalKpiCategoryKpiDB.created_date,
         MapGoalKpiCategoryKpiDB.updated_date
     ]
     
-    column_searchable_list = [
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint
-    ]
+    column_searchable_list = ["goal.name", "kpi_category.name", "kpi.name"]
     
     column_sortable_list = [
-        MapGoalKpiCategoryKpiDB.id, 
-        MapGoalKpiCategoryKpiDB.goal_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_category_id_bigint, 
-        MapGoalKpiCategoryKpiDB.kpi_id_bigint,
+        MapGoalKpiCategoryKpiDB.id,
+        "goal.name",
+        "kpi_category.name",
+        "kpi.name",
         MapGoalKpiCategoryKpiDB.created_date
     ]
     
@@ -434,7 +514,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
 # class ProjectGoalsAdmin(ModelView, model=ProjectGoalsDB):
 #     name = "Project Goals"
 #     icon_type = "fa"
-#     icon = "fa-bullseye"
+#     icon = "fa-plus"
 #     column_list = [
 #         "id", "project_id", "goal_id", "priority", "status",
 #         "target_date", "actual_date", "is_active", "created_date"
@@ -489,6 +569,7 @@ def setup_admin(app):
     
     # Core entities
     admin.add_view(UserAdmin)        # Add Users first
+    admin.add_view(IndustryAdmin)
     admin.add_view(ProjectAdmin)
     admin.add_view(GoalAdmin)
     admin.add_view(KpiCategoryAdmin)
@@ -506,6 +587,7 @@ def setup_admin(app):
     admin.add_view(KpiStructuredDetailsAdmin)
     
     # Mapping entities (relationships)
+    admin.add_view(MapGoalIndustryAdmin)
     admin.add_view(MapGoalKpiAdmin)
     admin.add_view(MapGoalKpiCategoryAdmin)
     admin.add_view(MapKpiCategoryKpiAdmin)

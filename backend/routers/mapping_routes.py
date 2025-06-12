@@ -4,13 +4,14 @@ from pydantic import BaseModel, ValidationError
 from sqlmodel import Session, select
 from typing import List, Optional, Dict, Any
 from datetime import datetime
+from models import MapGoalIndustryDB, Industry as IndustryDB
 import json
 from database import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
-    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB
+    GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB,  MapGoalIndustryDB, Industry 
 )
 from schemas import (
     MapGoalKpiCreate, MapGoalKpiUpdate,
@@ -34,7 +35,11 @@ from schemas import (
     KpiCategoryDetailsCreate,
     GoalDetailsCreate, 
     KpiRelationshipRequest,
-    ProjectStatusUpdate
+    ProjectStatusUpdate,
+    MapGoalIndustryCreate, 
+    MapGoalIndustryUpdate, 
+    MapGoalIndustryBase,
+    GoalIndustryMappingRequest
 )
 
 
@@ -2454,3 +2459,133 @@ def get_kpis_hierarchical_relationships(
         "missing_kpi_ids": missing_kpi_ids,
         "data": results
     }
+    
+# Goal-Industry Mapping Routes (add these to your existing routes)
+
+@router.get("/map-goal-industry", response_model=Dict, tags=["Goal-Industry Mapping"])
+def get_map_goal_industries(
+    goal_id: Optional[int] = None,
+    industry_id: Optional[int] = None,
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100, 
+    db: Session = Depends(get_db)
+):
+    """Get all goal-industry mappings with optional filtering"""
+    statement = select(MapGoalIndustryDB)
+    
+    if goal_id is not None:
+        statement = statement.where(MapGoalIndustryDB.goal_id_bigint == goal_id)
+    if industry_id is not None:
+        statement = statement.where(MapGoalIndustryDB.industry_id_bigint == industry_id)
+    if is_active is not None:
+        statement = statement.where(MapGoalIndustryDB.is_active == is_active)
+    
+    # Get total count first
+    total_mappings = db.exec(statement).all()
+    total_count = len(total_mappings)
+    
+    # Apply pagination
+    statement = statement.offset(skip).limit(limit).order_by(MapGoalIndustryDB.created_date.desc())
+    mappings = db.exec(statement).all()
+    
+    return {
+        "count": total_count,
+        "data": [{
+            "id": mapping.id, 
+            "goal_id_bigint": mapping.goal_id_bigint, 
+            "industry_id_bigint": mapping.industry_id_bigint,
+            "is_active": mapping.is_active,
+            "created_date": mapping.created_date.isoformat() if mapping.created_date else None
+        } for mapping in mappings]
+    }
+
+@router.post("/goals/industries", response_model=Dict, tags=["Goal-Industry Mapping"])
+def add_industries_to_goals(
+    request: GoalIndustryMappingRequest,
+    db: Session = Depends(get_db)
+):
+    """Add industries to multiple goals."""
+    
+    # Verify that all goals exist
+    goals = db.query(GoalDB).filter(GoalDB.id.in_(request.goal_ids)).all()
+    found_goal_ids = [goal.id for goal in goals]
+    missing_goal_ids = [goal_id for goal_id in request.goal_ids if goal_id not in found_goal_ids]
+    
+    if missing_goal_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following goal IDs were not found: {missing_goal_ids}"
+        )
+    
+    # Verify that all industries exist (use Industry, not IndustryDB)
+    industries = db.query(Industry).filter(Industry.id.in_(request.industry_ids)).all()
+    found_industry_ids = [industry.id for industry in industries]
+    missing_industry_ids = [industry_id for industry_id in request.industry_ids if industry_id not in found_industry_ids]
+    
+    if missing_industry_ids:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"The following industry IDs were not found: {missing_industry_ids}"
+        )
+    
+    # Create dictionaries for quick lookup
+    goal_dict = {goal.id: {"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals}
+    industry_dict = {industry.id: {"id": industry.id, "name": industry.name, "is_active": industry.is_active} for industry in industries}
+    
+    # Find existing mappings to avoid duplicates
+    existing_mappings = db.query(MapGoalIndustryDB).filter(
+        MapGoalIndustryDB.goal_id_bigint.in_(request.goal_ids),
+        MapGoalIndustryDB.industry_id_bigint.in_(request.industry_ids)
+    ).all()
+    
+    existing_combinations = {(mapping.goal_id_bigint, mapping.industry_id_bigint) for mapping in existing_mappings}
+    
+    # Create new mappings
+    new_mappings = []
+    already_mapped = []
+    
+    try:
+        for goal_id in request.goal_ids:
+            for industry_id in request.industry_ids:
+                combination = (goal_id, industry_id)
+                
+                if combination in existing_combinations:
+                    already_mapped.append({
+                        "goal_id": goal_id,
+                        "goal_name": goal_dict[goal_id]["name"],
+                        "industry_id": industry_id,
+                        "industry_name": industry_dict[industry_id]["name"]
+                    })
+                else:
+                    mapping = MapGoalIndustryDB(
+                        goal_id_bigint=goal_id,
+                        industry_id_bigint=industry_id,
+                        is_active=True
+                    )
+                    db.add(mapping)
+                    new_mappings.append({
+                        "goal_id": goal_id,
+                        "goal_name": goal_dict[goal_id]["name"],
+                        "industry_id": industry_id,
+                        "industry_name": industry_dict[industry_id]["name"]
+                    })
+        
+        db.commit()
+        
+        return {
+            "message": f"Created {len(new_mappings)} new goal-industry mappings",
+            "new_mappings_count": len(new_mappings),
+            "already_mapped_count": len(already_mapped),
+            "new_mappings": new_mappings,
+            "already_mapped": already_mapped,
+            "total_goals": len(request.goal_ids),
+            "total_industries": len(request.industry_ids)
+        }
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error creating goal-industry mappings: {str(e)}"
+        )

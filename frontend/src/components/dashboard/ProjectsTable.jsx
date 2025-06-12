@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   createColumnHelper,
   flexRender,
@@ -9,12 +9,13 @@ import {
 } from '@tanstack/react-table';
 import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { deleteProject } from '../../api/projectsApi';
+import { deleteProject, fetchProjectCompleteDetails } from '../../api/projectsApi';
 
 const ProjectsTable = ({ projects }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  
+  const [loadingProjectId, setLoadingProjectId] = useState(null);
+
   const deleteProjectMutation = useMutation({
     mutationFn: deleteProject,
     onSuccess: () => {
@@ -25,6 +26,37 @@ const ProjectsTable = ({ projects }) => {
   const handleDeleteProject = (id) => {
     if (window.confirm('Are you sure you want to delete this project?')) {
       deleteProjectMutation.mutate(id);
+    }
+  };
+
+  const handleSelectProject = async (project) => {
+    // Check if project has saved data (is_active = true)
+    
+    if (JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]').includes(project.id.toString())) {
+    // if (project.owner) {
+      setLoadingProjectId(project.id);
+      try {
+        // Fetch complete project details
+        const completeDetails = await fetchProjectCompleteDetails(project.id);
+        
+        // Navigate to project details with pre-loaded data
+        navigate({ 
+          to: `/projects/${project.id}/details`,
+          state: {
+            showSummary: true,
+            completeDetails: completeDetails,
+            preloadedData: true
+          }
+        });
+      } catch (error) {
+        console.error('Error fetching project complete details:', error);
+        alert('Failed to load project details. Please try again.');
+      } finally {
+        setLoadingProjectId(null);
+      }
+    } else {
+      // Use the existing navigation for projects without saved data
+      navigate({ to: `/projects/${project.id}/details` });
     }
   };
 
@@ -45,7 +77,6 @@ const ProjectsTable = ({ projects }) => {
           : value;
       },
     }),
-    
     columnHelper.accessor('project_platform', {
       header: 'Platform',
       cell: info => info.getValue(),
@@ -54,10 +85,6 @@ const ProjectsTable = ({ projects }) => {
       header: 'Industry',
       cell: info => info.getValue(),
     }),
-    // columnHelper.accessor('environment', {
-    //   header: 'Environment',
-    //   cell: info => info.getValue(),
-    // }),
     columnHelper.accessor('created_date', {
       header: () => (
         <div className="flex items-center">
@@ -83,40 +110,56 @@ const ProjectsTable = ({ projects }) => {
       header: 'View',
       cell: props => {
         const project = props.row.original;
+        const isLoading = loadingProjectId === project.id;
+        
         return (
-          <div className="flex space-x-2">
-            {/* <button
-              className="text-gray-600 hover:text-indigo-600"
-              onClick={() => navigate({ to: `/projects/${project.id}/edit` })}
+          <div className="flex items-center space-x-2">
+            {/* Show flag/indicator if project has saved data */}
+            {project.is_active && (
+              <div className="relative group">
+                <svg 
+                  xmlns="http://www.w3.org/2000/svg" 
+                  className="h-5 w-5 text-green-500" 
+                  viewBox="0 0 20 20" 
+                  fill="currentColor"
+                >
+                  <path 
+                    fillRule="evenodd" 
+                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" 
+                    clipRule="evenodd" 
+                  />
+                </svg>
+                {/* Tooltip */}
+                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 text-xs text-white bg-gray-800 rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap">
+                  Has saved configuration
+                </div>
+              </div>
+            )}
+            
+            <button
+              className={`
+                ${project.is_active 
+                  ? 'bg-green-600 text-white border-green-600 hover:bg-green-700' 
+                  : 'bg-transparent text-[#292c89] border-[#292c89] hover:text-white hover:bg-[#292c89]'
+                } 
+                border text-xs px-2 py-2 rounded-md flex items-center transition-colors duration-200
+                ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}
+              `}
+              onClick={() => handleSelectProject(project)}
+              disabled={isLoading}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-              </svg>
+              {isLoading ? (
+                <>
+                  <svg className="animate-spin -ml-1 mr-1 h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                  Loading...
+                </>
+              ) : (
+                project.is_active ? 'View Summary' : 'Select'
+              )}
             </button>
-            <button
-              className="text-gray-600 hover:text-indigo-600"
-              onClick={() => navigate({ to: `/projects/${project.id}` })}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                <path d="M10 12a2 2 0 100-4 2 2 0 000 4z" />
-                <path fillRule="evenodd" d="M.458 10C1.732 5.943 5.522 3 10 3s8.268 2.943 9.542 7c-1.274 4.057-5.064 7-9.542 7S1.732 14.057.458 10zM14 10a4 4 0 11-8 0 4 4 0 018 0z" clipRule="evenodd" />
-              </svg>
-            </button>
-            <button
-              className="text-gray-600 hover:text-red-600"
-              onClick={() => handleDeleteProject(project.id)}
-              disabled={deleteProjectMutation.isPending}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-              </svg>
-            </button> */}
-            <button
-            className="bg-transparent text-[#292c89] border border-[#292c89] text-xs px-2 py-2 rounded-md flex items-center hover:text-white hover:bg-[#292c89] transition-colors duration-200"
-            onClick={() => navigate({ to: `/projects/${project.id}/details` })}
-          >
-            Select
-          </button>
           </div>
         );
       },

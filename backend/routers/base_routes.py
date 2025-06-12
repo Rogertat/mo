@@ -3,11 +3,10 @@ from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict
 from database import get_db
-from models import Industry as IndustryDB
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
-    MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
-    UserDB, KpiStructuredDetailsDB
+    MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
+    UserDB, KpiStructuredDetailsDB, Industry
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
@@ -202,7 +201,7 @@ def init_sample_data(db: Session):
             db.add(project)
         db.commit()
         
-    statement = select(IndustryDB)
+    statement = select(Industry)  # Use Industry, not IndustryDB
     industries_exist = db.exec(statement).first()
     if not industries_exist:
         sample_industries = [
@@ -216,7 +215,7 @@ def init_sample_data(db: Session):
         ]
         
         for industry_name in sample_industries:
-            industry = IndustryDB(name=industry_name, is_active=True)
+            industry = Industry(name=industry_name, is_active=True)  # Use Industry
             db.add(industry)
         db.commit()
     
@@ -315,17 +314,15 @@ def get_industries(
     db: Session = Depends(get_db)
 ):
     """Get all industries from database with optional filtering"""
-    statement = select(IndustryDB)
-    
-    if is_active is not None:
-        statement = statement.where(IndustryDB.is_active == is_active)
+    statement = select(Industry)
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
     
     # Get total count first
     total_industries = db.exec(statement).all()
     total_count = len(total_industries)
     
     # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(IndustryDB.name)
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
     industries = db.exec(statement).all()
     
     # Format response to match your existing pattern
@@ -347,14 +344,14 @@ def create_industry(
     """Create a new industry in database"""
     try:
         # Check if industry already exists
-        statement = select(IndustryDB).where(IndustryDB.name.ilike(f"%{industry_data.name}%"))
+        statement = select(Industry).where(Industry.name.ilike(f"%{industry_data.name}%"))
         existing_industry = db.exec(statement).first()
         
         if existing_industry:
             raise HTTPException(status_code=400, detail="Industry already exists")
         
         # Create new industry
-        new_industry = IndustryDB(
+        new_industry = Industry(
             name=industry_data.name,
             is_active=industry_data.is_active
         )
@@ -499,6 +496,7 @@ def get_projects(
     platform: Optional[str] = None,
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
+    is_active: Optional[bool] = True,
     db: Session = Depends(get_db)
 ):
     """Get all projects or filter by query parameters"""
@@ -517,6 +515,8 @@ def get_projects(
         statement = statement.where(ProjectDB.project_environment == environment)
     if analytics_tool:
         statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
+    if is_active is not None:
+        statement = statement.where(ProjectDB.is_active == is_active)
 
     # Sort by creation date descending
     statement = statement.order_by(desc(ProjectDB.created_date))
@@ -588,7 +588,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_platform=project.project_platform,
         project_domain_url=project.project_domain_url,
         project_environment=project.project_environment,
-        project_analytics_tool=project.project_analytics_tool
+        project_analytics_tool=project.project_analytics_tool,
+        is_active=project.is_active
     )
     
     db.add(db_project)
@@ -644,6 +645,8 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         db_project.project_environment = project_update.project_environment
     if project_update.project_analytics_tool is not None:
         db_project.project_analytics_tool = project_update.project_analytics_tool
+    if project_update.is_active is not None:
+        db_project.is_active = project_update.is_active
     
     db.add(db_project)
     db.commit()
@@ -668,28 +671,27 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(project_id: int, db: Session = Depends(get_db)):
-    """Delete a project and its dependent records"""
+    """Soft delete a project by marking it inactive, and delete dependent KPI structured details."""
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        # Step 2: Delete dependent KPI structured details first
+        # Step 2: Delete dependent KPI structured details (optional)
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+
+        # Step 3: Soft delete the project
+        db_project.is_active = False
         db.commit()
 
-        # Step 3: Now delete the project
-        db.delete(db_project)
-        db.commit()
-
-        return {"message": "Project deleted successfully"}
+        return {"message": f"Project ID {project_id} marked as inactive instead of deletion."}
 
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        print(f"Error deleting project {project_id}: {str(e)}")
+        print(f"Error updating project {project_id}: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error while deleting project: {str(e)}"
@@ -1058,3 +1060,77 @@ def get_properties(
             "is_active": prop.is_active
         } for prop in properties]
     }
+    
+@router.get("/api/industries", response_model=Dict, tags=["Metadata"])
+def get_industries(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all industries from database with optional filtering"""
+    statement = select(Industry)  # Use Industry, not IndustryDB
+    
+    if is_active is not None:
+        statement = statement.where(Industry.is_active == is_active)
+    
+    # Get total count first
+    total_industries = db.exec(statement).all()
+    total_count = len(total_industries)
+    
+    # Apply pagination and ordering
+    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
+    industries = db.exec(statement).all()
+    
+    # Format response to match your existing pattern
+    industries_data = []
+    for industry in industries:
+        industries_data.append({
+            "id": industry.id,
+            "name": industry.name
+        })
+    
+    return {"data": industries_data}
+
+@router.post("/api/industries", response_model=Dict, status_code=201, tags=["Metadata"])
+def create_industry(
+    industry_data: Dict,
+    db: Session = Depends(get_db)
+):
+    """Create a new industry in database"""
+    try:
+        # Extract name from the request
+        industry_name = industry_data.get("name")
+        if not industry_name:
+            raise HTTPException(status_code=400, detail="Industry name is required")
+        
+        # Check if industry already exists
+        statement = select(Industry).where(Industry.name.ilike(f"%{industry_name}%"))
+        existing_industry = db.exec(statement).first()
+        
+        if existing_industry:
+            raise HTTPException(status_code=400, detail="Industry already exists")
+        
+        # Create new industry
+        new_industry = Industry(  # Use Industry, not IndustryDB
+            name=industry_name,
+            is_active=True
+        )
+        
+        db.add(new_industry)
+        db.commit()
+        db.refresh(new_industry)
+        
+        return {
+            "id": new_industry.id,
+            "name": new_industry.name
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error creating industry: {str(e)}"
+        )
