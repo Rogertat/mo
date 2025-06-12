@@ -18,6 +18,9 @@ class UserDB(SQLModel, table=True):
     hashed_password: str = Field(max_length=255)
     created_date: datetime = Field(default_factory=datetime.utcnow)
     
+    def __str__(self):
+        return self.name or f"User {self.id}"
+
 class Industry(SQLModel, table=True):
     """Industry table with minimal fields."""
     
@@ -32,6 +35,9 @@ class Industry(SQLModel, table=True):
     
     def __repr__(self) -> str:
         return f"<Industry(id={self.id}, name='{self.name}', active={self.is_active})>"
+
+    def __str__(self):
+        return self.name
 
 class KpiCategoryRequest(SQLModel):
     kpi_category_ids: List[int] = Field(..., description="List of KPI category IDs")
@@ -60,6 +66,9 @@ class ProjectDB(SQLModel, table=True):
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
 
+    def __str__(self):
+        return self.title or f"Project {self.id}"
+
 # Goal model
 class GoalDB(SQLModel, table=True):
     __tablename__ = "goals"
@@ -75,6 +84,9 @@ class GoalDB(SQLModel, table=True):
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="goal")
     kpi_category_kpi_goal_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="goal")
 
+    def __str__(self):
+        return self.name
+
 # KPI Category model
 class KpiCategoryDB(SQLModel, table=True):
     __tablename__ = "kpi_categories"
@@ -88,6 +100,9 @@ class KpiCategoryDB(SQLModel, table=True):
     kpi_category_kpi_mappings: List["MapKpiCategoryKpiDB"] = Relationship(back_populates="kpi_category")
     goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="kpi_category")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="kpi_category")
+
+    def __str__(self):
+        return self.name
 
 # KPI model
 class KpiDB(SQLModel, table=True):
@@ -105,6 +120,9 @@ class KpiDB(SQLModel, table=True):
     goal_kpi_category_kpi_mappings: List["MapGoalKpiCategoryKpiDB"] = Relationship(back_populates="kpi")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="kpi")
 
+    def __str__(self):
+        return self.name
+
 # Type model
 class TypeDB(SQLModel, table=True):
     __tablename__ = "types"
@@ -112,6 +130,9 @@ class TypeDB(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(max_length=255, unique=True, index=True)
     is_active: bool = Field(default=True)
+
+    def __str__(self):
+        return self.name
 
 # Metric model
 class MetricDB(SQLModel, table=True):
@@ -126,6 +147,9 @@ class MetricDB(SQLModel, table=True):
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="metric")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="metric")
 
+    def __str__(self):
+        return self.name
+
 # Dimension model
 class DimensionDB(SQLModel, table=True):
     __tablename__ = "dimensions"
@@ -139,6 +163,9 @@ class DimensionDB(SQLModel, table=True):
     dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="dimension")
     dimension_property_mappings: List["MapDimensionPropertyDB"] = Relationship(back_populates="dimension")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="dimension")
+
+    def __str__(self):
+        return self.name
 
 # EVar model
 class EvarDB(SQLModel, table=True):
@@ -163,6 +190,9 @@ class EvarDB(SQLModel, table=True):
     dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="evar")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="evar")
 
+    def __str__(self):
+        return self.name
+
 # Property model
 class PropertyDB(SQLModel, table=True):
     __tablename__ = "properties"
@@ -184,6 +214,9 @@ class PropertyDB(SQLModel, table=True):
     # Relationships
     dimension_property_mappings: List["MapDimensionPropertyDB"] = Relationship(back_populates="property")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="property")
+
+    def __str__(self):
+        return self.name
 
 # Event model
 class EventDB(SQLModel, table=True):
@@ -213,6 +246,9 @@ class EventDB(SQLModel, table=True):
     # Relationships
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="event")
+
+    def __str__(self):
+        return self.name
 
 # Mapping Tables with Foreign Keys
 
