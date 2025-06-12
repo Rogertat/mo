@@ -565,6 +565,8 @@ const SearchableDropdown = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState("")
+  const [showConfirmation, setShowConfirmation] = useState(false)
+  const [pendingSelection, setPendingSelection] = useState(null)
   const dropdownRef = useRef(null)
   const searchInputRef = useRef(null)
 
@@ -590,26 +592,45 @@ const SearchableDropdown = ({
     }
   }, [isOpen])
 
-  // Filter options based on search term and exclude already selected items
+  // Filter options based on search term - removed the alreadySelected filter
   const filteredOptions = options.filter((option) => {
     const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
+    return matchesSearch && optionValue.trim() !== ""
+  })
 
+  const handleSelect = (option) => {
+    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+    
     // Check if already selected
     const alreadySelected = selectedItems.some(item => {
       const itemValue = typeof item === "string" ? item : (item.name || item.event_name || item.evar_name || item.property_name || "")
       return itemValue === optionValue
     })
 
-    // Filter by search term and exclude already selected
-    const matchesSearch = optionValue.toLowerCase().includes(searchTerm.toLowerCase())
-    return matchesSearch && !alreadySelected && optionValue.trim() !== ""
-  })
+    if (alreadySelected) {
+      setPendingSelection(optionValue)
+      setShowConfirmation(true)
+      setIsOpen(false)
+    } else {
+      onChange(optionValue)
+      setIsOpen(false)
+      setSearchTerm("")
+    }
+  }
 
-  const handleSelect = (option) => {
-    const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
-    onChange(optionValue)
-    setIsOpen(false)
-    setSearchTerm("")
+  const handleConfirmSelection = () => {
+    if (pendingSelection) {
+      onChange(pendingSelection)
+      setPendingSelection(null)
+      setShowConfirmation(false)
+      setSearchTerm("")
+    }
+  }
+
+  const handleCancelSelection = () => {
+    setPendingSelection(null)
+    setShowConfirmation(false)
   }
 
   const handleClear = (e) => {
@@ -735,14 +756,20 @@ const SearchableDropdown = ({
               <>
                 {filteredOptions.map((option, index) => {
                   const optionValue = typeof option === "string" ? option : (option.name || option.event_name || option.evar_name || option.property_name || "")
+                  const isSelected = selectedItems.some(item => {
+                    const itemValue = typeof item === "string" ? item : (item.name || item.event_name || item.evar_name || item.property_name || "")
+                    return itemValue === optionValue
+                  })
                   return (
                     <div
                       key={`option-${index}`}
-                      className="px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0"
+                      className={`px-3 py-1.5 text-xs hover:bg-gray-100 cursor-pointer border-b border-gray-50 last:border-b-0 ${isSelected ? 'bg-blue-50' : ''}`}
                       onClick={() => handleSelect(option)}
                     >
-                      <div className="font-medium truncate" data-id={index + 1}>{optionValue}</div>
-                      {/* Show additional info if available */}
+                      <div className="font-medium truncate" data-id={index + 1}>
+                        {optionValue}
+                        {isSelected && <span className="ml-2 text-blue-600">(Selected)</span>}
+                      </div>
                       {typeof option === "object" && option.description && (
                         <div className="text-xs text-gray-500 mt-0.5 truncate">{option.description}</div>
                       )}
@@ -764,6 +791,32 @@ const SearchableDropdown = ({
               {searchTerm && ` (filtered from ${options.length})`}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Confirmation Dialog */}
+      {showConfirmation && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+            <h3 className="text-lg font-medium mb-2">Confirm Selection</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              The item "{pendingSelection}" is already selected. Do you still want to update this event?
+            </p>
+            <div className="flex justify-end space-x-2">
+              <button
+                onClick={handleCancelSelection}
+                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+              >
+                No
+              </button>
+              <button
+                onClick={handleConfirmSelection}
+                className="px-3 py-1 text-sm bg-blue-500 text-white rounded hover:bg-blue-600"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -5696,7 +5749,7 @@ const ProjectDetailsScreen = () => {
     applySimpleWorksheetStyles(ws, data.length)
 
     // Add the sheet to the workbook
-    //XLSX.utils.book_append_sheet(wb, ws, "props")
+    XLSX.utils.book_append_sheet(wb, ws, "props")
   }
 
   // Fixed createEventsSheet function
