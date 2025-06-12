@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useRef, useCallback } from "react"
-import { useParams, useNavigate } from "@tanstack/react-router"
+import { useParams, useNavigate, useLocation } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { fetchProjects } from "../../api/projectsApi"
 import { projectDetailsRoute } from "../../routes/routes"
@@ -2960,6 +2960,11 @@ const validateSelections = (selectedGoals, selectedCategories, selectedKPIs, sel
 const ProjectDetailsScreen = () => {
   const { projectId } = useParams({ from: projectDetailsRoute.id })
   const navigate = useNavigate()
+  const location = useLocation()
+
+  const navigationState = location.state || {}
+  const hasPreloadedData = navigationState.preloadedData === true
+  const preloadedCompleteDetails = navigationState.completeDetails
 
   // State for API data
   const [goals, setGoals] = useState([])
@@ -3016,6 +3021,211 @@ const ProjectDetailsScreen = () => {
   const areAllKPIsSelected = () => {
     return kpis.length > 0 && selectedKPIs.length === kpis.length
   }
+
+  useEffect(() => {
+    if (hasPreloadedData && preloadedCompleteDetails && preloadedCompleteDetails.details) {
+      console.log('Processing pre-loaded complete details...')
+
+      try {
+        const details = preloadedCompleteDetails.details
+
+        // Process goals
+        if (details.goals && Array.isArray(details.goals)) {
+          const processedGoals = details.goals.map(goal => ({
+            id: goal.goal_id,
+            name: goal.goal_name,
+            goal_name: goal.goal_name
+          }))
+          setSelectedGoals(processedGoals)
+          localStorage.setItem("selectedGoals", JSON.stringify(processedGoals))
+
+          // Process categories and build mapping
+          const allCategories = []
+          const categoryGoalMapping = {}
+          const kpiCategoryMapping = {}
+          const completeData = {}
+
+          details.goals.forEach(goal => {
+            if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
+              goal.kpi_categories.forEach(category => {
+                // Add category with goal association
+                const categoryWithGoal = {
+                  kpi_category_id: category.kpi_category_id,
+                  kpi_category_name: category.kpi_category_name,
+                  name: category.kpi_category_name,
+                  associated_goal_id: goal.goal_id,
+                  unique_id: `${category.kpi_category_id}_${goal.goal_id}`
+                }
+                allCategories.push(categoryWithGoal)
+
+                // Build category-goal mapping
+                categoryGoalMapping[category.kpi_category_id] = goal.goal_id
+                categoryGoalMapping[`${category.kpi_category_id}_${goal.goal_id}`] = goal.goal_id
+
+                // Process KPIs
+                if (category.kpis && Array.isArray(category.kpis)) {
+                  category.kpis.forEach(kpi => {
+                    kpiCategoryMapping[kpi.kpi_id] = category.kpi_category_id
+
+                    // Build complete data structure for each KPI
+                    completeData[kpi.kpi_id] = {
+                      kpi_id: kpi.kpi_id,
+                      kpi_name: kpi.kpi_name,
+                      metrics: {
+                        data: kpi.metrics ? kpi.metrics.map(metric => ({
+                          metric_id: metric.metric_id,
+                          metric_name: metric.metric_name,
+                          name: metric.metric_name,
+                          events: {
+                            data: metric.events ? metric.events.map(event => ({
+                              id: event.event_id,
+                              event_id: event.event_id,
+                              name: event.event_name,
+                              event_name: event.event_name
+                            })) : []
+                          }
+                        })) : []
+                      },
+                      dimensions: {
+                        data: kpi.dimensions ? kpi.dimensions.map(dimension => ({
+                          dimension_id: dimension.dimension_id,
+                          dimension_name: dimension.dimension_name,
+                          name: dimension.dimension_name,
+                          evars: {
+                            data: dimension.evars ? dimension.evars.map(evar => ({
+                              id: evar.evar_id,
+                              evar_id: evar.evar_id,
+                              name: evar.evar_name,
+                              evar_name: evar.evar_name
+                            })) : []
+                          },
+                          properties: {
+                            data: dimension.properties ? dimension.properties.map(prop => ({
+                              id: prop.property_id,
+                              property_id: prop.property_id,
+                              name: prop.property_name,
+                              property_name: prop.property_name
+                            })) : []
+                          }
+                        })) : []
+                      }
+                    }
+                  })
+                }
+              })
+            }
+          })
+
+          // Set all the processed data
+          setSelectedCategories(allCategories)
+          setCategoryGoalMap(categoryGoalMapping)
+          setKpiCategoryMap(kpiCategoryMapping)
+          setCompleteKpiData(completeData)
+
+          // Store in localStorage
+          localStorage.setItem("selectedCategories", JSON.stringify(allCategories))
+          localStorage.setItem("categoryGoalMap", JSON.stringify(categoryGoalMapping))
+          localStorage.setItem("kpiCategoryMap", JSON.stringify(kpiCategoryMapping))
+          localStorage.setItem("completeKpiData", JSON.stringify(completeData))
+
+          // Extract all KPIs, metrics, dimensions, events, evars, props
+          const allKPIs = []
+          const allMetrics = []
+          const allDimensions = []
+          const allEvents = new Set()
+          const allEVars = new Set()
+          const allProps = new Set()
+          const metricKpiMapping = {}
+          const dimensionKpiMapping = {}
+
+          Object.entries(completeData).forEach(([kpiId, kpiData]) => {
+            // Find the original KPI details
+            let kpiDetails = null
+            details.goals.forEach(goal => {
+              goal.kpi_categories?.forEach(category => {
+                const foundKpi = category.kpis?.find(k => k.kpi_id === parseInt(kpiId))
+                if (foundKpi) {
+                  kpiDetails = {
+                    ...foundKpi,
+                    kpi_goal_id: goal.goal_id,
+                    kpi_category_id: category.kpi_category_id
+                  }
+                }
+              })
+            })
+
+            if (kpiDetails) {
+              allKPIs.push({
+                kpi_id: parseInt(kpiId),
+                kpi_name: kpiData.kpi_name,
+                kpi_goal_id: kpiDetails.kpi_goal_id,
+                kpi_category_id: kpiDetails.kpi_category_id
+              })
+            }
+
+            // Process metrics
+            kpiData.metrics.data.forEach(metric => {
+              allMetrics.push(metric)
+              metricKpiMapping[metric.metric_id] = parseInt(kpiId)
+
+              // Collect events
+              metric.events.data.forEach(event => {
+                allEvents.add(event.event_name || event.name)
+              })
+            })
+
+            // Process dimensions
+            kpiData.dimensions.data.forEach(dimension => {
+              allDimensions.push(dimension)
+              dimensionKpiMapping[dimension.dimension_id] = parseInt(kpiId)
+
+              // Collect eVars
+              dimension.evars.data.forEach(evar => {
+                allEVars.add(evar.evar_name || evar.name)
+              })
+
+              // Collect props
+              dimension.properties.data.forEach(prop => {
+                allProps.add(prop.property_name || prop.name)
+              })
+            })
+          })
+
+          // Set all the extracted data
+          setSelectedKPIs(allKPIs)
+          setSelectedMetrics(allMetrics)
+          setSelectedDimensions(allDimensions)
+          setSelectedEvents(Array.from(allEvents))
+          setSelectedEVars(Array.from(allEVars))
+          setSelectedProps(Array.from(allProps))
+          setMetricKpiMap(metricKpiMapping)
+          setDimensionKpiMap(dimensionKpiMapping)
+
+          // Also set the base arrays for display
+          setKpis(allKPIs)
+          setMetrics(allMetrics)
+          setDimensions(allDimensions)
+
+          // Store in localStorage
+          localStorage.setItem("selectedKPIs", JSON.stringify(allKPIs))
+          localStorage.setItem("selectedMetrics", JSON.stringify(allMetrics))
+          localStorage.setItem("selectedDimensions", JSON.stringify(allDimensions))
+          localStorage.setItem("selectedEvents", JSON.stringify(Array.from(allEvents)))
+          localStorage.setItem("selectedEVars", JSON.stringify(Array.from(allEVars)))
+          localStorage.setItem("selectedProps", JSON.stringify(Array.from(allProps)))
+          localStorage.setItem("metricKpiMap", JSON.stringify(metricKpiMapping))
+          localStorage.setItem("dimensionKpiMap", JSON.stringify(dimensionKpiMapping))
+        }
+
+      } catch (error) {
+        console.error('Error processing pre-loaded data:', error)
+        // Optionally show an error message to the user
+        addToast('Error loading saved configuration. Starting fresh.', 'error', 5000)
+        // Reset to normal flow
+        setShowSummary(false)
+      }
+    }
+  }, [hasPreloadedData, preloadedCompleteDetails])
 
   // Fetch goals on component mount
   useEffect(() => {
@@ -3825,6 +4035,12 @@ const ProjectDetailsScreen = () => {
 
       // Make the API call
       const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
+      const savedProjects = JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]')
+      if (!savedProjects.includes(projectId)) {
+        savedProjects.push(projectId)
+        sessionStorage.setItem('lastSavedProjectIds', JSON.stringify(savedProjects))
+      }
+
       // Show success message
       addToast(
         `Project details saved successfully!`,
@@ -3834,7 +4050,7 @@ const ProjectDetailsScreen = () => {
 
       setTimeout(() => {
         navigate({ to: "/projects" })
-      }, 3000);
+      }, 1000);
 
     } catch (error) {
       console.error("Error saving project details:", error)
@@ -6842,7 +7058,7 @@ const ProjectDetailsScreen = () => {
           : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
 
 
-        addToast(message, 'error', 500)
+        addToast(message, 'error', 5000)
         return // Don't proceed to summary
       }
 
