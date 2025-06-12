@@ -1840,7 +1840,7 @@ const SelectionSummary = ({
 
   // Updated addNewDimension function
   const addNewDimension = () => {
-    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim() || !newPropValue.trim()) {
+    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim()) {
       return
     }
 
@@ -1849,7 +1849,7 @@ const SelectionSummary = ({
       dimension_name: newDimensionValue,
       is_custom: true,
       evars: [{ name: newEVarValue, evar_name: newEVarValue, is_custom: false }],
-      properties: [{ name: newPropValue, property_name: newPropValue, is_custom: false }]
+      properties: []
     }
     const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
 
@@ -2596,31 +2596,31 @@ const SelectionSummary = ({
                             className="w-full text-xs"
                               disabled={isLoadingApiEVars}
                             />
-                          <div className="flex items-center gap-0.5 flex-shrink-0">
-                            <button
-                              onClick={addNewDimension}
-                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-                              title="Save"
-                              disabled={!newDimensionValue.trim() || !newEVarValue.trim()}
-                            >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                              </svg>
-                            </button>
-                            <button
-                              onClick={() => {
-                                setAddingDimension(false)
-                                setNewDimensionValue("")
-                                setNewEVarValue("")
-                              }}
-                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                              title="Cancel"
-                            >
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                              </svg>
-                            </button>
-                          </div>
+                            <div className="flex items-center gap-0.5 flex-shrink-0">
+                              <button
+                                onClick={addNewDimension}
+                                className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                title="Save"
+                                disabled={!newDimensionValue.trim() || !newEVarValue.trim()}
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                </svg>
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setAddingDimension(false)
+                                  setNewDimensionValue("")
+                                  setNewEVarValue("")
+                                }}
+                                className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                title="Cancel"
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </div>
                         </div>
                       ) : (
                         <button
