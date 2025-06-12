@@ -13,6 +13,7 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
         projectName: '',
         description: '',
         industry: '',
+        industryId: '', // Add this line
         platform: '',
         domainUrl: '',
         environment: '',
@@ -171,10 +172,20 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
 
     const handleChange = (e) => {
         const { name, value } = e.target;
-        setFormData(prev => ({
-            ...prev,
-            [name]: value
-        }));
+        
+        if (name === 'industry') {
+            const selectedIndustry = industries.find(i => i.name === value);
+            setFormData(prev => ({
+                ...prev,
+                industry: value,
+                industryId: selectedIndustry ? selectedIndustry.id : ''
+            }));
+        } else {
+            setFormData(prev => ({
+                ...prev,
+                [name]: value
+            }));
+        }
 
         // Clear error for this field when user types
         if (errors[name]) {
@@ -223,6 +234,7 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                     projectName: '',
                     description: '',
                     industry: '',
+                    industryId: '',
                     platform: '',
                     domainUrl: '',
                     environment: '',
@@ -386,11 +398,20 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                     >
                                         <option value="">Select Industry</option>
                                         {industries.map(industry => (
-                                            <option key={industry.id} value={industry.name}>
+                                            <option 
+                                                key={industry.id} 
+                                                value={industry.name}
+                                                data-id={industry.id}
+                                            >
                                                 {industry.name}
                                             </option>
                                         ))}
                                     </select>
+                                    <input 
+                                        type="hidden"
+                                        name="industryId"
+                                        value={industries.find(i => i.name === formData.industry)?.id || ''}
+                                    />
                                     {isLoadingDropdowns.industries && (
                                         <div className="absolute right-2 top-2">
                                             {renderLoadingSpinner()}
