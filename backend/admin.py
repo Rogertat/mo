@@ -57,12 +57,15 @@ class UserAdmin(ModelView, model=UserDB):
 class IndustryAdmin(ModelView, model=Industry):
     name = "Industry"
     icon_type = "fa"
-    icon = "fa-building"
+    icon = "fa-plus"
     column_list = [Industry.id, Industry.name, Industry.is_active]
     column_searchable_list = [Industry.name]
     column_sortable_list = [Industry.id, Industry.name]
     column_filters = [Industry.is_active]
     column_default_sort = ("id", True)
+    form_excluded_columns = [
+        "industry_goals"
+    ]
 
 
 # Enhanced Project Admin with new columns and relationships
@@ -106,7 +109,8 @@ class GoalAdmin(ModelView, model=GoalDB):
         "goal_kpi_category_mappings",
         "goal_kpi_category_kpi_mappings",
         "kpi_structured_details",
-        "kpi_category_kpi_goal_mappings"
+        "kpi_category_kpi_goal_mappings",
+        "goal_industries"
     ]
 
 class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
@@ -251,7 +255,7 @@ class EventAdmin(ModelView, model=EventDB):
 class MapGoalIndustryAdmin(ModelView, model=MapGoalIndustryDB):
     name = "Goal-Industry Mapping"
     icon_type = "fa"
-    icon = "fa-link"
+    icon = "fa-plus"
     
     column_list = [
         MapGoalIndustryDB.id,
@@ -503,6 +507,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
     
     column_filters = [MapGoalKpiCategoryKpiDB.is_active]
     column_default_sort = ("created_date", True)
+
 
 # ==============================================================================
 # NEW ADMIN VIEWS FOR EXTENDED TABLES

@@ -2589,3 +2589,21 @@ def add_industries_to_goals(
             status_code=500,
             detail=f"Error creating goal-industry mappings: {str(e)}"
         )
+        
+@router.get("/industries/{industry_id}/goals", response_model=List[Dict], tags=["Goals"])
+def get_goals_by_industry(industry_id: int, db: Session = Depends(get_db)):
+    """
+    Return active goals mapped to the given industry.
+    """
+    # Join MapGoalIndustryDB and GoalDB
+    statement = (
+        select(GoalDB)
+        .join(MapGoalIndustryDB, GoalDB.id == MapGoalIndustryDB.goal_id_bigint)
+        .where(MapGoalIndustryDB.industry_id_bigint == industry_id)
+        .where(GoalDB.is_active == True)
+        .where(MapGoalIndustryDB.is_active == True)
+    )
+
+    goals = db.exec(statement).all()
+    
+    return [{"id": goal.id, "name": goal.name} for goal in goals]
