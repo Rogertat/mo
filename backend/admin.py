@@ -504,6 +504,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
     
     column_filters = [MapGoalKpiCategoryKpiDB.is_active]
     column_default_sort = ("created_date", True)
+    
 
 # ==============================================================================
 # NEW ADMIN VIEWS FOR EXTENDED TABLES
