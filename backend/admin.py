@@ -63,6 +63,9 @@ class IndustryAdmin(ModelView, model=Industry):
     column_sortable_list = [Industry.id, Industry.name]
     column_filters = [Industry.is_active]
     column_default_sort = ("id", True)
+    form_excluded_columns = [
+        "industry_goals"
+    ]
 
 
 # Enhanced Project Admin with new columns and relationships
@@ -504,7 +507,7 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
     
     column_filters = [MapGoalKpiCategoryKpiDB.is_active]
     column_default_sort = ("created_date", True)
-    
+
 
 # ==============================================================================
 # NEW ADMIN VIEWS FOR EXTENDED TABLES
