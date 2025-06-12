@@ -143,6 +143,8 @@ class ProjectBase(BaseModel):
 class ProjectCreate(ProjectBase):
     pass
     is_active: Optional[bool] = True
+    project_industry_id: Optional[int] = None
+
 
 class ProjectUpdate(BaseModel):
     title: Optional[str] = None
