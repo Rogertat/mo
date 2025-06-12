@@ -3299,13 +3299,48 @@ const ProjectDetailsScreen = () => {
 
         // Extract goal IDs from selected goals
         const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
+          
+                console.log('Selected Categories with Goals:', selectedCategories.map(cat => ({
+                  category_id: cat.kpi_category_id,
+                  category_name: cat.kpi_category_name,
+                  associated_goal_id: cat.associated_goal_id
+                })))
 
         if (categoryIds.length > 0 && goalIds.length > 0) {
-          // Use the new endpoint structure
           const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
+                  
+                  console.log('Raw KPIs from API:', fetchedKpis)
+          
+                  // CORRECT FILTERING: Match both category AND goal
+                  const filteredKpis = fetchedKpis.filter(kpi => {
+                    // Find if this KPI matches any selected category-goal combination
+                    const matchesSelectedCategoryGoal = selectedCategories.some(category => {
+                      const categoryMatch = category.kpi_category_id === kpi.kpi_category_id
+                      const goalMatch = category.associated_goal_id === kpi.kpi_goal_id
+                      
+                      if (categoryMatch && goalMatch) {
+                        console.log(`✅ KPI "${kpi.kpi_name}" matches category "${category.kpi_category_name}" (ID: ${category.kpi_category_id}) for goal ${category.associated_goal_id}`)
+                        return true
+                      }
+                      
+                      if (categoryMatch && !goalMatch) {
+                        console.log(`⚠️ KPI "${kpi.kpi_name}" matches category "${category.kpi_category_name}" but wrong goal (KPI goal: ${kpi.kpi_goal_id}, Category goal: ${category.associated_goal_id})`)
+                      }
+                      
+                      return false
+                    })
+                    
+                    return matchesSelectedCategoryGoal
+                  })
+          
+                  console.log('Filtered KPIs:', filteredKpis.map(k => ({
+                    name: k.kpi_name,
+                    category_id: k.kpi_category_id,
+                    goal_id: k.kpi_goal_id
+                  })))
 
           // Transform the response to match our expected format
-          const transformedKpis = fetchedKpis.map(kpi => ({
+                  const transformedKpis = filteredKpis.map(kpi => ({
             kpi_id: kpi.kpi_id,
             kpi_name: kpi.kpi_name,
             is_active: kpi.is_kpi_active,
@@ -3322,6 +3357,8 @@ const ProjectDetailsScreen = () => {
 
           setKpis(transformedKpis)
           setKpiCategoryMap(kpiToCategoryMap)
+          
+                  console.log('Final KPIs set:', transformedKpis.length, 'KPIs')
         }
       } catch (error) {
         console.error("Error fetching KPIs:", error)
@@ -3362,6 +3399,8 @@ const ProjectDetailsScreen = () => {
 
     selectedKPIs.forEach(kpi => {
       const kpiId = kpi.kpi_id
+              kpiCategoryMap[kpi.kpi_id] = kpi.kpi_category_id
+              categoryGoalMap[kpi.kpi_category_id] = kpi.kpi_goal_id
       processedData[kpiId] = {
         kpi_name: kpi.kpi_name,
         kpi_id: kpiId,
@@ -4189,101 +4228,86 @@ const ProjectDetailsScreen = () => {
 
   // Also update your handleCategoryToggle function:
   const handleCategoryToggle = (category) => {
-    console.log('\n=== handleCategoryToggle START ===')
-    console.log('Toggling category:', category)
+            console.log('\n=== Enhanced Category Toggle ===')
+            console.log('Toggling category:', {
+              id: category.kpi_category_id,
+              name: category.kpi_category_name,
+              goal_id: category.associated_goal_id,
+              unique_id: category.unique_id
+            })
 
     let newSelectedCategories
+            const categoryIdentifier = category.unique_id || `${category.kpi_category_id}_${category.associated_goal_id}`
 
-    // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
-    const categoryIdentifier = category.unique_id || category.kpi_category_id
-    console.log('Category identifier:', categoryIdentifier)
-
-    // Check if we're unchecking
+            // Check if we're unchecking by comparing the unique identifier
     const isUnchecking = selectedCategories.some((c) => {
-      const cIdentifier = c.unique_id || c.kpi_category_id
+              const cIdentifier = c.unique_id || `${c.kpi_category_id}_${c.associated_goal_id}`
       return cIdentifier === categoryIdentifier
     })
 
-    console.log('Is unchecking:', isUnchecking)
-    console.log('Current selected categories:', selectedCategories)
-
     if (isUnchecking) {
-      // Remove this category
+              // Remove this specific category-goal combination
       newSelectedCategories = selectedCategories.filter((c) => {
-        const cIdentifier = c.unique_id || c.kpi_category_id
+                const cIdentifier = c.unique_id || `${c.kpi_category_id}_${c.associated_goal_id}`
         return cIdentifier !== categoryIdentifier
       })
 
-      console.log('New selected categories after removal:', newSelectedCategories)
-
-      // Find KPIs that belong to this specific category-goal combination
+              // Remove KPIs that belong to this specific category-goal combination
       const kpisToRemove = selectedKPIs.filter((kpi) => {
-        const kpiCategoryId = kpiCategoryMap[kpi.kpi_id]
-        const associatedGoalId = category.associated_goal_id
-
-        console.log(`Checking KPI ${kpi.kpi_id}: categoryId=${kpiCategoryId}, goalId=${associatedGoalId}`)
-
-        // Check if this KPI belongs to this specific category
-        return kpiCategoryId === category.kpi_category_id
+                return kpi.kpi_category_id === category.kpi_category_id && 
+                       kpi.kpi_goal_id === category.associated_goal_id
       })
 
-      console.log('KPIs to remove:', kpisToRemove)
+              console.log('Removing KPIs:', kpisToRemove.map(k => k.kpi_name))
 
       const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
 
-      // Remove KPIs
+              // Update selected KPIs
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
-        return !kpiIdsToRemove.includes(kpi.kpi_id)
+                return !(kpi.kpi_category_id === category.kpi_category_id && 
+                         kpi.kpi_goal_id === category.associated_goal_id)
       })
 
-      // Remove metrics that belong to removed KPIs
+              // Remove dependent metrics and dimensions
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         const kpiId = metricKpiMap[metric.metric_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
 
-      // Remove dimensions that belong to removed KPIs
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         const kpiId = dimensionKpiMap[dimension.dimension_id]
         return !kpiIdsToRemove.includes(kpiId)
       })
 
-      // Clear events, eVars, and props if no KPIs remain
-      const newSelectedEvents = newSelectedKPIs.length > 0 ? selectedEvents : []
-      const newSelectedEVars = newSelectedKPIs.length > 0 ? selectedEVars : []
-      const newSelectedProps = newSelectedKPIs.length > 0 ? selectedProps : []
-
-      // Update all states
       setSelectedKPIs(newSelectedKPIs)
       setSelectedMetrics(newSelectedMetrics)
       setSelectedDimensions(newSelectedDimensions)
-      setSelectedEvents(newSelectedEvents)
-      setSelectedEVars(newSelectedEVars)
-      setSelectedProps(newSelectedProps)
-
-      // Store updated KPIs in localStorage
+          
+              if (newSelectedKPIs.length === 0) {
+                setSelectedEvents([])
+                setSelectedEVars([])
+                setSelectedProps([])
+              }
+          
       try {
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs))
       } catch (error) {
         console.error("Error storing KPIs in localStorage:", error)
       }
     } else {
-      // Just add this category to selection
+              // Add this category to selection
       newSelectedCategories = [...selectedCategories, category]
-      console.log('Adding category, new selected categories:', newSelectedCategories)
     }
 
-    // Update categories selection
     setSelectedCategories(newSelectedCategories)
 
-    // Store selected categories in localStorage
     try {
       localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories))
     } catch (error) {
       console.error("Error storing categories in localStorage:", error)
     }
 
-    console.log('=== handleCategoryToggle END ===\n')
+            console.log('=== Enhanced Category Toggle End ===\n')
   }
 
   const checkKpiGoalAssociation = (kpiId, goalId) => {
@@ -7264,26 +7288,25 @@ const ProjectDetailsScreen = () => {
               <div className="flex items-center justify-between mb-2 flex-none">
                 <h3 className="font-medium">KPI</h3>
               </div>
-              {/* Add Select All/Deselect All button */}
-
-              {/* Rest of your existing KPI section code... */}
               {isLoadingKpis ? (
                 <p className="text-gray-500 text-sm">Loading KPIs...</p>
               ) : (
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {kpis.map((kpi) => {
-                      const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id)
+                    const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id);
 
-                      // Determine the goal ID for coloring the KPI
-                      const categoryId = kpiCategoryMap[kpi.kpi_id]
-                      const goalIdForColor = categoryId ? categoryGoalMap[categoryId] : null
+                    // Determine the category ID and then the goal ID for coloring
+                    // const categoryId = kpi.kpi_category_id;
+                    // const goalIdForColor = categoryGoalMap[categoryId];
+                    const goalIdForColor = kpi.kpi_goal_id;
+
 
   return (
                         <div
                           key={kpi.kpi_id}
                           data-id={kpi.kpi_id}
-                          className={`flex items-start ${getLeftBorderClass(kpi.unique_id, "kpi", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                        className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, "kpi", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
                         >
                           <input
                             type="checkbox"
@@ -7296,13 +7319,14 @@ const ProjectDetailsScreen = () => {
                             {kpi.kpi_name}
                           </label>
                         </div>
-                      )
+                    );
                     })}
                   </div>
                 </div>
               )}
             </div>
           )}
+
 
           {/* Show Metrics once KPIs are selected */}
           {showMetricsAndDimensions && (
@@ -7318,21 +7342,30 @@ const ProjectDetailsScreen = () => {
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {metrics.map((metric) => {
-                      // const isSelected = selectedMetrics.some((m) => m.metric_id === metric.metric_id)
+                  // FIXED: Proper goal ID determination for metrics
+                  const kpiId = metricKpiMap[metric.metric_id];
+                  let goalIdForColor = null;
+                  
+                  if (kpiId) {
+                    // Find the KPI object to get its goal ID
+                    const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
+                    if (kpiObj && kpiObj.kpi_goal_id) {
+                      goalIdForColor = kpiObj.kpi_goal_id;
+                    } else {
+                      // Fallback to category mapping
+                      const categoryId = kpiCategoryMap[kpiId];
+                      if (categoryId) {
+                        goalIdForColor = categoryGoalMap[categoryId];
+                      }
+                    }
+                  }
 
                       return (
                         <div
-                          key={metric.metric_id || `metric-${metric.metric_name}-${Math.random()}`}
+                      key={metric.metric_id}
                           data-id={metric.metric_id}
-                          className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric")} rounded-r-md my-1 transition-colors duration-150 p-2`}
+                      className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
                         >
-                          {/* <input
-                            type="checkbox"
-                            id={`metric-${metric.metric_id || metric.metric_name}`}
-                            checked={isSelected}
-                            onChange={() => handleMetricToggle(metric)}
-                            className="mt-[2px] mr-2"
-                          /> */}
                           <label
                             htmlFor={`metric-${metric.metric_id || metric.metric_name}`}
                             className="cursor-pointer text-xs"
@@ -7364,13 +7397,29 @@ const ProjectDetailsScreen = () => {
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
                     {dimensions.map((dimension) => {
-                      // const isSelected = selectedDimensions.some((d) => d.dimension_id === dimension.dimension_id)
+                  // FIXED: Proper goal ID determination for dimensions
+                  const kpiId = dimensionKpiMap[dimension.dimension_id];
+                  let goalIdForColor = null;
+                  
+                  if (kpiId) {
+                    // Find the KPI object to get its goal ID
+                    const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
+                    if (kpiObj && kpiObj.kpi_goal_id) {
+                      goalIdForColor = kpiObj.kpi_goal_id;
+                    } else {
+                      // Fallback to category mapping
+                      const categoryId = kpiCategoryMap[kpiId];
+                      if (categoryId) {
+                        goalIdForColor = categoryGoalMap[categoryId];
+                      }
+                    }
+                  }
 
                       return (
                         <div
                           key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`}
                           data-id={dimension.dimension_id}
-                          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension")} rounded-r-md my-1 transition-colors duration-150 p-2`}
+                      className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
                         >
                           {/* <input
                             type="checkbox"
