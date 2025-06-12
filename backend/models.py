@@ -483,3 +483,22 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
     updated_date: Optional[datetime] = Field(default=None) 
     is_active: bool = Field(default=True)
     
+class MapGoalIndustryDB(SQLModel, table=True):
+    """Mapping table between Goals and Industries."""
+    
+    __tablename__ = "map_goal_industry"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    goal_id_bigint: int = Field(foreign_key="goals.id", description="Foreign key to goals table")
+    industry_id_bigint: int = Field(foreign_key="industries.id", description="Foreign key to industries table")
+    is_active: bool = Field(default=True, description="Whether this mapping is active")
+    created_date: datetime = Field(
+        default_factory=lambda: datetime.now(pytz.UTC),
+        description="When this mapping was created"
+    )
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<MapGoalIndustryDB(id={self.id}, goal_id={self.goal_id_bigint}, industry_id={self.industry_id_bigint}, active={self.is_active})>"

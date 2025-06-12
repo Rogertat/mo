@@ -35,6 +35,39 @@ class IndustryResponse(BaseModel):
     id: int
     name: str
     is_active: bool = True
+    
+class MapGoalIndustryBase(BaseModel):
+    goal_id_bigint: int = Field(..., description="Goal ID")
+    industry_id_bigint: int = Field(..., description="Industry ID")
+    is_active: Optional[bool] = Field(True, description="Whether the mapping is active")
+
+class MapGoalIndustryCreate(MapGoalIndustryBase):
+    pass
+
+class MapGoalIndustryUpdate(BaseModel):
+    goal_id_bigint: Optional[int] = None
+    industry_id_bigint: Optional[int] = None
+    is_active: Optional[bool] = None
+
+class MapGoalIndustryResponse(MapGoalIndustryBase):
+    id: int
+    created_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
+class GoalIndustryMappingRequest(BaseModel):
+    """Request model for adding industries to goals"""
+    goal_ids: List[int] = Field(..., description="List of goal IDs", min_items=1)
+    industry_ids: List[int] = Field(..., description="List of industry IDs", min_items=1)
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "goal_ids": [1, 2, 3],
+                "industry_ids": [1, 2]
+            }
+        }
 
 class Environment(BaseModel):
     id: int
