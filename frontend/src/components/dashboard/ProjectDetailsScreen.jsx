@@ -852,6 +852,9 @@ const SelectionSummary = ({
   selectedGoals = [],
 }) => {
   // State to track which cards are in edit mode
+  const [editModeCards, setEditModeCards] = useState({})
+
+  // Card-specific state for storing changes during edit mode
   const [cardData, setCardData] = useState({})
   const [apiEvents, setApiEvents] = useState([])
   const [apiEVars, setApiEVars] = useState([])
@@ -929,8 +932,9 @@ const SelectionSummary = ({
       try {
         const props = await fetchProps()
         setApiProps(props)
+        
       } catch (error) {
-        console.error('Error loading API props:', error)
+        
       } finally {
         setIsLoadingApiProps(false)
       }
@@ -1360,6 +1364,72 @@ const SelectionSummary = ({
     setCardData(initialCardData)
   }, [kpis, completeData, events, eVars, props])
 
+  // Toggle edit mode for a specific card
+  const toggleEditMode = (cardId) => {
+    setCurrentCardId(cardId)
+
+    const isCurrentlyEditing = editModeCards[cardId]
+
+    if (!isCurrentlyEditing) {
+      // Entering edit mode - store original data
+      setOriginalCardData(prev => ({
+        ...prev,
+        [cardId]: JSON.parse(JSON.stringify(cardData[cardId])) // Deep copy
+      }))
+    }
+
+    setEditModeCards((prev) => ({
+      ...prev,
+      [cardId]: !prev[cardId],
+    }))
+
+    // Reset all editing states when toggling edit mode
+    setAddingMetric(false)
+    setAddingDimension(false)
+    setNewMetricValue("")
+    setNewEventValue("")
+    setNewDimensionValue("")
+    setNewEVarValue("")
+    setNewPropValue("")
+    setEditingMetricIndex(null)
+    setEditingDimensionIndex(null)
+  }
+
+  const handleCancel = (cardId) => {
+    // Restore original data
+    if (originalCardData[cardId]) {
+      setCardData(prev => ({
+        ...prev,
+        [cardId]: JSON.parse(JSON.stringify(originalCardData[cardId])) // Deep copy
+      }))
+
+      // Remove original data from storage
+      setOriginalCardData(prev => {
+        const updated = { ...prev }
+        delete updated[cardId]
+        return updated
+      })
+    }
+
+    // Turn off edit mode (this will not store original data since we're going from editing to non-editing)
+    setEditModeCards((prev) => ({
+      ...prev,
+      [cardId]: false,
+    }))
+
+    // Reset all editing states
+    setAddingMetric(false)
+    setAddingDimension(false)
+    setNewMetricValue("")
+    setNewEventValue("")
+    setNewDimensionValue("")
+    setNewEVarValue("")
+    setNewPropValue("")
+    setEditingMetricIndex(null)
+    setEditingDimensionIndex(null)
+  }
+
+
   // Update card data for a specific field
   const updateCardData = (cardId, field, value) => {
     setCardData((prev) => {
@@ -1547,6 +1617,7 @@ const SelectionSummary = ({
           completeData: updatedCompleteData
         })
       }
+
 
     } catch (error) {
       console.error("Error saving changes:", error)
@@ -2090,6 +2161,7 @@ const SelectionSummary = ({
 
     return uniqueCards.map((card) => {
       const cardId = `card-${card.id}`
+      const isEditing = editModeCards[cardId] || false
       const cardMetrics = cardData[cardId]?.metrics || []
       const cardDimensions = cardData[cardId]?.dimensions || []
 
@@ -2114,6 +2186,31 @@ const SelectionSummary = ({
                 {card.kpi?.kpi_name || card.kpi?.name || 'No KPI name'}
               </p>
             </div>
+            <div className="flex flex-col items-end self-start mr-12 space-y-2">
+              {isEditing ? (
+                <div className="flex space-x-2">
+                  <button
+                    onClick={() => saveChanges(cardId)}
+                    className="bg-green-500 text-white px-3 py-1 rounded-md text-xs"
+                  >
+                    Save
+                  </button>
+                  <button
+                    onClick={() => handleCancel(cardId)}
+                    className="bg-gray-300 text-gray-700 px-3 py-1 rounded-md text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => toggleEditMode(cardId)}
+                  className="bg-black text-white px-3 py-1 rounded-md text-xs"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Metrics and Events Section */}
@@ -2133,53 +2230,126 @@ const SelectionSummary = ({
                       <React.Fragment key={metric.metric_id || `metric-${index}`}>
                         {/* Metric column */}
                         <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
-                          <input
-                            type="text"
-                            value={metric.name || metric.metric_name || ""}
-                            onChange={(e) => updateMetricName(cardId, index, e.target.value)}
-                            onBlur={() => saveChanges(cardId)}
-                            className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
-                          />
+                          {isEditing && editingMetricIndex === index ? (
+                            <div className="flex items-center w-full pr-2">
+                              <input
+                                type="text"
+                                value={editingMetricValue}
+                                onChange={(e) => setEditingMetricValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveMetricEdit(index);
+                                  if (e.key === 'Escape') cancelMetricEdit();
+                                }}
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
+                                autoFocus
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs">{getDisplayName(metric)}</span>
+                          )}
                         </div>
 
                         {/* Events column */}
+                        {/* Events column */}
                         <div className="flex items-center w-full">
-                          <div className="flex items-center w-full gap-1">
-                            <div className="flex-1 min-w-0">
-                              <SearchableDropdown
-                                value={getCurrentEvent(metric)}
-                                onChange={(value) => updateMetricEvent(cardId, index, value)}
-                                options={availableEvents}
-                                selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
-                                placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
-                                allowClear={true}
-                                className="w-full text-xs"
-                                disabled={isLoadingApiEvents}
-                              />
-                            </div>
-                            <div className="flex items-center gap-0.5 flex-shrink-0">
-                              <button
-                                onClick={() => deleteMetric(cardId, index)}
-                                className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                                title="Delete"
-                              >
-                                <svg
-                                  xmlns="http://www.w3.org/2000/svg"
-                                  className="h-3 w-3"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
+                          {isEditing && editingMetricIndex === index ? (
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
+                                  value={getCurrentEvent(metric)}
+                                  onChange={(value) => updateMetricEvent(index, value)}
+                                  options={availableEvents} // This now includes API events
+                                  selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                                  placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+                                  allowClear={true}
+                                  className="w-full text-xs"
+                                  disabled={isLoadingApiEvents}
+                                />
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
+                                <button
+                                  onClick={() => saveMetricEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                  title="Save"
                                 >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                  />
-                                </svg>
-                              </button>
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </button>
+                                <button
+                                  onClick={cancelMetricEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                  title="Cancel"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          ) : (
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0" data-id={index + 1}>
+                                {metric.events && metric.events.length > 0 ? (
+                                  metric.events.map((event, eventIndex) => (
+                                    <div
+                                      key={`event-${eventIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {event.name || event.event_name || event}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No event</span>
+                                )}
+                              </div>
+                              {isEditing && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => startMetricEdit(index, getDisplayName(metric))}
+                                    className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                    title="Edit"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    onClick={() => deleteMetric(index)}
+                                    className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                    title="Delete"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                      />
+                                    </svg>
+                                  </button>
+                                </div>
+
+                              )}
+                            </div>
+                          )}
                         </div>
                       </React.Fragment>
                     ))
@@ -2188,17 +2358,66 @@ const SelectionSummary = ({
                   )}
 
                   {/* Add New Metric Button */}
-                  <div className="mt-2">
-                    <button
-                      onClick={() => addNewMetric(cardId)}
-                      className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                      </svg>
-                      Add Metric
-                    </button>
-                  </div>
+                  {isEditing && (
+                    <div className="mt-2">
+                      {addingMetric ? (
+                        <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                            value={newMetricValue}
+                            onChange={(e) => setNewMetricValue(e.target.value)}
+                            placeholder="Enter metric name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                          />
+                            <SearchableDropdown
+                            value={newEventValue}
+                            onChange={(value) => setNewEventValue(value)}
+                            options={availableEvents}
+                            selectedItems={cardMetrics.flatMap(m => m.events || []).map(e => e.name || e.event_name || "")}
+                            placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+                            allowClear={true}
+                            className="w-full text-xs"
+                            disabled={isLoadingApiEvents}
+                          />
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
+                            <button
+                              onClick={addNewMetric}
+                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                              title="Save"
+                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingMetric(false)
+                                setNewMetricValue("")
+                                setNewEventValue("")
+                              }}
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                              title="Cancel"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                            onClick={() => setAddingMetric(true)}
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+                          >
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                            </svg>
+                            Add Metric
+                        </button>
+                      )}
+                        </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2219,53 +2438,124 @@ const SelectionSummary = ({
                       <React.Fragment key={dimension.dimension_id || `dimension-${index}`}>
                         {/* Dimension column */}
                         <div className="text-xs list-item list-disc flex justify-between items-center min-h-[24px]">
-                          <input
-                            type="text"
-                            value={dimension.name || dimension.dimension_name || ""}
-                            onChange={(e) => updateDimensionName(cardId, index, e.target.value)}
-                            onBlur={() => saveChanges(cardId)}
-                            className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
-                          />
+                          {isEditing && editingDimensionIndex === index ? (
+                            <div className="flex items-center w-full pr-2">
+                              <input
+                                type="text"
+                                value={editingDimensionValue}
+                                onChange={(e) => setEditingDimensionValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') saveDimensionEdit(index);
+                                  if (e.key === 'Escape') cancelDimensionEdit();
+                                }}
+                                className="border rounded px-1 py-0.5 text-xs flex-1 min-w-0"
+                                autoFocus
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-xs">{getDisplayName(dimension)}</span>
+                          )}
                         </div>
 
                         {/* eVars column */}
                         <div className="flex items-center w-full">
-                          <div className="flex items-center w-full gap-1">
-                            <div className="flex-1 min-w-0">
-                              <SearchableDropdown
-                                value={getCurrentEVar(dimension)}
-                                onChange={(value) => updateDimensionEVar(cardId, index, value)}
-                                options={availableEVars}
-                                selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
-                                placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
-                                allowClear={true}
-                                className="w-full text-xs"
-                                disabled={isLoadingApiEVars}
-                              />
-                            </div>
-                            <div className="flex items-center gap-0.5 flex-shrink-0">
-                              <button
-                                onClick={() => deleteDimension(cardId, index)}
-                                className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                                title="Delete"
-                              >
-                                <svg
-                                  xmlns="http://www.w3.org/2000/svg"
-                                  className="h-3 w-3"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
+                          {isEditing && editingDimensionIndex === index ? (
+                            <div className="flex items-center w-full gap-1">
+                              <div className="flex-1 min-w-0">
+                                <SearchableDropdown
+                                  value={getCurrentEVar(dimension)}
+                                  onChange={(value) => updateDimensionEVar(index, value)}
+                                  options={availableEVars}
+                                  selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+                                  placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+                                  allowClear={true}
+                                  className="w-full text-xs"
+                                  disabled={isLoadingApiEVars}
+                                />
+                              </div>
+                              <div className="flex items-center gap-0.5 flex-shrink-0">
+                                <button
+                                  onClick={() => saveDimensionEdit(index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                  title="Save"
                                 >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                  />
-                                </svg>
-                              </button>
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                  </svg>
+                                </button>
+                                <button
+                                  onClick={cancelDimensionEdit}
+                                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                  title="Cancel"
+                                >
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          ) : (
+                            <div className="flex items-center justify-between w-full">
+                              <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                                {dimension.evars && dimension.evars.length > 0 ? (
+                                  dimension.evars.map((evar, evarIndex) => (
+                                    <div
+                                      key={`evar-${evarIndex}`}
+                                      className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                    >
+                                      {evar.name || evar.evar_name || evar}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-gray-400 text-xs italic">No eVar</span>
+                                )}
+                              </div>
+                              {isEditing && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => startDimensionEdit(index, getDisplayName(dimension))}
+                                    className="text-blue-500 hover:text-blue-700 ml-2 flex-shrink-0 p-1 rounded hover:bg-blue-50"
+                                    title="Edit"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
+                                      />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    onClick={() => deleteDimension(index)}
+                                    className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                    title="Delete"
+                                  >
+                                    <svg
+                                      xmlns="http://www.w3.org/2000/svg"
+                                      className="h-3 w-3"
+                                      fill="none"
+                                      viewBox="0 0 24 24"
+                                      stroke="currentColor"
+                                    >
+                                      <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                      />
+                                    </svg>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </React.Fragment>
                     ))
@@ -2274,17 +2564,66 @@ const SelectionSummary = ({
                   )}
 
                   {/* Add New Dimension Button */}
-                  <div className="mt-2 col-span-2">
-                    <button
-                      onClick={() => addNewDimension(cardId)}
-                      className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                      </svg>
-                      Add Dimension
-                    </button>
-                  </div>
+                  {isEditing && (
+                    <div className="mt-2 col-span-2">
+                      {addingDimension ? (
+                        <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={newDimensionValue}
+                              onChange={(e) => setNewDimensionValue(e.target.value)}
+                            placeholder="Enter dimension name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                          />
+                            <SearchableDropdown
+                              value={newEVarValue}
+                              onChange={(value) => setNewEVarValue(value)}
+                            options={availableEVars}
+                              selectedItems={cardDimensions.flatMap(d => d.evars || []).map(e => e.name || e.evar_name || "")}
+                              placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+                            allowClear={true}
+                            className="w-full text-xs"
+                              disabled={isLoadingApiEVars}
+                            />
+                            <div className="flex items-center gap-0.5 flex-shrink-0">
+                              <button
+                                onClick={addNewDimension}
+                                className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                title="Save"
+                                disabled={!newDimensionValue.trim() || !newEVarValue.trim()}
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                </svg>
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setAddingDimension(false)
+                                  setNewDimensionValue("")
+                                  setNewEVarValue("")
+                                }}
+                                className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                title="Cancel"
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                              </button>
+                            </div>
+                        </div>
+                      ) : (
+                        <button
+                            onClick={() => setAddingDimension(true)}
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+                          >
+                          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                            </svg>
+                            Add Dimension
+                        </button>
+                      )}
+                        </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2293,6 +2632,8 @@ const SelectionSummary = ({
       )
     })
   }
+
+  const isAnyCardEditing = Object.values(editModeCards).some(isEditing => isEditing)
 
   return (
     <div className="p-6">
@@ -2326,8 +2667,8 @@ const SelectionSummary = ({
         <div className="flex space-x-2">
           <button
             onClick={onReset}
-            disabled={isSaving}
-            className={`px-4 py-2 rounded-md ${isSaving
+            disabled={isSaving || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
               ? "bg-red-400 text-gray-600 cursor-not-allowed"
               : "bg-red-600 text-white hover:bg-red-700"
               }`}
@@ -2337,8 +2678,8 @@ const SelectionSummary = ({
 
           <button
             onClick={onSaveAll}
-            disabled={isSaving}
-            className={`px-4 py-2 rounded-md ${isSaving
+            disabled={isSaving || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
               ? "bg-gray-400 text-gray-600 cursor-not-allowed"
               : "bg-green-600 text-white hover:bg-green-700"
               }`}
@@ -2348,8 +2689,8 @@ const SelectionSummary = ({
 
           <button
             onClick={onExport}
-            disabled={isExporting}
-            className={`px-4 py-2 rounded-md ${isExporting
+            disabled={isExporting || isAnyCardEditing}
+            className={`px-4 py-2 rounded-md ${isExporting || isAnyCardEditing
               ? "bg-gray-400 text-gray-600 cursor-not-allowed"
               : "bg-[#000000] text-white hover:bg-gray-800"
               }`}
@@ -2880,7 +3221,6 @@ const ProjectDetailsScreen = () => {
 
         // Extract goal IDs from selected goals
         const goalIds = selectedGoals.map(goal => goal.id).filter(id => id)
-          
 
         if (categoryIds.length > 0 && goalIds.length > 0) {
           const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds)
@@ -2898,6 +3238,7 @@ const ProjectDetailsScreen = () => {
                       }
                       
                       if (categoryMatch && !goalMatch) {
+                        
                       }
                       
                       return false
@@ -2906,6 +3247,7 @@ const ProjectDetailsScreen = () => {
                     return matchesSelectedCategoryGoal
                   })
           
+                  
 
           // Transform the response to match our expected format
                   const transformedKpis = filteredKpis.map(kpi => ({
@@ -2926,6 +3268,7 @@ const ProjectDetailsScreen = () => {
           setKpis(transformedKpis)
           setKpiCategoryMap(kpiToCategoryMap)
           
+                  
         }
       } catch (error) {
         console.error("Error fetching KPIs:", error)
@@ -3444,6 +3787,7 @@ const ProjectDetailsScreen = () => {
             return domId ? parseInt(domId, 10) : null;
           }
         }
+        
 
         if (storedCompleteData[kpiId] && storedCompleteData[kpiId].metrics?.data) {
           for (const metric of storedCompleteData[kpiId].metrics.data) {
@@ -3795,7 +4139,6 @@ const ProjectDetailsScreen = () => {
   // Also update your handleCategoryToggle function:
   const handleCategoryToggle = (category) => {
 
-
     let newSelectedCategories
             const categoryIdentifier = category.unique_id || `${category.kpi_category_id}_${category.associated_goal_id}`
 
@@ -3818,7 +4161,6 @@ const ProjectDetailsScreen = () => {
                        kpi.kpi_goal_id === category.associated_goal_id
       })
 
-                
 
       const kpiIdsToRemove = kpisToRemove.map(k => k.kpi_id)
 
@@ -3867,7 +4209,6 @@ const ProjectDetailsScreen = () => {
       console.error("Error storing categories in localStorage:", error)
     }
 
-              
   }
 
   const checkKpiGoalAssociation = (kpiId, goalId) => {
