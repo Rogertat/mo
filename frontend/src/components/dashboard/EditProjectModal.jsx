@@ -383,7 +383,7 @@ const EditProjectModal = ({ isOpen, onClose, project, onProjectUpdated }) => {
                             {/* Industry */}
                             <div className="w-full md:w-1/2">
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                                    Industry <span className="text-red-500">*</span>
+                                    Industry 
                                 </label>
                                 <div className="relative">
                                     <select
@@ -395,7 +395,7 @@ const EditProjectModal = ({ isOpen, onClose, project, onProjectUpdated }) => {
                                     >
                                         <option value="">Select Industry</option>
                                         {industries.map(industry => (
-                                            <option key={industry.id} value={industry.name}>
+                                            <option disabled key={industry.id} value={industry.name}>
                                                 {industry.name}
                                             </option>
                                         ))}
