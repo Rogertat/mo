@@ -42,6 +42,7 @@ export const createProject = async (projectData) => {
       project_name: projectData.projectName,
       project_description: projectData.description,
       project_industry: projectData.industry,
+      project_industry_id: projectData.industryId, // Ensure industry ID is included
       project_platform: projectData.platform,
       project_domain_url: projectData.domainUrl,
       project_environment: projectData.environment,

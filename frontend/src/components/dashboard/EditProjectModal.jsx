@@ -359,12 +359,13 @@ const EditProjectModal = ({ isOpen, onClose, project, onProjectUpdated }) => {
                         {/* Description */}
                         <div>
                             <label className="block text-sm font-medium text-gray-700 mb-1">
-                                Description <span className="text-red-500">*</span>
+                                Description
                             </label>
                             <textarea
                                 name="description"
                                 value={formData.description}
                                 onChange={handleChange}
+                                maxLength={499}
                                 rows={3}
                                 className={`w-full px-3 py-2 border rounded-md ${errors.description ? 'border-red-500' : 'border-gray-300'}`}
                                 placeholder="Enter project description"
@@ -372,7 +373,10 @@ const EditProjectModal = ({ isOpen, onClose, project, onProjectUpdated }) => {
                             {errors.description && (
                                 <p className="mt-1 text-sm text-red-500">{errors.description}</p>
                             )}
-                            <p className="mt-1 text-xs text-gray-500">Max 500 characters</p>
+                            <div className="flex justify-between items-center mt-1">
+                                <p className="text-xs text-gray-500">Max 500 characters</p>
+                                <p className="text-xs text-gray-500">{formData.description.length}/500</p>
+                            </div>
                         </div>
 
                         <div className="flex gap-4">

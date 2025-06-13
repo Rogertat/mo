@@ -540,7 +540,10 @@ def get_projects(
             'project_platform': project.project_platform,
             'project_domain_url': project.project_domain_url,
             'project_environment': project.project_environment,
-            'project_analytics_tool': project.project_analytics_tool
+            'project_analytics_tool': project.project_analytics_tool,
+            "has_details": project.complete_details is not None,
+            "project_industry_id": project.project_industry_id,
+            "industry_name": project.industry.name if project.industry else None,
         }
         result.append(project_dict)
     
@@ -589,6 +592,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_domain_url=project.project_domain_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
+        project_industry_id=project.project_industry_id,
         is_active=project.is_active
     )
     
@@ -610,7 +614,9 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
         'project_environment': db_project.project_environment,
-        'project_analytics_tool': db_project.project_analytics_tool
+        'project_analytics_tool': db_project.project_analytics_tool,
+        "industry_id": db_project.project_industry_id,
+        "industry_name": db_project.industry.name if db_project.industry else None
     }
 
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
