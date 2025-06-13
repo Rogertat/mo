@@ -3918,11 +3918,11 @@ const ProjectDetailsScreen = () => {
 
       // Make the API call
       const response = await saveProjectCompleteDetails(projectId, completeDetailsData)
-      const savedProjects = JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]')
-      if (!savedProjects.includes(projectId)) {
-        savedProjects.push(projectId)
-        sessionStorage.setItem('lastSavedProjectIds', JSON.stringify(savedProjects))
-      }
+      // const savedProjects = JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]')
+      // if (!savedProjects.includes(projectId)) {
+      //   savedProjects.push(projectId)
+      //   sessionStorage.setItem('lastSavedProjectIds', JSON.stringify(savedProjects))
+      // }
 
       // Show success message
       addToast(

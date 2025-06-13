@@ -32,8 +32,8 @@ const ProjectsTable = ({ projects }) => {
   const handleSelectProject = async (project) => {
     // Check if project has saved data (is_active = true)
     
-    if (JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]').includes(project.id.toString())) {
-    // if (project.owner) {
+    // if (JSON.parse(sessionStorage.getItem('lastSavedProjectIds') || '[]').includes(project.id.toString())) {
+    if (project.has_details) {
       setLoadingProjectId(project.id);
       try {
         // Fetch complete project details
