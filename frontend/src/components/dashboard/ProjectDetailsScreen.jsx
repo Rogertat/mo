@@ -2687,7 +2687,7 @@ const SelectionSummary = ({
               : "bg-green-600 text-white hover:bg-green-700"
               }`}
           >
-            {isSaving ? "Saving..." : "Save All"}
+            {isSaving ? "Saving..." : "Save My Goals"}
           </button>
 
           <button
