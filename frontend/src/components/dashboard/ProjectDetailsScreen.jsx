@@ -3411,7 +3411,7 @@ const ProjectDetailsScreen = () => {
     loadMetricsAndDimensions()
   }, [selectedKPIs])
 
-  const getLeftBorderClass = (itemId, itemType) => {
+  const getLeftBorderClass = (itemId, itemType, contextGoalId) => {
     let goalId
 
     // Determine the parent goal based on the item type
@@ -3434,6 +3434,11 @@ const ProjectDetailsScreen = () => {
         const categoryId = kpiCategoryMap[kpiId]
         goalId = categoryGoalMap[categoryId]
       }
+    }
+
+    // If a contextGoalId is provided, use it instead of the derived goalId
+    if (contextGoalId) {
+      goalId = contextGoalId
     }
 
     // If we found a valid goalId and it has a color in the map
@@ -4078,17 +4083,20 @@ const ProjectDetailsScreen = () => {
 
       // Get associated goal name for display
       const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
-      const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
+  const goalName = associatedGoal ? (associatedGoal.name || associatedGoal.goal_name) : ''
+
+  // Determine the goal ID for coloring the KPI category
+  const goalIdForColor = associatedGoal ? associatedGoal.id : null
 
       return (
         <div
-          key={categoryIdentifier} // Use unique identifier instead of kpi_category_id
+      key={categoryIdentifier}
           data-id={category.kpi_category_id}
-          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+      className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
         >
           <input
             type="checkbox"
-            id={`category-${categoryIdentifier}`} // Use unique identifier
+        id={`category-${categoryIdentifier}`}
             checked={isSelected}
             onChange={() => handleCategoryToggle(category)}
             className="mt-[2px] mr-2"
@@ -4097,14 +4105,13 @@ const ProjectDetailsScreen = () => {
             <div>{category.kpi_category_name}</div>
             {goalName && (
               <div className="text-xs text-gray-500 mt-1">
-                {goalName.substring(0, 50)}{goalName.length > 50 ? '...' : ''}
+            {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
               </div>
             )}
           </label>
         </div>
       )
-    })
-  }
+})}
 
   // Also update your handleCategoryToggle function:
   const handleCategoryToggle = (category) => {
@@ -4219,8 +4226,7 @@ const ProjectDetailsScreen = () => {
 
   // Updated category rendering in the UI to show goal association
   // In your JSX where categories are rendered:
-  {
-    kpiCategories.map((category) => {
+{kpiCategories.map((category) => {
       // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
       const categoryIdentifier = category.unique_id || category.kpi_category_id
 
@@ -4233,15 +4239,18 @@ const ProjectDetailsScreen = () => {
       const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
       const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
 
+  // Determine the goal ID for coloring the KPI category
+  const goalIdForColor = associatedGoal ? associatedGoal.id : null
+
       return (
         <div
-          key={categoryIdentifier} // Use unique identifier instead of kpi_category_id
+      key={categoryIdentifier}
           data-id={category.kpi_category_id}
-          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+      className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
         >
           <input
             type="checkbox"
-            id={`category-${categoryIdentifier}`} // Use unique identifier
+        id={`category-${categoryIdentifier}`}
             checked={isSelected}
             onChange={() => handleCategoryToggle(category)}
             className="mt-[2px] mr-2"
@@ -4250,14 +4259,13 @@ const ProjectDetailsScreen = () => {
             <div>{category.kpi_category_name}</div>
             {goalName && (
               <div className="text-xs text-gray-500 mt-1">
-                {goalName.substring(0, 50)}{goalName.length > 50 ? '...' : ''}
+            {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
               </div>
             )}
           </label>
         </div>
       )
-    })
-  }
+})}
 
   // Updated handleKPIToggle function with localStorage persistence
   const handleKPIToggle = (kpi) => {
@@ -5114,7 +5122,7 @@ const ProjectDetailsScreen = () => {
 
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
-                      // eventName: eventName,
+                      eventName: eventName,
                       eventName: datalayerEventName,
                       structure: structure,
                       paths: new Set(datalayerPath)
@@ -7124,43 +7132,52 @@ const ProjectDetailsScreen = () => {
               ) : (
                 <div className="flex-1 overflow-y-auto cst-scroll-thin">
                   <div className="space-y-2 py-1">
-                    {kpiCategories.map((category) => {
-                      // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
-                      const categoryIdentifier = category.unique_id || category.kpi_category_id
+                    {/* Loop through goals to ensure categories are grouped and colored by their parent goal */}
+                    {goals.map(goal => (
+                      <React.Fragment key={`goal-category-group-${goal.id}`}>
+                        {/* Optional: Display the goal name as a heading for this group of categories */}
+                        {/* {kpiCategories.filter(cat => cat.associated_goal_id === goal.id).length > 0 && (
+                          <h4 className={`font-semibold mt-2 text-${goalColorMap[goal.id]}-700`}>{goal.name || goal.goal_name}</h4>
+                        )} */}
 
+                        {kpiCategories
+                          .filter(category => {
+                            // Filter categories that are associated with the current goal
+                            // This assumes 'category' objects in your state have an 'associated_goal_id' property.
+                            return category.associated_goal_id === goal.id;
+                          })
+                          .map((category) => {
+                            const categoryIdentifier = category.unique_id || category.kpi_category_id;
                       const isSelected = selectedCategories.some((c) => {
-                        const cIdentifier = c.unique_id || c.kpi_category_id
-                        return cIdentifier === categoryIdentifier
-                      })
-
-                      // Get associated goal name for display
-                      const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
-                      const goalName = associatedGoal ? (associatedGoal.name || associatedGoal.goal_name) : ''
+                              const cIdentifier = c.unique_id || c.kpi_category_id;
+                              return cIdentifier === categoryIdentifier;
+                            });
 
                       return (
                         <div
-                          key={categoryIdentifier}  // <-- FIXED: Use unique identifier
+                                key={`${categoryIdentifier}-${goal.id}`} // Use a composite key to ensure uniqueness when a category appears multiple times
                           data-id={category.kpi_category_id}
-                          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                                className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goal.id)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`} // Pass goal.id as contextGoalId
                         >
                           <input
                             type="checkbox"
-                            id={`category-${categoryIdentifier}`}  // <-- FIXED: Use unique identifier
+                                  id={`category-${categoryIdentifier}-${goal.id}`} // Unique ID for checkbox
                             checked={isSelected}
                             onChange={() => handleCategoryToggle(category)}
                             className="mt-[2px] mr-2"
                           />
-                          <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+                                <label htmlFor={`category-${categoryIdentifier}-${goal.id}`} className="cursor-pointer text-xs">
                             <div>{category.kpi_category_name}</div>
-                            {goalName && (
+                                  {/* Display the associated goal name for context */}
                               <div className="text-xs text-gray-500 mt-1">
-                                {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
+                                    Goal: {goal.name || goal.goal_name}
                               </div>
-                            )}
                           </label>
                         </div>
-                      )
+                            );
                     })}
+                      </React.Fragment>
+                    ))}
                   </div>
                 </div>
               )}
@@ -7184,11 +7201,15 @@ const ProjectDetailsScreen = () => {
                     {kpis.map((kpi) => {
                       const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id)
 
+                      // Determine the goal ID for coloring the KPI
+                      const categoryId = kpiCategoryMap[kpi.kpi_id]
+                      const goalIdForColor = categoryId ? categoryGoalMap[categoryId] : null
+
                       return (
                         <div
                           key={kpi.kpi_id}
                           data-id={kpi.kpi_id}
-                          className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, "kpi")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                          className={`flex items-start ${getLeftBorderClass(kpi.unique_id, "kpi", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
                         >
                           <input
                             type="checkbox"
@@ -7250,6 +7271,8 @@ const ProjectDetailsScreen = () => {
                   </div>
                 </div>
               )}
+          
+            
             </div>
           )}
 
