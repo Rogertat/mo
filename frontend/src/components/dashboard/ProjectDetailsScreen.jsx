@@ -564,7 +564,7 @@ const SearchableDropdown = ({
       {/* FIXED: Changed from nested buttons to div with click handler */}
       <div
         onClick={handleMainClick}
-        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 w-full max-w-[140px] h-7 flex items-center justify-between cursor-pointer ${className}`}
+        className={`text-left px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-blue-500 max-w-[200px] h-7 flex items-center justify-between cursor-pointer ${className}`}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
@@ -745,7 +745,9 @@ const SelectionSummary = ({
   isExporting,
   onSaveAll,
   isSaving,
+  setIsSaving,
   projectTitle,
+  projectId,
   onBack,
   onUpdateSelections,
   completeData = {},
@@ -753,6 +755,10 @@ const SelectionSummary = ({
   categoryGoalMap = {},
   kpiCategoryMap = {},
   selectedGoals = [],
+  addToast,
+  navigate,
+  metricKpiMap = {},
+  dimensionKpiMap = {},
 }) => {
   // Initialize all cards in edit mode by default
   const [editModeCards, setEditModeCards] = useState(() => {
@@ -1353,6 +1359,7 @@ const SelectionSummary = ({
     setDeleteItemType("metric")
     setDeleteItemIndex(index)
     setShowDeleteConfirmation(true)
+    setIsDirty(true)
   }
   // Function to handle confirmed metric deletion
   const handleConfirmMetricDeletion = () => {
@@ -1388,6 +1395,7 @@ const SelectionSummary = ({
     setDeleteItemType("dimension")
     setDeleteItemIndex(index)
     setShowDeleteConfirmation(true)
+    setIsDirty(true)
   }
   // Function to handle confirmed dimension deletion
   const handleConfirmDimensionDeletion = () => {
@@ -1424,68 +1432,95 @@ const SelectionSummary = ({
     setDeleteItemIndex(null)
   }
   // Updated addNewMetric function
-  const addNewMetric = () => {
-    if (!currentCardId || !newMetricValue.trim() || !newEventValue.trim()) {
+  const addNewMetric = (cardId) => {
+    const metricValue = newMetricValue[cardId]?.trim()
+    const eventValue = newEventValue[cardId]?.trim()
+    
+    if (!cardId || !metricValue || !eventValue) {
       return
     }
+    
     const newMetric = {
-      name: newMetricValue,
-      metric_name: newMetricValue,
+      name: metricValue,
+      metric_name: metricValue,
       is_custom: true,
-      events: [{ name: newEventValue, event_name: newEventValue, is_custom: false }],
+      events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
     }
-    const updatedMetrics = [...cardData[currentCardId].metrics, newMetric]
-    updateCardData(currentCardId, "metrics", updatedMetrics)
+    
+    const updatedMetrics = [...cardData[cardId].metrics, newMetric]
+    updateCardData(cardId, "metrics", updatedMetrics)
+    
+    // Set isDirty to true when changes are made
+    setIsDirty(true)
+    
     // Immediately update localStorage
     try {
-      const kpiId = currentCardId.replace("card-", "")
-      const updatedCompleteData = { ...completeKpiData }
-      if (updatedCompleteData[kpiId]) {
-        if (!updatedCompleteData[kpiId].metrics) {
-          updatedCompleteData[kpiId].metrics = { data: [] }
+      const kpiId = cardId.replace("card-", "")
+      const storedData = localStorage.getItem("completeKpiData")
+      const completeKpiData = storedData ? JSON.parse(storedData) : {}
+      
+      if (completeKpiData[kpiId]) {
+        if (!completeKpiData[kpiId].metrics) {
+          completeKpiData[kpiId].metrics = { data: [] }
         }
-        updatedCompleteData[kpiId].metrics.data = updatedMetrics
-        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+        completeKpiData[kpiId].metrics.data = updatedMetrics
+        localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData))
       }
     } catch (error) {
       console.error("Error updating localStorage after adding new metric:", error)
     }
-    setAddingMetric(false)
-    setNewMetricValue("")
-    setNewEventValue("")
+    
+    // Clear the form for this specific card
+    setAddingMetric(prev => ({ ...prev, [cardId]: false }))
+    setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
+    setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
   }
-  // Updated addNewDimension function
-  const addNewDimension = () => {
-    if (!currentCardId || !newDimensionValue.trim() || !newEVarValue.trim()) {
+  
+  // Updated addNewDimension function with setIsDirty
+  const addNewDimension = (cardId) => {
+    const dimensionValue = newDimensionValue[cardId]?.trim()
+    const evarValue = newEVarValue[cardId]?.trim()
+    
+    if (!cardId || !dimensionValue || !evarValue) {
       return
     }
+    
     const newDimension = {
-      name: newDimensionValue,
-      dimension_name: newDimensionValue,
+      name: dimensionValue,
+      dimension_name: dimensionValue,
       is_custom: true,
-      evars: [{ name: newEVarValue, evar_name: newEVarValue, is_custom: false }],
+      evars: [{ name: evarValue, evar_name: evarValue, is_custom: false }],
       properties: [],
     }
-    const updatedDimensions = [...cardData[currentCardId].dimensions, newDimension]
-    updateCardData(currentCardId, "dimensions", updatedDimensions)
+    
+    const updatedDimensions = [...cardData[cardId].dimensions, newDimension]
+    updateCardData(cardId, "dimensions", updatedDimensions)
+    
+    // Set isDirty to true when changes are made
+    setIsDirty(true)
+    
     // Immediately update localStorage
     try {
-      const kpiId = currentCardId.replace("card-", "")
-      const updatedCompleteData = { ...completeKpiData }
-      if (updatedCompleteData[kpiId]) {
-        if (!updatedCompleteData[kpiId].dimensions) {
-          updatedCompleteData[kpiId].dimensions = { data: [] }
+      const kpiId = cardId.replace("card-", "")
+      const storedData = localStorage.getItem("completeKpiData")
+      const completeKpiData = storedData ? JSON.parse(storedData) : {}
+      
+      if (completeKpiData[kpiId]) {
+        if (!completeKpiData[kpiId].dimensions) {
+          completeKpiData[kpiId].dimensions = { data: [] }
         }
-        updatedCompleteData[kpiId].dimensions.data = updatedDimensions
-        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData))
+        completeKpiData[kpiId].dimensions.data = updatedDimensions
+        localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData))
       }
     } catch (error) {
       console.error("Error updating localStorage after adding new dimension:", error)
     }
-    setAddingDimension(false)
-    setNewDimensionValue("")
-    setNewEVarValue("")
-    setNewPropValue("")
+    
+    // Clear the form for this specific card
+    setAddingDimension(prev => ({ ...prev, [cardId]: false }))
+    setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
+    setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
+    setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
   }
   // Updated updateMetricEvent function
   const updateMetricEvent = (metricIndex, eventValue) => {
@@ -1593,6 +1628,7 @@ const SelectionSummary = ({
       cancelMetricEdit(cardId)
       return
     }
+    setIsDirty(true)
     const updatedMetrics = [...cardData[cardId].metrics]
     if (typeof updatedMetrics[index] === "object") {
       updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue[cardId] }
@@ -1617,6 +1653,7 @@ const SelectionSummary = ({
       cancelDimensionEdit(cardId)
       return
     }
+    setIsDirty(true)
     const updatedDimensions = [...cardData[cardId].dimensions]
     if (typeof updatedDimensions[index] === "object") {
       updatedDimensions[index] = { ...updatedDimensions[index], name: editingDimensionValue[cardId] }
@@ -1759,15 +1796,15 @@ const SelectionSummary = ({
               <p className="text-black text-sm ml-1">{card.kpi?.kpi_name || card.kpi?.name || "No KPI name"}</p>
             </div>
           </div>
-          <div className="flex justify-between items-start mb-4">
+          {/* <div className="flex justify-between items-start mb-4">
             <div className="flex-1">
               <h3 className="text-lg font-semibold text-gray-800">{card.name}</h3>
               <p className="text-sm text-gray-600">{card.description}</p>
             </div>
-          </div>
+          </div> */}
           {/* Metrics and Events Section */}
           <div className="flex gap-8">
-            <div className="flex flex-col w-[40%] border-r pr-4">
+            <div className="flex flex-col w-1/2 border-r pr-4">
               <div className="mb-4 pl-[20px]">
                 <div className="grid grid-cols-[40%,50%] items-start gap-2">
                   <div>
@@ -1813,7 +1850,7 @@ const SelectionSummary = ({
                                     .map((e) => e.name || e.event_name || "")}
                                   placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
                                   allowClear={true}
-                                  className="w-full text-xs"
+                                  className="w-[200px] text-xs"
                                   disabled={isLoadingApiEvents}
                                 />
                               </div>
@@ -1927,35 +1964,44 @@ const SelectionSummary = ({
                     <div className="text-gray-400 text-xs italic">No metrics added</div>
                   )}
                   {/* Add New Metric Button */}
+
                   {editingMetricIndex[cardId] == null && (
   <div className="mt-2">
-    {addingMetric[cardId] ? (  // Check card-specific state
+    {addingMetric[cardId] ? (
       <div className="flex items-center gap-2">
         <input
           type="text"
-          value={newMetricValue}
-          onChange={(e) => setNewMetricValue(e.target.value)}
+          value={newMetricValue[cardId] || ""}
+          onChange={(e) => setNewMetricValue(prev => ({ ...prev, [cardId]: e.target.value }))}
           placeholder="Enter metric name"
           className="border rounded px-2 py-1 text-xs w-[200px]"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addNewMetric(cardId)
+            if (e.key === "Escape") {
+              setAddingMetric(prev => ({ ...prev, [cardId]: false }))
+              setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
+            }
+          }}
         />
         <SearchableDropdown
-          value={newEventValue}
-          onChange={(value) => setNewEventValue(value)}
+          value={newEventValue[cardId] || ""}
+          onChange={(value) => setNewEventValue(prev => ({ ...prev, [cardId]: value }))}
           options={availableEvents}
           selectedItems={cardMetrics
             .flatMap((m) => m.events || [])
             .map((e) => e.name || e.event_name || "")}
           placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
           allowClear={true}
-          className="w-full text-xs"
+          className="w-[200px] text-xs"
           disabled={isLoadingApiEvents}
         />
         <div className="flex items-center gap-0.5 flex-shrink-0">
           <button
-            onClick={addNewMetric}
+            onClick={() => addNewMetric(cardId)}
             className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
             title="Save"
-            disabled={!newMetricValue.trim() || !newEventValue.trim()}
+            disabled={!newMetricValue[cardId]?.trim() || !newEventValue[cardId]?.trim()}
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -1969,9 +2015,9 @@ const SelectionSummary = ({
           </button>
           <button
             onClick={() => {
-              setAddingMetric(prev => ({ ...prev, [cardId]: false }))  // Update card-specific state
-              setNewMetricValue("")
-              setNewEventValue("")
+              setAddingMetric(prev => ({ ...prev, [cardId]: false }))
+              setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
             }}
             className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
             title="Cancel"
@@ -1995,7 +2041,7 @@ const SelectionSummary = ({
       </div>
     ) : (
       <button
-        onClick={() => setAddingMetric(prev => ({ ...prev, [cardId]: true }))}  // Update card-specific state
+        onClick={() => setAddingMetric(prev => ({ ...prev, [cardId]: true }))}
         className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
       >
         <svg
@@ -2016,7 +2062,7 @@ const SelectionSummary = ({
               </div>
             </div>
             {/* Dimensions, eVars, and Props Section */}
-            <div className="flex flex-col w-[60%]">
+            <div className="flex flex-col w-1/2">
               <div className="mb-4">
                 <div className="grid grid-cols-[45%,45%] items-start gap-2">
                   <div>
@@ -2062,7 +2108,7 @@ const SelectionSummary = ({
                                     .map((e) => e.name || e.evar_name || "")}
                                   placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
                                   allowClear={true}
-                                  className="w-full text-xs"
+                                  className="w-[200px] text-xs"
                                   disabled={isLoadingApiEVars}
                                 />
                               </div>
@@ -2178,89 +2224,99 @@ const SelectionSummary = ({
                   {/* Add New Dimension Button */}
                   {editingDimensionIndex[cardId] == null && (
   <div className="mt-2 col-span-2">
-    {addingDimension[cardId] ? (  // Check card-specific state
+    {addingDimension[cardId] ? (
       <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={newDimensionValue}
-                            onChange={(e) => setNewDimensionValue(e.target.value)}
-                            placeholder="Enter dimension name"
-                            className="border rounded px-2 py-1 text-xs w-[200px]"
-                          />
-                          <SearchableDropdown
-                            value={newEVarValue}
-                            onChange={(value) => setNewEVarValue(value)}
-                            options={availableEVars}
-                            selectedItems={cardDimensions
-                              .flatMap((d) => d.evars || [])
-                              .map((e) => e.name || e.evar_name || "")}
-                            placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
-                            allowClear={true}
-                            className="w-full text-xs"
-                            disabled={isLoadingApiEVars}
-                          />
-                          <div className="flex items-center gap-0.5 flex-shrink-0">
-                            <button
-                              onClick={addNewDimension}
-                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-                              title="Save"
-                              disabled={!newDimensionValue.trim() || !newEVarValue.trim()}
-                            >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                className="h-3 w-3"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                              </svg>
-                            </button>
-                            <button
-          onClick={() => {
-            setAddingDimension(prev => ({ ...prev, [cardId]: false }))  // Update card-specific state
-            setNewDimensionValue("")
-            setNewEVarValue("")
+        <input
+          type="text"
+          value={newDimensionValue[cardId] || ""}
+          onChange={(e) => setNewDimensionValue(prev => ({ ...prev, [cardId]: e.target.value }))}
+          placeholder="Enter dimension name"
+          className="border rounded px-2 py-1 text-xs w-[200px]"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addNewDimension(cardId)
+            if (e.key === "Escape") {
+              setAddingDimension(prev => ({ ...prev, [cardId]: false }))
+              setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
+            }
           }}
-          className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-          title="Cancel"
-        >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                className="h-3 w-3"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={2}
-                                  d="M6 18L18 6M6 6l12 12"
-                                />
-                              </svg>
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-        onClick={() => setAddingDimension(prev => ({ ...prev, [cardId]: true }))}  // Update card-specific state
+        />
+        <SearchableDropdown
+          value={newEVarValue[cardId] || ""}
+          onChange={(value) => setNewEVarValue(prev => ({ ...prev, [cardId]: value }))}
+          options={availableEVars}
+          selectedItems={cardDimensions
+            .flatMap((d) => d.evars || [])
+            .map((e) => e.name || e.evar_name || "")}
+          placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+          allowClear={true}
+          className="w-[200px] text-xs"
+          disabled={isLoadingApiEVars}
+        />
+        <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            onClick={() => addNewDimension(cardId)}
+            className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+            title="Save"
+            disabled={!newDimensionValue[cardId]?.trim() || !newEVarValue[cardId]?.trim()}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-3 w-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+          </button>
+          <button
+            onClick={() => {
+              setAddingDimension(prev => ({ ...prev, [cardId]: false }))
+              setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
+              setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
+            }}
+            className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+            title="Cancel"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-3 w-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+    ) : (
+      <button
+        onClick={() => setAddingDimension(prev => ({ ...prev, [cardId]: true }))}
         className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
       >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            className="h-4 w-4"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                          >
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                          </svg>
-                          Add Dimension
-                        </button>
-                      )}
-                    </div>
-                  )}
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          className="h-4 w-4"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+        </svg>
+        Add Dimension
+      </button>
+    )}
+  </div>
+)}
                 </div>
               </div>
             </div>
@@ -2271,7 +2327,9 @@ const SelectionSummary = ({
   }
   const isAnyCardEditing =
     Object.values(editingMetricIndex).some((idx) => idx !== null && idx !== undefined) ||
-    Object.values(editingDimensionIndex).some((idx) => idx !== null && idx !== undefined)
+    Object.values(editingDimensionIndex).some((idx) => idx !== null && idx !== undefined) ||
+    Object.values(addingMetric).some((adding) => adding === true) ||
+    Object.values(addingDimension).some((adding) => adding === true)
   // --- Add these lines ---
   const [isDirty, setIsDirty] = useState(false)
   const [isValid, setIsValid] = useState(false)
@@ -2280,20 +2338,116 @@ const SelectionSummary = ({
     setIsValid(errors.length === 0)
   }, [goals, categories, kpis, metrics, dimensions])
   const handleEdit = () => setIsDirty(true)
-  const handleSave = () => {
+  const handleSave = async () => {
+    setIsSaving(true)
+    try {
+      // Get the complete KPI data from localStorage which includes all updates
+      const storedCompleteData = localStorage.getItem("completeKpiData")
+      const completeKpiData = storedCompleteData ? JSON.parse(storedCompleteData) : {}
+      
+      // Build the complete details data structure using the stored data
+      const completeDetailsData = {
+        project_title: projectTitle || "Project",
+        goals: goals.map((goal) => {
+          const goalId = goal.id || goal.goal_id
+          
+          return {
+            goal_id: goalId,
+            goal_name: goal.name || goal.goal_name,
+            is_custom: goal.is_custom || false,
+            kpi_categories: categories
+              .filter((cat) => categoryGoalMap[cat.kpi_category_id] === goalId)
+              .map((category) => ({
+                kpi_category_id: category.kpi_category_id,
+                kpi_category_name: category.kpi_category_name,
+                is_custom: category.is_custom || false,
+                kpis: kpis
+                  .filter((kpi) => kpiCategoryMap[kpi.kpi_id] === category.kpi_category_id)
+                  .map((kpi) => {
+                    const kpiId = kpi.kpi_id
+                    
+                    // Get the updated data from completeKpiData if it exists
+                    const storedKpiData = completeKpiData[kpiId] || {}
+                    
+                    // Use stored metrics if available, otherwise use original
+                    const kpiMetrics = storedKpiData.metrics?.data || 
+                      metrics.filter((metric) => metricKpiMap[metric.metric_id] === kpiId)
+                    
+                    // Use stored dimensions if available, otherwise use original
+                    const kpiDimensions = storedKpiData.dimensions?.data || 
+                      dimensions.filter((dimension) => dimensionKpiMap[dimension.dimension_id] === kpiId)
+                    
+                    return {
+                      kpi_id: kpiId,
+                      kpi_name: kpi.kpi_name,
+                      is_custom: kpi.is_custom || false,
+                      metrics: kpiMetrics.map((metric) => ({
+                        metric_id: metric.metric_id || Date.now(),
+                        metric_name: metric.name || metric.metric_name,
+                        is_custom: metric.is_custom || false,
+                        events: (metric.events || []).map((event, index) => ({
+                          event_id: event.event_id || Date.now() + index,
+                          event_name: event.name || event.event_name,
+                          is_custom: event.is_custom || false,
+                        })),
+                      })),
+                      dimensions: kpiDimensions.map((dimension, dimIndex) => ({
+                        dimension_id: dimension.dimension_id || Date.now() + dimIndex * 1000,
+                        dimension_name: dimension.name || dimension.dimension_name,
+                        is_custom: dimension.is_custom || false,
+                        evars: (
+                          Array.isArray(dimension.evars)
+                            ? dimension.evars
+                            : Array.isArray(dimension.evars?.data)
+                              ? dimension.evars.data
+                              : []
+                        ).map((evar, index) => ({
+                          evar_id: evar.evar_id || Date.now() + dimIndex * 1000 + index,
+                          evar_name: evar.name || evar.evar_name,
+                          is_custom: evar.is_custom || false,
+                        })),
+                        properties: (
+                          Array.isArray(dimension.properties)
+                            ? dimension.properties
+                            : Array.isArray(dimension.properties?.data)
+                              ? dimension.properties.data
+                              : []
+                        ).map((prop, index) => ({
+                          property_id: prop.property_id || Date.now() + dimIndex * 2000 + index,
+                          property_name: prop.name || prop.property_name,
+                          is_custom: prop.is_custom || false,
+                        })),
+                      })),
+                    }
+                  }),
+              })),
+          }
+        }),
+      }
+      const cleanedData = completeDetailsData
+    
+    console.log("Sending data to API:", cleanedData) // Debug log
+    
+    // Send to API
+    const response = await saveProjectCompleteDetails(projectId, cleanedData)
+    
+    // Show success message
+    addToast("Project details saved successfully!", "success", 3000)
+    
+    // Reset dirty state
     setIsDirty(false)
-    // Set all editModeCards to false (not editing)
-    setEditModeCards((prev) => {
-      const newState = { ...prev }
-      Object.keys(newState).forEach((k) => {
-        newState[k] = false
-      })
-      return newState
-    })
-    // Re-run validation to update isValid
-    const errors = validateSelections(goals, categories, kpis, metrics, dimensions)
-    setIsValid(errors.length === 0)
+    
+    // Navigate after a delay
+    setTimeout(() => {
+      navigate({ to: "/projects" })
+    }, 1000)
+  } catch (error) {
+    console.error("Error saving project details:", error)
+    addToast(`Failed to save project details: ${error.message}`, "error", 5000)
+  } finally {
+    setIsSaving(false)
   }
+}
   // --- End add ---
   // --- Add: Ensure Download XDR is enabled after initial load if valid ---
   useEffect(() => {
@@ -5777,7 +5931,9 @@ const ProjectDetailsScreen = () => {
         isExporting={isExporting}
         onSaveAll={handleSaveAll}
         isSaving={isSaving}
+        setIsSaving={setIsSaving}
         projectTitle={project.title}
+        projectId={projectId}
         onBack={toggleSummary}
         onUpdateSelections={handleUpdateSelections}
         completeData={completeKpiData}
@@ -5785,6 +5941,8 @@ const ProjectDetailsScreen = () => {
         // Add these mapping props:
         categoryGoalMap={categoryGoalMap}
         kpiCategoryMap={kpiCategoryMap}
+        addToast={addToast}
+        navigate={navigate}
       />
     )
   }
