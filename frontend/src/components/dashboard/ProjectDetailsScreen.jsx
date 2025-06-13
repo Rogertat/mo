@@ -1928,90 +1928,90 @@ const SelectionSummary = ({
                   )}
                   {/* Add New Metric Button */}
                   {editingMetricIndex[cardId] == null && (
-                    <div className="mt-2">
-                      {addingMetric ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={newMetricValue}
-                            onChange={(e) => setNewMetricValue(e.target.value)}
-                            placeholder="Enter metric name"
-                            className="border rounded px-2 py-1 text-xs w-[200px]"
-                          />
-                          <SearchableDropdown
-                            value={newEventValue}
-                            onChange={(value) => setNewEventValue(value)}
-                            options={availableEvents}
-                            selectedItems={cardMetrics
-                              .flatMap((m) => m.events || [])
-                              .map((e) => e.name || e.event_name || "")}
-                            placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
-                            allowClear={true}
-                            className="w-full text-xs"
-                            disabled={isLoadingApiEvents}
-                          />
-                          <div className="flex items-center gap-0.5 flex-shrink-0">
-                            <button
-                              onClick={addNewMetric}
-                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-                              title="Save"
-                              disabled={!newMetricValue.trim() || !newEventValue.trim()}
-                            >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                className="h-3 w-3"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                              </svg>
-                            </button>
-                            <button
-                              onClick={() => {
-                                setAddingMetric(false)
-                                setNewMetricValue("")
-                                setNewEventValue("")
-                              }}
-                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                              title="Cancel"
-                            >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                className="h-3 w-3"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                              >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={2}
-                                  d="M6 18L18 6M6 6l12 12"
-                                />
-                              </svg>
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => setAddingMetric(true)}
-                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-                        >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            className="h-4 w-4"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                          >
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                          </svg>
-                          Add Metric
-                        </button>
-                      )}
-                    </div>
-                  )}
+  <div className="mt-2">
+    {addingMetric[cardId] ? (  // Check card-specific state
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={newMetricValue}
+          onChange={(e) => setNewMetricValue(e.target.value)}
+          placeholder="Enter metric name"
+          className="border rounded px-2 py-1 text-xs w-[200px]"
+        />
+        <SearchableDropdown
+          value={newEventValue}
+          onChange={(value) => setNewEventValue(value)}
+          options={availableEvents}
+          selectedItems={cardMetrics
+            .flatMap((m) => m.events || [])
+            .map((e) => e.name || e.event_name || "")}
+          placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+          allowClear={true}
+          className="w-full text-xs"
+          disabled={isLoadingApiEvents}
+        />
+        <div className="flex items-center gap-0.5 flex-shrink-0">
+          <button
+            onClick={addNewMetric}
+            className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+            title="Save"
+            disabled={!newMetricValue.trim() || !newEventValue.trim()}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-3 w-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+          </button>
+          <button
+            onClick={() => {
+              setAddingMetric(prev => ({ ...prev, [cardId]: false }))  // Update card-specific state
+              setNewMetricValue("")
+              setNewEventValue("")
+            }}
+            className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+            title="Cancel"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-3 w-3"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+    ) : (
+      <button
+        onClick={() => setAddingMetric(prev => ({ ...prev, [cardId]: true }))}  // Update card-specific state
+        className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          className="h-4 w-4"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+        </svg>
+        Add Metric
+      </button>
+    )}
+  </div>
+)}
                 </div>
               </div>
             </div>
@@ -2177,9 +2177,9 @@ const SelectionSummary = ({
                   )}
                   {/* Add New Dimension Button */}
                   {editingDimensionIndex[cardId] == null && (
-                    <div className="mt-2 col-span-2">
-                      {addingDimension ? (
-                        <div className="flex items-center gap-2">
+  <div className="mt-2 col-span-2">
+    {addingDimension[cardId] ? (  // Check card-specific state
+      <div className="flex items-center gap-2">
                           <input
                             type="text"
                             value={newDimensionValue}
@@ -2217,14 +2217,14 @@ const SelectionSummary = ({
                               </svg>
                             </button>
                             <button
-                              onClick={() => {
-                                setAddingDimension(false)
-                                setNewDimensionValue("")
-                                setNewEVarValue("")
-                              }}
-                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                              title="Cancel"
-                            >
+          onClick={() => {
+            setAddingDimension(prev => ({ ...prev, [cardId]: false }))  // Update card-specific state
+            setNewDimensionValue("")
+            setNewEVarValue("")
+          }}
+          className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+          title="Cancel"
+        >
                               <svg
                                 xmlns="http://www.w3.org/2000/svg"
                                 className="h-3 w-3"
@@ -2244,9 +2244,9 @@ const SelectionSummary = ({
                         </div>
                       ) : (
                         <button
-                          onClick={() => setAddingDimension(true)}
-                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-                        >
+        onClick={() => setAddingDimension(prev => ({ ...prev, [cardId]: true }))}  // Update card-specific state
+        className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+      >
                           <svg
                             xmlns="http://www.w3.org/2000/svg"
                             className="h-4 w-4"
