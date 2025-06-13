@@ -824,6 +824,36 @@ const SearchableDropdown = ({
 }
 
 // Complete Updated SelectionSummary Component - REPLACE ENTIRE COMPONENT
+// Confirmation Dialog Component
+const ConfirmationDialog = ({ isOpen, message, onConfirm, onCancel }) => {
+  if (!isOpen) return null;
+  
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+        <h3 className="text-lg font-medium mb-2">Confirm Action</h3>
+        <p className="text-sm text-gray-600 mb-4">
+          {message}
+        </p>
+        <div className="flex justify-end space-x-2">
+          <button
+            onClick={onCancel}
+            className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+          >
+            No
+          </button>
+          <button
+            onClick={onConfirm}
+            className="px-3 py-1 text-sm bg-blue-500 text-white rounded hover:bg-blue-600"
+          >
+            Yes
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const SelectionSummary = ({
   goals,
   categories,
@@ -857,6 +887,11 @@ const SelectionSummary = ({
   const [isLoadingApiEvents, setIsLoadingApiEvents] = useState(false)
   const [isLoadingApiEVars, setIsLoadingApiEVars] = useState(false)
   const [isLoadingApiProps, setIsLoadingApiProps] = useState(false)
+
+  // State for confirmation dialog
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false)
+  const [deleteItemType, setDeleteItemType] = useState('')
+  const [deleteItemIndex, setDeleteItemIndex] = useState(null)
 
   // State for inline editing
   const [editingMetricIndex, setEditingMetricIndex] = useState(null)
@@ -1741,10 +1776,20 @@ const SelectionSummary = ({
     }
   }
 
-  // Updated deleteMetric function
+  // Updated deleteMetric function to show confirmation dialog
   const deleteMetric = (index) => {
     if (!currentCardId) return
-
+    
+    setDeleteItemType('metric')
+    setDeleteItemIndex(index)
+    setShowDeleteConfirmation(true)
+  }
+  
+  // Function to handle confirmed metric deletion
+  const handleConfirmMetricDeletion = () => {
+    if (!currentCardId) return
+    
+    const index = deleteItemIndex
     const updatedMetrics = cardData[currentCardId].metrics.filter((_, i) => i !== index)
     updateCardData(currentCardId, "metrics", updatedMetrics)
 
@@ -1769,12 +1814,24 @@ const SelectionSummary = ({
     } catch (error) {
       console.error("Error updating localStorage after metric deletion:", error)
     }
+    
+    setShowDeleteConfirmation(false)
   }
 
-  // Updated deleteDimension function
+  // Updated deleteDimension function to show confirmation dialog
   const deleteDimension = (index) => {
     if (!currentCardId) return
-
+    
+    setDeleteItemType('dimension')
+    setDeleteItemIndex(index)
+    setShowDeleteConfirmation(true)
+  }
+  
+  // Function to handle confirmed dimension deletion
+  const handleConfirmDimensionDeletion = () => {
+    if (!currentCardId) return
+    
+    const index = deleteItemIndex
     const updatedDimensions = cardData[currentCardId].dimensions.filter((_, i) => i !== index)
     updateCardData(currentCardId, "dimensions", updatedDimensions)
 
@@ -1799,6 +1856,15 @@ const SelectionSummary = ({
     } catch (error) {
       console.error("Error updating localStorage after dimension deletion:", error)
     }
+    
+    setShowDeleteConfirmation(false)
+  }
+  
+  // Function to handle cancel deletion
+  const handleCancelDeletion = () => {
+    setShowDeleteConfirmation(false)
+    setDeleteItemType('')
+    setDeleteItemIndex(null)
   }
 
   // Updated addNewMetric function
@@ -2648,6 +2714,14 @@ const SelectionSummary = ({
 
   return (
     <div className="p-6">
+      {/* Confirmation Dialog */}
+      <ConfirmationDialog
+        isOpen={showDeleteConfirmation}
+        message={`Are you sure you want to delete this ${deleteItemType}?`}
+        onConfirm={deleteItemType === 'metric' ? handleConfirmMetricDeletion : handleConfirmDimensionDeletion}
+        onCancel={handleCancelDeletion}
+      />
+      
       <div className="flex justify-between items-center mb-4">
         {/* Left side: Back button and title */}
         <div className="flex items-center">
@@ -7060,7 +7134,7 @@ const ProjectDetailsScreen = () => {
                 clipRule="evenodd"
               />
             </svg>
-          </button>
+            </button>
           <div>
             <h1 className="text-2xl font-bold">{project?.title || "Project Details"}</h1>
             <p className="text-gray-600">{project?.description}</p>
@@ -7078,13 +7152,13 @@ const ProjectDetailsScreen = () => {
       <div className="bg-white p-6 rounded-md shadow-sm mb-6 flex flex-col h-[75vh]">
         <div className="flex items-center justify-between border-b pb-4 mb-6">
           <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
-          <button
+            <button
             onClick={toggleSummary}
             className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
-          >
+            >
             {showSummary ? "Back" : "Preview"}
-          </button>
-        </div>
+            </button>
+          </div>
 
         {/* Grid layout for selection columns - using flex-1 to take remaining space */}
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
@@ -7115,7 +7189,7 @@ const ProjectDetailsScreen = () => {
                         <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
                           {goal.name}
                         </label>
-                      </div>
+        </div>
                     )
                   })}
                 </div>
@@ -7173,8 +7247,8 @@ const ProjectDetailsScreen = () => {
                                     Goal: {goal.name || goal.goal_name}
                               </div>
                           </label>
-                        </div>
-                            );
+      </div>
+    );
                     })}
                       </React.Fragment>
                     ))}
@@ -7205,7 +7279,7 @@ const ProjectDetailsScreen = () => {
                       const categoryId = kpiCategoryMap[kpi.kpi_id]
                       const goalIdForColor = categoryId ? categoryGoalMap[categoryId] : null
 
-                      return (
+  return (
                         <div
                           key={kpi.kpi_id}
                           data-id={kpi.kpi_id}
