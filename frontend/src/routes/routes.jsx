@@ -10,6 +10,8 @@ import {
 import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
+import Register from '../components/auth/Register';
+import AuthPage from '../components/auth/AuthPage';
 import ProjectsListing from '../components/dashboard/ProjectsListing';
 import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
@@ -30,7 +32,14 @@ const appLayoutRoute = createRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  component: Login, // Use Login component directly
+  component: AuthPage, // Use AuthPage for combined login/register
+});
+
+// Register route (public) directly under root
+const registerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/register',
+  component: Register,
 });
 
 // Dashboard route under appLayout
@@ -56,6 +65,7 @@ const projectDetailsRoute = createRoute({
 // Route tree with proper nesting
 const routeTree = rootRoute.addChildren([
   loginRoute,
+  registerRoute,
   appLayoutRoute.addChildren([
     dashboardRoute,
     projectsRoute,

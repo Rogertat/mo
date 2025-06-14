@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, Link } from '@tanstack/react-router';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -8,7 +8,7 @@ const loginSchema = z.object({
   rememberMe: z.boolean().optional(),
 });
 
-const Login = () => {
+const Login = ({ hideBrand = false, hideSwitch = false, onSignupClick }) => {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -90,16 +90,13 @@ const Login = () => {
   return (
     <div className="flex min-h-screen">
       {/* Left Panel - Blue Background */}
-      <div className="hidden md:flex md:w-1/2 bg-indigo-800 justify-center items-center">
-        <div className="text-white text-4xl font-bold px-10">
-          Xelera
-        </div>
-      </div>
+     
       
       {/* Right Panel - Login Form */}
-      <div className="w-full md:w-1/2 flex items-center justify-center p-6">
+      <div className="w-full  flex items-center justify-center p-6">
         <div className="w-full max-w-md">
-          <h1 className="text-3xl font-bold text-gray-800 mb-10">Welcome back</h1>
+          <h1 className="text-3xl font-bold text-gray-800 mb-2">Welcome back To Xelera!</h1>
+          <p className="font-italics mb-8 text-sm">Track user signups effortlessly with real-time analytics. <br/>Gain insights into conversion rates, sources, and user behavior at every stage.</p>
           
           {loginError && (
             <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
@@ -117,6 +114,7 @@ const Login = () => {
                 className="w-full px-4 py-3 border rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 value={formData.email}
                 onChange={handleChange}
+                autoFocus={false}
               />
               {errors.email && (
                 <div className="text-red-500 text-sm mt-1">
@@ -135,6 +133,7 @@ const Login = () => {
                   className="w-full px-4 py-3 border rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   value={formData.password}
                   onChange={handleChange}
+                  autoFocus={false}
                 />
                 <button
   type="button"
@@ -197,14 +196,14 @@ const Login = () => {
           </form>
           
           {/* Divider */}
-          <div className="flex items-center justify-center my-8">
+          {/* <div className="flex items-center justify-center my-8">
             <div className="border-t border-gray-300 flex-grow"></div>
             <div className="mx-4 text-gray-500">Or</div>
             <div className="border-t border-gray-300 flex-grow"></div>
-          </div>
+          </div> */}
           
           {/* SSO Login Button (disabled) */}
-          <button
+          {/* <button
             type="button"
             className="w-full flex items-center justify-center py-3 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-gray-700 hover:bg-gray-50 opacity-50 cursor-not-allowed"
             disabled
@@ -213,12 +212,17 @@ const Login = () => {
               <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-11.25a.75.75 0 00-1.5 0v2.5h-2.5a.75.75 0 000 1.5h2.5v2.5a.75.75 0 001.5 0v-2.5h2.5a.75.75 0 000-1.5h-2.5v-2.5z" clipRule="evenodd" />
             </svg>
             Login with SSO
-          </button>
+          </button> */}
           
           {/* Sign Up Link (Disabled) */}
-          <div className="text-center mt-6 text-gray-500">
-            Don't have an account? <span className="text-gray-500 cursor-not-allowed">Sign up</span>
-          </div>
+          {onSignupClick && (
+            <div className="text-center mt-6 text-gray-500">
+              Don't have an account?{' '}
+              <button type="button" className="text-emerald-600 hover:underline" onClick={onSignupClick}>
+                Sign up
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
