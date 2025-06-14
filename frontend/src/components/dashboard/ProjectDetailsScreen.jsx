@@ -1450,12 +1450,7 @@ const SelectionSummary = ({
       events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
     }
 
-    const updatedMetrics = [...cardData[cardId].metrics]
-    if (typeof updatedMetrics[index] === "object") {
-      updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue[cardId] }
-    } else {
-      updatedMetrics[index] = editingMetricValue[cardId]
-    }
+    const updatedMetrics = [...cardData[cardId].metrics, newMetric]
     updateCardData(cardId, "metrics", updatedMetrics)
 
     // Set isDirty to true when changes are made
