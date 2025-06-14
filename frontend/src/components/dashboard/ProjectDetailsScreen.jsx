@@ -2717,6 +2717,7 @@ const ProjectDetailsScreen = () => {
   const [relationshipDataCache, setRelationshipDataCache] = useState({})
   const [isSaving, setIsSaving] = useState(false)
   // Fetch project data
+  const [noIndustryId, setNoIndustryId] = useState(false)
   const { data: projects = [], isLoading: isLoadingProjects } = useQuery({
     queryKey: ["projects"],
     queryFn: fetchProjects,
@@ -2919,9 +2920,10 @@ const ProjectDetailsScreen = () => {
           console.error("No industry ID available for the project")
           setGoals([])
           setIsLoadingGoals(false)
+          setNoIndustryId(true)
           return
         }
-        
+        setNoIndustryId(false)
         const fetchedGoals = await fetchGoals(industryId)
         setGoals(fetchedGoals)
         // Define professional colors for left border indicators
@@ -4642,7 +4644,7 @@ const ProjectDetailsScreen = () => {
                   const structure = buildObjectFromPaths(datalayerPath)
                   if (!eventMap.has(whereWhenToSet)) {
                     eventMap.set(whereWhenToSet, {
-                      eventName: eventName,
+                      // eventName: eventName,
                       eventName: datalayerEventName,
                       structure: structure,
                       paths: new Set(datalayerPath)
@@ -5977,257 +5979,258 @@ const ProjectDetailsScreen = () => {
       </div>
       {/* Selection Form - Using flex for proper height distribution */}
       <div className="bg-white p-6 rounded-md shadow-sm mb-6 flex flex-col h-[75vh]">
-        <div className="flex items-center justify-between border-b pb-4 mb-6">
-          <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
-          <button
-            onClick={toggleSummary}
-            className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
-          >
-            {showSummary ? "Back" : "Preview"}
-          </button>
-        </div>
-        {/* Grid layout for selection columns - using flex-1 to take remaining space */}
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
-          {/* Goal Selection - Properly constrained height */}
-          <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-            <h3 className="font-medium mb-2 flex-none">Goal</h3>
-            {isLoadingGoals ? (
-              <p className="text-gray-500 text-sm">Loading goals...</p>
-            ) : (
-              <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                <div className="space-y-2 py-1">
-                  {goals.map((goal) => {
-                    const isSelected = selectedGoals.some((g) => g.id === goal.id)
-                    return (
-                      <div
-                        key={goal.id}
-                        data-id={goal.id}
-                        className={`flex items-start ${getLeftBorderClass(goal.id, "goal")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-                      >
-                        <input
-                          type="checkbox"
-                          id={`goal-${goal.id}`}
-                          checked={isSelected}
-                          onChange={() => handleGoalToggle(goal)}
-                          className="mt-[2px] mr-2"
-                        />
-                        <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
-                          {goal.name}
-                        </label>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
+        {noIndustryId ? (
+          <div className="flex flex-1 items-center justify-center h-full">
+            <p className="text-gray-500 text-sm italic">No Goal Mapping is available for this project</p>
           </div>
-          {/* KPI Category Selection - only show if goals selected */}
-          {showKpiCategories && (
-            <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-              <h3 className="font-medium mb-2 flex-none">KPI Category</h3>
-              {isLoadingCategories ? (
-                <p className="text-gray-500 text-sm">Loading categories...</p>
-              ) : (
-                <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                  <div className="space-y-2 py-1">
-                    {/* Loop through goals to ensure categories are grouped and colored by their parent goal */}
-                    {goals.map(goal => (
-                      <React.Fragment key={`goal-category-group-${goal.id}`}>
-                        {/* Optional: Display the goal name as a heading for this group of categories */}
-                        {/* {kpiCategories.filter(cat => cat.associated_goal_id === goal.id).length > 0 && (
-                          <h4 className={`font-semibold mt-2 text-${goalColorMap[goal.id]}-700`}>{goal.name || goal.goal_name}</h4>
-                        )} */}
-                        {kpiCategories
-                          .filter(category => {
-                            // Filter categories that are associated with the current goal
-                            // This assumes 'category' objects in your state have an 'associated_goal_id' property.
-                            return category.associated_goal_id === goal.id;
-                          })
-                          .map((category) => {
-                            const categoryIdentifier = category.unique_id || category.kpi_category_id;
-                            const isSelected = selectedCategories.some((c) => {
-                              const cIdentifier = c.unique_id || c.kpi_category_id;
-                              return cIdentifier === categoryIdentifier;
-                            });
-                            return (
-                              <div
-                                key={`${categoryIdentifier}-${goal.id}`} // Use a composite key to ensure uniqueness when a category appears multiple times
-                                data-id={category.kpi_category_id}
-                                className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goal.id)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`} // Pass goal.id as contextGoalId
-                              >
-                                <input
-                                  type="checkbox"
-                                  id={`category-${categoryIdentifier}-${goal.id}`} // Unique ID for checkbox
-                                  checked={isSelected}
-                                  onChange={() => handleCategoryToggle(category)}
-                                  className="mt-[2px] mr-2"
-                                />
-                                <label htmlFor={`category-${categoryIdentifier}-${goal.id}`} className="cursor-pointer text-xs">
-                                  <div>{category.kpi_category_name}</div>
-                                  {/* Display the associated goal name for context */}
-                                  <div className="text-xs text-gray-500 mt-1">
-                                    Goal: {goal.name || goal.goal_name}
+        ) : (
+          <>
+            <div className="flex items-center justify-between border-b pb-4 mb-6">
+              <h2 className="text-sm font-bold">Select KPIs and metrics</h2>
+              <button
+                onClick={toggleSummary}
+                className="bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors"
+              >
+                {showSummary ? "Back" : "Preview"}
+              </button>
+            </div>
+            {/* Grid layout for selection columns - using flex-1 to take remaining space */}
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
+              {/* Goal Selection - Properly constrained height */}
+              <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+                <h3 className="font-medium mb-2 flex-none">Goal</h3>
+                {isLoadingGoals ? (
+                  <p className="text-gray-500 text-sm">Loading goals...</p>
+                ) : (
+                  <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                    <div className="space-y-2 py-1">
+                      {goals.map((goal) => {
+                        const isSelected = selectedGoals.some((g) => g.id === goal.id)
+                        return (
+                          <div
+                            key={goal.id}
+                            data-id={goal.id}
+                            className={`flex items-start ${getLeftBorderClass(goal.id, "goal")} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                          >
+                            <input
+                              type="checkbox"
+                              id={`goal-${goal.id}`}
+                              checked={isSelected}
+                              onChange={() => handleGoalToggle(goal)}
+                              className="mt-[2px] mr-2"
+                            />
+                            <label htmlFor={`goal-${goal.id}`} className="cursor-pointer text-xs">
+                              {goal.name}
+                            </label>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {/* KPI Category Selection - only show if goals selected */}
+              {showKpiCategories && (
+                <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+                  <h3 className="font-medium mb-2 flex-none">KPI Category</h3>
+                  {isLoadingCategories ? (
+                    <p className="text-gray-500 text-sm">Loading categories...</p>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                      <div className="space-y-2 py-1">
+                        {/* Loop through goals to ensure categories are grouped and colored by their parent goal */}
+                        {goals.map(goal => (
+                          <React.Fragment key={`goal-category-group-${goal.id}`}>
+                            {/* Optional: Display the goal name as a heading for this group of categories */}
+                            {/* {kpiCategories.filter(cat => cat.associated_goal_id === goal.id).length > 0 && (
+                              <h4 className={`font-semibold mt-2 text-${goalColorMap[goal.id]}-700`}>{goal.name || goal.goal_name}</h4>
+                            )} */}
+                            {kpiCategories
+                              .filter(category => {
+                                // Filter categories that are associated with the current goal
+                                // This assumes 'category' objects in your state have an 'associated_goal_id' property.
+                                return category.associated_goal_id === goal.id;
+                              })
+                              .map((category) => {
+                                const categoryIdentifier = category.unique_id || category.kpi_category_id;
+                                const isSelected = selectedCategories.some((c) => {
+                                  const cIdentifier = c.unique_id || c.kpi_category_id;
+                                  return cIdentifier === categoryIdentifier;
+                                });
+                                return (
+                                  <div
+                                    key={`${categoryIdentifier}-${goal.id}`} // Use a composite key to ensure uniqueness when a category appears multiple times
+                                    data-id={category.kpi_category_id}
+                                    className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goal.id)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`} // Pass goal.id as contextGoalId
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      id={`category-${categoryIdentifier}-${goal.id}`} // Unique ID for checkbox
+                                      checked={isSelected}
+                                      onChange={() => handleCategoryToggle(category)}
+                                      className="mt-[2px] mr-2"
+                                    />
+                                    <label htmlFor={`category-${categoryIdentifier}-${goal.id}`} className="cursor-pointer text-xs">
+                                      <div>{category.kpi_category_name}</div>
+                                      {/* Display the associated goal name for context */}
+                                      <div className="text-xs text-gray-500 mt-1">
+                                        Goal: {goal.name || goal.goal_name}
+                                      </div>
+                                    </label>
                                   </div>
-                                </label>
-                              </div>
-                            );
-                          })}
-                      </React.Fragment>
-                    ))}
-                  </div>
+                                );
+                              })}
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {/* KPI Selection - only show if categories selected */}
-          {showKpis && (
-            <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
-              <div className="flex items-center justify-between mb-2 flex-none">
-                <h3 className="font-medium">KPI</h3>
-              </div>
-              {isLoadingKpis ? (
-                <p className="text-gray-500 text-sm">Loading KPIs...</p>
-              ) : (
-                <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                  <div className="space-y-2 py-1">
-                    {kpis.map((kpi) => {
-                      const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id);
-                      // Determine the category ID and then the goal ID for coloring
-                      // const categoryId = kpi.kpi_category_id;
-                      // const goalIdForColor = categoryGoalMap[categoryId];
-                      const goalIdForColor = kpi.kpi_goal_id;
-                      return (
-                        <div
-                          key={kpi.kpi_id}
-                          data-id={kpi.kpi_id}
-                          className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, "kpi", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-                        >
-                          <input
-                            type="checkbox"
-                            id={`kpi-${kpi.kpi_id}`}
-                            checked={isSelected}
-                            onChange={() => handleKPIToggle(kpi)}
-                            className="mt-[2px] mr-2"
-                          />
-                          <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
-                            {kpi.kpi_name}
-                          </label>
-                        </div>
-                      );
-                    })}
+              {/* KPI Selection - only show if categories selected */}
+              {showKpis && (
+                <div className="md:col-span-1 border-r pr-4 flex flex-col overflow-hidden">
+                  <div className="flex items-center justify-between mb-2 flex-none">
+                    <h3 className="font-medium">KPI</h3>
                   </div>
+                  {isLoadingKpis ? (
+                    <p className="text-gray-500 text-sm">Loading KPIs...</p>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                      <div className="space-y-2 py-1">
+                        {kpis.map((kpi) => {
+                          const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id);
+                          // Determine the category ID and then the goal ID for coloring
+                          // const categoryId = kpi.kpi_category_id;
+                          // const goalIdForColor = categoryGoalMap[categoryId];
+                          const goalIdForColor = kpi.kpi_goal_id;
+                          return (
+                            <div
+                              key={kpi.kpi_id}
+                              data-id={kpi.kpi_id}
+                              className={`flex items-start ${getLeftBorderClass(kpi.kpi_id, "kpi", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+                            >
+                              <input
+                                type="checkbox"
+                                id={`kpi-${kpi.kpi_id}`}
+                                checked={isSelected}
+                                onChange={() => handleKPIToggle(kpi)}
+                                className="mt-[2px] mr-2"
+                              />
+                              <label htmlFor={`kpi-${kpi.kpi_id}`} className="cursor-pointer text-xs">
+                                {kpi.kpi_name}
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {/* Show Metrics once KPIs are selected */}
-          {showMetricsAndDimensions && (
-            <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
-              <div className="flex items-center justify-between mb-2 flex-none">
-                <h3 className="font-medium">Metrics</h3>
-              </div>
-              {isLoadingMetricsAndDimensions ? (
-                <p className="text-gray-500 text-sm">Loading metrics...</p>
-              ) : metrics.length === 0 ? (
-                <p className="text-gray-500 text-sm">No metrics available</p>
-              ) : (
-                <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                  <div className="space-y-2 py-1">
-                    {metrics.map((metric) => {
-                      // FIXED: Proper goal ID determination for metrics
-                      const kpiId = metricKpiMap[metric.metric_id];
-                      let goalIdForColor = null;
-                      if (kpiId) {
-                        // Find the KPI object to get its goal ID
-                        const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
-                        if (kpiObj && kpiObj.kpi_goal_id) {
-                          goalIdForColor = kpiObj.kpi_goal_id;
-                        } else {
-                          // Fallback to category mapping
-                          const categoryId = kpiCategoryMap[kpiId];
-                          if (categoryId) {
-                            goalIdForColor = categoryGoalMap[categoryId];
+              {/* Show Metrics once KPIs are selected */}
+              {showMetricsAndDimensions && (
+                <div className="md:col-span-1 border-r pr-4 flex flex-col min-h-0">
+                  <div className="flex items-center justify-between mb-2 flex-none">
+                    <h3 className="font-medium">Metrics</h3>
+                  </div>
+                  {isLoadingMetricsAndDimensions ? (
+                    <p className="text-gray-500 text-sm">Loading metrics...</p>
+                  ) : metrics.length === 0 ? (
+                    <p className="text-gray-500 text-sm">No metrics available</p>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                      <div className="space-y-2 py-1">
+                        {metrics.map((metric) => {
+                          // FIXED: Proper goal ID determination for metrics
+                          const kpiId = metricKpiMap[metric.metric_id];
+                          let goalIdForColor = null;
+                          if (kpiId) {
+                            // Find the KPI object to get its goal ID
+                            const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
+                            if (kpiObj && kpiObj.kpi_goal_id) {
+                              goalIdForColor = kpiObj.kpi_goal_id;
+                            } else {
+                              // Fallback to category mapping
+                              const categoryId = kpiCategoryMap[kpiId];
+                              if (categoryId) {
+                                goalIdForColor = categoryGoalMap[categoryId];
+                              }
+                            }
                           }
-                        }
-                      }
-                      return (
-                        <div
-                          key={metric.metric_id}
-                          data-id={metric.metric_id}
-                          className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
-                        >
-                          <label
-                            htmlFor={`metric-${metric.metric_id || metric.metric_name}`}
-                            className="cursor-pointer text-xs"
-                          >
-                            {metric.metric_name}
-                          </label>
-                        </div>
-                      )
-                    })}
-                  </div>
+                          return (
+                            <div
+                              key={metric.metric_id}
+                              data-id={metric.metric_id}
+                              className={`flex items-start ${getLeftBorderClass(metric.metric_id, "metric", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
+                            >
+                              <label
+                                htmlFor={`metric-${metric.metric_id || metric.metric_name}`}
+                                className="cursor-pointer text-xs"
+                              >
+                                {metric.metric_name}
+                              </label>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {/* Show Dimensions once KPIs are selected */}
-          {showMetricsAndDimensions && (
-            <div className="md:col-span-1 flex flex-col min-h-0">
-              <div className="flex items-center justify-between mb-2 flex-none">
-                <h3 className="font-medium">Dimensions</h3>
-              </div>
-              {isLoadingMetricsAndDimensions ? (
-                <p className="text-gray-500 text-sm">Loading dimensions...</p>
-              ) : dimensions.length === 0 ? (
-                <p className="text-gray-500 text-sm">No dimensions available</p>
-              ) : (
-                <div className="flex-1 overflow-y-auto cst-scroll-thin">
-                  <div className="space-y-2 py-1">
-                    {dimensions.map((dimension) => {
-                      // FIXED: Proper goal ID determination for dimensions
-                      const kpiId = dimensionKpiMap[dimension.dimension_id];
-                      let goalIdForColor = null;
-                      if (kpiId) {
-                        // Find the KPI object to get its goal ID
-                        const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
-                        if (kpiObj && kpiObj.kpi_goal_id) {
-                          goalIdForColor = kpiObj.kpi_goal_id;
-                        } else {
-                          // Fallback to category mapping
-                          const categoryId = kpiCategoryMap[kpiId];
-                          if (categoryId) {
-                            goalIdForColor = categoryGoalMap[categoryId];
+              {/* Show Dimensions once KPIs are selected */}
+              {showMetricsAndDimensions && (
+                <div className="md:col-span-1 flex flex-col min-h-0">
+                  <div className="flex items-center justify-between mb-2 flex-none">
+                    <h3 className="font-medium">Dimensions</h3>
+                  </div>
+                  {isLoadingMetricsAndDimensions ? (
+                    <p className="text-gray-500 text-sm">Loading dimensions...</p>
+                  ) : dimensions.length === 0 ? (
+                    <p className="text-gray-500 text-sm">No dimensions available</p>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto cst-scroll-thin">
+                      <div className="space-y-2 py-1">
+                        {dimensions.map((dimension) => {
+                          // FIXED: Proper goal ID determination for dimensions
+                          const kpiId = dimensionKpiMap[dimension.dimension_id];
+                          let goalIdForColor = null;
+                          if (kpiId) {
+                            // Find the KPI object to get its goal ID
+                            const kpiObj = selectedKPIs.find(k => k.kpi_id === kpiId);
+                            if (kpiObj && kpiObj.kpi_goal_id) {
+                              goalIdForColor = kpiObj.kpi_goal_id;
+                            } else {
+                              // Fallback to category mapping
+                              const categoryId = kpiCategoryMap[kpiId];
+                              if (categoryId) {
+                                goalIdForColor = categoryGoalMap[categoryId];
+                              }
+                            }
                           }
-                        }
-                      }
-                      return (
-                        <div
-                          key={dimension.dimension_id || `dimension-${dimension.dimension_name}-${Math.random()}`}
-                          data-id={dimension.dimension_id}
-                          className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
-                        >
-                          {/* <input
-                            type="checkbox"
-                            id={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
-                            checked={isSelected}
-                            onChange={() => handleDimensionToggle(dimension)}
-                            className="mt-[2px] mr-2"
-                          /> */}
-                          <label
-                            htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
-                            className="cursor-pointer text-xs"
-                          >
-                            {dimension.dimension_name}
-                          </label>
-                        </div>
-                      )
-                    })}
-                  </div>
+                          return (
+                            <div
+                              key={dimension.dimension_id}
+                              data-id={dimension.dimension_id}
+                              className={`flex items-start ${getLeftBorderClass(dimension.dimension_id, "dimension", goalIdForColor)} rounded-r-md my-1 transition-colors duration-150 p-2`}
+                            >
+                              <label
+                                htmlFor={`dimension-${dimension.dimension_id || dimension.dimension_name}`}
+                                className="cursor-pointer text-xs"
+                              >
+                                {dimension.dimension_name}
+                              </label>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </div>
       <ToastContainer toasts={toasts} removeToast={removeToast} />
       <style dangerouslySetInnerHTML={{ __html: toastStyles }} />
