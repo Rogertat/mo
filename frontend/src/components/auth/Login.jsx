@@ -69,6 +69,23 @@ const Login = () => {
         
         // Redirect to dashboard
         navigate({ to: '/' });
+      } else if (formData.email === 'francis@xerago.com' && formData.password === 'Francis@123') {
+        // Store auth in localStorage
+        localStorage.setItem('authToken', 'demo-token-789012');
+        localStorage.setItem('user', JSON.stringify({
+          name: 'Francis',
+          email: formData.email,
+          role: 'user'
+        }));
+        
+        
+        // Store in sessionStorage if not "remember me"
+        if (!formData.rememberMe) {
+          sessionStorage.setItem('authToken', 'demo-token-789012');
+        }
+        
+        // Redirect to dashboard
+        navigate({ to: '/' });
       } else {
         setLoginError('Invalid email or password');
       }
@@ -197,14 +214,14 @@ const Login = () => {
           </form>
           
           {/* Divider */}
-          <div className="flex items-center justify-center my-8">
+          {/* <div className="flex items-center justify-center my-8">
             <div className="border-t border-gray-300 flex-grow"></div>
             <div className="mx-4 text-gray-500">Or</div>
             <div className="border-t border-gray-300 flex-grow"></div>
-          </div>
+          </div> */}
           
           {/* SSO Login Button (disabled) */}
-          <button
+          {/* <button
             type="button"
             className="w-full flex items-center justify-center py-3 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-gray-700 hover:bg-gray-50 opacity-50 cursor-not-allowed"
             disabled
@@ -213,7 +230,7 @@ const Login = () => {
               <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-11.25a.75.75 0 00-1.5 0v2.5h-2.5a.75.75 0 000 1.5h2.5v2.5a.75.75 0 001.5 0v-2.5h2.5a.75.75 0 000-1.5h-2.5v-2.5z" clipRule="evenodd" />
             </svg>
             Login with SSO
-          </button>
+          </button> */}
           
           {/* Sign Up Link (Disabled) */}
           <div className="text-center mt-6 text-gray-500">

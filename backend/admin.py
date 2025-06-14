@@ -64,7 +64,8 @@ class IndustryAdmin(ModelView, model=Industry):
     column_filters = [Industry.is_active]
     column_default_sort = ("id", True)
     form_excluded_columns = [
-        "industry_goals"
+        "industry_goals",
+        "projects"
     ]
 
 
@@ -566,7 +567,7 @@ def setup_admin(app):
         app, 
         engine, 
         authentication_backend=authentication_backend,
-        title="Analytics Dashboard",
+        title="Xelera Admin Dashboard",
         base_url="/admin"
     )
     
@@ -574,34 +575,32 @@ def setup_admin(app):
     
     # Core entities
     admin.add_view(UserAdmin)        # Add Users first
-    admin.add_view(IndustryAdmin)
     admin.add_view(ProjectAdmin)
+    admin.add_view(IndustryAdmin)
     admin.add_view(GoalAdmin)
-    admin.add_view(KpiCategoryAdmin)
     admin.add_view(KpiAdmin)
+    admin.add_view(KpiCategoryAdmin)
     admin.add_view(TypeAdmin)
-    
-    # Tracking entities
     admin.add_view(MetricAdmin)
     admin.add_view(DimensionAdmin)
     admin.add_view(EvarAdmin)
     admin.add_view(PropertyAdmin)
     admin.add_view(EventAdmin)
-    
-    # Details and Analytics
-    admin.add_view(KpiStructuredDetailsAdmin)
-    
-    # Mapping entities (relationships)
+
     admin.add_view(MapGoalIndustryAdmin)
     admin.add_view(MapGoalKpiAdmin)
     admin.add_view(MapGoalKpiCategoryAdmin)
+    admin.add_view(MapGoalKpiCategoryKpiAdmin)
+    
     admin.add_view(MapKpiCategoryKpiAdmin)
     admin.add_view(MapKpiMetricAdmin)
     admin.add_view(MapKpiDimensionAdmin)
+    
     admin.add_view(MapMetricEventAdmin)
     admin.add_view(MapDimensionEvarAdmin)
     admin.add_view(MapDimensionPropertyAdmin)
-    admin.add_view(MapGoalKpiCategoryKpiAdmin)
+    
+    # admin.add_view(KpiStructuredDetailsAdmin)
     
     # Extended tables (uncomment after creating with relationship_manager.py)
     # admin.add_view(ProjectGoalsAdmin)
