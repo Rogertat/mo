@@ -5979,7 +5979,7 @@ const ProjectDetailsScreen = () => {
       </div>
       {/* Selection Form - Using flex for proper height distribution */}
       <div className="bg-white p-6 rounded-md shadow-sm mb-6 flex flex-col h-[75vh]">
-        {noIndustryId ? (
+        {noIndustryId || goals.length === 0 ? (
           <div className="flex flex-1 items-center justify-center h-full">
             <p className="text-gray-500 text-sm italic">No Goal Mapping is available for this project</p>
           </div>
