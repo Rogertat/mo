@@ -2591,8 +2591,10 @@ const SelectionSummary = ({
               // onSaveAll()
               handleSave()
             }}
-            disabled={!isDirty || !isValid || isSaving || isAnyCardEditing}
-            className={`px-4 py-2 rounded-md ${!isDirty || !isValid || isSaving || isAnyCardEditing
+            // disabled={!isDirty || !isValid || isSaving || isAnyCardEditing}
+            disabled={isSaving || isAnyCardEditing}
+            // className={`px-4 py-2 rounded-md ${!isDirty || !isValid || isSaving || isAnyCardEditing
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
               ? "bg-gray-400 text-gray-600 cursor-not-allowed"
               : "bg-green-600 text-white hover:bg-green-700"
               }`}
@@ -2601,8 +2603,10 @@ const SelectionSummary = ({
           </button>
           <button
             onClick={onExport}
-            disabled={!isValid || isDirty || isExporting || isAnyCardEditing}
-            className={`px-4 py-2 rounded-md ${!isValid || isDirty || isExporting || isAnyCardEditing
+            // disabled={!isValid || isDirty || isExporting || isAnyCardEditing}
+            disabled={isSaving || isAnyCardEditing}
+            // className={`px-4 py-2 rounded-md ${!isValid || isDirty || isExporting || isAnyCardEditing
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
               ? "bg-gray-400 text-gray-600 cursor-not-allowed"
               : "bg-[#000000] text-white hover:bg-gray-800"
               }`}
