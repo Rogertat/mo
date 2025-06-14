@@ -1066,7 +1066,7 @@ const SelectionSummary = ({
     })
     return uniqueCards
   }
-  useEffect(() => {}, [kpis])
+  useEffect(() => { }, [kpis])
   // Helper function to get metrics for a specific KPI
   const getMetricsForKPI = (kpiId) => {
     // First try to get from complete data
@@ -1438,30 +1438,30 @@ const SelectionSummary = ({
   const addNewMetric = (cardId) => {
     const metricValue = newMetricValue[cardId]?.trim()
     const eventValue = newEventValue[cardId]?.trim()
-    
+
     if (!cardId || !metricValue || !eventValue) {
       return
     }
-    
+
     const newMetric = {
       name: metricValue,
       metric_name: metricValue,
       is_custom: true,
       events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
     }
-    
+
     const updatedMetrics = [...cardData[cardId].metrics, newMetric]
     updateCardData(cardId, "metrics", updatedMetrics)
-    
+
     // Set isDirty to true when changes are made
     setIsDirty(true)
-    
+
     // Immediately update localStorage
     try {
       const kpiId = cardId.replace("card-", "")
       const storedData = localStorage.getItem("completeKpiData")
       const completeKpiData = storedData ? JSON.parse(storedData) : {}
-      
+
       if (completeKpiData[kpiId]) {
         if (!completeKpiData[kpiId].metrics) {
           completeKpiData[kpiId].metrics = { data: [] }
@@ -1472,22 +1472,22 @@ const SelectionSummary = ({
     } catch (error) {
       console.error("Error updating localStorage after adding new metric:", error)
     }
-    
+
     // Clear the form for this specific card
     setAddingMetric(prev => ({ ...prev, [cardId]: false }))
     setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
     setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
   }
-  
+
   // Updated addNewDimension function with setIsDirty
   const addNewDimension = (cardId) => {
     const dimensionValue = newDimensionValue[cardId]?.trim()
     const evarValue = newEVarValue[cardId]?.trim()
-    
+
     if (!cardId || !dimensionValue || !evarValue) {
       return
     }
-    
+
     const newDimension = {
       name: dimensionValue,
       dimension_name: dimensionValue,
@@ -1495,19 +1495,19 @@ const SelectionSummary = ({
       evars: [{ name: evarValue, evar_name: evarValue, is_custom: false }],
       properties: [],
     }
-    
+
     const updatedDimensions = [...cardData[cardId].dimensions, newDimension]
     updateCardData(cardId, "dimensions", updatedDimensions)
-    
+
     // Set isDirty to true when changes are made
     setIsDirty(true)
-    
+
     // Immediately update localStorage
     try {
       const kpiId = cardId.replace("card-", "")
       const storedData = localStorage.getItem("completeKpiData")
       const completeKpiData = storedData ? JSON.parse(storedData) : {}
-      
+
       if (completeKpiData[kpiId]) {
         if (!completeKpiData[kpiId].dimensions) {
           completeKpiData[kpiId].dimensions = { data: [] }
@@ -1518,7 +1518,7 @@ const SelectionSummary = ({
     } catch (error) {
       console.error("Error updating localStorage after adding new dimension:", error)
     }
-    
+
     // Clear the form for this specific card
     setAddingDimension(prev => ({ ...prev, [cardId]: false }))
     setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
@@ -1623,9 +1623,12 @@ const SelectionSummary = ({
   }
   // Helper functions for editing
   const startMetricEdit = (cardId, index, value) => {
-    setEditingMetricIndex((prev) => ({ ...prev, [cardId]: index }))
-    setEditingMetricValue((prev) => ({ ...prev, [cardId]: value }))
-  }
+    setCurrentCardId(cardId); // Add this line
+    setEditingMetricIndex((prev) => ({ ...prev, [cardId]: index }));
+    setEditingMetricValue((prev) => ({ ...prev, [cardId]: value }));
+  };
+
+
   const saveMetricEdit = (cardId, index) => {
     if (!cardId || !editingMetricValue[cardId] || !editingMetricValue[cardId].trim()) {
       cancelMetricEdit(cardId)
@@ -1647,10 +1650,12 @@ const SelectionSummary = ({
     setEditingMetricValue((prev) => ({ ...prev, [cardId]: "" }))
   }
 
+
   const startDimensionEdit = (cardId, index, value) => {
-    setEditingDimensionIndex((prev) => ({ ...prev, [cardId]: index }))
-    setEditingDimensionValue((prev) => ({ ...prev, [cardId]: value }))
-  }
+    setCurrentCardId(cardId); // Add this line
+    setEditingDimensionIndex((prev) => ({ ...prev, [cardId]: index }));
+    setEditingDimensionValue((prev) => ({ ...prev, [cardId]: value }));
+  };
   const saveDimensionEdit = (cardId, index) => {
     if (!cardId || !editingDimensionValue[cardId] || !editingDimensionValue[cardId].trim()) {
       cancelDimensionEdit(cardId)
@@ -1969,98 +1974,98 @@ const SelectionSummary = ({
                   {/* Add New Metric Button */}
 
                   {editingMetricIndex[cardId] == null && (
-  <div className="mt-2">
-    {addingMetric[cardId] ? (
-      <div className="flex items-center gap-2">
-        <input
-          type="text"
-          value={newMetricValue[cardId] || ""}
-          onChange={(e) => setNewMetricValue(prev => ({ ...prev, [cardId]: e.target.value }))}
-          placeholder="Enter metric name"
-          className="border rounded px-2 py-1 text-xs w-[200px]"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") addNewMetric(cardId)
-            if (e.key === "Escape") {
-              setAddingMetric(prev => ({ ...prev, [cardId]: false }))
-              setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
-            }
-          }}
-        />
-        <SearchableDropdown
-          value={newEventValue[cardId] || ""}
-          onChange={(value) => setNewEventValue(prev => ({ ...prev, [cardId]: value }))}
-          options={availableEvents}
-          selectedItems={cardMetrics
-            .flatMap((m) => m.events || [])
-            .map((e) => e.name || e.event_name || "")}
-          placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
-          allowClear={true}
-          className="w-[200px] text-xs"
-          disabled={isLoadingApiEvents}
-        />
-        <div className="flex items-center gap-0.5 flex-shrink-0">
-          <button
-            onClick={() => addNewMetric(cardId)}
-            className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-            title="Save"
-            disabled={!newMetricValue[cardId]?.trim() || !newEventValue[cardId]?.trim()}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-3 w-3"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-          </button>
-          <button
-            onClick={() => {
-              setAddingMetric(prev => ({ ...prev, [cardId]: false }))
-              setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
-            }}
-            className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-            title="Cancel"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-3 w-3"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-      </div>
-    ) : (
-      <button
-        onClick={() => setAddingMetric(prev => ({ ...prev, [cardId]: true }))}
-        className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-4 w-4"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-        </svg>
-        Add Metric
-      </button>
-    )}
-  </div>
-)}
+                    <div className="mt-2">
+                      {addingMetric[cardId] ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={newMetricValue[cardId] || ""}
+                            onChange={(e) => setNewMetricValue(prev => ({ ...prev, [cardId]: e.target.value }))}
+                            placeholder="Enter metric name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") addNewMetric(cardId)
+                              if (e.key === "Escape") {
+                                setAddingMetric(prev => ({ ...prev, [cardId]: false }))
+                                setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
+                              }
+                            }}
+                          />
+                          <SearchableDropdown
+                            value={newEventValue[cardId] || ""}
+                            onChange={(value) => setNewEventValue(prev => ({ ...prev, [cardId]: value }))}
+                            options={availableEvents}
+                            selectedItems={cardMetrics
+                              .flatMap((m) => m.events || [])
+                              .map((e) => e.name || e.event_name || "")}
+                            placeholder={isLoadingApiEvents ? "Loading events..." : "Select event"}
+                            allowClear={true}
+                            className="w-[200px] text-xs"
+                            disabled={isLoadingApiEvents}
+                          />
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
+                            <button
+                              onClick={() => addNewMetric(cardId)}
+                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                              title="Save"
+                              disabled={!newMetricValue[cardId]?.trim() || !newEventValue[cardId]?.trim()}
+                            >
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                className="h-3 w-3"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                              >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingMetric(prev => ({ ...prev, [cardId]: false }))
+                                setNewMetricValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewEventValue(prev => ({ ...prev, [cardId]: "" }))
+                              }}
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                              title="Cancel"
+                            >
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                className="h-3 w-3"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth={2}
+                                  d="M6 18L18 6M6 6l12 12"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setAddingMetric(prev => ({ ...prev, [cardId]: true }))}
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            className="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Metric
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2226,100 +2231,100 @@ const SelectionSummary = ({
                   )}
                   {/* Add New Dimension Button */}
                   {editingDimensionIndex[cardId] == null && (
-  <div className="mt-2 col-span-2">
-    {addingDimension[cardId] ? (
-      <div className="flex items-center gap-2">
-        <input
-          type="text"
-          value={newDimensionValue[cardId] || ""}
-          onChange={(e) => setNewDimensionValue(prev => ({ ...prev, [cardId]: e.target.value }))}
-          placeholder="Enter dimension name"
-          className="border rounded px-2 py-1 text-xs w-[200px]"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") addNewDimension(cardId)
-            if (e.key === "Escape") {
-              setAddingDimension(prev => ({ ...prev, [cardId]: false }))
-              setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
-            }
-          }}
-        />
-        <SearchableDropdown
-          value={newEVarValue[cardId] || ""}
-          onChange={(value) => setNewEVarValue(prev => ({ ...prev, [cardId]: value }))}
-          options={availableEVars}
-          selectedItems={cardDimensions
-            .flatMap((d) => d.evars || [])
-            .map((e) => e.name || e.evar_name || "")}
-          placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
-          allowClear={true}
-          className="w-[200px] text-xs"
-          disabled={isLoadingApiEVars}
-        />
-        <div className="flex items-center gap-0.5 flex-shrink-0">
-          <button
-            onClick={() => addNewDimension(cardId)}
-            className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-            title="Save"
-            disabled={!newDimensionValue[cardId]?.trim() || !newEVarValue[cardId]?.trim()}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-3 w-3"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-          </button>
-          <button
-            onClick={() => {
-              setAddingDimension(prev => ({ ...prev, [cardId]: false }))
-              setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
-              setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
-            }}
-            className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
-            title="Cancel"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              className="h-3 w-3"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-      </div>
-    ) : (
-      <button
-        onClick={() => setAddingDimension(prev => ({ ...prev, [cardId]: true }))}
-        className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-4 w-4"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-        </svg>
-        Add Dimension
-      </button>
-    )}
-  </div>
-)}
+                    <div className="mt-2 col-span-2">
+                      {addingDimension[cardId] ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={newDimensionValue[cardId] || ""}
+                            onChange={(e) => setNewDimensionValue(prev => ({ ...prev, [cardId]: e.target.value }))}
+                            placeholder="Enter dimension name"
+                            className="border rounded px-2 py-1 text-xs w-[200px]"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") addNewDimension(cardId)
+                              if (e.key === "Escape") {
+                                setAddingDimension(prev => ({ ...prev, [cardId]: false }))
+                                setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
+                              }
+                            }}
+                          />
+                          <SearchableDropdown
+                            value={newEVarValue[cardId] || ""}
+                            onChange={(value) => setNewEVarValue(prev => ({ ...prev, [cardId]: value }))}
+                            options={availableEVars}
+                            selectedItems={cardDimensions
+                              .flatMap((d) => d.evars || [])
+                              .map((e) => e.name || e.evar_name || "")}
+                            placeholder={isLoadingApiEVars ? "Loading eVars..." : "Select eVar"}
+                            allowClear={true}
+                            className="w-[200px] text-xs"
+                            disabled={isLoadingApiEVars}
+                          />
+                          <div className="flex items-center gap-0.5 flex-shrink-0">
+                            <button
+                              onClick={() => addNewDimension(cardId)}
+                              className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                              title="Save"
+                              disabled={!newDimensionValue[cardId]?.trim() || !newEVarValue[cardId]?.trim()}
+                            >
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                className="h-3 w-3"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                              >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setAddingDimension(prev => ({ ...prev, [cardId]: false }))
+                                setNewDimensionValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewEVarValue(prev => ({ ...prev, [cardId]: "" }))
+                                setNewPropValue(prev => ({ ...prev, [cardId]: "" }))
+                              }}
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                              title="Cancel"
+                            >
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                className="h-3 w-3"
+                                fill="none"
+                                viewBox="0 0 24 24"
+                                stroke="currentColor"
+                              >
+                                <path
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  strokeWidth={2}
+                                  d="M6 18L18 6M6 6l12 12"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setAddingDimension(prev => ({ ...prev, [cardId]: true }))}
+                          className="text-blue-500 hover:text-blue-700 text-xs flex items-center gap-1"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            className="h-4 w-4"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                          </svg>
+                          Add Dimension
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2347,13 +2352,13 @@ const SelectionSummary = ({
       // Get the complete KPI data from localStorage which includes all updates
       const storedCompleteData = localStorage.getItem("completeKpiData")
       const completeKpiData = storedCompleteData ? JSON.parse(storedCompleteData) : {}
-      
+
       // Build the complete details data structure using the stored data
       const completeDetailsData = {
         project_title: projectTitle || "Project",
         goals: goals.map((goal) => {
           const goalId = goal.id || goal.goal_id
-          
+
           return {
             goal_id: goalId,
             goal_name: goal.name || goal.goal_name,
@@ -2368,18 +2373,18 @@ const SelectionSummary = ({
                   .filter((kpi) => kpiCategoryMap[kpi.kpi_id] === category.kpi_category_id)
                   .map((kpi) => {
                     const kpiId = kpi.kpi_id
-                    
+
                     // Get the updated data from completeKpiData if it exists
                     const storedKpiData = completeKpiData[kpiId] || {}
-                    
+
                     // Use stored metrics if available, otherwise use original
-                    const kpiMetrics = storedKpiData.metrics?.data || 
+                    const kpiMetrics = storedKpiData.metrics?.data ||
                       metrics.filter((metric) => metricKpiMap[metric.metric_id] === kpiId)
-                    
+
                     // Use stored dimensions if available, otherwise use original
-                    const kpiDimensions = storedKpiData.dimensions?.data || 
+                    const kpiDimensions = storedKpiData.dimensions?.data ||
                       dimensions.filter((dimension) => dimensionKpiMap[dimension.dimension_id] === kpiId)
-                    
+
                     return {
                       kpi_id: kpiId,
                       kpi_name: kpi.kpi_name,
@@ -2428,29 +2433,29 @@ const SelectionSummary = ({
         }),
       }
       const cleanedData = completeDetailsData
-    
-    console.log("Sending data to API:", cleanedData) // Debug log
-    
-    // Send to API
-    const response = await saveProjectCompleteDetails(projectId, cleanedData)
-    
-    // Show success message
-    addToast("Project details saved successfully!", "success", 3000)
-    
-    // Reset dirty state
-    setIsDirty(false)
-    
-    // Navigate after a delay
-    setTimeout(() => {
-      navigate({ to: "/projects" })
-    }, 1000)
-  } catch (error) {
-    console.error("Error saving project details:", error)
-    addToast(`Failed to save project details: ${error.message}`, "error", 5000)
-  } finally {
-    setIsSaving(false)
+
+      console.log("Sending data to API:", cleanedData) // Debug log
+
+      // Send to API
+      const response = await saveProjectCompleteDetails(projectId, cleanedData)
+
+      // Show success message
+      addToast("Project details saved successfully!", "success", 3000)
+
+      // Reset dirty state
+      setIsDirty(false)
+
+      // Navigate after a delay
+      setTimeout(() => {
+        navigate({ to: "/projects" })
+      }, 1000)
+    } catch (error) {
+      console.error("Error saving project details:", error)
+      addToast(`Failed to save project details: ${error.message}`, "error", 5000)
+    } finally {
+      setIsSaving(false)
+    }
   }
-}
   // --- End add ---
   // --- Add: Ensure Download XDR is enabled after initial load if valid ---
   useEffect(() => {
@@ -2499,11 +2504,10 @@ const SelectionSummary = ({
           <button
             onClick={onReset}
             disabled={isSaving || isAnyCardEditing}
-            className={`px-4 py-2 rounded-md ${
-              isSaving || isAnyCardEditing
-                ? "bg-red-400 text-gray-600 cursor-not-allowed"
-                : "bg-red-600 text-white hover:bg-red-700"
-            }`}
+            className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
+              ? "bg-red-400 text-gray-600 cursor-not-allowed"
+              : "bg-red-600 text-white hover:bg-red-700"
+              }`}
           >
             {isSaving ? "Resetting..." : "Reset"}
           </button>
@@ -2513,22 +2517,20 @@ const SelectionSummary = ({
               handleSave()
             }}
             disabled={!isDirty || !isValid || isSaving || isAnyCardEditing}
-            className={`px-4 py-2 rounded-md ${
-              !isDirty || !isValid || isSaving || isAnyCardEditing
-                ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-                : "bg-green-600 text-white hover:bg-green-700"
-            }`}
+            className={`px-4 py-2 rounded-md ${!isDirty || !isValid || isSaving || isAnyCardEditing
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-green-600 text-white hover:bg-green-700"
+              }`}
           >
             {isSaving ? "Saving..." : "Save My Goals"}
           </button>
           <button
             onClick={onExport}
             disabled={!isValid || isDirty || isExporting || isAnyCardEditing}
-            className={`px-4 py-2 rounded-md ${
-              !isValid || isDirty || isExporting || isAnyCardEditing
-                ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-                : "bg-[#000000] text-white hover:bg-gray-800"
-            }`}
+            className={`px-4 py-2 rounded-md ${!isValid || isDirty || isExporting || isAnyCardEditing
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-[#000000] text-white hover:bg-gray-800"
+              }`}
           >
             {isExporting ? "Exporting..." : "Download XDR"}
           </button>
@@ -2565,14 +2567,13 @@ const ToastContainer = ({ toasts, removeToast }) => {
             transform transition-all duration-300 ease-in-out
             animate-slideInFromTop
             max-w-md p-2 rounded-lg shadow-lg border-l-4
-            ${
-              toast.type === "error"
-                ? "bg-red-50 border-red-400 text-red-800"
-                : toast.type === "warning"
-                  ? "bg-yellow-50 border-yellow-400 text-yellow-800"
-                  : toast.type === "success"
-                    ? "bg-green-50 border-green-400 text-green-800"
-                    : "bg-blue-50 border-blue-400 text-blue-800"
+            ${toast.type === "error"
+              ? "bg-red-50 border-red-400 text-red-800"
+              : toast.type === "warning"
+                ? "bg-yellow-50 border-yellow-400 text-yellow-800"
+                : toast.type === "success"
+                  ? "bg-green-50 border-green-400 text-green-800"
+                  : "bg-blue-50 border-blue-400 text-blue-800"
             }
           `}
         >
@@ -2613,14 +2614,13 @@ const ToastContainer = ({ toasts, removeToast }) => {
               <button
                 onClick={() => removeToast(toast.id)}
                 className={`inline-flex rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2
-                  ${
-                    toast.type === "error"
-                      ? "text-red-500 hover:bg-red-100 focus:ring-red-600"
-                      : toast.type === "warning"
-                        ? "text-yellow-500 hover:bg-yellow-100 focus:ring-yellow-600"
-                        : toast.type === "success"
-                          ? "text-green-500 hover:bg-green-100 focus:ring-green-600"
-                          : "text-blue-500 hover:bg-blue-100 focus:ring-blue-600"
+                  ${toast.type === "error"
+                    ? "text-red-500 hover:bg-red-100 focus:ring-red-600"
+                    : toast.type === "warning"
+                      ? "text-yellow-500 hover:bg-yellow-100 focus:ring-yellow-600"
+                      : toast.type === "success"
+                        ? "text-green-500 hover:bg-green-100 focus:ring-green-600"
+                        : "text-blue-500 hover:bg-blue-100 focus:ring-blue-600"
                   }
                 `}
               >
@@ -2957,7 +2957,7 @@ const ProjectDetailsScreen = () => {
       }
       setIsLoadingGoals(false)
     }
-    
+
     // Only load goals when project data is available
     if (project) {
       loadGoals()
@@ -3773,42 +3773,42 @@ const ProjectDetailsScreen = () => {
     }
     loadStoredKPIs()
   }, [])
-    kpiCategories.map((category) => {
-      // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
-      const categoryIdentifier = category.unique_id || category.kpi_category_id
-      const isSelected = selectedCategories.some((c) => {
-        const cIdentifier = c.unique_id || c.kpi_category_id
-        return cIdentifier === categoryIdentifier
-      })
-      // Get associated goal name for display
-      const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
-      const goalName = associatedGoal ? (associatedGoal.name || associatedGoal.goal_name) : ''
-      // Determine the goal ID for coloring the KPI category
-      const goalIdForColor = associatedGoal ? associatedGoal.id : null
-      return (
-        <div
-          key={categoryIdentifier}
-          data-id={category.kpi_category_id}
-          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`category-${categoryIdentifier}`}
-            checked={isSelected}
-            onChange={() => handleCategoryToggle(category)}
-            className="mt-[2px] mr-2"
-          />
-          <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
-            <div>{category.kpi_category_name}</div>
-            {goalName && (
-              <div className="text-xs text-gray-500 mt-1">
-                {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
-              </div>
-            )}
-          </label>
-        </div>
-      )
+  kpiCategories.map((category) => {
+    // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+    const categoryIdentifier = category.unique_id || category.kpi_category_id
+    const isSelected = selectedCategories.some((c) => {
+      const cIdentifier = c.unique_id || c.kpi_category_id
+      return cIdentifier === categoryIdentifier
     })
+    // Get associated goal name for display
+    const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
+    const goalName = associatedGoal ? (associatedGoal.name || associatedGoal.goal_name) : ''
+    // Determine the goal ID for coloring the KPI category
+    const goalIdForColor = associatedGoal ? associatedGoal.id : null
+    return (
+      <div
+        key={categoryIdentifier}
+        data-id={category.kpi_category_id}
+        className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+      >
+        <input
+          type="checkbox"
+          id={`category-${categoryIdentifier}`}
+          checked={isSelected}
+          onChange={() => handleCategoryToggle(category)}
+          className="mt-[2px] mr-2"
+        />
+        <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+          <div>{category.kpi_category_name}</div>
+          {goalName && (
+            <div className="text-xs text-gray-500 mt-1">
+              {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
+            </div>
+          )}
+        </label>
+      </div>
+    )
+  })
   // Also update your handleCategoryToggle function:
   const handleCategoryToggle = (category) => {
     let newSelectedCategories
@@ -3878,42 +3878,42 @@ const ProjectDetailsScreen = () => {
     const mappingKey = `${categoryId}_${goalId}`
     return categoryGoalMap[mappingKey] === goalId
   }
-    kpiCategories.map((category) => {
-      // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
-      const categoryIdentifier = category.unique_id || category.kpi_category_id
-      const isSelected = selectedCategories.some((c) => {
-        const cIdentifier = c.unique_id || c.kpi_category_id
-        return cIdentifier === categoryIdentifier
-      })
-      // Get associated goal name for display
-      const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
-      const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
-      // Determine the goal ID for coloring the KPI category
-      const goalIdForColor = associatedGoal ? associatedGoal.id : null
-      return (
-        <div
-          key={categoryIdentifier}
-          data-id={category.kpi_category_id}
-          className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
-        >
-          <input
-            type="checkbox"
-            id={`category-${categoryIdentifier}`}
-            checked={isSelected}
-            onChange={() => handleCategoryToggle(category)}
-            className="mt-[2px] mr-2"
-          />
-          <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
-            <div>{category.kpi_category_name}</div>
-            {goalName && (
-              <div className="text-xs text-gray-500 mt-1">
-                {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
-              </div>
-            )}
-          </label>
-        </div>
-      )
+  kpiCategories.map((category) => {
+    // Use unique_id for comparison if available, otherwise fall back to kpi_category_id
+    const categoryIdentifier = category.unique_id || category.kpi_category_id
+    const isSelected = selectedCategories.some((c) => {
+      const cIdentifier = c.unique_id || c.kpi_category_id
+      return cIdentifier === categoryIdentifier
     })
+    // Get associated goal name for display
+    const associatedGoal = goals.find(g => g.id === category.associated_goal_id)
+    const goalName = associatedGoal ? associatedGoal.name || associatedGoal.goal_name : ''
+    // Determine the goal ID for coloring the KPI category
+    const goalIdForColor = associatedGoal ? associatedGoal.id : null
+    return (
+      <div
+        key={categoryIdentifier}
+        data-id={category.kpi_category_id}
+        className={`flex items-start ${getLeftBorderClass(category.kpi_category_id, "category", goalIdForColor)} rounded-r-md my-1 hover:bg-gray-100 transition-colors duration-150 p-2`}
+      >
+        <input
+          type="checkbox"
+          id={`category-${categoryIdentifier}`}
+          checked={isSelected}
+          onChange={() => handleCategoryToggle(category)}
+          className="mt-[2px] mr-2"
+        />
+        <label htmlFor={`category-${categoryIdentifier}`} className="cursor-pointer text-xs">
+          <div>{category.kpi_category_name}</div>
+          {goalName && (
+            <div className="text-xs text-gray-500 mt-1">
+              {goalName.length > 60 ? `${goalName.substring(0, 60)}...` : goalName}
+            </div>
+          )}
+        </label>
+      </div>
+    )
+  })
   // Updated handleKPIToggle function with localStorage persistence
   const handleKPIToggle = (kpi) => {
     let newSelectedKPIs
