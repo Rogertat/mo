@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -8,7 +8,7 @@ const loginSchema = z.object({
   rememberMe: z.boolean().optional(),
 });
 
-const Login = ({ hideBrand = false, hideSwitch = false, onSignupClick }) => {
+const Login = () => {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -89,11 +89,8 @@ const Login = ({ hideBrand = false, hideSwitch = false, onSignupClick }) => {
 
   return (
     <div className="flex min-h-screen">
-      {/* Left Panel - Blue Background */}
-     
-      
       {/* Right Panel - Login Form */}
-      <div className="w-full  flex items-center justify-center p-6">
+      <div className="w-full flex items-center justify-center p-6">
         <div className="w-full max-w-md">
           <h1 className="text-3xl font-bold text-gray-800 mb-2">Welcome back To Xelera!</h1>
           <p className="font-italics mb-8 text-sm">Track user signups effortlessly with real-time analytics. <br/>Gain insights into conversion rates, sources, and user behavior at every stage.</p>
@@ -136,23 +133,22 @@ const Login = ({ hideBrand = false, hideSwitch = false, onSignupClick }) => {
                   autoFocus={false}
                 />
                 <button
-  type="button"
-  onClick={togglePasswordVisibility}
-  className="absolute inset-y-0 right-0 pr-3 flex items-center"
-  aria-label={showPassword ? "Hide password" : "Show password"}
->
-  {showPassword ? (
-    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-    </svg>
-  ) : (
-    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-    </svg>
-  )}
-</button>
-
+                  type="button"
+                  onClick={togglePasswordVisibility}
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? (
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                    </svg>
+                  ) : (
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                  )}
+                </button>
               </div>
               {errors.password && (
                 <div className="text-red-500 text-sm mt-1">
@@ -185,44 +181,14 @@ const Login = ({ hideBrand = false, hideSwitch = false, onSignupClick }) => {
             
             {/* Login Button */}
             <div>
-            <button
-  type="submit"
-  className="w-full bg-emerald-600 text-white py-3 px-4 rounded-md hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
->
-  Login
-</button>
-
-            </div>
-          </form>
-          
-          {/* Divider */}
-          {/* <div className="flex items-center justify-center my-8">
-            <div className="border-t border-gray-300 flex-grow"></div>
-            <div className="mx-4 text-gray-500">Or</div>
-            <div className="border-t border-gray-300 flex-grow"></div>
-          </div> */}
-          
-          {/* SSO Login Button (disabled) */}
-          {/* <button
-            type="button"
-            className="w-full flex items-center justify-center py-3 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-gray-700 hover:bg-gray-50 opacity-50 cursor-not-allowed"
-            disabled
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-3" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-11.25a.75.75 0 00-1.5 0v2.5h-2.5a.75.75 0 000 1.5h2.5v2.5a.75.75 0 001.5 0v-2.5h2.5a.75.75 0 000-1.5h-2.5v-2.5z" clipRule="evenodd" />
-            </svg>
-            Login with SSO
-          </button> */}
-          
-          {/* Sign Up Link (Disabled) */}
-          {onSignupClick && (
-            <div className="text-center mt-6 text-gray-500">
-              Don't have an account?{' '}
-              <button type="button" className="text-emerald-600 hover:underline" onClick={onSignupClick}>
-                Sign up
+              <button
+                type="submit"
+                className="w-full bg-emerald-600 text-white py-3 px-4 rounded-md hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
+              >
+                Login
               </button>
             </div>
-          )}
+          </form>
         </div>
       </div>
     </div>
