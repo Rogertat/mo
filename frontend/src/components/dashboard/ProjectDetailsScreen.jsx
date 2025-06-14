@@ -1746,7 +1746,7 @@ const SelectionSummary = ({
     
     cancelDimensionEdit(cardId);
   };
-  
+
   const cancelDimensionEdit = (cardId) => {
     setEditingDimensionIndex((prev) => ({ ...prev, [cardId]: null }))
     setEditingDimensionValue((prev) => ({ ...prev, [cardId]: "" }))
@@ -2588,7 +2588,7 @@ const SelectionSummary = ({
           </button>
           <button
             onClick={() => {
-              onSaveAll()
+              // onSaveAll()
               handleSave()
             }}
             disabled={!isDirty || !isValid || isSaving || isAnyCardEditing}
