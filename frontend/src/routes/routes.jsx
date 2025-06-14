@@ -10,7 +10,6 @@ import {
 import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
-import AuthPage from '../components/auth/AuthPage';
 import ProjectsListing from '../components/dashboard/ProjectsListing';
 import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
@@ -31,7 +30,7 @@ const appLayoutRoute = createRoute({
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
-  component: AuthPage, // Use AuthPage for combined login/register
+  component: Login, // Use Login component directly
 });
 
 // Dashboard route under appLayout
