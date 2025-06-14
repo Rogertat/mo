@@ -1633,23 +1633,81 @@ const SelectionSummary = ({
     setEditingMetricValue((prev) => ({ ...prev, [cardId]: value }));
   };
 
+  // New function to save a specific card's data to localStorage
+  const saveCardDataToLocalStorage = (cardId) => {
+    // We use the `cardData` from state which is the most up-to-date
+    const currentCardData = cardData[cardId];
+    if (!currentCardData) {
+      console.error(`Card data for ${cardId} not found.`);
+      return;
+    }
+
+    try {
+      const kpiId = cardId.replace("card-", "");
+      let completeKpiData = {};
+
+      // Get the entire existing dataset from localStorage
+      const storedData = localStorage.getItem("completeKpiData");
+      if (storedData) {
+        completeKpiData = JSON.parse(storedData);
+      }
+
+      // Ensure the object for this specific KPI exists
+      if (!completeKpiData[kpiId]) {
+        completeKpiData[kpiId] = {};
+      }
+
+      // Update the metrics and dimensions for this KPI with the latest data from the state
+      if (currentCardData.metrics) {
+        completeKpiData[kpiId].metrics = { data: currentCardData.metrics };
+      }
+      if (currentCardData.dimensions) {
+        completeKpiData[kpiId].dimensions = { data: currentCardData.dimensions };
+      }
+
+      // Save the modified object back to localStorage
+      localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData));
+
+      // Provide user feedback that the change was saved locally
+      if (addToast) {
+        addToast("Change saved locally.", "success", 2000);
+      }
+
+    } catch (error) {
+      console.error("Error saving card data to localStorage:", error);
+      if (addToast) {
+        addToast("Failed to save change locally.", "error", 3000);
+      }
+    }
+  };
 
   const saveMetricEdit = (cardId, index) => {
     if (!cardId || !editingMetricValue[cardId] || !editingMetricValue[cardId].trim()) {
-      cancelMetricEdit(cardId)
-      return
+      cancelMetricEdit(cardId);
+      return;
     }
-    setIsDirty(true)
-    const updatedMetrics = [...cardData[cardId].metrics]
+    
+    setIsDirty(true);
+    const updatedMetrics = [...cardData[cardId].metrics];
+    const newName = editingMetricValue[cardId].trim();
+
     if (typeof updatedMetrics[index] === "object") {
-      updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue[cardId] }
+      updatedMetrics[index] = { ...updatedMetrics[index], name: newName, metric_name: newName };
     } else {
-      updatedMetrics[index] = editingMetricValue[cardId]
+      updatedMetrics[index] = { name: newName, metric_name: newName, is_custom: true };
     }
-    updateCardData(cardId, "metrics", updatedMetrics)
-    cancelMetricEdit(cardId)
-    handleSave()
-  }
+    
+    // Update the state first
+    updateCardData(cardId, "metrics", updatedMetrics);
+    
+    // Use a timeout to ensure the state update has processed before saving to localStorage
+    setTimeout(() => {
+      saveCardDataToLocalStorage(cardId);
+    }, 0);
+
+    cancelMetricEdit(cardId);
+  };
+
   const cancelMetricEdit = (cardId) => {
     setEditingMetricIndex((prev) => ({ ...prev, [cardId]: null }))
     setEditingMetricValue((prev) => ({ ...prev, [cardId]: "" }))
@@ -1661,22 +1719,34 @@ const SelectionSummary = ({
     setEditingDimensionIndex((prev) => ({ ...prev, [cardId]: index }));
     setEditingDimensionValue((prev) => ({ ...prev, [cardId]: value }));
   };
+  
   const saveDimensionEdit = (cardId, index) => {
     if (!cardId || !editingDimensionValue[cardId] || !editingDimensionValue[cardId].trim()) {
-      cancelDimensionEdit(cardId)
-      return
+      cancelDimensionEdit(cardId);
+      return;
     }
-    setIsDirty(true)
-    const updatedDimensions = [...cardData[cardId].dimensions]
+
+    setIsDirty(true);
+    const updatedDimensions = [...cardData[cardId].dimensions];
+    const newName = editingDimensionValue[cardId].trim();
+
     if (typeof updatedDimensions[index] === "object") {
-      updatedDimensions[index] = { ...updatedDimensions[index], name: editingDimensionValue[cardId] }
+      updatedDimensions[index] = { ...updatedDimensions[index], name: newName, dimension_name: newName };
     } else {
-      updatedDimensions[index] = editingDimensionValue[cardId]
+      updatedDimensions[index] = { name: newName, dimension_name: newName, is_custom: true };
     }
-    updateCardData(cardId, "dimensions", updatedDimensions)
-    cancelDimensionEdit(cardId)
-    handleSave()
-  }
+    
+    // Update the state first
+    updateCardData(cardId, "dimensions", updatedDimensions);
+
+    // Use a timeout to ensure the state update has processed before saving to localStorage
+    setTimeout(() => {
+      saveCardDataToLocalStorage(cardId);
+    }, 0);
+    
+    cancelDimensionEdit(cardId);
+  };
+
   const cancelDimensionEdit = (cardId) => {
     setEditingDimensionIndex((prev) => ({ ...prev, [cardId]: null }))
     setEditingDimensionValue((prev) => ({ ...prev, [cardId]: "" }))
@@ -1868,11 +1938,11 @@ const SelectionSummary = ({
                                 />
                               </div>
                               <div className="flex items-center gap-0.5 flex-shrink-0">
-                              <button
-  onClick={() => saveMetricEdit(cardId, index)}
-  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-  title="Save"
->
+                                <button
+                                  onClick={() => saveMetricEdit(cardId, index)}
+                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+                                  title="Save"
+                                >
                                   <svg
                                     xmlns="http://www.w3.org/2000/svg"
                                     className="h-3 w-3"
@@ -2443,7 +2513,7 @@ const SelectionSummary = ({
 
       // Send to API
       const response = await saveProjectCompleteDetails(projectId, cleanedData)
-      
+
       // Show success message
       addToast("Project details saved successfully!", "success", 3000)
 
@@ -2518,7 +2588,7 @@ const SelectionSummary = ({
           </button>
           <button
             onClick={() => {
-              onSaveAll()
+              // onSaveAll()
               handleSave()
             }}
             disabled={!isDirty || !isValid || isSaving || isAnyCardEditing}
