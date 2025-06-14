@@ -69,6 +69,22 @@ const Login = () => {
         
         // Redirect to dashboard
         navigate({ to: '/' });
+      } else if (formData.email === 'francis@xerago.com' && formData.password === 'Francis@123') {
+        // Store auth in localStorage
+        localStorage.setItem('authToken', 'demo-token-789012');
+        localStorage.setItem('user', JSON.stringify({
+          name: 'Francis',
+          email: formData.email,
+          role: 'user'
+        }));
+        
+        // Store in sessionStorage if not "remember me"
+        if (!formData.rememberMe) {
+          sessionStorage.setItem('authToken', 'demo-token-789012');
+        }
+        
+        // Redirect to dashboard
+        navigate({ to: '/' });
       } else {
         setLoginError('Invalid email or password');
       }
