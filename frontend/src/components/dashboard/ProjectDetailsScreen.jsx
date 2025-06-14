@@ -4,6 +4,9 @@ import { useParams, useNavigate, useLocation } from "@tanstack/react-router"
 import { useQuery } from "@tanstack/react-query"
 import { fetchProjects } from "../../api/projectsApi"
 import { projectDetailsRoute } from "../../routes/routes"
+import JSZip from 'jszip'
+import { utils as XLSXUtils, write as XLSXWrite } from 'xlsx'
+import { Document, Packer, Paragraph, TextRun } from 'docx'
 const API_BASE_URL = import.meta.env.VITE_API_URL // Added API base URL from .env
 // API functions for KPI-related datas
 // Replace the fetchGoals function with this updated version that uses industry_id
@@ -4933,13 +4936,13 @@ const ProjectDetailsScreen = () => {
   }
   const generateExcelFile = async () => {
     try {
-      const wb = XLSX.utils.book_new()
+      const wb = XLSXUtils.book_new()
       // Create the three sheets (using your existing functions)
       createEvarsSheet(wb)
       createPropsSheet(wb)
       createEventsSheet(wb)
       // Convert workbook to array buffer
-      const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+      const excelBuffer = XLSXWrite(wb, { bookType: 'xlsx', type: 'array' })
       // Create blob from buffer
       return new Blob([excelBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -5085,7 +5088,7 @@ const ProjectDetailsScreen = () => {
       data.push(["No eVars data found", "", "", "", "", "", "", "", "", "", ""])
     }
     // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
+    const ws = XLSXUtils.aoa_to_sheet(data)
     // Set column widths
     ws["!cols"] = [
       { wch: 25 }, // Goal
@@ -5103,7 +5106,7 @@ const ProjectDetailsScreen = () => {
     // Apply simplified styles
     applySimpleWorksheetStyles(ws, data.length)
     // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "XDR-Evar")
+    XLSXUtils.book_append_sheet(wb, ws, "XDR-Evar")
   }
   // Fixed createPropsSheet function
   const createPropsSheet = (wb) => {
@@ -5254,7 +5257,7 @@ const ProjectDetailsScreen = () => {
       data.push(["No props data found", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
     }
     // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
+    const ws = XLSXUtils.aoa_to_sheet(data)
     // Set column widths
     ws["!cols"] = [
       { wch: 25 }, // Goal
@@ -5407,7 +5410,7 @@ const ProjectDetailsScreen = () => {
       data.push(["No events data found", "", "", "", "", "", "", "", "", ""])
     }
     // Create worksheet
-    const ws = XLSX.utils.aoa_to_sheet(data)
+    const ws = XLSXUtils.aoa_to_sheet(data)
     // Set column widths
     ws["!cols"] = [
       { wch: 25 }, // Goal
@@ -5424,7 +5427,7 @@ const ProjectDetailsScreen = () => {
     // Apply simplified styles
     applySimpleWorksheetStyles(ws, data.length)
     // Add the sheet to the workbook
-    XLSX.utils.book_append_sheet(wb, ws, "XDR-Events")
+    XLSXUtils.book_append_sheet(wb, ws, "XDR-Events")
   }
   // Simplified styling function without rowspan effects
   const applySimpleWorksheetStyles = (ws, rowCount) => {
@@ -5432,7 +5435,7 @@ const ProjectDetailsScreen = () => {
     // Set header row height
     ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
     // Get the range of cells in the worksheet
-    const range = XLSX.utils.decode_range(ws["!ref"])
+    const range = XLSXUtils.decode_range(ws["!ref"])
     // Style all cells in the worksheet
     for (let R = 0; R <= range.e.r; ++R) {
       // Add row height for data rows
@@ -5441,7 +5444,7 @@ const ProjectDetailsScreen = () => {
       }
       for (let C = 0; C <= range.e.c; ++C) {
         const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
+        const cell_ref = XLSXUtils.encode_cell(cell_address)
         if (!ws[cell_ref]) {
           ws[cell_ref] = { v: "", t: "s" }
         }
@@ -5494,7 +5497,7 @@ const ProjectDetailsScreen = () => {
     // Set header row height
     ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
     // Get the range of cells in the worksheet
-    const range = XLSX.utils.decode_range(ws["!ref"])
+    const range = XLSXUtils.decode_range(ws["!ref"])
     // We need to track the cell content to determine rowspan visually
     const cellContent = {}
     const isEmptyCell = {}
@@ -5504,7 +5507,7 @@ const ProjectDetailsScreen = () => {
     for (let R = 1; R <= range.e.r; ++R) {
       for (let C = 0; C < rowspanColumns; ++C) {
         const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
+        const cell_ref = XLSXUtils.encode_cell(cell_address)
         if (ws[cell_ref]) {
           // Store cell content
           cellContent[cell_ref] = ws[cell_ref].v || ""
