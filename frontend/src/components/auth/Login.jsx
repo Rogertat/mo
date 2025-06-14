@@ -78,6 +78,7 @@ const Login = () => {
           role: 'user'
         }));
         
+        
         // Store in sessionStorage if not "remember me"
         if (!formData.rememberMe) {
           sessionStorage.setItem('authToken', 'demo-token-789012');
