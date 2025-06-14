@@ -1450,7 +1450,12 @@ const SelectionSummary = ({
       events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
     }
 
-    const updatedMetrics = [...cardData[cardId].metrics, newMetric]
+    const updatedMetrics = [...cardData[cardId].metrics]
+    if (typeof updatedMetrics[index] === "object") {
+      updatedMetrics[index] = { ...updatedMetrics[index], name: editingMetricValue[cardId] }
+    } else {
+      updatedMetrics[index] = editingMetricValue[cardId]
+    }
     updateCardData(cardId, "metrics", updatedMetrics)
 
     // Set isDirty to true when changes are made
@@ -1863,11 +1868,11 @@ const SelectionSummary = ({
                                 />
                               </div>
                               <div className="flex items-center gap-0.5 flex-shrink-0">
-                                <button
-                                  onClick={() => saveMetricEdit(cardId, index)}
-                                  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
-                                  title="Save"
-                                >
+                              <button
+  onClick={() => saveMetricEdit(cardId, index)}
+  className="text-green-500 hover:text-green-700 p-1 rounded hover:bg-green-50"
+  title="Save"
+>
                                   <svg
                                     xmlns="http://www.w3.org/2000/svg"
                                     className="h-3 w-3"
@@ -2438,7 +2443,7 @@ const SelectionSummary = ({
 
       // Send to API
       const response = await saveProjectCompleteDetails(projectId, cleanedData)
-
+      
       // Show success message
       addToast("Project details saved successfully!", "success", 3000)
 
