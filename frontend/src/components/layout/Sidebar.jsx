@@ -97,7 +97,7 @@ const Sidebar = () => {
 
           {user?.role === 'admin' && (
             <a
-              href="http://10.100.21.159:8000/admin/"
+              href="http://10.100.21.159:8000/admin/login"
               target="_blank"
               rel="noopener noreferrer"
               className={`py-2 ${collapsed ? 'px-2 justify-center' : 'px-4'} rounded text-gray-700 hover:text-white hover:bg-[#249e5e] transition-colors flex items-center`}
