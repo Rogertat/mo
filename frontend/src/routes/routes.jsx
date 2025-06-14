@@ -10,7 +10,7 @@ import {
 import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
-import AuthPage from '@/components/auth/AuthPage';
+import AuthPage from '@/components/auth/AuthPage.jsx';
 import ProjectsListing from '../components/dashboard/ProjectsListing';
 import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
