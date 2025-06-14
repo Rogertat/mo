@@ -2732,7 +2732,7 @@ const ProjectDetailsScreen = () => {
         const details = preloadedCompleteDetails.details
         // Process goals
         if (details.goals && Array.isArray(details.goals)) {
-          const processedGoals = details.map(goal => ({
+          const processedGoals = details.goals.map(goal => ({
             id: goal.goal_id,
             name: goal.goal_name,
             goal_name: goal.goal_name
