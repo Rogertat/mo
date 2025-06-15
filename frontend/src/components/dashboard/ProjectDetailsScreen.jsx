@@ -2463,11 +2463,11 @@ const SelectionSummary = ({
                         metric_id: metric.metric_id || Date.now(),
                         metric_name: metric.name || metric.metric_name,
                         is_custom: metric.is_custom || false,
-                        events: (metric.events || []).map((event, index) => ({
+                        events: Array.isArray(metric.events) ? metric.events.map((event, index) => ({
                           event_id: event.event_id || Date.now() + index,
                           event_name: event.name || event.event_name,
                           is_custom: event.is_custom || false,
-                        })),
+                        })) : [],
                       })),
                       dimensions: kpiDimensions.map((dimension, dimIndex) => ({
                         dimension_id: dimension.dimension_id || Date.now() + dimIndex * 1000,
