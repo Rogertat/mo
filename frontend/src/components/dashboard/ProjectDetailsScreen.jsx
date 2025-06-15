@@ -8,6 +8,8 @@ import JSZip from 'jszip'
 import { utils as XLSXUtils, write as XLSXWrite } from 'xlsx'
 import { Document, Packer, Paragraph, TextRun } from 'docx'
 import ConfirmationDialog from '../common/ConfirmationDialog'
+import useToast from '../../hooks/useToast';
+import ToastContainer from '../common/ToastContainer';
 const API_BASE_URL = import.meta.env.VITE_API_URL // Added API base URL from .env
 // API functions for KPI-related datas
 // Replace the fetchGoals function with this updated version that uses industry_id
@@ -535,6 +537,8 @@ const SelectionSummary = ({
   navigate,
   metricKpiMap = {},
   dimensionKpiMap = {},
+  toasts,
+  removeToast,
 }) => {
   // Initialize all cards in edit mode by default
   const [editModeCards, setEditModeCards] = useState(() => {
@@ -2385,107 +2389,11 @@ const SelectionSummary = ({
       </div>
       {/* Render the deduplicated cards */}
       {renderCards()}
+      <ToastContainer toasts={toasts} removeToast={removeToast} />
     </div>
   )
 }
-const useToast = () => {
-  const [toasts, setToasts] = useState([])
-  const addToast = useCallback((message, type = "error", duration = 4000) => {
-    const id = Date.now() + Math.random()
-    const toast = { id, message, type, duration }
-    setToasts((prev) => [...prev, toast])
-    // Auto remove toast after duration
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, duration)
-  }, [])
-  const removeToast = useCallback((id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id))
-  }, [])
-  return { toasts, addToast, removeToast }
-}
-const ToastContainer = ({ toasts, removeToast }) => {
-  return (
-    <div className="fixed top-4 right-4 z-50 space-y-2">
-      {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className={`
-            transform transition-all duration-300 ease-in-out
-            animate-slideInFromTop
-            max-w-md p-2 rounded-lg shadow-lg border-l-4
-            ${toast.type === "error"
-              ? "bg-red-50 border-red-400 text-red-800"
-              : toast.type === "warning"
-                ? "bg-yellow-50 border-yellow-400 text-yellow-800"
-                : toast.type === "success"
-                  ? "bg-green-50 border-green-400 text-green-800"
-                  : "bg-blue-50 border-blue-400 text-blue-800"
-            }
-          `}
-        >
-          <div className="flex items-center ">
-            <div className="flex-shrink-0">
-              {toast.type === "error" && (
-                <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
-                  <path
-                    fillRule="evenodd"
-                    d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              )}
-              {toast.type === "warning" && (
-                <svg className="h-5 w-5 text-yellow-400" viewBox="0 0 20 20" fill="currentColor">
-                  <path
-                    fillRule="evenodd"
-                    d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              )}
-              {toast.type === "success" && (
-                <svg className="h-5 w-5 text-green-400" viewBox="0 0 20 20" fill="currentColor">
-                  <path
-                    fillRule="evenodd"
-                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              )}
-            </div>
-            <div className="ml-3 flex-1">
-              <p className="text-sm font-medium">{toast.message}</p>
-            </div>
-            <div className="ml-4 flex-shrink-0">
-              <button
-                onClick={() => removeToast(toast.id)}
-                className={`inline-flex rounded-md p-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2
-                  ${toast.type === "error"
-                    ? "text-red-500 hover:bg-red-100 focus:ring-red-600"
-                    : toast.type === "warning"
-                      ? "text-yellow-500 hover:bg-yellow-100 focus:ring-yellow-600"
-                      : toast.type === "success"
-                        ? "text-green-500 hover:bg-green-100 focus:ring-green-600"
-                        : "text-blue-500 hover:bg-blue-100 focus:ring-blue-600"
-                  }
-                `}
-              >
-                <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-                  <path
-                    fillRule="evenodd"
-                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
+
 const toastStyles = `
 @keyframes slideInFromTop {
   from {
@@ -5341,290 +5249,290 @@ const ProjectDetailsScreen = () => {
     }
   }
   // Modified applyEnhancedWorksheetStyles function to handle different column counts
-  const applyEnhancedWorksheetStyles = (ws, rowCount) => {
-    if (!ws["!rows"]) ws["!rows"] = []
-    // Set header row height
-    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
-    // Get the range of cells in the worksheet
-    const range = XLSXUtils.decode_range(ws["!ref"])
-    // We need to track the cell content to determine rowspan visually
-    const cellContent = {}
-    const isEmptyCell = {}
-    // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
-    const rowspanColumns = 4
-    // First pass: capture cell content for rowspan columns
-    for (let R = 1; R <= range.e.r; ++R) {
-      for (let C = 0; C < rowspanColumns; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSXUtils.encode_cell(cell_address)
-        if (ws[cell_ref]) {
-          // Store cell content
-          cellContent[cell_ref] = ws[cell_ref].v || ""
-          isEmptyCell[cell_ref] = !cellContent[cell_ref]
-        } else {
-          isEmptyCell[cell_ref] = true
-        }
-      }
-    }
-    // Style all cells in the worksheet
-    for (let R = 0; R <= range.e.r; ++R) {
-      // Add row height for data rows
-      if (R > 0) {
-        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
-      }
-      for (let C = 0; C <= range.e.c; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
-        if (!ws[cell_ref]) {
-          ws[cell_ref] = { v: "", t: "s" }
-        }
-        // Create style object if it doesn't exist
-        if (!ws[cell_ref].s) ws[cell_ref].s = {}
-        // Apply default cell styling
-        ws[cell_ref].s = {
-          ...ws[cell_ref].s,
-          border: {
-            top: { style: "thin", color: { rgb: "D3D3D3" } },
-            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-            left: { style: "thin", color: { rgb: "D3D3D3" } },
-            right: { style: "thin", color: { rgb: "D3D3D3" } },
-          },
-          alignment: {
-            vertical: "center",
-            wrapText: true,
-          },
-          font: { name: "Calibri", sz: 11 },
-        }
-        // Header row - Apply special styling
-        if (R === 0) {
-          ws[cell_ref].s = {
-            ...ws[cell_ref].s,
-            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-            font: {
-              name: "Calibri",
-              sz: 12,
-              bold: true,
-              color: { rgb: "FFFFFF" }, // White text
-            },
-            alignment: {
-              horizontal: "center",
-              vertical: "center",
-            },
-          }
-        }
-        // For rowspan columns (0 to rowspanColumns-1)
-        else if (C < rowspanColumns && R > 0) {
-          // For empty cells that are part of rowspan
-          if (isEmptyCell[cell_ref]) {
-            // Make them visually part of the previous cell with same value
-            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
-            // Add subtle middle border to show continuity
-            ws[cell_ref].s.border.top = { style: "none" }
-            if (R < range.e.r) {
-              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
-              if (isEmptyCell[cell_ref_below]) {
-                ws[cell_ref].s.border.bottom = { style: "none" }
-              }
-            }
-          }
-          // For cells that contain values
-          else {
-            // Highlight the grouped headers
-            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
-            ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
-          }
-        }
-        // Alternating row colors for better readability (for non-rowspan columns)
-        else if (R % 2 === 1) {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-        } else {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
-        }
-      }
-    }
-  }
-  const applyEnhancedWorksheetStylesForEvents = (ws, rowCount) => {
-    if (!ws["!rows"]) ws["!rows"] = []
-    // Set header row height
-    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
-    // Get the range of cells in the worksheet
-    const range = XLSX.utils.decode_range(ws["!ref"])
-    // We need to track the cell content to determine rowspan visually
-    const cellContent = {}
-    const isEmptyCell = {}
-    // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
-    const rowspanColumns = 4
-    // First pass: capture cell content for rowspan columns
-    for (let R = 1; R <= range.e.r; ++R) {
-      for (let C = 0; C < rowspanColumns; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
-        if (ws[cell_ref]) {
-          // Store cell content
-          cellContent[cell_ref] = ws[cell_ref].v || ""
-          isEmptyCell[cell_ref] = !cellContent[cell_ref]
-        } else {
-          isEmptyCell[cell_ref] = true
-        }
-      }
-    }
-    // Style all cells in the worksheet
-    for (let R = 0; R <= range.e.r; ++R) {
-      // Add row height for data rows
-      if (R > 0) {
-        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
-      }
-      for (let C = 0; C <= range.e.c; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
-        if (!ws[cell_ref]) {
-          ws[cell_ref] = { v: "", t: "s" }
-        }
-        // Create style object if it doesn't exist
-        if (!ws[cell_ref].s) ws[cell_ref].s = {}
-        // Apply default cell styling
-        ws[cell_ref].s = {
-          ...ws[cell_ref].s,
-          border: {
-            top: { style: "thin", color: { rgb: "D3D3D3" } },
-            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-            left: { style: "thin", color: { rgb: "D3D3D3" } },
-            right: { style: "thin", color: { rgb: "D3D3D3" } },
-          },
-          alignment: {
-            vertical: "center",
-            wrapText: true,
-          },
-          font: { name: "Calibri", sz: 11 },
-        }
-        // Header row - Apply special styling
-        if (R === 0) {
-          ws[cell_ref].s = {
-            ...ws[cell_ref].s,
-            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-            font: {
-              name: "Calibri",
-              sz: 12,
-              bold: true,
-              color: { rgb: "FFFFFF" }, // White text
-            },
-            alignment: {
-              horizontal: "center",
-              vertical: "center",
-            },
-          }
-        }
-        // For rowspan columns (0 to rowspanColumns-1)
-        else if (C < rowspanColumns && R > 0) {
-          // For empty cells that are part of rowspan
-          if (isEmptyCell[cell_ref]) {
-            // Make them visually part of the previous cell with same value
-            ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
-            // Add subtle middle border to show continuity
-            ws[cell_ref].s.border.top = { style: "none" }
-            if (R < range.e.r) {
-              const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
-              if (isEmptyCell[cell_ref_below]) {
-                ws[cell_ref].s.border.bottom = { style: "none" }
-              }
-            }
-          }
-          // For cells that contain values
-          else {
-            // Highlight the grouped headers
-            ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
-            ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
-          }
-        }
-        // Alternating row colors for better readability (for non-rowspan columns)
-        else if (R % 2 === 1) {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-        } else {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
-        }
-      }
-    }
-  }
-  // Enhanced function to apply styles to worksheet cells
-  const applyWorksheetStyles = (ws, rowCount) => {
-    if (!ws["!rows"]) ws["!rows"] = []
-    // Set header row height
-    ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
-    // Get the range of cells in the worksheet
-    const range = XLSX.utils.decode_range(ws["!ref"])
-    // Style all cells in the worksheet
-    for (let R = 0; R <= range.e.r; ++R) {
-      // Add row height for data rows
-      if (R > 0) {
-        ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
-      }
-      for (let C = 0; C <= range.e.c; ++C) {
-        const cell_address = { c: C, r: R }
-        const cell_ref = XLSX.utils.encode_cell(cell_address)
-        if (!ws[cell_ref]) continue
-        // Create style object if it doesn't exist
-        if (!ws[cell_ref].s) ws[cell_ref].s = {}
-        // Apply default cell styling
-        ws[cell_ref].s = {
-          ...ws[cell_ref].s,
-          border: {
-            top: { style: "thin", color: { rgb: "D3D3D3" } },
-            bottom: { style: "thin", color: { rgb: "D3D3D3" } },
-            left: { style: "thin", color: { rgb: "D3D3D3" } },
-            right: { style: "thin", color: { rgb: "D3D3D3" } },
-          },
-          alignment: {
-            vertical: "center",
-            wrapText: true,
-          },
-          font: { name: "Calibri", sz: 11 },
-        }
-        // Header row - Apply special styling
-        if (R === 0) {
-          ws[cell_ref].s = {
-            ...ws[cell_ref].s,
-            fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
-            font: {
-              name: "Calibri",
-              sz: 12,
-              bold: true,
-              color: { rgb: "FFFFFF" }, // White text
-            },
-            alignment: {
-              horizontal: "center",
-              vertical: "center",
-            },
-          }
-        }
-        // Alternating row colors for better readability
-        else if (R % 2 === 1) {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
-        } else {
-          ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
-        }
-      }
-    }
-  }
-  // Helper function to check if a value is empty/null
-  const isEmpty = (value) => {
-    return value === undefined || value === null || value === ""
-  }
-  // Style header row
-  const styleHeaderRow = (ws) => {
-    if (!ws["!rows"]) ws["!rows"] = []
-    ws["!rows"][0] = { hpt: 20 } // Set header row height
-    const range = XLSX.utils.decode_range(ws["!ref"])
-    for (let C = range.s.c; C <= range.e.c; ++C) {
-      const cell_address = { c: C, r: 0 }
-      const cell_ref = XLSX.utils.encode_cell(cell_address)
-      if (!ws[cell_ref]) continue
-      ws[cell_ref].s = {
-        fill: { fgColor: { rgb: "EAEAEA" } },
-        font: { bold: true },
-        alignment: { horizontal: "center", vertical: "center" },
-      }
-    }
-  }
+  // const applyEnhancedWorksheetStyles = (ws, rowCount) => {
+  //   if (!ws["!rows"]) ws["!rows"] = []
+  //   // Set header row height
+  //   ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+  //   // Get the range of cells in the worksheet
+  //   const range = XLSXUtils.decode_range(ws["!ref"])
+  //   // We need to track the cell content to determine rowspan visually
+  //   const cellContent = {}
+  //   const isEmptyCell = {}
+  //   // For eVars sheet: Goal, KPI Category, KPI, Dimension (columns 0-3)
+  //   const rowspanColumns = 4
+  //   // First pass: capture cell content for rowspan columns
+  //   for (let R = 1; R <= range.e.r; ++R) {
+  //     for (let C = 0; C < rowspanColumns; ++C) {
+  //       const cell_address = { c: C, r: R }
+  //       const cell_ref = XLSXUtils.encode_cell(cell_address)
+  //       if (ws[cell_ref]) {
+  //         // Store cell content
+  //         cellContent[cell_ref] = ws[cell_ref].v || ""
+  //         isEmptyCell[cell_ref] = !cellContent[cell_ref]
+  //       } else {
+  //         isEmptyCell[cell_ref] = true
+  //       }
+  //     }
+  //   }
+  //   // Style all cells in the worksheet
+  //   for (let R = 0; R <= range.e.r; ++R) {
+  //     // Add row height for data rows
+  //     if (R > 0) {
+  //       ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+  //     }
+  //     for (let C = 0; C <= range.e.c; ++C) {
+  //       const cell_address = { c: C, r: R }
+  //       const cell_ref = XLSX.utils.encode_cell(cell_address)
+  //       if (!ws[cell_ref]) {
+  //         ws[cell_ref] = { v: "", t: "s" }
+  //       }
+  //       // Create style object if it doesn't exist
+  //       if (!ws[cell_ref].s) ws[cell_ref].s = {}
+  //       // Apply default cell styling
+  //       ws[cell_ref].s = {
+  //         ...ws[cell_ref].s,
+  //         border: {
+  //           top: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           left: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           right: { style: "thin", color: { rgb: "D3D3D3" } },
+  //         },
+  //         alignment: {
+  //           vertical: "center",
+  //           wrapText: true,
+  //         },
+  //         font: { name: "Calibri", sz: 11 },
+  //       }
+  //       // Header row - Apply special styling
+  //       if (R === 0) {
+  //         ws[cell_ref].s = {
+  //           ...ws[cell_ref].s,
+  //           fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+  //           font: {
+  //             name: "Calibri",
+  //             sz: 12,
+  //             bold: true,
+  //             color: { rgb: "FFFFFF" }, // White text
+  //           },
+  //           alignment: {
+  //             horizontal: "center",
+  //             vertical: "center",
+  //           },
+  //         }
+  //       }
+  //       // For rowspan columns (0 to rowspanColumns-1)
+  //       else if (C < rowspanColumns && R > 0) {
+  //         // For empty cells that are part of rowspan
+  //         if (isEmptyCell[cell_ref]) {
+  //           // Make them visually part of the previous cell with same value
+  //           ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+  //           // Add subtle middle border to show continuity
+  //           ws[cell_ref].s.border.top = { style: "none" }
+  //           if (R < range.e.r) {
+  //             const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+  //             if (isEmptyCell[cell_ref_below]) {
+  //               ws[cell_ref].s.border.bottom = { style: "none" }
+  //             }
+  //           }
+  //         }
+  //         // For cells that contain values
+  //         else {
+  //           // Highlight the grouped headers
+  //           ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+  //           ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+  //         }
+  //       }
+  //       // Alternating row colors for better readability (for non-rowspan columns)
+  //       else if (R % 2 === 1) {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+  //       } else {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+  //       }
+  //     }
+  //   }
+  // }
+  // const applyEnhancedWorksheetStylesForEvents = (ws, rowCount) => {
+  //   if (!ws["!rows"]) ws["!rows"] = []
+  //   // Set header row height
+  //   ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+  //   // Get the range of cells in the worksheet
+  //   const range = XLSX.utils.decode_range(ws["!ref"])
+  //   // We need to track the cell content to determine rowspan visually
+  //   const cellContent = {}
+  //   const isEmptyCell = {}
+  //   // For events sheet: Goal, KPI Category, KPI, Metric (columns 0-3)
+  //   const rowspanColumns = 4
+  //   // First pass: capture cell content for rowspan columns
+  //   for (let R = 1; R <= range.e.r; ++R) {
+  //     for (let C = 0; C < rowspanColumns; ++C) {
+  //       const cell_address = { c: C, r: R }
+  //       const cell_ref = XLSX.utils.encode_cell(cell_address)
+  //       if (ws[cell_ref]) {
+  //         // Store cell content
+  //         cellContent[cell_ref] = ws[cell_ref].v || ""
+  //         isEmptyCell[cell_ref] = !cellContent[cell_ref]
+  //       } else {
+  //         isEmptyCell[cell_ref] = true
+  //       }
+  //     }
+  //   }
+  //   // Style all cells in the worksheet
+  //   for (let R = 0; R <= range.e.r; ++R) {
+  //     // Add row height for data rows
+  //     if (R > 0) {
+  //       ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+  //     }
+  //     for (let C = 0; C <= range.e.c; ++C) {
+  //       const cell_address = { c: C, r: R }
+  //       const cell_ref = XLSX.utils.encode_cell(cell_address)
+  //       if (!ws[cell_ref]) {
+  //         ws[cell_ref] = { v: "", t: "s" }
+  //       }
+  //       // Create style object if it doesn't exist
+  //       if (!ws[cell_ref].s) ws[cell_ref].s = {}
+  //       // Apply default cell styling
+  //       ws[cell_ref].s = {
+  //         ...ws[cell_ref].s,
+  //         border: {
+  //           top: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           left: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           right: { style: "thin", color: { rgb: "D3D3D3" } },
+  //         },
+  //         alignment: {
+  //           vertical: "center",
+  //           wrapText: true,
+  //         },
+  //         font: { name: "Calibri", sz: 11 },
+  //       }
+  //       // Header row - Apply special styling
+  //       if (R === 0) {
+  //         ws[cell_ref].s = {
+  //           ...ws[cell_ref].s,
+  //           fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+  //           font: {
+  //             name: "Calibri",
+  //             sz: 12,
+  //             bold: true,
+  //             color: { rgb: "FFFFFF" }, // White text
+  //           },
+  //           alignment: {
+  //             horizontal: "center",
+  //             vertical: "center",
+  //           },
+  //         }
+  //       }
+  //       // For rowspan columns (0 to rowspanColumns-1)
+  //       else if (C < rowspanColumns && R > 0) {
+  //         // For empty cells that are part of rowspan
+  //         if (isEmptyCell[cell_ref]) {
+  //           // Make them visually part of the previous cell with same value
+  //           ws[cell_ref].s.fill = { fgColor: { rgb: "F5F5F5" } } // Light gray for rowspanned cells
+  //           // Add subtle middle border to show continuity
+  //           ws[cell_ref].s.border.top = { style: "none" }
+  //           if (R < range.e.r) {
+  //             const cell_ref_below = XLSX.utils.encode_cell({ c: C, r: R + 1 })
+  //             if (isEmptyCell[cell_ref_below]) {
+  //               ws[cell_ref].s.border.bottom = { style: "none" }
+  //             }
+  //           }
+  //         }
+  //         // For cells that contain values
+  //         else {
+  //           // Highlight the grouped headers
+  //           ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for group headers
+  //           ws[cell_ref].s.font = { name: "Calibri", sz: 11, bold: true }
+  //         }
+  //       }
+  //       // Alternating row colors for better readability (for non-rowspan columns)
+  //       else if (R % 2 === 1) {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+  //       } else {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+  //       }
+  //     }
+  //   }
+  // }
+  // // Enhanced function to apply styles to worksheet cells
+  // const applyWorksheetStyles = (ws, rowCount) => {
+  //   if (!ws["!rows"]) ws["!rows"] = []
+  //   // Set header row height
+  //   ws["!rows"][0] = { hpt: 24 } // Header row height (24pt)
+  //   // Get the range of cells in the worksheet
+  //   const range = XLSX.utils.decode_range(ws["!ref"])
+  //   // Style all cells in the worksheet
+  //   for (let R = 0; R <= range.e.r; ++R) {
+  //     // Add row height for data rows
+  //     if (R > 0) {
+  //       ws["!rows"][R] = { hpt: 18 } // Data row height (18pt)
+  //     }
+  //     for (let C = 0; C <= range.e.c; ++C) {
+  //       const cell_address = { c: C, r: R }
+  //       const cell_ref = XLSX.utils.encode_cell(cell_address)
+  //       if (!ws[cell_ref]) continue
+  //       // Create style object if it doesn't exist
+  //       if (!ws[cell_ref].s) ws[cell_ref].s = {}
+  //       // Apply default cell styling
+  //       ws[cell_ref].s = {
+  //         ...ws[cell_ref].s,
+  //         border: {
+  //           top: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           bottom: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           left: { style: "thin", color: { rgb: "D3D3D3" } },
+  //           right: { style: "thin", color: { rgb: "D3D3D3" } },
+  //         },
+  //         alignment: {
+  //           vertical: "center",
+  //           wrapText: true,
+  //         },
+  //         font: { name: "Calibri", sz: 11 },
+  //       }
+  //       // Header row - Apply special styling
+  //       if (R === 0) {
+  //         ws[cell_ref].s = {
+  //           ...ws[cell_ref].s,
+  //           fill: { fgColor: { rgb: "4F81BD" } }, // Dark blue background
+  //           font: {
+  //             name: "Calibri",
+  //             sz: 12,
+  //             bold: true,
+  //             color: { rgb: "FFFFFF" }, // White text
+  //           },
+  //           alignment: {
+  //             horizontal: "center",
+  //             vertical: "center",
+  //           },
+  //         }
+  //       }
+  //       // Alternating row colors for better readability
+  //       else if (R % 2 === 1) {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "E9EFF7" } } // Light blue for odd rows
+  //       } else {
+  //         ws[cell_ref].s.fill = { fgColor: { rgb: "FFFFFF" } } // White for even rows
+  //       }
+  //     }
+  //   }
+  // }
+  // // Helper function to check if a value is empty/null
+  // const isEmpty = (value) => {
+  //   return value === undefined || value === null || value === ""
+  // }
+  // // Style header row
+  // const styleHeaderRow = (ws) => {
+  //   if (!ws["!rows"]) ws["!rows"] = []
+  //   ws["!rows"][0] = { hpt: 20 } // Set header row height
+  //   const range = XLSX.utils.decode_range(ws["!ref"])
+  //   for (let C = range.s.c; C <= range.e.c; ++C) {
+  //     const cell_address = { c: C, r: 0 }
+  //     const cell_ref = XLSX.utils.encode_cell(cell_address)
+  //     if (!ws[cell_ref]) continue
+  //     ws[cell_ref].s = {
+  //       fill: { fgColor: { rgb: "EAEAEA" } },
+  //       font: { bold: true },
+  //       alignment: { horizontal: "center", vertical: "center" },
+  //     }
+  //   }
+  // }
   // ADD this new function
   const extractAllItemsFromRelationships = (relationshipsData) => {
     const allEvents = []
@@ -5790,11 +5698,12 @@ const ProjectDetailsScreen = () => {
         onUpdateSelections={handleUpdateSelections}
         completeData={completeKpiData}
         onReset={handleReset}
-        // Add these mapping props:
         categoryGoalMap={categoryGoalMap}
         kpiCategoryMap={kpiCategoryMap}
         addToast={addToast}
         navigate={navigate}
+        toasts={toasts}
+        removeToast={removeToast}
       />
     )
   }
