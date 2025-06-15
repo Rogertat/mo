@@ -16,6 +16,7 @@
     "@tanstack/react-table": "^8.21.3",
     "docx": "^9.5.0",
     "jszip": "^3.10.1",
+    "prop-types": "^15.8.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "xlsx": "^0.18.5",
