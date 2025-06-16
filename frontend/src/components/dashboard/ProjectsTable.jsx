@@ -11,6 +11,21 @@ import { useNavigate } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { deleteProject, fetchProjectCompleteDetails } from '../../api/projectsApi';
 
+const SortArrow = ({ isSorted, isSortedDesc }) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    className={`h-4 w-4 ml-1 transition-transform duration-200 ${isSorted ? (isSortedDesc ? '' : 'rotate-180') : 'opacity-30'}`}
+    viewBox="0 0 20 20"
+    fill="currentColor"
+  >
+    <path
+      fillRule="evenodd"
+      d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+      clipRule="evenodd"
+    />
+  </svg>
+);
+
 const ProjectsTable = ({ projects }) => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -64,11 +79,27 @@ const ProjectsTable = ({ projects }) => {
 
   const columns = [
     columnHelper.accessor('title', {
-      header: 'Project Name',
+      header: ({ column }) => (
+        <div className="flex items-center">
+          Project Name
+          <SortArrow
+            isSorted={column.getIsSorted() !== false}
+            isSortedDesc={column.getIsSorted() === 'desc'}
+          />
+        </div>
+      ),
       cell: info => info.getValue(),
     }),
     columnHelper.accessor('project_analytics_tool', {
-      header: 'Analytics Tool',
+      header: ({ column }) => (
+        <div className="flex items-center">
+          Analytics Tool
+          <SortArrow
+            isSorted={column.getIsSorted() !== false}
+            isSortedDesc={column.getIsSorted() === 'desc'}
+          />
+        </div>
+      ),
       cell: info => {
         const value = info.getValue();
         const maxLength = 40;
@@ -78,20 +109,37 @@ const ProjectsTable = ({ projects }) => {
       },
     }),
     columnHelper.accessor('project_platform', {
-      header: 'Platform',
+      header: ({ column }) => (
+        <div className="flex items-center">
+          Platform
+          <SortArrow
+            isSorted={column.getIsSorted() !== false}
+            isSortedDesc={column.getIsSorted() === 'desc'}
+          />
+        </div>
+      ),
       cell: info => info.getValue(),
     }),
     columnHelper.accessor('project_industry', {
-      header: 'Industry',
+      header: ({ column }) => (
+        <div className="flex items-center">
+          Industry
+          <SortArrow
+            isSorted={column.getIsSorted() !== false}
+            isSortedDesc={column.getIsSorted() === 'desc'}
+          />
+        </div>
+      ),
       cell: info => info.getValue(),
     }),
     columnHelper.accessor('created_date', {
-      header: () => (
+      header: ({ column }) => (
         <div className="flex items-center">
           Created Date
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 ml-1" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-          </svg>
+          <SortArrow
+            isSorted={column.getIsSorted() !== false}
+            isSortedDesc={column.getIsSorted() === 'desc'}
+          />
         </div>
       ),
       cell: info => {
