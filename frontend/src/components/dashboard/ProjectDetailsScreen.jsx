@@ -323,6 +323,7 @@ const SearchableDropdown = ({
     }
   }, [isOpen]);
   
+  
   // Filter options based on search term - removed the alreadySelected filter
   const filteredOptions = options.filter((option) => {
     const optionValue =
