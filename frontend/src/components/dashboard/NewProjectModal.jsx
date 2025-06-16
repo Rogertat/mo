@@ -65,9 +65,17 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                     message: 'Please select a valid platform'
                 })
                 : z.string().min(1, 'Please select a platform'),
+            // domainUrl: z.string()
+            //     .url('Please enter a valid URL')
+            //     .startsWith('https://', 'URL must start with https://'),
+
             domainUrl: z.string()
-                .url('Please enter a valid URL')
-                .startsWith('https://', 'URL must start with https://'),
+            .url('Please enter a valid URL')
+            .startsWith('https://', 'URL must start with https://')
+            .refine(
+                (url) => isValidDomain(url),
+                { message: 'Please enter a valid domain URL with a real domain extension' }
+            ),
             environment: environments.length > 0
                 ? z.string().refine(val => environments.some(e => e.name === val || e.id === val), {
                     message: 'Please select a valid environment'
@@ -79,6 +87,39 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                 })
                 : z.string().min(1, 'Please select an analytics tool')
         });
+    };
+
+    const VALID_TLDS = [
+        'com', 'org', 'net', 'edu', 'gov', 'mil', 'info', 'biz', 'io', 'co',
+        'app', 'dev', 'tech', 'online', 'store', 'website', 'blog', 'news', 'sbi',
+        // Country codes
+        'us', 'uk', 'ca', 'au', 'de', 'fr', 'jp', 'in', 'br', 'mx', 'nl',
+        // Add more as needed...
+    ];
+
+    const validateDomainTLD = (domain) => {
+        const parts = domain.split('.');
+        if (parts.length < 2) return false;
+        
+        const tld = parts[parts.length - 1].toLowerCase();
+        return VALID_TLDS.includes(tld);
+    };
+
+    const isValidDomain = (url) => {
+        try {
+            const urlObj = new URL(url);
+            const domain = urlObj.hostname;
+            
+            // Allow localhost for development
+            // if (domain === 'localhost' || domain === '127.0.0.1') {
+            //     return true;
+            // }
+            
+            // Check if domain has valid TLD
+            return validateDomainTLD(domain);
+        } catch (error) {
+            return false;
+        }
     };
 
     // Fetch dropdown options when modal opens
