@@ -925,8 +925,8 @@ const SelectionSummary = ({
               );
             }
           }
-        } 
-      } 
+        }
+      }
       // Create card with current associations
       const cardData = {
         id: kpiId,
