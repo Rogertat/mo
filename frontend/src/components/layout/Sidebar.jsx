@@ -110,7 +110,7 @@ const Sidebar = () => {
           )}
         </div>
 
-        <div className="mt-auto px-4 py-3 border-t border-[#d3d3d3]">
+        {/* <div className="mt-auto px-4 py-3 border-t border-[#d3d3d3]">
           <div className={`flex items-center ${collapsed ? 'justify-center px-0' : 'space-x-3 p-2'}`}>
             <div className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center">
               <span className="text-gray-600 font-semibold">{user?.name ? user.name.charAt(0) : 'A'}</span>
@@ -127,7 +127,32 @@ const Sidebar = () => {
               </>
             )}
           </div>
+        </div> */}
+
+<div className={`mt-auto py-3 border-t border-[#d3d3d3] ${collapsed ? 'px-2' : 'px-4'}`}>
+  <div className={`flex items-center ${collapsed ? 'justify-center' : 'space-x-3 p-2'}`}>
+    <div className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center flex-shrink-0">
+      <span className="text-gray-600 font-semibold text-sm">
+        {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
+      </span>
+    </div>
+    {!collapsed && (
+      <>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium text-gray-700 truncate">
+            {user?.name || 'Admin'}
+          </div>
+          <div className="text-xs text-gray-500 truncate">
+            {user?.role || 'Employee'}
+          </div>
         </div>
+        <div className="flex-shrink-0">
+          <Logout />
+        </div>
+      </>
+    )}
+  </div>
+</div>
       </div>
     </div>
   );
