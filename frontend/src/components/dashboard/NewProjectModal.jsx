@@ -394,6 +394,7 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                                 type="text"
                                 name="projectName"
                                 value={formData.projectName}
+                                maxLength={100}
                                 onChange={handleChange}
                                 className={`w-full px-3 py-2 border rounded-md ${errors.projectName ? 'border-red-500' : 'border-gray-300'}`}
                                 placeholder="Enter project name"
@@ -401,7 +402,11 @@ const NewProjectModal = ({ isOpen, onClose, onProjectCreated }) => {
                             {errors.projectName && (
                                 <p className="mt-1 text-sm text-red-500">{errors.projectName}</p>
                             )}
-                            <p className="mt-1 text-xs text-gray-500">3-100 characters, unique within organization</p>
+                            {/* <p className="mt-1 text-xs text-gray-500">3-100 characters, unique within organization</p> */}
+                            <div className="flex justify-between items-center mt-1">
+                                <p className="text-xs text-gray-500">3-100 characters, unique within organization</p>
+                                <p className="text-xs text-gray-500">{formData.projectName.length}/100</p>
+                            </div>
                         </div>
 
                         {/* Description */}
