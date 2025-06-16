@@ -322,8 +322,8 @@ const SearchableDropdown = ({
       }, 100);
     }
   }, [isOpen]);
-  
-  
+
+
   // Filter options based on search term - removed the alreadySelected filter
   const filteredOptions = options.filter((option) => {
     const optionValue =
@@ -1023,15 +1023,15 @@ const SelectionSummary = ({
   useEffect(() => {
     const uniqueCards = createUniqueCards();
     const initialCardData = {};
-    
+
     // Get current cardData to preserve any local changes
     const currentCardData = { ...cardData };
-    
+
     // Default events, eVars, and props
     const defaultEvents = [...events];
     const defaultEVars = [...eVars];
     const defaultProps = [...props];
-    
+
     // Add any additional items from completeData
     Object.values(completeData).forEach((kpiData) => {
       // Extract events from metrics
@@ -1047,7 +1047,7 @@ const SelectionSummary = ({
           }
         });
       }
-      
+
       // Extract eVars and props from dimensions
       if (kpiData.dimensions && kpiData.dimensions.data) {
         kpiData.dimensions.data.forEach((dimension) => {
@@ -1060,7 +1060,7 @@ const SelectionSummary = ({
               }
             });
           }
-          
+
           // Extract props
           if (dimension.properties && dimension.properties.data) {
             dimension.properties.data.forEach((property) => {
@@ -1073,16 +1073,16 @@ const SelectionSummary = ({
         });
       }
     });
-    
+
     // Also update our available items for dropdowns
     setAvailableEvents(defaultEvents);
     setAvailableEVars(defaultEVars);
     setAvailableProps(defaultProps);
-    
+
     // Process each unique card
     uniqueCards.forEach((card) => {
       const cardId = `card-${card.id}`;
-      
+
       // Check if we already have data for this card
       if (currentCardData[cardId]) {
         // Preserve existing card data
@@ -1093,7 +1093,7 @@ const SelectionSummary = ({
         const extractedEvents = [...defaultEvents];
         const extractedEVars = [...defaultEVars];
         const extractedProps = [...defaultProps];
-        
+
         if (kpiCompleteData) {
           // Extract events from metrics
           if (kpiCompleteData.metrics && kpiCompleteData.metrics.data) {
@@ -1108,7 +1108,7 @@ const SelectionSummary = ({
               }
             });
           }
-          
+
           // Extract eVars and props from dimensions
           if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
             kpiCompleteData.dimensions.data.forEach((dimension) => {
@@ -1121,7 +1121,7 @@ const SelectionSummary = ({
                   }
                 });
               }
-              
+
               // Extract props
               if (dimension.properties && dimension.properties.data) {
                 dimension.properties.data.forEach((prop) => {
@@ -1134,7 +1134,7 @@ const SelectionSummary = ({
             });
           }
         }
-        
+
         // Store the card data
         initialCardData[cardId] = {
           metrics: card.metrics || [],
@@ -1143,14 +1143,14 @@ const SelectionSummary = ({
           eVars: extractedEVars,
           props: extractedProps,
         };
-        
+
         // Ensure all arrays exist even if empty
         if (!initialCardData[cardId].events) initialCardData[cardId].events = [];
         if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = [];
         if (!initialCardData[cardId].props) initialCardData[cardId].props = [];
       }
     });
-    
+
     // Only update if there are actual changes
     const hasChanges = JSON.stringify(initialCardData) !== JSON.stringify(cardData);
     if (hasChanges) {
@@ -1916,9 +1916,9 @@ const SelectionSummary = ({
     return uniqueCards.map((card) => {
       const cardId = `card-${card.id}`;
       const cardMetrics = cardData[cardId]?.metrics || [];
-      console.log("cardMetrics", cardMetrics);
+      // console.log("cardMetrics", cardMetrics);
       const cardDimensions = cardData[cardId]?.dimensions || [];
-      console.log("cardDimensions", cardDimensions);
+      // console.log("cardDimensions", cardDimensions);
 
       return (
         <div
@@ -2380,7 +2380,7 @@ const SelectionSummary = ({
                                     fill="none"
                                     viewBox="0 0 24 24"
                                     stroke="currentColor"
-                                  > 
+                                  >
                                     <path
                                       strokeLinecap="round"
                                       strokeLinejoin="round"
@@ -2732,11 +2732,17 @@ const SelectionSummary = ({
                         is_custom: metric.is_custom || false,
                         events: Array.isArray(metric.events)
                           ? metric.events.map((event, index) => ({
-                            event_id: event.event_id || Date.now() + index,
+                            event_id: event.event_id || event.id || Date.now() + index,
                             event_name: event.name || event.event_name,
                             is_custom: event.is_custom || false,
                           }))
-                          : [],
+                          : Array.isArray(metric.events?.data)
+                            ? metric.events.data.map((event, index) => ({
+                              event_id: event.event_id || event.id || Date.now() + index,
+                              event_name: event.name || event.event_name,
+                              is_custom: event.is_custom || false,
+                            }))
+                            : [], // Empty array if no events
                       })),
                       dimensions: kpiDimensions.map((dimension, dimIndex) => ({
                         dimension_id:
@@ -2753,6 +2759,7 @@ const SelectionSummary = ({
                         ).map((evar, index) => ({
                           evar_id:
                             evar.evar_id ||
+                            evar.id ||
                             Date.now() + dimIndex * 1000 + index,
                           evar_name: evar.name || evar.evar_name,
                           is_custom: evar.is_custom || false,
@@ -2765,6 +2772,7 @@ const SelectionSummary = ({
                         ).map((prop, index) => ({
                           property_id:
                             prop.property_id ||
+                            prop.id ||
                             Date.now() + dimIndex * 2000 + index,
                           property_name: prop.name || prop.property_name,
                           is_custom: prop.is_custom || false,
@@ -2776,12 +2784,11 @@ const SelectionSummary = ({
           };
         }),
       };
-      const cleanedData = completeDetailsData;
 
-      console.log("Sending data to API:", cleanedData); // Debug log
+      console.log("Sending data to API:", completeDetailsData); // Debug log
 
       // Send to API
-      const response = await saveProjectCompleteDetails(projectId, cleanedData);
+      const response = await saveProjectCompleteDetails(projectId, completeDetailsData);
 
       // Show success message
       addToast("Project details saved successfully!", "success", 3000);
@@ -2879,8 +2886,8 @@ const SelectionSummary = ({
             onClick={onReset}
             disabled={isSaving || isAnyCardEditing}
             className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
-                ? "bg-red-400 text-gray-600 cursor-not-allowed"
-                : "bg-red-600 text-white hover:bg-red-700"
+              ? "bg-red-400 text-gray-600 cursor-not-allowed"
+              : "bg-red-600 text-white hover:bg-red-700"
               }`}
           >
             {isSaving ? "Resetting..." : "Reset"}
@@ -2894,8 +2901,8 @@ const SelectionSummary = ({
             disabled={isSaving || isAnyCardEditing}
             // className={`px-4 py-2 rounded-md ${!isDirty || !isValid || isSaving || isAnyCardEditing
             className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
-                ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-                : "bg-green-600 text-white hover:bg-green-700"
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-green-600 text-white hover:bg-green-700"
               }`}
           >
             {isSaving ? "Saving..." : "Save My Goals"}
@@ -2906,8 +2913,8 @@ const SelectionSummary = ({
             disabled={isSaving || isAnyCardEditing}
             // className={`px-4 py-2 rounded-md ${!isValid || isDirty || isExporting || isAnyCardEditing
             className={`px-4 py-2 rounded-md ${isSaving || isAnyCardEditing
-                ? "bg-gray-400 text-gray-600 cursor-not-allowed"
-                : "bg-[#000000] text-white hover:bg-gray-800"
+              ? "bg-gray-400 text-gray-600 cursor-not-allowed"
+              : "bg-[#000000] text-white hover:bg-gray-800"
               }`}
           >
             {isExporting ? "Exporting..." : "Download XDR"}
@@ -6544,59 +6551,152 @@ const ProjectDetailsScreen = () => {
   
                   // Get existing data for this KPI to preserve locally added items
                   const existingKpiData = existingData[kpi.kpi_id];
-                  
-                  // Process metrics from API
-                  const apiMetrics = kpi.metrics
-                    ? kpi.metrics.map((metric) => ({
+  
+                  // Process metrics from API - handle both array and object with data structure
+                  const apiMetrics = Array.isArray(kpi.metrics)
+                  ? kpi.metrics.map((metric) => {
+                      // Try to get the full metric details from existing localStorage data
+                      let eventsData = [];
+                      
+                      if (existingKpiData && existingKpiData.metrics && existingKpiData.metrics.data) {
+                        const existingMetric = existingKpiData.metrics.data.find(m => m.metric_id === metric.metric_id);
+                        if (existingMetric && existingMetric.events && existingMetric.events.data) {
+                          // Use the full event data from localStorage
+                          eventsData = existingMetric.events.data;
+                        } else if (Array.isArray(metric.events)) {
+                          // Fallback to API events if no localStorage data
+                          eventsData = metric.events.map((event) => ({
+                            id: event.event_id,
+                            event_id: event.event_id,
+                            name: event.event_name,
+                            event_name: event.event_name,
+                            is_custom: event.is_custom || false,
+                            event_details: event.event_details || null,
+                          }));
+                        }
+                      } else if (Array.isArray(metric.events)) {
+                        // No existing data, use API events
+                        eventsData = metric.events.map((event) => ({
+                          id: event.event_id,
+                          event_id: event.event_id,
+                          name: event.event_name,
+                          event_name: event.event_name,
+                          is_custom: event.is_custom || false,
+                          event_details: event.event_details || null,
+                        }));
+                      }
+                      
+                      return {
                         metric_id: metric.metric_id,
                         metric_name: metric.metric_name,
                         name: metric.metric_name,
                         is_custom: metric.is_custom || false,
                         events: {
-                          data: metric.events
-                            ? (Array.isArray(metric.events) ? metric.events : metric.events.data || []).map((event) => ({
-                                id: event.event_id,
-                                event_id: event.event_id,
-                                name: event.event_name,
-                                event_name: event.event_name,
-                                is_custom: event.is_custom || false,
-                              }))
-                            : [],
+                          data: eventsData
                         },
-                      }))
-                    : [];
+                      };
+                    })
+                  : [];
   
-                  // Process dimensions from API
-                  const apiDimensions = kpi.dimensions
-                    ? kpi.dimensions.map((dimension) => ({
+                  // Process dimensions from API - handle both array and object with data structure
+                  const apiDimensions = Array.isArray(kpi.dimensions)
+                  ? kpi.dimensions.map((dimension) => {
+                      let evarsData = [];
+                      let propertiesData = [];
+                      
+                      if (existingKpiData && existingKpiData.dimensions && existingKpiData.dimensions.data) {
+                        const existingDimension = existingKpiData.dimensions.data.find(d => d.dimension_id === dimension.dimension_id);
+                        if (existingDimension) {
+                          // Use the full evar and property data from localStorage
+                          if (existingDimension.evars && existingDimension.evars.data) {
+                            evarsData = existingDimension.evars.data;
+                          } else if (Array.isArray(dimension.evars)) {
+                            evarsData = dimension.evars.map((evar) => ({
+                              id: evar.evar_id,
+                              evar_id: evar.evar_id,
+                              name: evar.evar_name,
+                              evar_name: evar.evar_name,
+                              is_custom: evar.is_custom || false,
+                              evar_details: evar.evar_details || null,
+                            }));
+                          }
+                          
+                          if (existingDimension.properties && existingDimension.properties.data) {
+                            propertiesData = existingDimension.properties.data;
+                          } else if (Array.isArray(dimension.properties)) {
+                            propertiesData = dimension.properties.map((prop) => ({
+                              id: prop.property_id,
+                              property_id: prop.property_id,
+                              name: prop.property_name,
+                              property_name: prop.property_name,
+                              is_custom: prop.is_custom || false,
+                              property_details: prop.property_details || null,
+                            }));
+                          }
+                        } else {
+                          // No existing data, use API data
+                          if (Array.isArray(dimension.evars)) {
+                            evarsData = dimension.evars.map((evar) => ({
+                              id: evar.evar_id,
+                              evar_id: evar.evar_id,
+                              name: evar.evar_name,
+                              evar_name: evar.evar_name,
+                              is_custom: evar.is_custom || false,
+                              evar_details: evar.evar_details || null,
+                            }));
+                          }
+                          
+                          if (Array.isArray(dimension.properties)) {
+                            propertiesData = dimension.properties.map((prop) => ({
+                              id: prop.property_id,
+                              property_id: prop.property_id,
+                              name: prop.property_name,
+                              property_name: prop.property_name,
+                              is_custom: prop.is_custom || false,
+                              property_details: prop.property_details || null,
+                            }));
+                          }
+                        }
+                      } else {
+                        // No existing data, use API data
+                        if (Array.isArray(dimension.evars)) {
+                          evarsData = dimension.evars.map((evar) => ({
+                            id: evar.evar_id,
+                            evar_id: evar.evar_id,
+                            name: evar.evar_name,
+                            evar_name: evar.evar_name,
+                            is_custom: evar.is_custom || false,
+                            evar_details: evar.evar_details || null,
+                          }));
+                        }
+                        
+                        if (Array.isArray(dimension.properties)) {
+                          propertiesData = dimension.properties.map((prop) => ({
+                            id: prop.property_id,
+                            property_id: prop.property_id,
+                            name: prop.property_name,
+                            property_name: prop.property_name,
+                            is_custom: prop.is_custom || false,
+                            property_details: prop.property_details || null,
+                          }));
+                        }
+                      }
+                      
+                      return {
                         dimension_id: dimension.dimension_id,
                         dimension_name: dimension.dimension_name,
                         name: dimension.dimension_name,
                         is_custom: dimension.is_custom || false,
                         evars: {
-                          data: dimension.evars
-                            ? (Array.isArray(dimension.evars) ? dimension.evars : dimension.evars.data || []).map((evar) => ({
-                                id: evar.evar_id,
-                                evar_id: evar.evar_id,
-                                name: evar.evar_name,
-                                evar_name: evar.evar_name,
-                                is_custom: evar.is_custom || false,
-                              }))
-                            : [],
+                          data: evarsData
                         },
                         properties: {
-                          data: dimension.properties
-                            ? (Array.isArray(dimension.properties) ? dimension.properties : dimension.properties.data || []).map((prop) => ({
-                                id: prop.property_id,
-                                property_id: prop.property_id,
-                                name: prop.property_name,
-                                property_name: prop.property_name,
-                                is_custom: prop.is_custom || false,
-                              }))
-                            : [],
+                          data: propertiesData
                         },
-                      }))
-                    : [];
+                        dimension_details: dimension.dimension_details || null,
+                      };
+                    })
+                  : [];
   
                   // Merge with existing locally added metrics
                   let finalMetrics = [...apiMetrics];
@@ -6604,12 +6704,12 @@ const ProjectDetailsScreen = () => {
                     // Find locally added metrics (those marked as is_custom or without metric_id from API)
                     const locallyAddedMetrics = existingKpiData.metrics.data.filter(existingMetric => {
                       // Check if this metric exists in API response
-                      const existsInApi = apiMetrics.some(apiMetric => 
+                      const existsInApi = apiMetrics.some(apiMetric =>
                         apiMetric.metric_id === existingMetric.metric_id && !existingMetric.is_custom
                       );
                       return !existsInApi || existingMetric.is_custom;
                     });
-                    
+  
                     // Add locally added metrics to the final list
                     finalMetrics = [...apiMetrics, ...locallyAddedMetrics];
                   }
@@ -6620,12 +6720,12 @@ const ProjectDetailsScreen = () => {
                     // Find locally added dimensions
                     const locallyAddedDimensions = existingKpiData.dimensions.data.filter(existingDimension => {
                       // Check if this dimension exists in API response
-                      const existsInApi = apiDimensions.some(apiDimension => 
+                      const existsInApi = apiDimensions.some(apiDimension =>
                         apiDimension.dimension_id === existingDimension.dimension_id && !existingDimension.is_custom
                       );
                       return !existsInApi || existingDimension.is_custom;
                     });
-                    
+  
                     // Add locally added dimensions to the final list
                     finalDimensions = [...apiDimensions, ...locallyAddedDimensions];
                   }
@@ -6653,7 +6753,7 @@ const ProjectDetailsScreen = () => {
         setKpiCategoryMap(kpiCategoryMapping);
         setCompleteKpiData(completeData);
   
-        // Store in localStorage
+        // Store in localStorage - This is the key update
         localStorage.setItem("selectedCategories", JSON.stringify(allCategories));
         localStorage.setItem("categoryGoalMap", JSON.stringify(categoryGoalMapping));
         localStorage.setItem("kpiCategoryMap", JSON.stringify(kpiCategoryMapping));
@@ -6708,7 +6808,7 @@ const ProjectDetailsScreen = () => {
               // Ensure events maintains the same structure
               events: metric.events || { data: [] },
             };
-            
+  
             allMetrics.push(processedMetric);
             metricKpiMapping[metric.metric_id] = Number.parseInt(kpiId);
   
@@ -6733,7 +6833,7 @@ const ProjectDetailsScreen = () => {
               evars: dimension.evars || { data: [] },
               properties: dimension.properties || { data: [] },
             };
-            
+  
             allDimensions.push(processedDimension);
             dimensionKpiMapping[dimension.dimension_id] = Number.parseInt(kpiId);
   
@@ -6777,6 +6877,11 @@ const ProjectDetailsScreen = () => {
         localStorage.setItem("selectedProps", JSON.stringify(Array.from(allProps)));
         localStorage.setItem("metricKpiMap", JSON.stringify(metricKpiMapping));
         localStorage.setItem("dimensionKpiMap", JSON.stringify(dimensionKpiMapping));
+        setTimeout(() => {
+          localStorage.setItem("completeKpiData", JSON.stringify(completeData));
+        }, 2000);
+
+        console.log("Complete details processed and stored in localStorage:", completeData);
       }
     } catch (error) {
       console.error("Error processing complete details:", error);
@@ -6784,43 +6889,51 @@ const ProjectDetailsScreen = () => {
     }
   };
 
-  // Toggle summary view
-  const toggleSummary = async () => {
-    if (!showSummary) {
-      // Check if project has details
-      if (project?.has_details) {
-        console.log("project has details", project?.has_details);
-        setIsLoadingCompleteDetails(true);
-        try {
-          // Fetch complete details from API
-          const completeDetails = await fetchProjectCompleteDetails(projectId);
+// Toggle summary view
+const toggleSummary = async () => {
+  if (!showSummary) {
+    // Check if project has details
+    if (project?.has_details) {
+      console.log("Project has saved details, loading from API...");
+      setIsLoadingCompleteDetails(true);
+      try {
+        // Fetch complete details from API
+        const completeDetails = await fetchProjectCompleteDetails(projectId);
+        console.log("API Response:", completeDetails);
 
-          if (completeDetails && completeDetails.details) {
-            // Process the complete details
-            processCompleteDetails(completeDetails);
+        if (completeDetails && completeDetails.details) {
+          // Process the complete details and update localStorage
+          processCompleteDetails(completeDetails);
 
+          // Add a small delay to ensure state updates are processed
+          setTimeout(() => {
             // Navigate to summary view
             setShowSummary(true);
-          } else {
-            // If no details found, fall back to normal flow
-            proceedWithNormalFlow();
-          }
-        } catch (error) {
-          console.error("Error fetching complete details:", error);
-          addToast("Failed to load project details. Please try again.", "error", 5000);
-        } finally {
-          setIsLoadingCompleteDetails(false);
+            addToast("Project details loaded successfully!", "success", 3000);
+          }, 100);
+        } else {
+          console.log("No details found in API response, proceeding with normal flow");
+          // If no details found, fall back to normal flow
+          proceedWithNormalFlow();
         }
-      } else {
-        // Normal flow when has_details is false
-        console.log("project has details 2", project?.has_details);
+      } catch (error) {
+        console.error("Error fetching complete details:", error);
+        addToast("Failed to load project details. Please try again.", "error", 5000);
+        // Fall back to normal flow on error
         proceedWithNormalFlow();
+      } finally {
+        setIsLoadingCompleteDetails(false);
       }
     } else {
-      // Going back from summary
-      setShowSummary(false);
+      // Normal flow when has_details is false
+      console.log("Project has no saved details, proceeding with normal flow");
+      proceedWithNormalFlow();
     }
-  };
+  } else {
+    // Going back from summary
+    setShowSummary(false);
+  }
+};
 
   const proceedWithNormalFlow = () => {
     if (kpis.length === 0) {
