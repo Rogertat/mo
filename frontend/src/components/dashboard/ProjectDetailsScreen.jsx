@@ -6445,20 +6445,21 @@ const ProjectDetailsScreen = () => {
     if (!showSummary) {
       if (kpis.length === 0) {
         addToast(
-          'No KPIs are available. Please ensure you have selected goals and KPI categories first.',
-          'error',
+          "No KPIs are available. Please ensure you have selected goals and KPI categories first.",
+          "error",
           5000
-        )
-        return
+        );
+        return;
       }
       // Check if all KPIs are selected
       if (!areAllKPIsSelected()) {
-        const unselectedCount = kpis.length - selectedKPIs.length
-        const message = selectedKPIs.length === 0
-          ? `Select all ${kpis.length} KPI to continue`
-          : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
-        addToast(message, 'error', 5000)
-        return // Don't proceed to summary
+        const unselectedCount = kpis.length - selectedKPIs.length;
+        const message =
+          selectedKPIs.length === 0
+            ? `Select all ${kpis.length} KPI to continue`
+            : `Select all KPI to continue - (${selectedKPIs.length}/${kpis.length} selected)`;
+        addToast(message, "error", 5000);
+        return; // Don't proceed to summary
       }
       // Run the existing validation for other requirements
       const validationErrors = validateSelections(
@@ -6467,38 +6468,52 @@ const ProjectDetailsScreen = () => {
         selectedKPIs,
         selectedMetrics,
         selectedDimensions
-      )
+      );
       if (validationErrors.length > 0) {
         // Show each validation error as a toast
         validationErrors.forEach((error, index) => {
           setTimeout(() => {
-            addToast(error, 'warning', 5000)
-          }, index * 200) // Stagger the toasts
-        })
-        return // Don't proceed to summary
+            addToast(error, "warning", 5000);
+          }, index * 200); // Stagger the toasts
+        });
+        return; // Don't proceed to summary
       }
       // Ensure all data is properly loaded before showing summary
       try {
         // Get data from localStorage
-        const storedGoals = JSON.parse(localStorage.getItem("selectedGoals") || "[]")
-        const storedCategories = JSON.parse(localStorage.getItem("selectedCategories") || "[]")
-        const storedKPIs = JSON.parse(localStorage.getItem("selectedKPIs") || "[]")
-        const storedMetrics = JSON.parse(localStorage.getItem("selectedMetrics") || "[]")
-        const storedDimensions = JSON.parse(localStorage.getItem("selectedDimensions") || "[]")
+        const storedGoals = JSON.parse(
+          localStorage.getItem("selectedGoals") || "[]"
+        );
+        const storedCategories = JSON.parse(
+          localStorage.getItem("selectedCategories") || "[]"
+        );
+        const storedKPIs = JSON.parse(
+          localStorage.getItem("selectedKPIs") || "[]"
+        );
+        const storedMetrics = JSON.parse(
+          localStorage.getItem("selectedMetrics") || "[]"
+        );
+        const storedDimensions = JSON.parse(
+          localStorage.getItem("selectedDimensions") || "[]"
+        );
         // Update state with stored data
-        setSelectedGoals(storedGoals)
-        setSelectedCategories(storedCategories)
-        setSelectedKPIs(storedKPIs)
-        setSelectedMetrics(storedMetrics)
-        setSelectedDimensions(storedDimensions)
+        setSelectedGoals(storedGoals);
+        setSelectedCategories(storedCategories);
+        setSelectedKPIs(storedKPIs);
+        setSelectedMetrics(storedMetrics);
+        setSelectedDimensions(storedDimensions);
       } catch (error) {
-        console.error("Error loading data for summary:", error)
-        addToast("Error loading data for preview. Please try again.", "error", 5000)
-        return
+        console.error("Error loading data for summary:", error);
+        addToast(
+          "Error loading data for preview. Please try again.",
+          "error",
+          5000
+        );
+        return;
       }
     }
-    setShowSummary(!showSummary)
-  }
+    setShowSummary(!showSummary);
+  };
   // Go back to projects list
   const handleBack = () => {
     navigate({ to: "/projects" });
