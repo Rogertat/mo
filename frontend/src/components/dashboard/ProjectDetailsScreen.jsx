@@ -11,6 +11,7 @@ import ConfirmationDialog from "../common/ConfirmationDialog";
 import useToast from "../../hooks/useToast";
 import ToastContainer from "../common/ToastContainer";
 const API_BASE_URL = import.meta.env.VITE_API_URL; // Added API base URL from .env
+
 // API functions for KPI-related datas
 // Replace the fetchGoals function with this updated version that uses industry_id
 const fetchGoals = async (industryId) => {
