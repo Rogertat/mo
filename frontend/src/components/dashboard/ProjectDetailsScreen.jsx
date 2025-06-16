@@ -28,6 +28,7 @@ const fetchGoals = async (industryId) => {
   }
 };
 
+
 const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
     // Ensure goalIds is an array
