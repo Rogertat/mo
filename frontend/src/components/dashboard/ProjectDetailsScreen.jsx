@@ -28,7 +28,6 @@ const fetchGoals = async (industryId) => {
   }
 };
 
-
 const fetchKpiCategoriesByGoal = async (goalIds) => {
   try {
     // Ensure goalIds is an array
@@ -323,6 +322,7 @@ const SearchableDropdown = ({
       }, 100);
     }
   }, [isOpen]);
+  
   // Filter options based on search term - removed the alreadySelected filter
   const filteredOptions = options.filter((option) => {
     const optionValue =
