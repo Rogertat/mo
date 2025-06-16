@@ -3326,15 +3326,24 @@ const ProjectDetailsScreen = () => {
         const goalIds = selectedGoals.map((goal) => goal.id).filter((id) => id);
         if (categoryIds.length > 0 && goalIds.length > 0) {
           const fetchedKpis = await fetchKpisByCategory(categoryIds, goalIds);
-          // Filter KPIs to match selected category-goal combinations
+          // CORRECT FILTERING: Match both category AND goal
           const filteredKpis = fetchedKpis.filter((kpi) => {
             // Find if this KPI matches any selected category-goal combination
-            return selectedCategories.some((category) => {
-              const categoryMatch =
-                category.kpi_category_id === kpi.kpi_category_id;
-              const goalMatch = category.associated_goal_id === kpi.kpi_goal_id;
-              return categoryMatch && goalMatch;
-            });
+            const matchesSelectedCategoryGoal = selectedCategories.some(
+              (category) => {
+                const categoryMatch =
+                  category.kpi_category_id === kpi.kpi_category_id;
+                const goalMatch =
+                  category.associated_goal_id === kpi.kpi_goal_id;
+                if (categoryMatch && goalMatch) {
+                  return true;
+                }
+                if (categoryMatch && !goalMatch) {
+                }
+                return false;
+              }
+            );
+            return matchesSelectedCategoryGoal;
           });
           // Transform the response to match our expected format
           const transformedKpis = filteredKpis.map((kpi) => ({
@@ -3584,7 +3593,7 @@ const ProjectDetailsScreen = () => {
       newSelectedGoals = selectedGoals.filter((g) => g.id !== goal.id);
       // Find categories that belong to this goal and filter them out
       const categoriesToRemove = selectedCategories.filter((category) => {
-        const categoryGoalId = category.associated_goal_id;
+        const categoryGoalId = categoryGoalMap[category.kpi_category_id];
         return categoryGoalId === goal.id;
       });
       const categoryIdsToRemove = categoriesToRemove.map(
@@ -3592,17 +3601,19 @@ const ProjectDetailsScreen = () => {
       );
       // Remove categories
       const newSelectedCategories = selectedCategories.filter((category) => {
-        const categoryGoalId = category.associated_goal_id;
+        const categoryGoalId = categoryGoalMap[category.kpi_category_id];
         return categoryGoalId !== goal.id;
       });
       // Find KPIs that belong to the removed categories
       const kpisToRemove = selectedKPIs.filter((kpi) => {
-        return kpi.kpi_goal_id === goal.id;
+        const categoryId = kpiCategoryMap[kpi.kpi_id];
+        return categoryIdsToRemove.includes(categoryId);
       });
       const kpiIdsToRemove = kpisToRemove.map((k) => k.kpi_id);
       // Remove KPIs
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
-        return kpi.kpi_goal_id !== goal.id;
+        const categoryId = kpiCategoryMap[kpi.kpi_id];
+        return !categoryIdsToRemove.includes(categoryId);
       });
       // Remove metrics that belong to removed KPIs
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
@@ -3614,11 +3625,18 @@ const ProjectDetailsScreen = () => {
         const kpiId = dimensionKpiMap[dimension.dimension_id];
         return !kpiIdsToRemove.includes(kpiId);
       });
+      // Clear events, eVars, and props related to removed items
+      const newSelectedEvents = [];
+      const newSelectedEVars = [];
+      const newSelectedProps = [];
       // Update all states
       setSelectedCategories(newSelectedCategories);
       setSelectedKPIs(newSelectedKPIs);
       setSelectedMetrics(newSelectedMetrics);
       setSelectedDimensions(newSelectedDimensions);
+      setSelectedEvents(newSelectedEvents);
+      setSelectedEVars(newSelectedEVars);
+      setSelectedProps(newSelectedProps);
       // Clear from localStorage
       try {
         localStorage.setItem(
@@ -3626,19 +3644,11 @@ const ProjectDetailsScreen = () => {
           JSON.stringify(newSelectedCategories)
         );
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs));
-        localStorage.setItem(
-          "selectedMetrics",
-          JSON.stringify(newSelectedMetrics)
-        );
-        localStorage.setItem(
-          "selectedDimensions",
-          JSON.stringify(newSelectedDimensions)
-        );
       } catch (error) {
         console.error("Error updating localStorage:", error);
       }
     } else {
-      // Add this goal to selection while preserving existing data
+      // Just add this goal to selection
       newSelectedGoals = [...selectedGoals, goal];
     }
     // Update goals selection
@@ -6477,39 +6487,6 @@ const ProjectDetailsScreen = () => {
           }, index * 200); // Stagger the toasts
         });
         return; // Don't proceed to summary
-      }
-      // Ensure all data is properly loaded before showing summary
-      try {
-        // Get data from localStorage
-        const storedGoals = JSON.parse(
-          localStorage.getItem("selectedGoals") || "[]"
-        );
-        const storedCategories = JSON.parse(
-          localStorage.getItem("selectedCategories") || "[]"
-        );
-        const storedKPIs = JSON.parse(
-          localStorage.getItem("selectedKPIs") || "[]"
-        );
-        const storedMetrics = JSON.parse(
-          localStorage.getItem("selectedMetrics") || "[]"
-        );
-        const storedDimensions = JSON.parse(
-          localStorage.getItem("selectedDimensions") || "[]"
-        );
-        // Update state with stored data
-        setSelectedGoals(storedGoals);
-        setSelectedCategories(storedCategories);
-        setSelectedKPIs(storedKPIs);
-        setSelectedMetrics(storedMetrics);
-        setSelectedDimensions(storedDimensions);
-      } catch (error) {
-        console.error("Error loading data for summary:", error);
-        addToast(
-          "Error loading data for preview. Please try again.",
-          "error",
-          5000
-        );
-        return;
       }
     }
     setShowSummary(!showSummary);
