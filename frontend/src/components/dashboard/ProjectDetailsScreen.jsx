@@ -1408,47 +1408,48 @@ const SelectionSummary = ({
   const addNewMetric = (cardId) => {
     const metricValue = newMetricValue[cardId]?.trim();
     const eventValue = newEventValue[cardId]?.trim();
-
+  
     if (!cardId || !metricValue || !eventValue) {
       return;
     }
-
+  
     const newMetric = {
       name: metricValue,
       metric_name: metricValue,
       is_custom: true,
       events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
     };
-
+  
     const updatedMetrics = [...cardData[cardId].metrics, newMetric];
     updateCardData(cardId, "metrics", updatedMetrics);
-
-    // Set isDirty to true when changes are made
     setIsDirty(true);
-
-    // Immediately update localStorage
+  
+    // Immediately update localStorage for both completeKpiData and selectedMetrics
     try {
       const kpiId = cardId.replace("card-", "");
       const storedData = localStorage.getItem("completeKpiData");
       const completeKpiData = storedData ? JSON.parse(storedData) : {};
-
+  
+      // Update completeKpiData
       if (completeKpiData[kpiId]) {
         if (!completeKpiData[kpiId].metrics) {
           completeKpiData[kpiId].metrics = { data: [] };
         }
         completeKpiData[kpiId].metrics.data = updatedMetrics;
-        localStorage.setItem(
-          "completeKpiData",
-          JSON.stringify(completeKpiData)
-        );
+        localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData));
+      }
+  
+      // Update selectedMetrics
+      const storedMetrics = localStorage.getItem("selectedMetrics");
+      if (storedMetrics) {
+        const selectedMetrics = JSON.parse(storedMetrics);
+        selectedMetrics.push(newMetric);
+        localStorage.setItem("selectedMetrics", JSON.stringify(selectedMetrics));
       }
     } catch (error) {
-      console.error(
-        "Error updating localStorage after adding new metric:",
-        error
-      );
+      console.error("Error updating localStorage after adding new metric:", error);
     }
-
+  
     // Clear the form for this specific card
     setAddingMetric((prev) => ({ ...prev, [cardId]: false }));
     setNewMetricValue((prev) => ({ ...prev, [cardId]: "" }));
@@ -1459,48 +1460,70 @@ const SelectionSummary = ({
   const addNewDimension = (cardId) => {
     const dimensionValue = newDimensionValue[cardId]?.trim();
     const evarValue = newEVarValue[cardId]?.trim();
-
+  
     if (!cardId || !dimensionValue || !evarValue) {
       return;
     }
-
+  
+    // Generate a unique ID for the new dimension
+    const uniqueId = `dim_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    
     const newDimension = {
+      dimension_id: uniqueId, // Add unique identifier
       name: dimensionValue,
       dimension_name: dimensionValue,
       is_custom: true,
-      evars: [{ name: evarValue, evar_name: evarValue, is_custom: false }],
+      evars: [{ 
+        id: `evar_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`, // Add unique identifier for evar
+        name: evarValue, 
+        evar_name: evarValue, 
+        is_custom: false 
+      }],
       properties: [],
+      kpi_id: cardId.replace("card-", "") // Add association with specific KPI
     };
-
+  
     const updatedDimensions = [...cardData[cardId].dimensions, newDimension];
     updateCardData(cardId, "dimensions", updatedDimensions);
-
-    // Set isDirty to true when changes are made
     setIsDirty(true);
-
-    // Immediately update localStorage
+  
+    // Immediately update localStorage for both completeKpiData and selectedDimensions
     try {
       const kpiId = cardId.replace("card-", "");
       const storedData = localStorage.getItem("completeKpiData");
       const completeKpiData = storedData ? JSON.parse(storedData) : {};
-
+  
+      // Update completeKpiData
       if (completeKpiData[kpiId]) {
         if (!completeKpiData[kpiId].dimensions) {
           completeKpiData[kpiId].dimensions = { data: [] };
         }
         completeKpiData[kpiId].dimensions.data = updatedDimensions;
-        localStorage.setItem(
-          "completeKpiData",
-          JSON.stringify(completeKpiData)
+        localStorage.setItem("completeKpiData", JSON.stringify(completeKpiData));
+      }
+  
+      // Update selectedDimensions
+      const storedDimensions = localStorage.getItem("selectedDimensions");
+      if (storedDimensions) {
+        const selectedDimensions = JSON.parse(storedDimensions);
+        // Check if dimension with same name exists for this KPI
+        const existingDimensionIndex = selectedDimensions.findIndex(
+          d => d.name === dimensionValue && d.kpi_id === kpiId
         );
+        
+        if (existingDimensionIndex !== -1) {
+          // Update existing dimension
+          selectedDimensions[existingDimensionIndex] = newDimension;
+        } else {
+          // Add new dimension
+          selectedDimensions.push(newDimension);
+        }
+        localStorage.setItem("selectedDimensions", JSON.stringify(selectedDimensions));
       }
     } catch (error) {
-      console.error(
-        "Error updating localStorage after adding new dimension:",
-        error
-      );
+      console.error("Error updating localStorage after adding new dimension:", error);
     }
-
+  
     // Clear the form for this specific card
     setAddingDimension((prev) => ({ ...prev, [cardId]: false }));
     setNewDimensionValue((prev) => ({ ...prev, [cardId]: "" }));
@@ -1520,7 +1543,8 @@ const SelectionSummary = ({
       ? [{ name: eventValue, event_name: eventValue, is_custom: false }]
       : [];
     updateCardData(currentCardId, "metrics", updatedMetrics);
-    // Immediately update localStorage
+    
+    // Immediately update localStorage for both completeKpiData and selectedMetrics
     try {
       const kpiId = currentCardId.replace("card-", "");
       let updatedCompleteData = {};
@@ -1530,24 +1554,30 @@ const SelectionSummary = ({
           updatedCompleteData = JSON.parse(storedCompleteData);
         }
       } catch (parseError) {
-        console.error(
-          "Error parsing completeKpiData from localStorage:",
-          parseError
-        );
+        console.error("Error parsing completeKpiData from localStorage:", parseError);
         updatedCompleteData = {};
       }
+      
+      // Update completeKpiData
       if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].metrics) {
         updatedCompleteData[kpiId].metrics.data = updatedMetrics;
-        localStorage.setItem(
-          "completeKpiData",
-          JSON.stringify(updatedCompleteData)
-        );
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData));
+      }
+      
+      // Update selectedMetrics
+      const storedMetrics = localStorage.getItem("selectedMetrics");
+      if (storedMetrics) {
+        const selectedMetrics = JSON.parse(storedMetrics);
+        const updatedSelectedMetrics = selectedMetrics.map(m => {
+          if (m.metric_id === metric.metric_id) {
+            return { ...m, events: metric.events };
+          }
+          return m;
+        });
+        localStorage.setItem("selectedMetrics", JSON.stringify(updatedSelectedMetrics));
       }
     } catch (error) {
-      console.error(
-        "Error updating localStorage after metric event update:",
-        error
-      );
+      console.error("Error updating localStorage after metric event update:", error);
     }
   };
   // Updated updateDimensionEVar function
@@ -1563,7 +1593,8 @@ const SelectionSummary = ({
       ? [{ name: eVarValue, evar_name: eVarValue, is_custom: false }]
       : [];
     updateCardData(currentCardId, "dimensions", updatedDimensions);
-    // Immediately update localStorage
+    
+    // Immediately update localStorage for both completeKpiData and selectedDimensions
     try {
       const kpiId = currentCardId.replace("card-", "");
       let updatedCompleteData = {};
@@ -1573,24 +1604,30 @@ const SelectionSummary = ({
           updatedCompleteData = JSON.parse(storedCompleteData);
         }
       } catch (parseError) {
-        console.error(
-          "Error parsing completeKpiData from localStorage:",
-          parseError
-        );
+        console.error("Error parsing completeKpiData from localStorage:", parseError);
         updatedCompleteData = {};
       }
+      
+      // Update completeKpiData
       if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].dimensions) {
         updatedCompleteData[kpiId].dimensions.data = updatedDimensions;
-        localStorage.setItem(
-          "completeKpiData",
-          JSON.stringify(updatedCompleteData)
-        );
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData));
+      }
+      
+      // Update selectedDimensions
+      const storedDimensions = localStorage.getItem("selectedDimensions");
+      if (storedDimensions) {
+        const selectedDimensions = JSON.parse(storedDimensions);
+        const updatedSelectedDimensions = selectedDimensions.map(d => {
+          if (d.dimension_id === dimension.dimension_id) {
+            return { ...d, evars: dimension.evars };
+          }
+          return d;
+        });
+        localStorage.setItem("selectedDimensions", JSON.stringify(updatedSelectedDimensions));
       }
     } catch (error) {
-      console.error(
-        "Error updating localStorage after dimension eVar update:",
-        error
-      );
+      console.error("Error updating localStorage after dimension eVar update:", error);
     }
   };
   // Updated updateDimensionProp function
@@ -1693,41 +1730,59 @@ const SelectionSummary = ({
   };
 
   const saveMetricEdit = (cardId, index) => {
-    if (
-      !cardId ||
-      !editingMetricValue[cardId] ||
-      !editingMetricValue[cardId].trim()
-    ) {
-      cancelMetricEdit(cardId);
-      return;
-    }
-
-    setIsDirty(true);
+    const newValue = editingMetricValue[cardId]?.trim();
+    if (!newValue) return;
+  
     const updatedMetrics = [...cardData[cardId].metrics];
-    const newName = editingMetricValue[cardId].trim();
-
-    if (typeof updatedMetrics[index] === "object") {
-      updatedMetrics[index] = {
-        ...updatedMetrics[index],
-        name: newName,
-        metric_name: newName,
-      };
-    } else {
-      updatedMetrics[index] = {
-        name: newName,
-        metric_name: newName,
-        is_custom: true,
-      };
-    }
-
-    // Update the state first
+    updatedMetrics[index] = {
+      ...updatedMetrics[index],
+      name: newValue,
+      metric_name: newValue
+    };
+    
+    // Update the state
     updateCardData(cardId, "metrics", updatedMetrics);
-
-    // Use a timeout to ensure the state update has processed before saving to localStorage
-    setTimeout(() => {
-      saveCardDataToLocalStorage(cardId);
-    }, 0);
-
+  
+    // Immediately update localStorage for both completeKpiData and selectedMetrics
+    try {
+      const kpiId = cardId.replace("card-", "");
+      let updatedCompleteData = {};
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData");
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData);
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError);
+        updatedCompleteData = {};
+      }
+  
+      // Update completeKpiData
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].metrics) {
+        updatedCompleteData[kpiId].metrics.data = updatedMetrics;
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData));
+      }
+  
+      // Update selectedMetrics
+      const storedMetrics = localStorage.getItem("selectedMetrics");
+      if (storedMetrics) {
+        const selectedMetrics = JSON.parse(storedMetrics);
+        const updatedSelectedMetrics = selectedMetrics.map(m => {
+          if (m.metric_id === updatedMetrics[index].metric_id) {
+            return {
+              ...m,
+              name: newValue,
+              metric_name: newValue
+            };
+          }
+          return m;
+        });
+        localStorage.setItem("selectedMetrics", JSON.stringify(updatedSelectedMetrics));
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after metric name update:", error);
+    }
+  
     cancelMetricEdit(cardId);
   };
 
@@ -1743,41 +1798,59 @@ const SelectionSummary = ({
   };
 
   const saveDimensionEdit = (cardId, index) => {
-    if (
-      !cardId ||
-      !editingDimensionValue[cardId] ||
-      !editingDimensionValue[cardId].trim()
-    ) {
-      cancelDimensionEdit(cardId);
-      return;
-    }
-
-    setIsDirty(true);
+    const newValue = editingDimensionValue[cardId]?.trim();
+    if (!newValue) return;
+  
     const updatedDimensions = [...cardData[cardId].dimensions];
-    const newName = editingDimensionValue[cardId].trim();
-
-    if (typeof updatedDimensions[index] === "object") {
-      updatedDimensions[index] = {
-        ...updatedDimensions[index],
-        name: newName,
-        dimension_name: newName,
-      };
-    } else {
-      updatedDimensions[index] = {
-        name: newName,
-        dimension_name: newName,
-        is_custom: true,
-      };
-    }
-
-    // Update the state first
+    updatedDimensions[index] = {
+      ...updatedDimensions[index],
+      name: newValue,
+      dimension_name: newValue
+    };
+  
+    // Update the state
     updateCardData(cardId, "dimensions", updatedDimensions);
-
-    // Use a timeout to ensure the state update has processed before saving to localStorage
-    setTimeout(() => {
-      saveCardDataToLocalStorage(cardId);
-    }, 0);
-
+  
+    // Immediately update localStorage for both completeKpiData and selectedDimensions
+    try {
+      const kpiId = cardId.replace("card-", "");
+      let updatedCompleteData = {};
+      try {
+        const storedCompleteData = localStorage.getItem("completeKpiData");
+        if (storedCompleteData) {
+          updatedCompleteData = JSON.parse(storedCompleteData);
+        }
+      } catch (parseError) {
+        console.error("Error parsing completeKpiData from localStorage:", parseError);
+        updatedCompleteData = {};
+      }
+  
+      // Update completeKpiData
+      if (updatedCompleteData[kpiId] && updatedCompleteData[kpiId].dimensions) {
+        updatedCompleteData[kpiId].dimensions.data = updatedDimensions;
+        localStorage.setItem("completeKpiData", JSON.stringify(updatedCompleteData));
+      }
+  
+      // Update selectedDimensions
+      const storedDimensions = localStorage.getItem("selectedDimensions");
+      if (storedDimensions) {
+        const selectedDimensions = JSON.parse(storedDimensions);
+        const updatedSelectedDimensions = selectedDimensions.map(d => {
+          if (d.dimension_id === updatedDimensions[index].dimension_id) {
+            return {
+              ...d,
+              name: newValue,
+              dimension_name: newValue
+            };
+          }
+          return d;
+        });
+        localStorage.setItem("selectedDimensions", JSON.stringify(updatedSelectedDimensions));
+      }
+    } catch (error) {
+      console.error("Error updating localStorage after dimension name update:", error);
+    }
+  
     cancelDimensionEdit(cardId);
   };
 
