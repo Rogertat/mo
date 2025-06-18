@@ -2870,9 +2870,9 @@ const SelectionSummary = ({
       setIsDirty(false);
 
       // Navigate after a delay
-      setTimeout(() => {
-        navigate({ to: "/projects" });
-      }, 1000);
+      // setTimeout(() => {
+      //   navigate({ to: "/projects" });
+      // }, 1000);
     } catch (error) {
       console.error("Error saving project details:", error);
       addToast(
@@ -4147,9 +4147,9 @@ const ProjectDetailsScreen = () => {
       // }
       // Show success message
       addToast(`Project details saved successfully!`, "success", 3000);
-      setTimeout(() => {
-        navigate({ to: "/projects" });
-      }, 1000);
+      // setTimeout(() => {
+      //   navigate({ to: "/projects" });
+      // }, 1000);
     } catch (error) {
       console.error("Error saving project details:", error);
       addToast(
@@ -5537,7 +5537,7 @@ const ProjectDetailsScreen = () => {
       const wb = XLSXUtils.book_new();
       // Create the three sheets (using your existing functions)
       createEvarsSheet(wb);
-      createPropsSheet(wb);
+      // createPropsSheet(wb);
       createEventsSheet(wb);
       // Convert workbook to array buffer
       const excelBuffer = XLSXWrite(wb, { bookType: "xlsx", type: "array" });
@@ -5747,225 +5747,6 @@ const ProjectDetailsScreen = () => {
     applySimpleWorksheetStyles(ws, data.length);
     // Add the sheet to the workbook
     XLSXUtils.book_append_sheet(wb, ws, "XDR-Evar");
-  };
-  // Fixed createPropsSheet function
-  const createPropsSheet = (wb) => {
-    const headers = [
-      "Goal",
-      "KPI Category",
-      "KPI",
-      "Dimension",
-      "prop",
-      "Context",
-      "Adobe Analytics Name",
-      "Status",
-      "Path",
-      "Platforms",
-      "Description",
-      "Where & When to Set",
-      "Set Example",
-      "Reports & Analytics",
-      "Key Notes",
-    ];
-    const allRows = [];
-    const processedProps = new Set();
-    // Get stored data with better error handling
-    const getStoredData = (key, fallback = []) => {
-      try {
-        const stored = localStorage.getItem(key);
-        return stored ? JSON.parse(stored) : fallback;
-      } catch (error) {
-        console.error(`Error getting ${key} from localStorage:`, error);
-        return fallback;
-      }
-    };
-    const storedGoals = getStoredData("selectedGoals", selectedGoals);
-    const storedCategories = getStoredData(
-      "selectedCategories",
-      selectedCategories
-    );
-    const storedKPIs = getStoredData("selectedKPIs", selectedKPIs);
-    const storedCompleteData = getStoredData(
-      "completeKpiData",
-      completeKpiData
-    );
-    // Create mappings for easier lookup
-    const goalMap = new Map();
-    storedGoals.forEach((goal) => {
-      goalMap.set(goal.id, goal.name || goal.goal_name || "");
-    });
-    const categoryMap = new Map();
-    storedCategories.forEach((category) => {
-      categoryMap.set(
-        category.kpi_category_id,
-        category.kpi_category_name || category.name || ""
-      );
-    });
-    // Process each KPI
-    for (const kpi of storedKPIs) {
-      const kpiId = kpi.kpi_id;
-      if (!kpiId || !storedCompleteData[kpiId]) continue;
-      const kpiCompleteData = storedCompleteData[kpiId];
-      const kpiName = kpiCompleteData.kpi_name || kpi.kpi_name || "";
-      // Get goal and category names using direct mapping
-      const goalId = kpi.kpi_goal_id || kpi.goal_id;
-      const categoryId = kpi.kpi_category_id;
-      const goalName =
-        goalMap.get(goalId) ||
-        storedGoals[0]?.name ||
-        storedGoals[0]?.goal_name ||
-        "";
-      const categoryName =
-        categoryMap.get(categoryId) ||
-        storedCategories[0]?.kpi_category_name ||
-        storedCategories[0]?.name ||
-        "";
-      // Process dimensions for props
-      if (kpiCompleteData.dimensions && kpiCompleteData.dimensions.data) {
-        kpiCompleteData.dimensions.data.forEach((dimension) => {
-          const dimensionName =
-            dimension.dimension_name || dimension.name || "";
-          if (
-            dimension.properties &&
-            dimension.properties.data &&
-            dimension.properties.data.length > 0
-          ) {
-            dimension.properties.data.forEach((prop) => {
-              const propName = prop.property_name || prop.name || "";
-              if (propName && !processedProps.has(propName)) {
-                processedProps.add(propName);
-                allRows.push({
-                  goal: goalName,
-                  category: categoryName,
-                  kpi: kpiName,
-                  dimension: dimensionName,
-                  prop: propName,
-                  context: prop.context || "",
-                  adobe_analytics_name: prop.adobe_analytics_name || "",
-                  status: prop.status || "",
-                  path: prop.path || "",
-                  platforms: prop.platforms || "",
-                  description: prop.description || "",
-                  where_when_to_set: prop.where_when_to_set || "",
-                  setExample: prop.set_example || "",
-                  reportsAnalytics: prop.reports_and_analytics || "",
-                  keyNotes: prop.key_notes || "",
-                });
-              }
-            });
-          }
-        });
-      }
-    }
-    // Add manually added props
-    if (selectedProps && selectedProps.length > 0) {
-      selectedProps.forEach((propName) => {
-        const propNameStr =
-          typeof propName === "string"
-            ? propName
-            : propName.name || propName.property_name || "";
-        if (propNameStr && !processedProps.has(propNameStr)) {
-          processedProps.add(propNameStr);
-          allRows.push({
-            goal: storedGoals[0]?.name || storedGoals[0]?.goal_name || "",
-            category:
-              storedCategories[0]?.kpi_category_name ||
-              storedCategories[0]?.name ||
-              "",
-            kpi: storedKPIs[0]?.kpi_name || "",
-            dimension: "",
-            prop: propNameStr,
-            context: "",
-            adobe_analytics_name: "",
-            status: "Custom",
-            path: "",
-            platforms: project?.project_platform || "",
-            description: "",
-            where_when_to_set: "",
-            setExample: "",
-            reportsAnalytics: "",
-            keyNotes: "",
-          });
-        }
-      });
-    }
-    // Sort rows
-    allRows.sort((a, b) => {
-      if (a.goal !== b.goal) return a.goal.localeCompare(b.goal);
-      if (a.category !== b.category)
-        return a.category.localeCompare(b.category);
-      if (a.kpi !== b.kpi) return a.kpi.localeCompare(b.kpi);
-      if (a.dimension !== b.dimension)
-        return a.dimension.localeCompare(b.dimension);
-      return a.prop.localeCompare(b.prop);
-    });
-    // Set up initial data with headers
-    const data = [headers];
-    // Convert structured data to array format
-    allRows.forEach((row) => {
-      const rowArray = [
-        row.goal || "",
-        row.category || "",
-        row.kpi || "",
-        row.dimension || "",
-        row.prop || "",
-        row.context || "",
-        row.adobe_analytics_name || "",
-        row.status || "",
-        row.path || "",
-        row.platforms || "",
-        row.description || "",
-        row.where_when_to_set || "",
-        row.setExample || "",
-        row.reportsAnalytics || "",
-        row.keyNotes || "",
-      ];
-      data.push(rowArray);
-    });
-    // If no data, add an empty row with a message
-    if (data.length === 1) {
-      data.push([
-        "No props data found",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-      ]);
-    }
-    // Create worksheet
-    const ws = XLSXUtils.aoa_to_sheet(data);
-    // Set column widths
-    ws["!cols"] = [
-      { wch: 25 }, // Goal
-      { wch: 20 }, // KPI Category
-      { wch: 25 }, // KPI
-      { wch: 20 }, // Dimension
-      { wch: 15 }, // prop
-      { wch: 20 }, // Context
-      { wch: 25 }, // Adobe Analytics Name
-      { wch: 15 }, // Status
-      { wch: 15 }, // Path
-      { wch: 15 }, // Platforms
-      { wch: 30 }, // Description
-      { wch: 30 }, // Where & When to Set
-      { wch: 20 }, // Set Example
-      { wch: 25 }, // Reports & Analytics
-      { wch: 25 }, // Key Notes
-    ];
-    // Apply simplified styles
-    applySimpleWorksheetStyles(ws, data.length);
-    // Add the sheet to the workbook
-    // XLSX.utils.book_append_sheet(wb, ws, "props")
   };
   // Fixed createEventsSheet function
   const createEventsSheet = (wb) => {
