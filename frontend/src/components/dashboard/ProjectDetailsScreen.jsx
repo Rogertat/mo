@@ -4,23 +4,23 @@ import { useParams, useNavigate, useLocation } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 
 // ✅ API imports
-import { 
-  fetchProjectCompleteDetails, 
-  saveProjectCompleteDetails, 
-  resetProject 
+import {
+  fetchProjectCompleteDetails,
+  saveProjectCompleteDetails,
+  resetProject
 } from "../../api/projectsApi";
 
-import { 
-  fetchGoals, 
-  fetchKpiCategoriesByGoal, 
-  fetchKpisByCategory, 
-  fetchKpiRelationships 
+import {
+  fetchGoals,
+  fetchKpiCategoriesByGoal,
+  fetchKpisByCategory,
+  fetchKpiRelationships
 } from "../../api/kpiApi";
 
-import { 
-  fetchEvents, 
-  fetchEVars, 
-  fetchProps 
+import {
+  fetchEvents,
+  fetchEVars,
+  fetchProps
 } from "../../api/analyticsApi";
 
 // ✅ Component imports
@@ -34,32 +34,32 @@ import { useProjectData } from "../../hooks/useProjectData";
 import useToast from "../../hooks/useToast";
 
 // ✅ Utility imports
-import { 
-  validateSelections, 
-  validateStoredData, 
-  checkCanShowSummary 
+import {
+  validateSelections,
+  validateStoredData,
+  checkCanShowSummary
 } from "../../utils/validationUtils";
 
-import { 
-  generateExcelFile, 
-  ZipExporter 
+import {
+  generateExcelFile,
+  ZipExporter
 } from "../../utils/exportUtils";
 
-import { 
-  ImplementationDocumentGenerator 
+import {
+  ImplementationDocumentGenerator
 } from "../../utils/documentGenerator";
 
-import { 
+import {
   getAllStoredProjectData,
   clearAllProjectData,
-  canShowSummary 
+  canShowSummary
 } from "../../utils/storageUtils";
 
-import { 
+import {
   processCompleteDetails,
   createUniqueCards,
   generateGoalColorMap,
-  getLeftBorderClass 
+  getLeftBorderClass
 } from "../../utils/dataProcessingUtils";
 
 // ✅ Keep existing imports
@@ -155,7 +155,7 @@ const ProjectDetailsScreen = () => {
     return kpis.length > 0 && selectedKPIs.length === kpis.length;
   };
 
-  // ✅ Handle preloaded data
+  // ✅ Handle preloaded data - FIXED VERSION
   useEffect(() => {
     if (
       hasPreloadedData &&
@@ -164,6 +164,8 @@ const ProjectDetailsScreen = () => {
     ) {
       try {
         const details = preloadedCompleteDetails.details;
+        console.log("Details", details);
+
         // Process goals
         if (details.goals && Array.isArray(details.goals)) {
           const processedGoals = details.goals.map((goal) => ({
@@ -173,13 +175,16 @@ const ProjectDetailsScreen = () => {
           }));
           setSelectedGoals(processedGoals);
           localStorage.setItem("selectedGoals", JSON.stringify(processedGoals));
-          
-          // Process categories and build mapping
+
+          // Process categories, KPIs, and build mappings
           const allCategories = [];
+          const allKPIs = [];
           const categoryGoalMapping = {};
           const kpiCategoryMapping = {};
+          const metricKpiMapping = {};
+          const dimensionKpiMapping = {};
           const completeData = {};
-          
+
           details.goals.forEach((goal) => {
             if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
               goal.kpi_categories.forEach((category) => {
@@ -191,14 +196,37 @@ const ProjectDetailsScreen = () => {
                   unique_id: `${category.kpi_category_id}_${goal.goal_id}`,
                 };
                 allCategories.push(categoryWithGoal);
-                
+
                 categoryGoalMapping[category.kpi_category_id] = goal.goal_id;
                 categoryGoalMapping[`${category.kpi_category_id}_${goal.goal_id}`] = goal.goal_id;
-                
+
                 if (category.kpis && Array.isArray(category.kpis)) {
                   category.kpis.forEach((kpi) => {
+                    // ✅ ADD KPIs to the selection list
+                    const kpiWithDetails = {
+                      kpi_id: kpi.kpi_id,
+                      kpi_name: kpi.kpi_name,
+                      name: kpi.kpi_name,
+                      kpi_category_id: category.kpi_category_id,
+                      kpi_goal_id: goal.goal_id,
+                    };
+                    allKPIs.push(kpiWithDetails);
+
                     kpiCategoryMapping[kpi.kpi_id] = category.kpi_category_id;
-                    
+
+                    // Process metrics and dimensions for mapping
+                    if (kpi.metrics && Array.isArray(kpi.metrics)) {
+                      kpi.metrics.forEach((metric) => {
+                        metricKpiMapping[metric.metric_id] = kpi.kpi_id;
+                      });
+                    }
+
+                    if (kpi.dimensions && Array.isArray(kpi.dimensions)) {
+                      kpi.dimensions.forEach((dimension) => {
+                        dimensionKpiMapping[dimension.dimension_id] = kpi.kpi_id;
+                      });
+                    }
+
                     completeData[kpi.kpi_id] = {
                       kpi_id: kpi.kpi_id,
                       kpi_name: kpi.kpi_name,
@@ -246,16 +274,27 @@ const ProjectDetailsScreen = () => {
               });
             }
           });
-          
+
+          // ✅ Set all the processed data
           setSelectedCategories(allCategories);
+          setSelectedKPIs(allKPIs); // This is the key fix - actually set the KPIs
           setCategoryGoalMap(categoryGoalMapping);
           setKpiCategoryMap(kpiCategoryMapping);
+          setMetricKpiMap(metricKpiMapping);
+          setDimensionKpiMap(dimensionKpiMapping);
           setCompleteKpiData(completeData);
-          
+
+          // ✅ Store in localStorage
           localStorage.setItem("selectedCategories", JSON.stringify(allCategories));
+          localStorage.setItem("selectedKPIs", JSON.stringify(allKPIs)); // Store KPIs
           localStorage.setItem("categoryGoalMap", JSON.stringify(categoryGoalMapping));
           localStorage.setItem("kpiCategoryMap", JSON.stringify(kpiCategoryMapping));
-          localStorage.setItem("completeKipData", JSON.stringify(completeData));
+          localStorage.setItem("metricKpiMap", JSON.stringify(metricKpiMapping));
+          localStorage.setItem("dimensionKpiMap", JSON.stringify(dimensionKpiMapping));
+          localStorage.setItem("completeKpiData", JSON.stringify(completeData));
+
+          console.log("✅ Processed KPIs:", allKPIs);
+          console.log("✅ Selected KPIs after processing:", allKPIs.length);
         }
       } catch (error) {
         console.error("Error processing pre-loaded data:", error);
@@ -267,7 +306,7 @@ const ProjectDetailsScreen = () => {
         setShowSummary(false);
       }
     }
-  }, [hasPreloadedData, preloadedCompleteDetails]);
+  }, [hasPreloadedData, preloadedCompleteDetails, setSelectedGoals, setSelectedCategories, setSelectedKPIs, setCategoryGoalMap, setKpiCategoryMap, setMetricKpiMap, setDimensionKpiMap, setCompleteKpiData, addToast, setShowSummary]);
 
   // ✅ Clear stored selections on reload
   useEffect(() => {
@@ -424,46 +463,65 @@ const ProjectDetailsScreen = () => {
     loadStoredData();
   }, []);
 
+  // ✅ Load stored KPIs
+  useEffect(() => {
+    const loadStoredKPIs = () => {
+      try {
+        const storedKPIs = localStorage.getItem("selectedKPIs");
+        if (storedKPIs) {
+          const parsedKPIs = JSON.parse(storedKPIs);
+          if (Array.isArray(parsedKPIs) && parsedKPIs.length > 0) {
+            setSelectedKPIs(parsedKPIs);
+          }
+        }
+      } catch (error) {
+        console.error("Error loading stored KPIs:", error);
+      }
+    };
+
+    loadStoredKPIs();
+  }, []);
+
   // ✅ Toggle functions
   const handleGoalToggle = (goal) => {
     let newSelectedGoals;
     const isUnchecking = selectedGoals.some((g) => g.id === goal.id);
-    
+
     if (isUnchecking) {
       newSelectedGoals = selectedGoals.filter((g) => g.id !== goal.id);
-      
+
       const categoriesToRemove = selectedCategories.filter((category) => {
         const categoryGoalId = categoryGoalMap[category.kpi_category_id];
         return categoryGoalId === goal.id;
       });
       const categoryIdsToRemove = categoriesToRemove.map((c) => c.kpi_category_id);
-      
+
       const newSelectedCategories = selectedCategories.filter((category) => {
         const categoryGoalId = categoryGoalMap[category.kpi_category_id];
         return categoryGoalId !== goal.id;
       });
-      
+
       const kpisToRemove = selectedKPIs.filter((kpi) => {
         const categoryId = kpiCategoryMap[kpi.kpi_id];
         return categoryIdsToRemove.includes(categoryId);
       });
       const kpiIdsToRemove = kpisToRemove.map((k) => k.kpi_id);
-      
+
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
         const categoryId = kpiCategoryMap[kpi.kpi_id];
         return !categoryIdsToRemove.includes(categoryId);
       });
-      
+
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         const kpiId = metricKpiMap[metric.metric_id];
         return !kpiIdsToRemove.includes(kpiId);
       });
-      
+
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         const kpiId = dimensionKpiMap[dimension.dimension_id];
         return !kpiIdsToRemove.includes(kpiId);
       });
-      
+
       setSelectedCategories(newSelectedCategories);
       setSelectedKPIs(newSelectedKPIs);
       setSelectedMetrics(newSelectedMetrics);
@@ -471,7 +529,7 @@ const ProjectDetailsScreen = () => {
       setSelectedEvents([]);
       setSelectedEVars([]);
       setSelectedProps([]);
-      
+
       try {
         localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories));
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs));
@@ -481,7 +539,7 @@ const ProjectDetailsScreen = () => {
     } else {
       newSelectedGoals = [...selectedGoals, goal];
     }
-    
+
     setSelectedGoals(newSelectedGoals);
     try {
       localStorage.setItem("selectedGoals", JSON.stringify(newSelectedGoals));
@@ -493,18 +551,18 @@ const ProjectDetailsScreen = () => {
   const handleCategoryToggle = (category) => {
     let newSelectedCategories;
     const categoryIdentifier = category.unique_id || `${category.kpi_category_id}_${category.associated_goal_id}`;
-    
+
     const isUnchecking = selectedCategories.some((c) => {
       const cIdentifier = c.unique_id || `${c.kpi_category_id}_${c.associated_goal_id}`;
       return cIdentifier === categoryIdentifier;
     });
-    
+
     if (isUnchecking) {
       newSelectedCategories = selectedCategories.filter((c) => {
         const cIdentifier = c.unique_id || `${c.kpi_category_id}_${c.associated_goal_id}`;
         return cIdentifier !== categoryIdentifier;
       });
-      
+
       const kpisToRemove = selectedKPIs.filter((kpi) => {
         return (
           kpi.kpi_category_id === category.kpi_category_id &&
@@ -512,34 +570,34 @@ const ProjectDetailsScreen = () => {
         );
       });
       const kpiIdsToRemove = kpisToRemove.map((k) => k.kpi_id);
-      
+
       const newSelectedKPIs = selectedKPIs.filter((kpi) => {
         return !(
           kpi.kpi_category_id === category.kpi_category_id &&
           kpi.kpi_goal_id === category.associated_goal_id
         );
       });
-      
+
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         const kpiId = metricKpiMap[metric.metric_id];
         return !kpiIdsToRemove.includes(kpiId);
       });
-      
+
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         const kpiId = dimensionKpiMap[dimension.dimension_id];
         return !kpiIdsToRemove.includes(kpiId);
       });
-      
+
       setSelectedKPIs(newSelectedKPIs);
       setSelectedMetrics(newSelectedMetrics);
       setSelectedDimensions(newSelectedDimensions);
-      
+
       if (newSelectedKPIs.length === 0) {
         setSelectedEvents([]);
         setSelectedEVars([]);
         setSelectedProps([]);
       }
-      
+
       try {
         localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs));
       } catch (error) {
@@ -548,7 +606,7 @@ const ProjectDetailsScreen = () => {
     } else {
       newSelectedCategories = [...selectedCategories, category];
     }
-    
+
     setSelectedCategories(newSelectedCategories);
     try {
       localStorage.setItem("selectedCategories", JSON.stringify(newSelectedCategories));
@@ -560,21 +618,22 @@ const ProjectDetailsScreen = () => {
   const handleKPIToggle = (kpi) => {
     let newSelectedKPIs;
     const isUnchecking = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id);
-    
+
     if (isUnchecking) {
       newSelectedKPIs = selectedKPIs.filter((k) => k.kpi_id !== kpi.kpi_id);
-      
+
+      // Also remove associated metrics and dimensions
       const newSelectedMetrics = selectedMetrics.filter((metric) => {
         return metricKpiMap[metric.metric_id] !== kpi.kpi_id;
       });
-      
+
       const newSelectedDimensions = selectedDimensions.filter((dimension) => {
         return dimensionKpiMap[dimension.dimension_id] !== kpi.kpi_id;
       });
-      
+
       setSelectedMetrics(newSelectedMetrics);
       setSelectedDimensions(newSelectedDimensions);
-      
+
       if (newSelectedKPIs.length === 0) {
         setSelectedEvents([]);
         setSelectedEVars([]);
@@ -583,7 +642,7 @@ const ProjectDetailsScreen = () => {
     } else {
       newSelectedKPIs = [...selectedKPIs, kpi];
     }
-    
+
     setSelectedKPIs(newSelectedKPIs);
     try {
       localStorage.setItem("selectedKPIs", JSON.stringify(newSelectedKPIs));
@@ -628,30 +687,30 @@ const ProjectDetailsScreen = () => {
     setIsExporting(true);
     try {
       const zipExporter = new ZipExporter();
-      
+
       const excelBlob = await generateExcelFile(
-        selectedGoals, selectedCategories, selectedKPIs, 
-        completeKpiData, categoryGoalMap, kpiCategoryMap, 
+        selectedGoals, selectedCategories, selectedKPIs,
+        completeKpiData, categoryGoalMap, kpiCategoryMap,
         selectedEvents, selectedEVars
       );
-      
+
       const documentGenerator = new ImplementationDocumentGenerator(
         project, selectedKPIs, completeKpiData
       );
       const docxBlob = await documentGenerator.generateDocument();
       const datalayerBlob = await documentGenerator.generateDatalayerDocument();
-      
+
       const now = new Date();
       const formattedDate = `${now.getFullYear()}_${(now.getMonth() + 1).toString().padStart(2, '0')}_${now.getDate().toString().padStart(2, '0')}_${now.getHours().toString().padStart(2, '0')}_${now.getMinutes().toString().padStart(2, '0')}`;
       const baseFileName = `${project?.title?.replace(/\s+/g, "_") || "Project"}_${formattedDate}`;
-      
+
       zipExporter.addExcelFile(`${baseFileName}_XDR.xlsx`, excelBlob);
       zipExporter.addDocxFile(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, docxBlob);
       zipExporter.addDocxFile(`${baseFileName}_Datalayer.docx`, datalayerBlob);
-      
+
       const zipBlob = await zipExporter.generateZip();
       ZipExporter.downloadBlob(zipBlob, `${baseFileName}_Export.zip`);
-      
+
       setTimeout(() => setIsExporting(false), 500);
     } catch (error) {
       console.error("Error creating ZIP export:", error);
@@ -671,7 +730,7 @@ const ProjectDetailsScreen = () => {
     try {
       await resetProject(projectId);
       clearAllProjectData();
-      
+
       setSelectedGoals([]);
       setSelectedCategories([]);
       setSelectedKPIs([]);
@@ -685,7 +744,7 @@ const ProjectDetailsScreen = () => {
       setKpiCategoryMap({});
       setMetricKpiMap({});
       setDimensionKpiMap({});
-      
+
       addToast("Project has been reset successfully!", "success", 3000);
       if (showSummary) setShowSummary(false);
     } catch (error) {
@@ -701,7 +760,7 @@ const ProjectDetailsScreen = () => {
     setIsSaving(true);
     try {
       const storedCompleteData = getAllStoredProjectData().completeKpiData;
-      
+
       const completeDetailsData = {
         project_title: project?.title || "",
         goals: selectedGoals.map((goal) => ({
@@ -749,6 +808,8 @@ const ProjectDetailsScreen = () => {
         })),
       };
 
+      console.log("Sending data to API:", JSON.stringify(completeDetailsData, null, 2));
+
       await saveProjectCompleteDetails(projectId, completeDetailsData);
       addToast(`Project details saved successfully!`, "success", 3000);
     } catch (error) {
@@ -760,6 +821,7 @@ const ProjectDetailsScreen = () => {
   };
 
   // ✅ Toggle summary
+  // ✅ Toggle summary - FIXED VERSION
   const toggleSummary = async () => {
     if (!showSummary) {
       if (project?.has_details) {
@@ -768,21 +830,41 @@ const ProjectDetailsScreen = () => {
           const completeDetails = await fetchProjectCompleteDetails(projectId);
           if (completeDetails && completeDetails.details) {
             const processedData = processCompleteDetails(completeDetails);
-            
+
+            // ✅ Set all states including KPIs with proper structure
             setSelectedGoals(processedData.goals);
             setSelectedCategories(processedData.categories);
-            setSelectedKPIs(processedData.kpis);
-            setSelectedMetrics(processedData.metrics);
-            setSelectedDimensions(processedData.dimensions);
-            setSelectedEvents(processedData.events);
-            setSelectedEVars(processedData.eVars);
-            setSelectedProps(processedData.props);
-            setCompleteKpiData(processedData.completeData);
-            setCategoryGoalMap(processedData.mappings.categoryGoalMapping);
-            setKpiCategoryMap(processedData.mappings.kpiCategoryMapping);
-            setMetricKpiMap(processedData.mappings.metricKpiMapping);
-            setDimensionKpiMap(processedData.mappings.dimensionKpiMapping);
-            
+
+            // ✅ Ensure KPIs are properly structured and selected
+            if (processedData.kpis && processedData.kpis.length > 0) {
+              setSelectedKPIs(processedData.kpis);
+
+              // Store in localStorage to persist the selection
+              try {
+                localStorage.setItem("selectedKPIs", JSON.stringify(processedData.kpis));
+                console.log("✅ KPIs stored in localStorage:", processedData.kpis.length);
+              } catch (error) {
+                console.error("Error storing KPIs in localStorage:", error);
+              }
+            }
+
+            // Set other mappings and data
+            if (processedData.categoryGoalMap) {
+              setCategoryGoalMap(processedData.categoryGoalMap);
+            }
+            if (processedData.kpiCategoryMap) {
+              setKpiCategoryMap(processedData.kpiCategoryMap);
+            }
+            if (processedData.metricKpiMap) {
+              setMetricKpiMap(processedData.metricKpiMap);
+            }
+            if (processedData.dimensionKpiMap) {
+              setDimensionKpiMap(processedData.dimensionKpiMap);
+            }
+            if (processedData.completeKpiData) {
+              setCompleteKpiData(processedData.completeKpiData);
+            }
+
             setTimeout(() => {
               setShowSummary(true);
               addToast("Project details loaded successfully!", "success", 3000);
@@ -964,9 +1046,8 @@ const ProjectDetailsScreen = () => {
               <button
                 onClick={toggleSummary}
                 disabled={isLoadingCompleteDetails}
-                className={`bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors ${
-                  isLoadingCompleteDetails ? 'opacity-50 cursor-not-allowed' : ''
-                }`}
+                className={`bg-black text-sm text-white py-2 px-3 rounded-md hover:bg-gray-800 transition-colors ${isLoadingCompleteDetails ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
               >
                 {isLoadingCompleteDetails ? "Loading..." : showSummary ? "Back" : "Preview"}
               </button>
@@ -1090,7 +1171,10 @@ const ProjectDetailsScreen = () => {
                     <div className="flex-1 overflow-y-auto cst-scroll-thin">
                       <div className="space-y-2 py-1">
                         {kpis.map((kpi) => {
-                          const isSelected = selectedKPIs.some((k) => k.kpi_id === kpi.kpi_id);
+                          const isSelected = selectedKPIs.some(
+                            (selectedKpi) => selectedKpi.kpi_id === kpi.kpi_id
+                          );
+
                           const goalIdForColor = kpi.kpi_goal_id;
                           return (
                             <div
