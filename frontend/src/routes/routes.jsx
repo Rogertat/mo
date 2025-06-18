@@ -11,7 +11,7 @@ import RootLayout from '../components/layout/RootLayout';
 import Dashboard from '../components/dashboard/Dashboard';
 import Login from '../components/auth/Login';
 import ProjectsListing from '../components/dashboard/ProjectsListing';
-import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreenOld';
+import ProjectDetailsScreen from '../components/dashboard/ProjectDetailsScreen';
 
 
 // Define root route (empty shell)

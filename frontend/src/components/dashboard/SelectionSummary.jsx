@@ -6,7 +6,7 @@ import ToastContainer from '../common/ToastContainer';
 import { useAnalyticsData } from '../../hooks/useAnalyticsData';
 import { createUniqueCards } from '../../utils/dataProcessingUtils';
 import { updateCompleteKpiData, getStoredData, STORAGE_KEYS } from '../../utils/storageUtils';
-import { saveProjectCompleteDetails } from '../../api/projectApi';
+import { saveProjectCompleteDetails } from '../../api/projectsApi';
 
 const SelectionSummary = ({
   goals,

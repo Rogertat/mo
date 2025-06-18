@@ -272,3 +272,51 @@ export const fetchIndustries = async () => {
     throw error;
   }
 };
+
+export const saveProjectCompleteDetails = async (projectId, completeDetailsData) => {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/projects/${projectId}/complete-details`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(completeDetailsData),
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`);
+    }
+    return data;
+  } catch (error) {
+    console.error(`Error saving project complete details:`, error);
+    throw error;
+  }
+};
+
+export const resetProject = async (projectId) => {
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/projects/${projectId}/status`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          is_active: false,
+        }),
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || `HTTP error! status: ${response.status}`);
+    }
+    return data;
+  } catch (error) {
+    console.error(`Error resetting project:`, error);
+    throw error;
+  }
+};
