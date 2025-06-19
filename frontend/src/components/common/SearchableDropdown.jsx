@@ -9,6 +9,7 @@ const SearchableDropdown = ({
   allowClear = true,
   className = "",
   disabled = false,
+  onHighlightDuplicate,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -93,6 +94,12 @@ const SearchableDropdown = ({
   const handleConfirmSelection = () => {
     if (pendingSelection) {
       onChange(pendingSelection);
+      
+      // Call the highlight callback if provided
+      if (onHighlightDuplicate) {
+        onHighlightDuplicate(pendingSelection);
+      }
+      
       setPendingSelection(null);
       setShowConfirmation(false);
       setSearchTerm("");

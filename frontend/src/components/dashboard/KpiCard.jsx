@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import SearchableDropdown from '../common/SearchableDropdown';
 
 const KpiCard = ({
@@ -42,6 +42,28 @@ const KpiCard = ({
 }) => {
   const cardMetrics = cardData?.metrics || [];
   const cardDimensions = cardData?.dimensions || [];
+
+  // Add state for highlighted items
+  const [highlightedItems, setHighlightedItems] = useState(new Set());
+
+  // Function to handle highlighting duplicates
+  const handleHighlightDuplicate = (itemValue) => {
+    setHighlightedItems(prev => new Set([...prev, itemValue]));
+    
+    // Remove highlight after 3 seconds
+    setTimeout(() => {
+      setHighlightedItems(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(itemValue);
+        return newSet;
+      });
+    }, 3000);
+  };
+
+  // Function to check if an item should be highlighted
+  const isHighlighted = (itemValue) => {
+    return highlightedItems.has(itemValue);
+  };
 
   const getDisplayName = (item) => {
     if (!item) return "";
@@ -168,6 +190,7 @@ const KpiCard = ({
                               allowClear={true}
                               className="w-[200px] text-xs"
                               disabled={isLoadingApiEvents}
+                              onHighlightDuplicate={handleHighlightDuplicate}
                             />
                           </div>
                           <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -216,14 +239,23 @@ const KpiCard = ({
                       ) : (
                         <div className="flex items-center justify-between w-full">
                           <div
-                            className="flex flex-wrap gap-1 flex-1 min-w-0"
+                            className={`flex flex-wrap gap-1 flex-1 min-w-0 transition-all duration-500 ease-in-out ${
+                              metric.events && metric.events.length > 0 && 
+                              isHighlighted(metric.events[0].name || metric.events[0].event_name || "")
+                                ? 'bg-amber-50 border-2 border-amber-300 rounded-lg p-2 shadow-lg animate-pulse'
+                                : ''
+                            }`}
                             data-id={index + 1}
                           >
                             {metric.events && metric.events.length > 0 ? (
                               metric.events.map((event, eventIndex) => (
                                 <div
                                   key={`event-${eventIndex}`}
-                                  className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                  className={`rounded-md px-2 py-1 text-xs font-medium transition-all duration-300 ease-in-out ${
+                                    isHighlighted(event.name || event.event_name || event)
+                                      ? 'bg-amber-200 border border-amber-500 shadow-md transform scale-105 ring-2 ring-amber-300'
+                                      : 'bg-gray-100 hover:bg-gray-200'
+                                  }`}
                                 >
                                   {event.name || event.event_name || event}
                                 </div>
@@ -480,6 +512,7 @@ const KpiCard = ({
                               allowClear={true}
                               className="w-[200px] text-xs"
                               disabled={isLoadingApiEVars}
+                              onHighlightDuplicate={handleHighlightDuplicate}
                             />
                           </div>
                           <div className="flex items-center gap-0.5 flex-shrink-0">
@@ -529,12 +562,21 @@ const KpiCard = ({
                         </div>
                       ) : (
                         <div className="flex items-center justify-between w-full">
-                          <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+                          <div className={`flex flex-wrap gap-1 flex-1 min-w-0 transition-all duration-500 ease-in-out ${
+                            dimension.evars && dimension.evars.length > 0 && 
+                            isHighlighted(dimension.evars[0].name || dimension.evars[0].evar_name || "")
+                              ? 'bg-amber-50 border-2 border-amber-300 rounded-lg p-2 shadow-lg animate-pulse'
+                              : ''
+                          }`}>
                             {dimension.evars && dimension.evars.length > 0 ? (
                               dimension.evars.map((evar, evarIndex) => (
                                 <div
                                   key={`evar-${evarIndex}`}
-                                  className="bg-gray-100 rounded px-1.5 py-0.5 text-xs"
+                                  className={`rounded-md px-2 py-1 text-xs font-medium transition-all duration-300 ease-in-out ${
+                                    isHighlighted(evar.name || evar.evar_name || evar)
+                                      ? 'bg-amber-200 border border-amber-500 shadow-md transform scale-105 ring-2 ring-amber-300'
+                                      : 'bg-gray-100 hover:bg-gray-200'
+                                  }`}
                                 >
                                   {evar.name || evar.evar_name || evar}
                                 </div>
