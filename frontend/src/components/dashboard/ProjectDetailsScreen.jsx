@@ -981,20 +981,36 @@ const ProjectDetailsScreen = () => {
                   if (dimension.evars?.data && Array.isArray(dimension.evars.data)) {
                     dimension.evars.data.forEach(evar => {
                       const evarId = ensureIntegerId(evar.evar_id || evar.id);
-                      if (evarId && !isCustomItem(evar)) {
+                      const evarName = evar.evar_name || evar.name;
+
+                      // ✅ FIXED: Include eVars with IDs OR eVars with names but no IDs
+                      if ((evarId && !isCustomItem(evar)) || (!evarId && evarName && !isCustomItem(evar))) {
+                        // Generate ID for eVars without one
+                        const finalEvarId = evarId || Math.abs(evarName.split('').reduce((hash, char) => {
+                          return ((hash << 5) - hash + char.charCodeAt(0)) & 0xffffffff;
+                        }, 0)) % 100000 + 40000;
+
                         dimensionEVars.push({
-                          evar_id: evarId,
-                          evar_name: evar.evar_name || evar.name
+                          evar_id: finalEvarId,
+                          evar_name: evarName
                         });
                       }
                     });
                   } else if (Array.isArray(dimension.evars)) {
                     dimension.evars.forEach(evar => {
                       const evarId = ensureIntegerId(evar.evar_id || evar.id);
-                      if (evarId && !isCustomItem(evar)) {
+                      const evarName = evar.evar_name || evar.name;
+
+                      // ✅ FIXED: Include eVars with IDs OR eVars with names but no IDs
+                      if ((evarId && !isCustomItem(evar)) || (!evarId && evarName && !isCustomItem(evar))) {
+                        // Generate ID for eVars without one
+                        const finalEvarId = evarId || Math.abs(evarName.split('').reduce((hash, char) => {
+                          return ((hash << 5) - hash + char.charCodeAt(0)) & 0xffffffff;
+                        }, 0)) % 100000 + 40000;
+
                         dimensionEVars.push({
-                          evar_id: evarId,
-                          evar_name: evar.evar_name || evar.name
+                          evar_id: finalEvarId,
+                          evar_name: evarName
                         });
                       }
                     });
@@ -1211,7 +1227,7 @@ const ProjectDetailsScreen = () => {
 
     // Create a map of current goals by ID
     const currentGoalsMap = new Map(currentGoals.map(goal => [goal.id, goal]));
-    
+
     // Merge processed goals with current goals
     const mergedGoals = processedGoals.map(processedGoal => {
       const currentGoal = currentGoalsMap.get(processedGoal.id);
@@ -1394,7 +1410,7 @@ const ProjectDetailsScreen = () => {
 
   const extractAndMergeMetrics = (completeData, currentMetrics) => {
     const extractedMetrics = [];
-    
+
     // Extract metrics from complete data
     Object.values(completeData).forEach(kpiData => {
       if (kpiData.metrics && kpiData.metrics.data) {
@@ -1422,7 +1438,7 @@ const ProjectDetailsScreen = () => {
 
   const extractAndMergeDimensions = (completeData, currentDimensions) => {
     const extractedDimensions = [];
-    
+
     // Extract dimensions from complete data
     Object.values(completeData).forEach(kpiData => {
       if (kpiData.dimensions && kpiData.dimensions.data) {
