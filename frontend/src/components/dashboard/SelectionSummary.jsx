@@ -77,13 +77,13 @@ const SelectionSummary = ({
   const [currentCardId, setCurrentCardId] = useState(null);
 
   // State for adding new items
-  const [addingMetric, setAddingMetric] = useState({});
-  const [newMetricValue, setNewMetricValue] = useState({});
-  const [newEventValue, setNewEventValue] = useState({});
-  const [addingDimension, setAddingDimension] = useState({});
-  const [newDimensionValue, setNewDimensionValue] = useState({});
-  const [newEVarValue, setNewEVarValue] = useState({});
-  const [newPropValue, setNewPropValue] = useState({});
+  // const [addingMetric, setAddingMetric] = useState({});
+  // const [newMetricValue, setNewMetricValue] = useState({});
+  // const [newEventValue, setNewEventValue] = useState({});
+  // const [addingDimension, setAddingDimension] = useState({});
+  // const [newDimensionValue, setNewDimensionValue] = useState({});
+  // const [newEVarValue, setNewEVarValue] = useState({});
+  // const [newPropValue, setNewPropValue] = useState({});
 
   // Dirty state tracking
   const [isDirty, setIsDirty] = useState(false);
@@ -291,9 +291,9 @@ const SelectionSummary = ({
   // Check if any card is currently being edited
   const isAnyCardEditing = 
     Object.values(editingMetricIndex).some((idx) => idx !== null && idx !== undefined) ||
-    Object.values(editingDimensionIndex).some((idx) => idx !== null && idx !== undefined) ||
-    Object.values(addingMetric).some((adding) => adding === true) ||
-    Object.values(addingDimension).some((adding) => adding === true);
+    Object.values(editingDimensionIndex).some((idx) => idx !== null && idx !== undefined);
+    // Object.values(addingMetric).some((adding) => adding === true) ||
+    // Object.values(addingDimension).some((adding) => adding === true);
 
   // Card event handlers
   const handleStartMetricEdit = (cardId, index, value) => {
@@ -426,29 +426,29 @@ const SelectionSummary = ({
     setDeleteItemIndex(null);
   };
 
-  const handleAddNewMetric = (cardId) => {
-    const metricValue = newMetricValue[cardId]?.trim();
-    const eventValue = newEventValue[cardId]?.trim();
+  // const handleAddNewMetric = (cardId) => {
+  //   const metricValue = newMetricValue[cardId]?.trim();
+  //   const eventValue = newEventValue[cardId]?.trim();
 
-    if (!cardId || !metricValue || !eventValue) return;
+  //   if (!cardId || !metricValue || !eventValue) return;
 
-    const newMetric = {
-      name: metricValue,
-      metric_name: metricValue,
-      is_custom: true,
-      events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
-    };
+  //   const newMetric = {
+  //     name: metricValue,
+  //     metric_name: metricValue,
+  //     is_custom: true,
+  //     events: [{ name: eventValue, event_name: eventValue, is_custom: false }],
+  //   };
 
-    const updatedMetrics = [...cardData[cardId].metrics, newMetric];
-    updateCardData(cardId, "metrics", updatedMetrics);
-    updateLocalStorage(cardId, { metrics: { data: updatedMetrics } });
-    setIsDirty(true);
+  //   const updatedMetrics = [...cardData[cardId].metrics, newMetric];
+  //   updateCardData(cardId, "metrics", updatedMetrics);
+  //   updateLocalStorage(cardId, { metrics: { data: updatedMetrics } });
+  //   setIsDirty(true);
 
-    // Clear the form
-    setAddingMetric((prev) => ({ ...prev, [cardId]: false }));
-    setNewMetricValue((prev) => ({ ...prev, [cardId]: "" }));
-    setNewEventValue((prev) => ({ ...prev, [cardId]: "" }));
-  };
+  //   // Clear the form
+  //   // setAddingMetric((prev) => ({ ...prev, [cardId]: false }));
+  //   // setNewMetricValue((prev) => ({ ...prev, [cardId]: "" }));
+  //   // setNewEventValue((prev) => ({ ...prev, [cardId]: "" }));
+  // };
 
   const handleAddNewDimension = (cardId) => {
     const dimensionValue = newDimensionValue[cardId]?.trim();
@@ -482,10 +482,10 @@ const SelectionSummary = ({
     setIsDirty(true);
 
     // Clear the form
-    setAddingDimension((prev) => ({ ...prev, [cardId]: false }));
-    setNewDimensionValue((prev) => ({ ...prev, [cardId]: "" }));
-    setNewEVarValue((prev) => ({ ...prev, [cardId]: "" }));
-    setNewPropValue((prev) => ({ ...prev, [cardId]: "" }));
+    // setAddingDimension((prev) => ({ ...prev, [cardId]: false }));
+    // setNewDimensionValue((prev) => ({ ...prev, [cardId]: "" }));
+    // setNewEVarValue((prev) => ({ ...prev, [cardId]: "" }));
+    // setNewPropValue((prev) => ({ ...prev, [cardId]: "" }));
   };
 
   // Helper function to update localStorage
@@ -596,12 +596,12 @@ const SelectionSummary = ({
           editingMetricValue={editingMetricValue}
           editingDimensionIndex={editingDimensionIndex}
           editingDimensionValue={editingDimensionValue}
-          addingMetric={addingMetric}
-          addingDimension={addingDimension}
-          newMetricValue={newMetricValue}
-          newEventValue={newEventValue}
-          newDimensionValue={newDimensionValue}
-          newEVarValue={newEVarValue}
+          // addingMetric={addingMetric}
+          // addingDimension={addingDimension}
+          // newMetricValue={newMetricValue}
+          // newEventValue={newEventValue}
+          // newDimensionValue={newDimensionValue}
+          // newEVarValue={newEVarValue}
           availableEvents={availableEvents}
           availableEVars={availableEVars}
           isLoadingApiEvents={isLoadingApiEvents}
@@ -616,7 +616,7 @@ const SelectionSummary = ({
           onUpdateDimensionEVar={handleUpdateDimensionEVar}
           onDeleteMetric={handleDeleteMetric}
           onDeleteDimension={handleDeleteDimension}
-          onAddNewMetric={handleAddNewMetric}
+          // onAddNewMetric={handleAddNewMetric}
           onAddNewDimension={handleAddNewDimension}
           onSetEditingMetricValue={(cardId, value) => 
             setEditingMetricValue(prev => ({ ...prev, [cardId]: value }))
@@ -624,24 +624,24 @@ const SelectionSummary = ({
           onSetEditingDimensionValue={(cardId, value) => 
             setEditingDimensionValue(prev => ({ ...prev, [cardId]: value }))
           }
-          onSetAddingMetric={(cardId, value) => 
-            setAddingMetric(prev => ({ ...prev, [cardId]: value }))
-          }
-          onSetAddingDimension={(cardId, value) => 
-            setAddingDimension(prev => ({ ...prev, [cardId]: value }))
-          }
-          onSetNewMetricValue={(cardId, value) => 
-            setNewMetricValue(prev => ({ ...prev, [cardId]: value }))
-          }
-          onSetNewEventValue={(cardId, value) => 
-            setNewEventValue(prev => ({ ...prev, [cardId]: value }))
-          }
-          onSetNewDimensionValue={(cardId, value) => 
-            setNewDimensionValue(prev => ({ ...prev, [cardId]: value }))
-          }
-          onSetNewEVarValue={(cardId, value) => 
-            setNewEVarValue(prev => ({ ...prev, [cardId]: value }))
-          }
+          // onSetAddingMetric={(cardId, value) => 
+          //   setAddingMetric(prev => ({ ...prev, [cardId]: value }))
+          // }
+          // onSetAddingDimension={(cardId, value) => 
+          //   setAddingDimension(prev => ({ ...prev, [cardId]: value }))
+          // }
+          // onSetNewMetricValue={(cardId, value) => 
+          //   setNewMetricValue(prev => ({ ...prev, [cardId]: value }))
+          // }
+          // onSetNewEventValue={(cardId, value) => 
+          //   setNewEventValue(prev => ({ ...prev, [cardId]: value }))
+          // }
+          // onSetNewDimensionValue={(cardId, value) => 
+          //   setNewDimensionValue(prev => ({ ...prev, [cardId]: value }))
+          // }
+          // onSetNewEVarValue={(cardId, value) => 
+          //   setNewEVarValue(prev => ({ ...prev, [cardId]: value }))
+          // }
         />
       );
     });

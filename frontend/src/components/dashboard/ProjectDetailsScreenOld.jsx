@@ -660,13 +660,13 @@ const SelectionSummary = ({
   const [deleteItemIndex, setDeleteItemIndex] = useState(null);
   const [originalCardData, setOriginalCardData] = useState({});
   // State for adding new items
-  const [addingMetric, setAddingMetric] = useState(false);
-  const [newMetricValue, setNewMetricValue] = useState("");
-  const [newEventValue, setNewEventValue] = useState("");
-  const [addingDimension, setAddingDimension] = useState(false);
-  const [newDimensionValue, setNewDimensionValue] = useState("");
-  const [newEVarValue, setNewEVarValue] = useState("");
-  const [newPropValue, setNewPropValue] = useState("");
+  // const [addingMetric, setAddingMetric] = useState(false);
+  // const [newMetricValue, setNewMetricValue] = useState("");
+  // const [newEventValue, setNewEventValue] = useState("");
+  // const [addingDimension, setAddingDimension] = useState(false);
+  // const [newDimensionValue, setNewDimensionValue] = useState("");
+  // const [newEVarValue, setNewEVarValue] = useState("");
+  // const [newPropValue, setNewPropValue] = useState("");
   // Current card being edited
   const [currentCardId, setCurrentCardId] = useState(null);
   // Available items for dropdowns

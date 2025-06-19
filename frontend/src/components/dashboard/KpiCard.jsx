@@ -9,12 +9,12 @@ const KpiCard = ({
   editingMetricValue,
   editingDimensionIndex,
   editingDimensionValue,
-  addingMetric,
-  addingDimension,
-  newMetricValue,
-  newEventValue,
-  newDimensionValue,
-  newEVarValue,
+  // addingMetric,
+  // addingDimension,
+  // newMetricValue,
+  // newEventValue,
+  // newDimensionValue,
+  // newEVarValue,
   availableEvents,
   availableEVars,
   isLoadingApiEvents,
@@ -33,12 +33,12 @@ const KpiCard = ({
   onAddNewDimension,
   onSetEditingMetricValue,
   onSetEditingDimensionValue,
-  onSetAddingMetric,
-  onSetAddingDimension,
-  onSetNewMetricValue,
-  onSetNewEventValue,
-  onSetNewDimensionValue,
-  onSetNewEVarValue,
+  // onSetAddingMetric,
+  // onSetAddingDimension,
+  // onSetNewMetricValue,
+  // onSetNewEventValue,
+  // onSetNewDimensionValue,
+  // onSetNewEVarValue,
 }) => {
   const cardMetrics = cardData?.metrics || [];
   const cardDimensions = cardData?.dimensions || [];
@@ -294,7 +294,7 @@ const KpiCard = ({
               )}
 
               {/* Add New Metric Button */}
-              {editingMetricIndex[cardId] == null && (
+              {/* {editingMetricIndex[cardId] == null && (
                 <div className="mt-2">
                   {addingMetric[cardId] ? (
                     <div className="flex items-center gap-2">
@@ -309,7 +309,7 @@ const KpiCard = ({
                         onKeyDown={(e) => {
                           if (e.key === "Enter") onAddNewMetric(cardId);
                           if (e.key === "Escape") {
-                            onSetAddingMetric(cardId, false);
+                            // onSetAddingMetric(cardId, false);
                             onSetNewMetricValue(cardId, "");
                             onSetNewEventValue(cardId, "");
                           }
@@ -358,7 +358,7 @@ const KpiCard = ({
                         </button>
                         <button
                           onClick={() => {
-                            onSetAddingMetric(cardId, false);
+                            // onSetAddingMetric(cardId, false);
                             onSetNewMetricValue(cardId, "");
                             onSetNewEventValue(cardId, "");
                           }}
@@ -405,7 +405,7 @@ const KpiCard = ({
                     </button>
                   )}
                 </div>
-              )}
+              )} */}
             </div>
           </div>
         </div>
@@ -605,7 +605,7 @@ const KpiCard = ({
               )}
 
               {/* Add New Dimension Button */}
-              {editingDimensionIndex[cardId] == null && (
+              {/* {editingDimensionIndex[cardId] == null && (
                 <div className="mt-2 col-span-2">
                   {addingDimension[cardId] ? (
                     <div className="flex items-center gap-2">
@@ -716,7 +716,7 @@ const KpiCard = ({
                     </button>
                   )}
                 </div>
-              )}
+              )} */}
             </div>
           </div>
         </div>
