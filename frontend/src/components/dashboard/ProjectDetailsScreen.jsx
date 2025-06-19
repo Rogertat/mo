@@ -1101,24 +1101,49 @@ const ProjectDetailsScreen = () => {
           if (completeDetails && completeDetails.details) {
             const processedData = processCompleteDetails(completeDetails);
 
-            // ✅ Set all states including KPIs with proper structure
-            setSelectedGoals(processedData.goals);
-            setSelectedCategories(processedData.categories);
+            console.log('🔄 Processing complete details and merging with current selections...');
+            console.log('📊 Raw processed data:', processedData);
 
-            // ✅ Ensure KPIs are properly structured and selected
-            if (processedData.kpis && processedData.kpis.length > 0) {
-              setSelectedKPIs(processedData.kpis);
+            // ✅ Get current selected data
+            console.log('📋 Current selected goals:', selectedGoals);
+            console.log('📋 Current selected categories:', selectedCategories);
+            console.log('📋 Current selected KPIs:', selectedKPIs);
+            console.log('📋 Current selected metrics:', selectedMetrics);
+            console.log('📋 Current selected dimensions:', selectedDimensions);
+            console.log('📋 Current complete KPI data:', completeKpiData);
 
-              // Store in localStorage to persist the selection
-              try {
-                localStorage.setItem("selectedKPIs", JSON.stringify(processedData.kpis));
-              } catch (error) {
-                console.error("Error storing KPIs in localStorage:", error);
-              }
-            }
+            // ✅ Merge goals: Combine processed data with current selections
+            const mergedGoals = mergeGoals(processedData.goals, selectedGoals);
+            console.log('🎯 Merged goals:', mergedGoals);
+            setSelectedGoals(mergedGoals);
 
-            
-            // Set other mappings and data
+            // ✅ Merge categories: Combine processed data with current selections
+            const mergedCategories = mergeCategories(processedData.categories, selectedCategories);
+            console.log('📂 Merged categories:', mergedCategories);
+            setSelectedCategories(mergedCategories);
+
+            // ✅ Merge KPIs: Combine processed data with current selections
+            const mergedKPIs = mergeKPIs(processedData.kpis, selectedKPIs);
+            console.log('📈 Merged KPIs:', mergedKPIs);
+            setSelectedKPIs(mergedKPIs);
+
+            // ✅ Merge metrics and dimensions from complete data
+            const mergedCompleteData = mergeCompleteData(processedData.completeData, completeKpiData);
+            console.log('📋 Merged complete data:', mergedCompleteData);
+            setCompleteKpiData(mergedCompleteData);
+
+            // ✅ Extract and merge metrics from complete data
+            const mergedMetrics = extractAndMergeMetrics(mergedCompleteData, selectedMetrics);
+            console.log('📏 Merged metrics:', mergedMetrics);
+            setSelectedMetrics(mergedMetrics);
+
+            // ✅ Extract and merge dimensions from complete data
+            const mergedDimensions = extractAndMergeDimensions(mergedCompleteData, selectedDimensions);
+            console.log('📐 Merged dimensions:', mergedDimensions);
+            setSelectedDimensions(mergedDimensions);
+
+            // ✅ Update mappings
+            console.log('🔗 Setting mappings...');
             if (processedData.mappings?.categoryGoalMapping) {
               setCategoryGoalMap(processedData.mappings.categoryGoalMapping);
             }
@@ -1131,29 +1156,296 @@ const ProjectDetailsScreen = () => {
             if (processedData.mappings?.dimensionKpiMapping) {
               setDimensionKpiMap(processedData.mappings.dimensionKpiMapping);
             }
-            if (processedData.completeData) {
-              setCompleteKpiData(processedData.completeData);
+
+            // ✅ Store merged data in localStorage
+            try {
+              localStorage.setItem("selectedGoals", JSON.stringify(mergedGoals));
+              localStorage.setItem("selectedCategories", JSON.stringify(mergedCategories));
+              localStorage.setItem("selectedKPIs", JSON.stringify(mergedKPIs));
+              localStorage.setItem("selectedMetrics", JSON.stringify(mergedMetrics));
+              localStorage.setItem("selectedDimensions", JSON.stringify(mergedDimensions));
+              localStorage.setItem("completeKpiData", JSON.stringify(mergedCompleteData));
+              console.log('💾 Merged data stored in localStorage successfully');
+            } catch (error) {
+              console.error("❌ Error storing merged data in localStorage:", error);
             }
+
+            console.log('✅ All state updates and merges completed successfully');
 
             setTimeout(() => {
               setShowSummary(true);
-              addToast("Project details loaded successfully!", "success", 3000);
+              console.log('🎉 Switching to summary view');
+              addToast("Project details loaded and merged successfully!", "success", 3000);
             }, 100);
           } else {
+            console.log('⚠️ No complete details found, proceeding with normal flow');
             proceedWithNormalFlow();
           }
         } catch (error) {
+          console.error('❌ Error loading project details:', error);
           addToast("Failed to load project details. Please try again.", "error", 5000);
           proceedWithNormalFlow();
         } finally {
           setIsLoadingCompleteDetails(false);
+          console.log('🔄 Loading state reset');
         }
       } else {
+        console.log('📝 No saved details found, proceeding with normal flow');
         proceedWithNormalFlow();
       }
     } else {
+      console.log('⬅️ Going back to selection view');
       setShowSummary(false);
     }
+  };
+
+  // ✅ Helper functions for merging data
+
+  const mergeGoals = (processedGoals, currentGoals) => {
+    if (!processedGoals || processedGoals.length === 0) {
+      return currentGoals;
+    }
+    if (!currentGoals || currentGoals.length === 0) {
+      return processedGoals;
+    }
+
+    // Create a map of current goals by ID
+    const currentGoalsMap = new Map(currentGoals.map(goal => [goal.id, goal]));
+    
+    // Merge processed goals with current goals
+    const mergedGoals = processedGoals.map(processedGoal => {
+      const currentGoal = currentGoalsMap.get(processedGoal.id);
+      if (currentGoal) {
+        // If goal exists in current selection, merge properties
+        return {
+          ...processedGoal,
+          ...currentGoal,
+          // Preserve any custom properties from current selection
+          isSelected: true
+        };
+      }
+      return processedGoal;
+    });
+
+    // Add any current goals that aren't in processed data
+    processedGoals.forEach(processedGoal => {
+      currentGoalsMap.delete(processedGoal.id);
+    });
+
+    // Add remaining current goals
+    currentGoalsMap.forEach(currentGoal => {
+      mergedGoals.push(currentGoal);
+    });
+
+    return mergedGoals;
+  };
+
+  const mergeCategories = (processedCategories, currentCategories) => {
+    if (!processedCategories || processedCategories.length === 0) {
+      return currentCategories;
+    }
+    if (!currentCategories || currentCategories.length === 0) {
+      return processedCategories;
+    }
+
+    // Create a map of current categories by unique identifier
+    const currentCategoriesMap = new Map(
+      currentCategories.map(category => [
+        category.unique_id || `${category.kpi_category_id}_${category.associated_goal_id}`,
+        category
+      ])
+    );
+
+    // Merge processed categories with current categories
+    const mergedCategories = processedCategories.map(processedCategory => {
+      const categoryKey = processedCategory.unique_id || `${processedCategory.kpi_category_id}_${processedCategory.associated_goal_id}`;
+      const currentCategory = currentCategoriesMap.get(categoryKey);
+      if (currentCategory) {
+        return {
+          ...processedCategory,
+          ...currentCategory,
+          isSelected: true
+        };
+      }
+      return processedCategory;
+    });
+
+    // Add any current categories that aren't in processed data
+    processedCategories.forEach(processedCategory => {
+      const categoryKey = processedCategory.unique_id || `${processedCategory.kpi_category_id}_${processedCategory.associated_goal_id}`;
+      currentCategoriesMap.delete(categoryKey);
+    });
+
+    currentCategoriesMap.forEach(currentCategory => {
+      mergedCategories.push(currentCategory);
+    });
+
+    return mergedCategories;
+  };
+
+  const mergeKPIs = (processedKPIs, currentKPIs) => {
+    if (!processedKPIs || processedKPIs.length === 0) {
+      return currentKPIs;
+    }
+    if (!currentKPIs || currentKPIs.length === 0) {
+      return processedKPIs;
+    }
+
+    // Create a map of current KPIs by ID
+    const currentKPIsMap = new Map(currentKPIs.map(kpi => [kpi.kpi_id, kpi]));
+
+    // Merge processed KPIs with current KPIs
+    const mergedKPIs = processedKPIs.map(processedKPI => {
+      const currentKPI = currentKPIsMap.get(processedKPI.kpi_id);
+      if (currentKPI) {
+        return {
+          ...processedKPI,
+          ...currentKPI,
+          isSelected: true
+        };
+      }
+      return processedKPI;
+    });
+
+    // Add any current KPIs that aren't in processed data
+    processedKPIs.forEach(processedKPI => {
+      currentKPIsMap.delete(processedKPI.kpi_id);
+    });
+
+    currentKPIsMap.forEach(currentKPI => {
+      mergedKPIs.push(currentKPI);
+    });
+
+    return mergedKPIs;
+  };
+
+  const mergeCompleteData = (processedCompleteData, currentCompleteData) => {
+    if (!processedCompleteData || Object.keys(processedCompleteData).length === 0) {
+      return currentCompleteData;
+    }
+    if (!currentCompleteData || Object.keys(currentCompleteData).length === 0) {
+      return processedCompleteData;
+    }
+
+    const mergedData = { ...processedCompleteData };
+
+    // Merge each KPI's data
+    Object.keys(currentCompleteData).forEach(kpiId => {
+      if (mergedData[kpiId]) {
+        // Merge metrics
+        if (currentCompleteData[kpiId].metrics && mergedData[kpiId].metrics) {
+          const currentMetrics = currentCompleteData[kpiId].metrics.data || currentCompleteData[kpiId].metrics;
+          const processedMetrics = mergedData[kpiId].metrics.data || mergedData[kpiId].metrics;
+          mergedData[kpiId].metrics = {
+            data: mergeMetricsData(processedMetrics, currentMetrics)
+          };
+        }
+
+        // Merge dimensions
+        if (currentCompleteData[kpiId].dimensions && mergedData[kpiId].dimensions) {
+          const currentDimensions = currentCompleteData[kpiId].dimensions.data || currentCompleteData[kpiId].dimensions;
+          const processedDimensions = mergedData[kpiId].dimensions.data || mergedData[kpiId].dimensions;
+          mergedData[kpiId].dimensions = {
+            data: mergeDimensionsData(processedDimensions, currentDimensions)
+          };
+        }
+      } else {
+        // Add KPI data that exists only in current selection
+        mergedData[kpiId] = currentCompleteData[kpiId];
+      }
+    });
+
+    return mergedData;
+  };
+
+  const mergeMetricsData = (processedMetrics, currentMetrics) => {
+    if (!processedMetrics || processedMetrics.length === 0) return currentMetrics;
+    if (!currentMetrics || currentMetrics.length === 0) return processedMetrics;
+
+    const currentMetricsMap = new Map(currentMetrics.map(metric => [metric.metric_id, metric]));
+    const mergedMetrics = [...processedMetrics];
+
+    currentMetricsMap.forEach(currentMetric => {
+      const exists = mergedMetrics.some(metric => metric.metric_id === currentMetric.metric_id);
+      if (!exists) {
+        mergedMetrics.push(currentMetric);
+      }
+    });
+
+    return mergedMetrics;
+  };
+
+  const mergeDimensionsData = (processedDimensions, currentDimensions) => {
+    if (!processedDimensions || processedDimensions.length === 0) return currentDimensions;
+    if (!currentDimensions || currentDimensions.length === 0) return processedDimensions;
+
+    const currentDimensionsMap = new Map(currentDimensions.map(dimension => [dimension.dimension_id, dimension]));
+    const mergedDimensions = [...processedDimensions];
+
+    currentDimensionsMap.forEach(currentDimension => {
+      const exists = mergedDimensions.some(dimension => dimension.dimension_id === currentDimension.dimension_id);
+      if (!exists) {
+        mergedDimensions.push(currentDimension);
+      }
+    });
+
+    return mergedDimensions;
+  };
+
+  const extractAndMergeMetrics = (completeData, currentMetrics) => {
+    const extractedMetrics = [];
+    
+    // Extract metrics from complete data
+    Object.values(completeData).forEach(kpiData => {
+      if (kpiData.metrics && kpiData.metrics.data) {
+        extractedMetrics.push(...kpiData.metrics.data);
+      }
+    });
+
+    // Merge with current metrics
+    if (!currentMetrics || currentMetrics.length === 0) {
+      return extractedMetrics;
+    }
+
+    const currentMetricsMap = new Map(currentMetrics.map(metric => [metric.metric_id, metric]));
+    const mergedMetrics = [...extractedMetrics];
+
+    currentMetricsMap.forEach(currentMetric => {
+      const exists = mergedMetrics.some(metric => metric.metric_id === currentMetric.metric_id);
+      if (!exists) {
+        mergedMetrics.push(currentMetric);
+      }
+    });
+
+    return mergedMetrics;
+  };
+
+  const extractAndMergeDimensions = (completeData, currentDimensions) => {
+    const extractedDimensions = [];
+    
+    // Extract dimensions from complete data
+    Object.values(completeData).forEach(kpiData => {
+      if (kpiData.dimensions && kpiData.dimensions.data) {
+        extractedDimensions.push(...kpiData.dimensions.data);
+      }
+    });
+
+    // Merge with current dimensions
+    if (!currentDimensions || currentDimensions.length === 0) {
+      return extractedDimensions;
+    }
+
+    const currentDimensionsMap = new Map(currentDimensions.map(dimension => [dimension.dimension_id, dimension]));
+    const mergedDimensions = [...extractedDimensions];
+
+    currentDimensionsMap.forEach(currentDimension => {
+      const exists = mergedDimensions.some(dimension => dimension.dimension_id === currentDimension.dimension_id);
+      if (!exists) {
+        mergedDimensions.push(currentDimension);
+      }
+    });
+
+    return mergedDimensions;
   };
 
   const proceedWithNormalFlow = () => {
