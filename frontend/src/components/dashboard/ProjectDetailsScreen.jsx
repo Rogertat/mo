@@ -1117,6 +1117,7 @@ const ProjectDetailsScreen = () => {
               }
             }
 
+            
             // Set other mappings and data
             if (processedData.mappings?.categoryGoalMapping) {
               setCategoryGoalMap(processedData.mappings.categoryGoalMapping);
