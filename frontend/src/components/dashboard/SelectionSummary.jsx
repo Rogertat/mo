@@ -161,6 +161,7 @@ const SelectionSummary = ({
   // Initialize card data
   useEffect(() => {
     const uniqueCards = createUniqueCards(kpis, goals, categories, categoryGoalMap, kpiCategoryMap);
+    
     const initialCardData = {};
     const currentCardData = { ...cardData };
 
@@ -171,6 +172,7 @@ const SelectionSummary = ({
         initialCardData[cardId] = currentCardData[cardId];
       } else {
         const kpiCompleteData = completeData[card.id];
+        
         const extractedEvents = [...events];
         const extractedEVars = [...eVars];
         const extractedProps = [...props];
@@ -213,9 +215,12 @@ const SelectionSummary = ({
           }
         }
 
+        const metricsForKPI = getMetricsForKPI(card.id);
+        const dimensionsForKPI = getDimensionsForKPI(card.id);
+        
         initialCardData[cardId] = {
-          metrics: getMetricsForKPI(card.id),
-          dimensions: getDimensionsForKPI(card.id),
+          metrics: metricsForKPI,
+          dimensions: dimensionsForKPI,
           events: extractedEvents,
           eVars: extractedEVars,
           props: extractedProps,
@@ -225,10 +230,12 @@ const SelectionSummary = ({
         if (!initialCardData[cardId].events) initialCardData[cardId].events = [];
         if (!initialCardData[cardId].eVars) initialCardData[cardId].eVars = [];
         if (!initialCardData[cardId].props) initialCardData[cardId].props = [];
+        
       }
     });
 
     const hasChanges = JSON.stringify(initialCardData) !== JSON.stringify(cardData);
+    
     if (hasChanges) {
       setCardData(initialCardData);
     }
@@ -449,18 +456,21 @@ const SelectionSummary = ({
 
     if (!cardId || !dimensionValue || !evarValue) return;
 
-    const uniqueId = `dim_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    // ✅ Generate integer IDs for backend compatibility
+    const uniqueDimensionId = Math.floor(Date.now() / 1000) + Math.floor(Math.random() * 10000);
+    const uniqueEvarId = Math.floor(Date.now() / 1000) + Math.floor(Math.random() * 10000) + 1000;
     
     const newDimension = {
-      dimension_id: uniqueId,
+      dimension_id: uniqueDimensionId, // Integer ID
       name: dimensionValue,
       dimension_name: dimensionValue,
       is_custom: true,
       evars: [{ 
-        id: `evar_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        id: uniqueEvarId, // Integer ID
+        evar_id: uniqueEvarId, // Integer ID
         name: evarValue, 
         evar_name: evarValue, 
-        is_custom: false 
+        is_custom: true 
       }],
       properties: [],
       kpi_id: cardId.replace("card-", "")
@@ -517,28 +527,28 @@ const SelectionSummary = ({
                       kpi_name: kpi.kpi_name,
                       is_custom: kpi.is_custom || false,
                       metrics: kpiMetrics.map((metric) => ({
-                        metric_id: metric.metric_id || Date.now(),
+                        metric_id: metric.metric_id || Math.floor(Math.random() * 100000) + 1000,
                         metric_name: metric.name || metric.metric_name,
                         is_custom: metric.is_custom || false,
                         events: Array.isArray(metric.events)
                           ? metric.events.map((event, index) => ({
-                              event_id: event.event_id || event.id || Date.now() + index,
+                              event_id: event.event_id || event.id || Math.floor(Math.random() * 100000) + 2000 + index,
                               event_name: event.name || event.event_name,
                               is_custom: event.is_custom || false,
                             }))
                           : [],
                       })),
                       dimensions: kpiDimensions.map((dimension, dimIndex) => ({
-                        dimension_id: dimension.dimension_id || Date.now() + dimIndex * 1000,
+                        dimension_id: dimension.dimension_id || Math.floor(Math.random() * 100000) + 3000 + dimIndex * 100,
                         dimension_name: dimension.name || dimension.dimension_name,
                         is_custom: dimension.is_custom || false,
                         evars: (Array.isArray(dimension.evars) ? dimension.evars : []).map((evar, index) => ({
-                          evar_id: evar.evar_id || evar.id || Date.now() + dimIndex * 1000 + index,
+                          evar_id: evar.evar_id || evar.id || Math.floor(Math.random() * 100000) + 4000 + dimIndex * 100 + index,
                           evar_name: evar.name || evar.evar_name,
                           is_custom: evar.is_custom || false,
                         })),
                         properties: (Array.isArray(dimension.properties) ? dimension.properties : []).map((prop, index) => ({
-                          property_id: prop.property_id || prop.id || Date.now() + dimIndex * 2000 + index,
+                          property_id: prop.property_id || prop.id || Math.floor(Math.random() * 100000) + 5000 + dimIndex * 100 + index,
                           property_name: prop.name || prop.property_name,
                           is_custom: prop.is_custom || false,
                         })),
@@ -651,6 +661,7 @@ const SelectionSummary = ({
         onBack={onBack}
         onReset={onReset}
         onSave={handleSave}
+        onSaveAll={onSaveAll}
         onExport={onExport}
         isSaving={isSaving}
         isExporting={isExporting}

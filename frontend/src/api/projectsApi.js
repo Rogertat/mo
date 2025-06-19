@@ -275,6 +275,7 @@ export const fetchIndustries = async () => {
 
 export const saveProjectCompleteDetails = async (projectId, completeDetailsData) => {
   try {
+    
     const response = await fetch(
       `${API_BASE_URL}/projects/${projectId}/complete-details`,
       {
@@ -285,10 +286,47 @@ export const saveProjectCompleteDetails = async (projectId, completeDetailsData)
         body: JSON.stringify(completeDetailsData),
       }
     );
-    const data = await response.json();
+    
+    let data;
+    try {
+      data = await response.json();
+    } catch (parseError) {
+      console.error('Failed to parse response as JSON:', parseError);
+      data = { message: 'Invalid JSON response from server' };
+    }
+    
     if (!response.ok) {
+      console.error('❌ API Error Response:', {
+        status: response.status,
+        statusText: response.statusText,
+        data: data
+      });
+      
+      // For 422 errors, provide more specific information
+      if (response.status === 422) {
+        console.error('🔍 Validation Error Details:', data.detail || data.errors || data);
+        
+        // If it's an array of validation errors, log each one individually
+        if (Array.isArray(data.detail)) {
+          data.detail.forEach((error, index) => {
+            console.error(`Validation Error ${index + 1}:`, {
+              type: error.type,
+              location: error.loc,
+              message: error.msg,
+              input: error.input
+            });
+          });
+        }
+        
+        const errorMessage = Array.isArray(data.detail) 
+          ? `Validation errors: ${data.detail.map(e => e.msg).join(', ')}`
+          : data.message || data.detail || 'Validation error';
+        throw new Error(`Validation Error: ${errorMessage}`);
+      }
+      
       throw new Error(data.message || `HTTP error! status: ${response.status}`);
     }
+    
     return data;
   } catch (error) {
     console.error(`Error saving project complete details:`, error);

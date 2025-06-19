@@ -4,7 +4,7 @@ const SelectionSummaryHeader = ({
   projectTitle, 
   onBack, 
   onReset, 
-  onSave, 
+  onSaveAll,
   onExport,
   isSaving,
   isExporting,
@@ -54,7 +54,7 @@ const SelectionSummaryHeader = ({
         </button>
         
         <button
-          onClick={onSave}
+          onClick={onSaveAll}
           disabled={isSaving || isAnyCardEditing}
           className={`px-4 py-2 rounded-md ${
             isSaving || isAnyCardEditing

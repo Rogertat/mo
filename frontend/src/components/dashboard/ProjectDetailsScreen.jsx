@@ -164,7 +164,6 @@ const ProjectDetailsScreen = () => {
     ) {
       try {
         const details = preloadedCompleteDetails.details;
-        console.log("Details", details);
 
         // Process goals
         if (details.goals && Array.isArray(details.goals)) {
@@ -202,15 +201,20 @@ const ProjectDetailsScreen = () => {
 
                 if (category.kpis && Array.isArray(category.kpis)) {
                   category.kpis.forEach((kpi) => {
-                    // ✅ ADD KPIs to the selection list
-                    const kpiWithDetails = {
-                      kpi_id: kpi.kpi_id,
-                      kpi_name: kpi.kpi_name,
-                      name: kpi.kpi_name,
-                      kpi_category_id: category.kpi_category_id,
-                      kpi_goal_id: goal.goal_id,
-                    };
-                    allKPIs.push(kpiWithDetails);
+                    // ✅ CHECK if KPI already exists to avoid duplicates
+                    const existingKPI = allKPIs.find(existing => existing.kpi_id === kpi.kpi_id);
+
+                    if (!existingKPI) {
+                      // ✅ ADD KPIs to the selection list only if not already present
+                      const kpiWithDetails = {
+                        kpi_id: kpi.kpi_id,
+                        kpi_name: kpi.kpi_name,
+                        name: kpi.kpi_name,
+                        kpi_category_id: category.kpi_category_id,
+                        kpi_goal_id: goal.goal_id,
+                      };
+                      allKPIs.push(kpiWithDetails);
+                    }
 
                     kpiCategoryMapping[kpi.kpi_id] = category.kpi_category_id;
 
@@ -227,48 +231,51 @@ const ProjectDetailsScreen = () => {
                       });
                     }
 
-                    completeData[kpi.kpi_id] = {
-                      kpi_id: kpi.kpi_id,
-                      kpi_name: kpi.kpi_name,
-                      metrics: {
-                        data: kpi.metrics ? kpi.metrics.map((metric) => ({
-                          metric_id: metric.metric_id,
-                          metric_name: metric.metric_name,
-                          name: metric.metric_name,
-                          events: {
-                            data: metric.events ? metric.events.map((event) => ({
-                              id: event.event_id,
-                              event_id: event.event_id,
-                              name: event.event_name,
-                              event_name: event.event_name,
-                            })) : [],
-                          },
-                        })) : [],
-                      },
-                      dimensions: {
-                        data: kpi.dimensions ? kpi.dimensions.map((dimension) => ({
-                          dimension_id: dimension.dimension_id,
-                          dimension_name: dimension.dimension_name,
-                          name: dimension.dimension_name,
-                          evars: {
-                            data: dimension.evars ? dimension.evars.map((evar) => ({
-                              id: evar.evar_id,
-                              evar_id: evar.evar_id,
-                              name: evar.evar_name,
-                              evar_name: evar.evar_name,
-                            })) : [],
-                          },
-                          properties: {
-                            data: dimension.properties ? dimension.properties.map((prop) => ({
-                              id: prop.property_id,
-                              property_id: prop.property_id,
-                              name: prop.property_name,
-                              property_name: prop.property_name,
-                            })) : [],
-                          },
-                        })) : [],
-                      },
-                    };
+                    // ✅ Only create completeData if it doesn't exist or update if needed
+                    if (!completeData[kpi.kpi_id]) {
+                      completeData[kpi.kpi_id] = {
+                        kpi_id: kpi.kpi_id,
+                        kpi_name: kpi.kpi_name,
+                        metrics: {
+                          data: kpi.metrics ? kpi.metrics.map((metric) => ({
+                            metric_id: metric.metric_id,
+                            metric_name: metric.metric_name,
+                            name: metric.metric_name,
+                            events: {
+                              data: metric.events ? metric.events.map((event) => ({
+                                id: event.event_id,
+                                event_id: event.event_id,
+                                name: event.event_name,
+                                event_name: event.event_name,
+                              })) : [],
+                            },
+                          })) : [],
+                        },
+                        dimensions: {
+                          data: kpi.dimensions ? kpi.dimensions.map((dimension) => ({
+                            dimension_id: dimension.dimension_id,
+                            dimension_name: dimension.dimension_name,
+                            name: dimension.dimension_name,
+                            evars: {
+                              data: dimension.evars ? dimension.evars.map((evar) => ({
+                                id: evar.evar_id,
+                                evar_id: evar.evar_id,
+                                name: evar.evar_name,
+                                evar_name: evar.evar_name,
+                              })) : [],
+                            },
+                            properties: {
+                              data: dimension.properties ? dimension.properties.map((prop) => ({
+                                id: prop.property_id,
+                                property_id: prop.property_id,
+                                name: prop.property_name,
+                                property_name: prop.property_name,
+                              })) : [],
+                            },
+                          })) : [],
+                        },
+                      };
+                    }
                   });
                 }
               });
@@ -293,8 +300,6 @@ const ProjectDetailsScreen = () => {
           localStorage.setItem("dimensionKpiMap", JSON.stringify(dimensionKpiMapping));
           localStorage.setItem("completeKpiData", JSON.stringify(completeData));
 
-          console.log("✅ Processed KPIs:", allKPIs);
-          console.log("✅ Selected KPIs after processing:", allKPIs.length);
         }
       } catch (error) {
         console.error("Error processing pre-loaded data:", error);
@@ -758,69 +763,334 @@ const ProjectDetailsScreen = () => {
   // ✅ Save function
   const handleSaveAll = async () => {
     setIsSaving(true);
-    try {
-      const storedCompleteData = getAllStoredProjectData().completeKpiData;
 
-      const completeDetailsData = {
-        project_title: project?.title || "",
-        goals: selectedGoals.map((goal) => ({
-          goal_id: goal.id,
-          goal_name: goal.name || goal.goal_name || "",
-          kpi_categories: selectedCategories
-            .filter((category) => {
-              const categoryGoalId = categoryGoalMap[category.kpi_category_id];
-              return categoryGoalId === goal.id;
-            })
-            .map((category) => ({
-              kpi_category_id: category.kpi_category_id,
-              kpi_category_name: category.kpi_category_name,
-              kpis: selectedKPIs
-                .filter((kpi) => {
-                  const kpiCategoryId = kpiCategoryMap[kpi.kpi_id];
-                  return kpiCategoryId === category.kpi_category_id;
-                })
-                .map((kpi) => ({
-                  kpi_id: kpi.kpi_id,
-                  kpi_name: kpi.kpi_name,
-                  metrics: selectedMetrics
-                    .filter((metric) => {
-                      const metricKpiId = metricKpiMap[metric.metric_id];
-                      return metricKpiId === kpi.kpi_id;
-                    })
-                    .map((metric) => ({
-                      metric_id: metric.metric_id,
-                      metric_name: metric.metric_name,
-                      events: metric.events || [],
-                    })),
-                  dimensions: selectedDimensions
-                    .filter((dimension) => {
-                      const dimensionKpiId = dimensionKpiMap[dimension.dimension_id];
-                      return dimensionKpiId === kpi.kpi_id;
-                    })
-                    .map((dimension) => ({
-                      dimension_id: dimension.dimension_id,
-                      dimension_name: dimension.dimension_name,
-                      evars: dimension.evars || [],
-                      properties: dimension.properties || [],
-                    })),
-                })),
-            })),
-        })),
+    try {
+      // ✅ Helper function to check if an item is custom and should be excluded
+      const isCustomItem = (item) => {
+        // Get the ID to determine if this is a newly created item
+        const id = item.metric_id || item.dimension_id || item.event_id || item.evar_id || item.property_id || item.id;
+
+        // If the item has a numeric ID, it's either an existing item or an edited item - include it
+        if (typeof id === 'number' || (typeof id === 'string' && !isNaN(parseInt(id)))) {
+          return false; // Include all items with numeric IDs (existing or edited)
+        }
+
+        // If the item has a string ID with underscores (like "dim_1750273550342_yhw4j78cv"), 
+        // it's a newly created custom item - exclude it
+        if (typeof id === 'string' && id.includes('_')) {
+          return true; // Exclude newly created custom items
+        }
+
+        // For all other cases, include the item
+        return false;
       };
 
-      console.log("Sending data to API:", JSON.stringify(completeDetailsData, null, 2));
+      // ✅ Helper function to ensure all IDs are integers
+      const ensureIntegerId = (id) => {
+        if (id === null || id === undefined) return null;
+        const parsed = parseInt(id);
+        return isNaN(parsed) ? null : parsed;
+      };
 
+      // ✅ Helper function to check if an item is an edited version of an existing item
+      const isEditedItem = (item, originalData) => {
+        const id = item.metric_id || item.dimension_id || item.event_id || item.evar_id || item.property_id || item.id;
+
+        // If it has a numeric ID, it's likely an existing or edited item
+        if (typeof id === 'number' || (typeof id === 'string' && !isNaN(parseInt(id)))) {
+          return true;
+        }
+
+        // Check if this item exists in the original data (indicating it's an edited item)
+        if (originalData) {
+          const name = item.metric_name || item.dimension_name || item.event_name || item.evar_name || item.property_name || item.name;
+          const existsInOriginal = originalData.some(originalItem => {
+            const originalName = originalItem.metric_name || originalItem.dimension_name || originalItem.event_name || originalItem.evar_name || originalItem.property_name || originalItem.name;
+            return originalName === name;
+          });
+          return existsInOriginal;
+        }
+
+        return false;
+      };
+
+      // ✅ Get the most up-to-date data from localStorage directly
+      const storedCompleteData = localStorage.getItem("completeKpiData");
+      const dataToUse = storedCompleteData ? JSON.parse(storedCompleteData) : completeKpiData;
+
+      // Build the API payload structure to match the expected format
+      const completeDetailsData = {
+        project_title: project?.title || "",
+        goals: selectedGoals.map((goal) => {
+          const goalId = goal.id || goal.goal_id;
+
+          // Get all categories for this goal - FIXED: Check both mapping keys
+          const goalCategories = selectedCategories.filter(category => {
+            const categoryId = category.kpi_category_id;
+            const isAssociated = category.associated_goal_id === goalId;
+            const isMapped = categoryGoalMap[categoryId] === goalId;
+            const isComboMapped = categoryGoalMap[`${categoryId}_${goalId}`] === goalId;
+
+            const result = isAssociated || isMapped || isComboMapped;
+            return result;
+          });
+
+          // ✅ DEDUPLICATE categories by kpi_category_id to avoid duplicates
+          const uniqueCategories = goalCategories.reduce((acc, category) => {
+            const categoryId = category.kpi_category_id;
+            if (!acc.find(cat => cat.kpi_category_id === categoryId)) {
+              acc.push(category);
+            }
+            return acc;
+          }, []);
+
+          // Build kpi_categories array for this goal
+          const kpi_categories = uniqueCategories.map(category => {
+            const categoryId = category.kpi_category_id;
+
+            // Get all KPIs for this category - FIXED: Better filtering logic with deduplication
+            const categoryKPIs = selectedKPIs.filter(kpi => {
+              const kpiCategoryId = kpi.kpi_category_id || kpiCategoryMap[kpi.kpi_id];
+              const kpiGoalId = kpi.kpi_goal_id;
+
+              // Check if KPI belongs to this category and goal
+              const belongsToCategory = kpiCategoryId === categoryId;
+              const belongsToGoal = kpiGoalId === goalId;
+
+              const result = belongsToCategory && belongsToGoal;
+              return result;
+            });
+
+            // ✅ DEDUPLICATE KPIs by kpi_id to avoid duplicates
+            const uniqueCategoryKPIs = categoryKPIs.reduce((acc, kpi) => {
+              if (!acc.find(existing => existing.kpi_id === kpi.kpi_id)) {
+                acc.push(kpi);
+              }
+              return acc;
+            }, []);
+
+            // Build KPIs array with metrics and dimensions from completeKpiData
+            const kpis = uniqueCategoryKPIs.map(kpi => {
+              const kpiId = kpi.kpi_id || kpi.id;
+
+              // ✅ Use the data we determined at the start (either localStorage or state)
+              const kpiCompleteData = dataToUse[kpiId] || {};
+
+              // ✅ Process metrics from completeKpiData
+              const metrics = [];
+              if (kpiCompleteData.metrics?.data && Array.isArray(kpiCompleteData.metrics.data)) {
+                kpiCompleteData.metrics.data.forEach(metric => {
+                  // ✅ FIXED: Handle both numeric IDs and custom items without IDs
+                  const metricId = ensureIntegerId(metric.metric_id || metric.id);
+                  const metricName = metric.metric_name || metric.name;
+
+                  // ✅ Check if this is a valid custom item (has name but no ID)
+                  const isCustomWithoutId = !metricId && metricName && metric.is_custom === true;
+
+                  if (!metricId && !isCustomWithoutId) {
+                    return;
+                  }
+
+                  // ✅ Include all items with numeric IDs (existing or edited)
+                  // ✅ Include custom items without IDs (newly created by users)
+                  // Only exclude newly created custom items with string IDs containing underscores
+                  if (isCustomItem(metric)) {
+                    return;
+                  }
+
+                  // ✅ FIXED: Declare events array at the beginning of metric processing
+                  const events = [];
+
+                  // ✅ Process events, filter out custom ones
+                  if (metric.events?.data && Array.isArray(metric.events.data)) {
+                    metric.events.data.forEach(event => {
+                      const eventId = ensureIntegerId(event.event_id || event.id);
+                      const eventName = event.event_name || event.name;
+
+                      // ✅ FIXED: Include events with IDs OR events with names but no IDs
+                      if ((eventId && !isCustomItem(event)) || (!eventId && eventName && !isCustomItem(event))) {
+                        // Generate ID for events without one
+                        const finalEventId = eventId || Math.abs(eventName.split('').reduce((hash, char) => {
+                          return ((hash << 5) - hash + char.charCodeAt(0)) & 0xffffffff;
+                        }, 0)) % 100000 + 30000;
+
+                        events.push({
+                          event_id: finalEventId,
+                          event_name: eventName
+                        });
+                      }
+                    });
+                  } else if (Array.isArray(metric.events)) {
+                    metric.events.forEach(event => {
+                      const eventId = ensureIntegerId(event.event_id || event.id);
+                      const eventName = event.event_name || event.name;
+
+                      // ✅ FIXED: Include events with IDs OR events with names but no IDs
+                      if ((eventId && !isCustomItem(event)) || (!eventId && eventName && !isCustomItem(event))) {
+                        // Generate ID for events without one
+                        const finalEventId = eventId || Math.abs(eventName.split('').reduce((hash, char) => {
+                          return ((hash << 5) - hash + char.charCodeAt(0)) & 0xffffffff;
+                        }, 0)) % 100000 + 30000;
+
+                        events.push({
+                          event_id: finalEventId,
+                          event_name: eventName
+                        });
+                      }
+                    });
+                  }
+
+                  // ✅ Add metric to array with integer ID or generated ID for custom items
+                  const finalMetricId = metricId || Math.floor(Math.random() * 100000) + 10000; // Generate ID for custom items
+                  metrics.push({
+                    metric_id: finalMetricId,
+                    metric_name: metricName,
+                    events: events
+                  });
+
+                });
+              }
+
+              // ✅ Filter the metrics array to remove any that ended up empty
+              const validMetrics = metrics.filter(metric => metric.metric_id && !isNaN(metric.metric_id));
+
+              // ✅ Process dimensions from completeKpiData
+              const dimensions = [];
+              if (kpiCompleteData.dimensions?.data && Array.isArray(kpiCompleteData.dimensions.data)) {
+                kpiCompleteData.dimensions.data.forEach(dimension => {
+                  // ✅ FIXED: Handle both numeric IDs and custom items without IDs
+                  const dimensionId = ensureIntegerId(dimension.dimension_id || dimension.id);
+                  const dimensionName = dimension.dimension_name || dimension.name;
+
+                  // ✅ Check if this is a valid custom item (has name but no ID)
+                  const isCustomWithoutId = !dimensionId && dimensionName && dimension.is_custom === true;
+
+                  if (!dimensionId && !isCustomWithoutId) {
+                    return;
+                  }
+
+                  // ✅ Include all items with numeric IDs (existing or edited)
+                  // ✅ Include custom items without IDs (newly created by users)
+                  // Only exclude newly created custom items with string IDs containing underscores
+                  if (isCustomItem(dimension)) {
+                    return;
+                  }
+
+                  // ✅ Process eVars, filter out custom ones
+                  const dimensionEVars = [];
+                  if (dimension.evars?.data && Array.isArray(dimension.evars.data)) {
+                    dimension.evars.data.forEach(evar => {
+                      const evarId = ensureIntegerId(evar.evar_id || evar.id);
+                      if (evarId && !isCustomItem(evar)) {
+                        dimensionEVars.push({
+                          evar_id: evarId,
+                          evar_name: evar.evar_name || evar.name
+                        });
+                      }
+                    });
+                  } else if (Array.isArray(dimension.evars)) {
+                    dimension.evars.forEach(evar => {
+                      const evarId = ensureIntegerId(evar.evar_id || evar.id);
+                      if (evarId && !isCustomItem(evar)) {
+                        dimensionEVars.push({
+                          evar_id: evarId,
+                          evar_name: evar.evar_name || evar.name
+                        });
+                      }
+                    });
+                  }
+
+                  // ✅ Process properties, filter out custom ones
+                  const dimensionProps = [];
+                  if (dimension.properties?.data && Array.isArray(dimension.properties.data)) {
+                    dimension.properties.data.forEach(prop => {
+                      const propId = ensureIntegerId(prop.property_id || prop.id);
+                      if (propId && !isCustomItem(prop)) {
+                        dimensionProps.push({
+                          property_id: propId,
+                          property_name: prop.property_name || prop.name
+                        });
+                      }
+                    });
+                  } else if (Array.isArray(dimension.properties)) {
+                    dimension.properties.forEach(prop => {
+                      const propId = ensureIntegerId(prop.property_id || prop.id);
+                      if (propId && !isCustomItem(prop)) {
+                        dimensionProps.push({
+                          property_id: propId,
+                          property_name: prop.property_name || prop.name
+                        });
+                      }
+                    });
+                  }
+
+                  // ✅ Add dimension to array with integer ID or generated ID for custom items
+                  const finalDimensionId = dimensionId || Math.floor(Math.random() * 100000) + 20000; // Generate ID for custom items
+                  dimensions.push({
+                    dimension_id: finalDimensionId,
+                    dimension_name: dimensionName,
+                    evars: dimensionEVars,
+                    properties: dimensionProps
+                  });
+                });
+              }
+
+              // ✅ Filter the dimensions array to remove any that ended up empty
+              const validDimensions = dimensions.filter(dimension => dimension.dimension_id && !isNaN(dimension.dimension_id));
+
+              return {
+                kpi_id: parseInt(kpiId),
+                kpi_name: kpiCompleteData.kpi_name || kpi.kpi_name || kpi.name,
+                metrics: validMetrics,
+                dimensions: validDimensions
+              };
+            });
+
+            return {
+              kpi_category_id: parseInt(categoryId),
+              kpi_category_name: category.kpi_category_name || category.name,
+              kpis
+            };
+          });
+
+          return {
+            goal_id: parseInt(goalId),
+            goal_name: goal.name || goal.goal_name,
+            kpi_categories
+          };
+        })
+      };
+
+
+      // Make the API call
       await saveProjectCompleteDetails(projectId, completeDetailsData);
       addToast(`Project details saved successfully!`, "success", 3000);
+
     } catch (error) {
-      console.error("Error saving project details:", error);
-      addToast(`Failed to save project details: ${error.message}`, "error", 5000);
+
+      addToast(`Failed to save project: ${error.message}`, "error", 5000);
     } finally {
       setIsSaving(false);
     }
   };
 
-  // ✅ Toggle summary
+  // Helper function to remove empty fields
+  const removeEmptyFields = (obj) => {
+    if (Array.isArray(obj)) {
+      return obj.filter(item => item != null).map(removeEmptyFields);
+    } else if (obj !== null && typeof obj === 'object') {
+      const cleaned = {};
+      Object.keys(obj).forEach(key => {
+        const value = removeEmptyFields(obj[key]);
+        if (value != null && (!Array.isArray(value) || value.length > 0)) {
+          cleaned[key] = value;
+        }
+      });
+      return cleaned;
+    }
+    return obj;
+  };
+
   // ✅ Toggle summary - FIXED VERSION
   const toggleSummary = async () => {
     if (!showSummary) {
@@ -842,27 +1112,26 @@ const ProjectDetailsScreen = () => {
               // Store in localStorage to persist the selection
               try {
                 localStorage.setItem("selectedKPIs", JSON.stringify(processedData.kpis));
-                console.log("✅ KPIs stored in localStorage:", processedData.kpis.length);
               } catch (error) {
                 console.error("Error storing KPIs in localStorage:", error);
               }
             }
 
             // Set other mappings and data
-            if (processedData.categoryGoalMap) {
-              setCategoryGoalMap(processedData.categoryGoalMap);
+            if (processedData.mappings?.categoryGoalMapping) {
+              setCategoryGoalMap(processedData.mappings.categoryGoalMapping);
             }
-            if (processedData.kpiCategoryMap) {
-              setKpiCategoryMap(processedData.kpiCategoryMap);
+            if (processedData.mappings?.kpiCategoryMapping) {
+              setKpiCategoryMap(processedData.mappings.kpiCategoryMapping);
             }
-            if (processedData.metricKpiMap) {
-              setMetricKpiMap(processedData.metricKpiMap);
+            if (processedData.mappings?.metricKpiMapping) {
+              setMetricKpiMap(processedData.mappings.metricKpiMapping);
             }
-            if (processedData.dimensionKpiMap) {
-              setDimensionKpiMap(processedData.dimensionKpiMap);
+            if (processedData.mappings?.dimensionKpiMapping) {
+              setDimensionKpiMap(processedData.mappings.dimensionKpiMapping);
             }
-            if (processedData.completeKpiData) {
-              setCompleteKpiData(processedData.completeKpiData);
+            if (processedData.completeData) {
+              setCompleteKpiData(processedData.completeData);
             }
 
             setTimeout(() => {
@@ -873,7 +1142,6 @@ const ProjectDetailsScreen = () => {
             proceedWithNormalFlow();
           }
         } catch (error) {
-          console.error("Error fetching complete details:", error);
           addToast("Failed to load project details. Please try again.", "error", 5000);
           proceedWithNormalFlow();
         } finally {

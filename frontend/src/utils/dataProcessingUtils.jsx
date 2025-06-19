@@ -55,6 +55,7 @@ export const processCompleteDetails = (completeDetailsResponse) => {
               // Process KPIs
               if (category.kpis && Array.isArray(category.kpis)) {
                 category.kpis.forEach((kpi) => {
+                  
                   result.mappings.kpiCategoryMapping[kpi.kpi_id] = category.kpi_category_id;
   
                   // Get existing data for this KPI to preserve locally added items
@@ -63,22 +64,11 @@ export const processCompleteDetails = (completeDetailsResponse) => {
                   // Process metrics from API
                   const apiMetrics = Array.isArray(kpi.metrics)
                     ? kpi.metrics.map((metric) => {
+                        
                         let eventsData = [];
                         
-                        if (existingKpiData && existingKpiData.metrics && existingKpiData.metrics.data) {
-                          const existingMetric = existingKpiData.metrics.data.find(m => m.metric_id === metric.metric_id);
-                          if (existingMetric && existingMetric.events && existingMetric.events.data) {
-                            eventsData = existingMetric.events.data;
-                          } else if (Array.isArray(metric.events)) {
-                            eventsData = metric.events.map((event) => ({
-                              id: event.event_id,
-                              event_id: event.event_id,
-                              name: event.event_name,
-                              event_name: event.event_name,
-                              is_custom: event.is_custom || false,
-                            }));
-                          }
-                        } else if (Array.isArray(metric.events)) {
+                        // ✅ Always process backend data first
+                        if (Array.isArray(metric.events)) {
                           eventsData = metric.events.map((event) => ({
                             id: event.event_id,
                             event_id: event.event_id,
@@ -88,8 +78,28 @@ export const processCompleteDetails = (completeDetailsResponse) => {
                           }));
                         }
                         
+                        // ✅ Then merge with existing localStorage data (only if it has more data)
+                        if (existingKpiData && existingKpiData.metrics && existingKpiData.metrics.data) {
+                          const existingMetric = existingKpiData.metrics.data.find(m => m.metric_id === metric.metric_id);
+                          if (existingMetric && existingMetric.events) {
+                            // ✅ Handle both data structures: { data: [...] } and direct array [...]
+                            let existingEventsData = [];
+                            if (existingMetric.events.data && Array.isArray(existingMetric.events.data)) {
+                              existingEventsData = existingMetric.events.data;
+                            } else if (Array.isArray(existingMetric.events)) {
+                              existingEventsData = existingMetric.events;
+                            }
+                            
+                            // ✅ Only use localStorage data if it has more events than backend
+                            if (existingEventsData.length > eventsData.length) {
+                              eventsData = existingEventsData;
+                            }
+                          }
+                        }
+                        
+                        
                         return {
-                          metric_id: metric.metric_id,
+                          metric_id: metric.metric_id || Math.floor(Math.random() * 100000) + 1000,
                           metric_name: metric.metric_name,
                           name: metric.metric_name,
                           is_custom: metric.is_custom || false,
@@ -101,55 +111,44 @@ export const processCompleteDetails = (completeDetailsResponse) => {
                   // Process dimensions from API
                   const apiDimensions = Array.isArray(kpi.dimensions)
                     ? kpi.dimensions.map((dimension) => {
+                        
                         let evarsData = [];
                         let propertiesData = [];
                         
+                        // ✅ Always process backend data first
+                        if (Array.isArray(dimension.evars)) {
+                          evarsData = dimension.evars.map((evar) => ({
+                            id: evar.evar_id,
+                            evar_id: evar.evar_id,
+                            name: evar.evar_name,
+                            evar_name: evar.evar_name,
+                            is_custom: evar.is_custom || false,
+                          }));
+                        }
+  
+                        if (Array.isArray(dimension.properties)) {
+                          propertiesData = dimension.properties.map((prop) => ({
+                            id: prop.property_id,
+                            property_id: prop.property_id,
+                            name: prop.property_name,
+                            property_name: prop.property_name,
+                            is_custom: prop.is_custom || false,
+                          }));
+                        }
+  
+                        // ✅ Then merge with existing localStorage data (only if it has more data)
                         if (existingKpiData && existingKpiData.dimensions && existingKpiData.dimensions.data) {
                           const existingDimension = existingKpiData.dimensions.data.find(d => d.dimension_id === dimension.dimension_id);
                           if (existingDimension) {
-                            if (existingDimension.evars && existingDimension.evars.data) {
+                            // ✅ Only use localStorage data if it has more eVars than backend
+                            if (existingDimension.evars && existingDimension.evars.data && existingDimension.evars.data.length > evarsData.length) {
                               evarsData = existingDimension.evars.data;
-                            } else if (Array.isArray(dimension.evars)) {
-                              evarsData = dimension.evars.map((evar) => ({
-                                id: evar.evar_id,
-                                evar_id: evar.evar_id,
-                                name: evar.evar_name,
-                                evar_name: evar.evar_name,
-                                is_custom: evar.is_custom || false,
-                              }));
                             }
                             
-                            if (existingDimension.properties && existingDimension.properties.data) {
+                            // ✅ Only use localStorage data if it has more properties than backend
+                            if (existingDimension.properties && existingDimension.properties.data && existingDimension.properties.data.length > propertiesData.length) {
                               propertiesData = existingDimension.properties.data;
-                            } else if (Array.isArray(dimension.properties)) {
-                              propertiesData = dimension.properties.map((prop) => ({
-                                id: prop.property_id,
-                                property_id: prop.property_id,
-                                name: prop.property_name,
-                                property_name: prop.property_name,
-                                is_custom: prop.is_custom || false,
-                              }));
                             }
-                          }
-                        } else {
-                          if (Array.isArray(dimension.evars)) {
-                            evarsData = dimension.evars.map((evar) => ({
-                              id: evar.evar_id,
-                              evar_id: evar.evar_id,
-                              name: evar.evar_name,
-                              evar_name: evar.evar_name,
-                              is_custom: evar.is_custom || false,
-                            }));
-                          }
-                          
-                          if (Array.isArray(dimension.properties)) {
-                            propertiesData = dimension.properties.map((prop) => ({
-                              id: prop.property_id,
-                              property_id: prop.property_id,
-                              name: prop.property_name,
-                              property_name: prop.property_name,
-                              is_custom: prop.is_custom || false,
-                            }));
                           }
                         }
                         
@@ -264,6 +263,7 @@ export const processCompleteDetails = (completeDetailsResponse) => {
       result.eVars = Array.from(result.eVars);
       result.props = Array.from(result.props);
   
+  
       return result;
     } catch (error) {
       console.error("Error processing complete details:", error);
@@ -273,9 +273,10 @@ export const processCompleteDetails = (completeDetailsResponse) => {
   
   // Create unique cards for KPI display
   export const createUniqueCards = (kpis, goals, categories, categoryGoalMap, kpiCategoryMap) => {
+    
     const uniqueCards = [];
     const processedKPIs = new Set();
-  
+
     kpis.forEach((kpi, index) => {
       const kpiId = kpi.kpi_id;
       
@@ -283,11 +284,11 @@ export const processCompleteDetails = (completeDetailsResponse) => {
         return;
       }
       processedKPIs.add(kpiId);
-  
+
       // Find the associated goal and category for this KPI
       let associatedGoal = null;
       let associatedCategory = null;
-  
+
       // Method 1: Use kpi_goal_id from the KPI object
       if (kpi.kpi_goal_id || kpi.goal_id) {
         const goalId = kpi.kpi_goal_id || kpi.goal_id;
@@ -311,7 +312,7 @@ export const processCompleteDetails = (completeDetailsResponse) => {
           }
         }
       }
-  
+
       // Method 2: Fallback to mapping objects
       if (!associatedGoal || !associatedCategory) {
         const categoryId = kpiCategoryMap[kpiId];
@@ -336,7 +337,7 @@ export const processCompleteDetails = (completeDetailsResponse) => {
           }
         }
       }
-  
+
       // Create card with current associations
       const cardData = {
         id: kpiId,
@@ -352,10 +353,10 @@ export const processCompleteDetails = (completeDetailsResponse) => {
         },
         kpi: kpi,
       };
-  
+
       uniqueCards.push(cardData);
     });
-  
+
     return uniqueCards;
   };
   
