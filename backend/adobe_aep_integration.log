@@ -1,0 +1,40 @@
+2025-06-20 18:11:07,828 - httpx - INFO - HTTP Request: POST https://ims-na1.adobelogin.com/ims/token/v2?grant_type=client_credentials&client_id=118e977afaa746a0ab52d4121eeb2eb6&client_secret=p8e-sszKPbMJBvPY1M3Hvknxg2hIr_E_z8Oq&scope=AdobeID%2Copenid%2Cread_organizations%2Cadditional_info.job_function%2Cadditional_info.projectedProductContext%2Cadditional_info.roles "HTTP/1.1 200 OK"
+2025-06-20 18:11:09,589 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/companies/COb1810b6d6b6e44b396ec27f59817a292/properties "HTTP/1.1 201 Created"
+2025-06-20 18:11:09,590 - main - INFO - ================================================================================
+2025-06-20 18:11:09,606 - main - INFO - ================================================================================
+2025-06-20 18:11:09,771 - main - INFO - ================================================================================
+2025-06-20 18:12:42,991 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/companies/COb1810b6d6b6e44b396ec27f59817a292/properties "HTTP/1.1 201 Created"
+2025-06-20 18:12:42,994 - main - INFO - ================================================================================
+2025-06-20 18:12:43,016 - main - INFO - ================================================================================
+2025-06-20 18:12:43,294 - main - INFO - ================================================================================
+2025-06-20 18:12:43,346 - main - INFO - ================================================================================
+2025-06-20 18:12:43,368 - main - INFO - ================================================================================
+2025-06-20 18:12:43,421 - main - INFO - ================================================================================
+2025-06-20 18:12:43,480 - main - INFO -    - Name: Adobe Client Data Layer
+2025-06-20 18:12:43,480 - main - INFO -    - Package ID: EP6e4c031a8b7640d7ac3fab013fa28b17
+2025-06-20 18:12:43,480 - main - INFO -    - Descriptor: gcoe-adobe-client-data-layer::extensionConfiguration::config
+2025-06-20 18:12:44,941 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/properties/PR02f13b2c4ce14325bc03bf254725aa5b/extensions "HTTP/1.1 201 Created"
+2025-06-20 18:12:44,943 - main - INFO - ================================================================================
+2025-06-20 18:12:44,985 - main - INFO - ================================================================================
+2025-06-20 18:12:45,111 - main - INFO - ================================================================================
+2025-06-20 18:12:45,690 - main - INFO -    - Name: Common Analytics Plugins
+2025-06-20 18:12:45,690 - main - INFO -    - Package ID: EP31dbb9c60e404ba1aa6e746d49be6f29
+2025-06-20 18:12:45,690 - main - INFO -    - Descriptor: common-analytics-plugins::extensionConfiguration::config
+2025-06-20 18:12:47,018 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/properties/PR02f13b2c4ce14325bc03bf254725aa5b/extensions "HTTP/1.1 409 Conflict"
+2025-06-20 18:12:47,037 - main - WARNING - Extension common_analytics_plugins creation failed (attempt 1), retrying in 1s...
+2025-06-20 18:12:48,087 - main - INFO -    - Name: Common Analytics Plugins
+2025-06-20 18:12:48,087 - main - INFO -    - Package ID: EP31dbb9c60e404ba1aa6e746d49be6f29
+2025-06-20 18:12:48,088 - main - INFO -    - Descriptor: common-analytics-plugins::extensionConfiguration::config
+2025-06-20 18:12:49,468 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/properties/PR02f13b2c4ce14325bc03bf254725aa5b/extensions "HTTP/1.1 409 Conflict"
+2025-06-20 18:12:49,482 - main - WARNING - Extension common_analytics_plugins creation failed (attempt 2), retrying in 2s...
+2025-06-20 18:12:51,529 - main - INFO -    - Name: Common Analytics Plugins
+2025-06-20 18:12:51,529 - main - INFO -    - Package ID: EP31dbb9c60e404ba1aa6e746d49be6f29
+2025-06-20 18:12:51,530 - main - INFO -    - Descriptor: common-analytics-plugins::extensionConfiguration::config
+2025-06-20 18:12:52,892 - httpx - INFO - HTTP Request: POST https://reactor.adobe.io/properties/PR02f13b2c4ce14325bc03bf254725aa5b/extensions "HTTP/1.1 409 Conflict"
+2025-06-20 18:12:53,424 - main - INFO - ================================================================================
+2025-06-20 18:12:53,437 - main - INFO - ================================================================================
+2025-06-20 18:12:53,504 - main - INFO -    - Adobe Client Data Layer (EXc39059b92c3e43b18a34515928cca03e)
+2025-06-20 18:12:53,520 - main - ERROR -    - Common Analytics Plugins: Extension creation failed: 409 - {"errors":[{"id":"593bcb16-cfba-433c-b257-9311542731b6","code":"invalid-delegate_descriptor_id","title":"Invalid delegate_descriptor_id","detail":"relies on extension package EP31dbb9c60e404ba1aa6e746d49be6f29 which does not provide delegate with id common-analytics-plugins::extensionConfiguration::config","meta":{"request_id":"VqlfA5ytEJv2utzC2PTZkQVDxR9GDIXh"},"source":{"pointer":"/data/attributes/delegate_descriptor_id"}}]}
+2025-06-20 18:12:53,521 - main - INFO - ================================================================================
+2025-06-20 18:12:53,521 - main - INFO - Extension creation completed: 1 successful, 1 failed
+2025-06-20 18:12:53,521 - main - ERROR - Failed to create extension Common Analytics Plugins: Extension creation failed: 409 - {"errors":[{"id":"593bcb16-cfba-433c-b257-9311542731b6","code":"invalid-delegate_descriptor_id","title":"Invalid delegate_descriptor_id","detail":"relies on extension package EP31dbb9c60e404ba1aa6e746d49be6f29 which does not provide delegate with id common-analytics-plugins::extensionConfiguration::config","meta":{"request_id":"VqlfA5ytEJv2utzC2PTZkQVDxR9GDIXh"},"source":{"pointer":"/data/attributes/delegate_descriptor_id"}}]}

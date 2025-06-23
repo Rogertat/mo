@@ -9,7 +9,7 @@ from models import (
     MapKpiCategoryKpiDB, MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB, 
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,
     UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB, Industry,
-    MapGoalIndustryDB
+    MapGoalIndustryDB, AutotagDB
 )
 
 from schemas import (
@@ -93,7 +93,8 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     column_details_exclude_list = []
     column_default_sort = ("created_date", True)
     form_excluded_columns = [
-        "kpi_structured_details"
+        "kpi_structured_details",
+        "autotag_configs"
     ]
 
 # Enhanced Goal Admin
@@ -448,6 +449,36 @@ class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
     column_filters = [MapDimensionPropertyDB.is_active]
     column_default_sort = ("created_date", True)
 
+class AutotagAdmin(ModelView, model=AutotagDB):
+    name = "Autotag Configuration"
+    icon_type = "fa"
+    icon = "fa-cog"
+    column_list = [
+        AutotagDB.id,
+        "project.title",
+        AutotagDB.ims,
+        AutotagDB.client_id,
+        AutotagDB.company_id,
+        AutotagDB.property_id,
+        AutotagDB.is_active,
+        AutotagDB.created_date
+    ]
+    column_searchable_list = [
+        "project.title", 
+        AutotagDB.ims,
+        AutotagDB.client_id,
+        AutotagDB.company_id
+    ]
+    column_sortable_list = [
+        AutotagDB.id,
+        "project.title",
+        AutotagDB.created_date
+    ]
+    column_filters = [AutotagDB.is_active]
+    column_default_sort = ("created_date", True)
+    # Hide sensitive fields from list view (only use exclude, not both exclude and include)
+    column_details_exclude_list = [AutotagDB.client_secret]
+
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"
     icon_type = "fa"
@@ -576,6 +607,7 @@ def setup_admin(app):
     # Core entities
     admin.add_view(UserAdmin)        # Add Users first
     admin.add_view(ProjectAdmin)
+    admin.add_view(AutotagAdmin)     # Add Autotag Configuration
     admin.add_view(IndustryAdmin)
     admin.add_view(GoalAdmin)
     admin.add_view(KpiAdmin)
