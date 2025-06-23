@@ -12,8 +12,16 @@ except ImportError:
     adobe_router_available = False
 from admin import setup_admin
 from models import *
-# Explicitly import AutotagDB to ensure it's loaded for table creation
-from models import AutotagDB
+# Explicitly import all models to ensure they're loaded for table creation
+from models import (
+    UserDB, Industry, ProjectDB, GoalDB, KpiCategoryDB, KpiDB, 
+    TypeDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
+    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB,
+    MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
+    MapDimensionEvarDB, MapDimensionPropertyDB, MapGoalKpiCategoryKpiDB,
+    KpiStructuredDetailsDB, ProjectCompleteDetailsDB, MapGoalIndustryDB,
+    AutotagDB
+)
 
 # Create FastAPI app instance
 app = FastAPI(
