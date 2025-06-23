@@ -1,0 +1,167 @@
+import { ApiClient, ApiResponse } from '../api-config';
+
+// Project types based on your backend structure
+export interface Project {
+  id: number;
+  title: string;
+  owner: string;
+  created_date: string;
+  xdr_status: number;
+  tagxpert_status: number;
+  project_type: string;
+  project_name: string;
+  project_description?: string;
+  project_industry?: string;
+  project_industry_id?: number;
+  project_platform: string;
+  project_domain_url: string;
+  project_environment: string;
+  project_analytics_tool: string;
+  has_details?: boolean;
+  industry_name?: string;
+  name?: string; // For grid view compatibility
+}
+
+export interface CreateProjectData {
+  projectName: string;
+  platform: string;
+  domainUrl: string;
+  analyticsTool: string;
+  description?: string;
+  industry?: string;
+  industryId?: number;
+  environment?: string;
+}
+
+export interface UpdateProjectData extends Partial<CreateProjectData> {
+  id: number;
+}
+
+// Define the structure for the API response
+interface ProjectsApiResponse {
+  count: number;
+  projects: Project[];
+}
+
+// Projects API service
+export class ProjectsApi {
+  // Fetch all projects
+  static async getProjects(): Promise<Project[]> {
+    const response = await ApiClient.get<ProjectsApiResponse>('/projects');
+    return response.projects || [];
+  }
+
+  // Fetch single project by ID
+  static async getProjectById(id: number): Promise<Project> {
+    const response = await ApiClient.get<Project>(`/projects/${id}`);
+    return response;
+  }
+
+  // Create new project
+  static async createProject(projectData: CreateProjectData): Promise<Project> {
+    const formattedData = {
+      title: projectData.projectName,
+      owner: "Admin",
+      created_date: new Date().toISOString(),
+      xdr_status: 40,
+      tagxpert_status: 40,
+      project_type: projectData.platform || "Web",
+      project_name: projectData.projectName,
+      project_description: projectData.description,
+      project_industry: projectData.industry,
+      project_industry_id: projectData.industryId,
+      project_platform: projectData.platform,
+      project_domain_url: projectData.domainUrl,
+      project_environment: projectData.environment,
+      project_analytics_tool: projectData.analyticsTool
+    };
+
+    console.log('Creating project with data:', formattedData);
+    const response = await ApiClient.post<Project>('/projects', formattedData);
+    return response;
+  }
+
+  // Update project
+  static async updateProject(id: number, projectData: Partial<CreateProjectData>): Promise<Project> {
+    const formattedData = {
+      title: projectData.projectName,
+      owner: "Admin",
+      created_date: new Date().toISOString(),
+      xdr_status: 40,
+      tagxpert_status: 40,
+      project_type: projectData.platform || "Web",
+      project_name: projectData.projectName,
+      project_description: projectData.description,
+      project_industry: projectData.industry,
+      project_platform: projectData.platform,
+      project_domain_url: projectData.domainUrl,
+      project_environment: projectData.environment,
+      project_analytics_tool: projectData.analyticsTool,
+      name: projectData.projectName
+    };
+
+    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData);
+    return {
+      ...response,
+      id: response.id || id,
+      name: response.name || response.project_name || projectData.projectName || '',
+      title: response.title || response.project_name || projectData.projectName || ''
+    };
+  }
+
+  // Delete project
+  static async deleteProject(id: number): Promise<{ success: boolean; id: number }> {
+    await ApiClient.delete<{ success: boolean }>(`/projects/${id}`);
+    return { success: true, id };
+  }
+
+  // Get project complete details
+  static async getProjectCompleteDetails(projectId: number): Promise<any> {
+    const response = await ApiClient.get(`/projects/${projectId}/complete-details`);
+    return response;
+  }
+
+  // Save project complete details
+  static async saveProjectCompleteDetails(projectId: number, completeDetailsData: any): Promise<any> {
+    const response = await ApiClient.post(`/projects/${projectId}/complete-details`, completeDetailsData);
+    return response;
+  }
+
+  // Reset project - clear all goal definitions and details
+  static async resetProject(projectId: number): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await ApiClient.post(`/projects/${projectId}/reset`);
+      return { success: true, message: "Project reset successfully" };
+    } catch (error) {
+      console.error('Error resetting project:', error);
+      return { success: false, message: "Failed to reset project" };
+    }
+  }
+}
+
+// Reference data APIs
+export class ReferenceDataApi {
+  // Fetch analytics tools
+  static async getAnalyticsTools(): Promise<any[]> {
+    const response = await ApiClient.get<ApiResponse<any[]>>('/analytics-tools');
+    return response.data || [];
+  }
+
+  // Fetch environments
+  static async getEnvironments(): Promise<any[]> {
+    const response = await ApiClient.get<ApiResponse<any[]>>('/environments');
+    return response.data || [];
+  }
+
+  // Fetch platforms
+  static async getPlatforms(): Promise<any[]> {
+    const response = await ApiClient.get<ApiResponse<any[]>>('/platforms');
+    return response.data || [];
+  }
+
+  // Fetch industries
+  static async getIndustries(): Promise<any[]> {
+    const response = await ApiClient.get<ApiResponse<any[]>>('/industries');
+    return response.data || [];
+  }
+}
