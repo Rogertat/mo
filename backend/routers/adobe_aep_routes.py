@@ -81,6 +81,82 @@ class CreatePropertyRequest(BaseModel):
 class AdobeFormatPropertyRequest(BaseModel):
     data: PropertyRequest
 
+# Pydantic Models for Dynamic Property Creation
+class DynamicPropertyParams(BaseModel):
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    
+    @validator('bearer_token')
+    def validate_bearer_token(cls, v):
+        if not v.strip():
+            raise ValueError('Bearer token cannot be empty')
+        # Remove 'Bearer ' prefix if present
+        return v.replace('Bearer ', '').strip()
+    
+    @validator('ims_org')
+    def validate_ims_org(cls, v):
+        if not v.strip():
+            raise ValueError('IMS Organization ID cannot be empty')
+        return v.strip()
+
+class DynamicPropertyRequest(BaseModel):
+    # Adobe credentials
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID") 
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    
+    # Property details
+    domain: str = Field(..., description="Domain name (e.g., demo.xerago.com)")
+    platform: str = Field(default="web", description="Platform type: web or mobile")
+    property_name: Optional[str] = Field(None, description="Custom property name (optional)")
+    
+    @validator('bearer_token')
+    def validate_bearer_token(cls, v):
+        if not v.strip():
+            raise ValueError('Bearer token cannot be empty')
+        # Remove 'Bearer ' prefix if present
+        return v.replace('Bearer ', '').strip()
+    
+    @validator('domain')
+    def validate_domain(cls, v):
+        if not v or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', v):
+            raise ValueError('Invalid domain format')
+        return v.lower().strip()
+    
+    @validator('platform')
+    def validate_platform(cls, v):
+        if v.lower() not in ['web', 'mobile']:
+            raise ValueError('Platform must be either "web" or "mobile"')
+        return v.lower()
+    
+    @validator('ims_org')
+    def validate_ims_org(cls, v):
+        if not v.strip():
+            raise ValueError('IMS Organization ID cannot be empty')
+        return v.strip()
+
+class DynamicAdobeFormatPropertyRequest(BaseModel):
+    # Adobe credentials
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    
+    # Property data in Adobe format
+    data: PropertyRequest
+    
+    @validator('bearer_token')
+    def validate_bearer_token(cls, v):
+        if not v.strip():
+            raise ValueError('Bearer token cannot be empty')
+        return v.replace('Bearer ', '').strip()
+    
+    @validator('ims_org')
+    def validate_ims_org(cls, v):
+        if not v.strip():
+            raise ValueError('IMS Organization ID cannot be empty')
+        return v.strip()
+
 class PropertyWithExtensionsRequest(BaseModel):
     domain: str = Field(..., description="Domain name")
     platform: str = Field(default="web", description="Platform type")
@@ -138,6 +214,31 @@ class ExtensionBatchResponse(BaseModel):
 # In-memory token storage (in production, use Redis or database)
 token_storage: Dict[str, Any] = {}
 
+# Pydantic Models for Dynamic Token Request
+class TokenRequestParams(BaseModel):
+    ims: str = Field(
+        default="https://ims-na1.adobelogin.com", 
+        description="IMS URL (default: https://ims-na1.adobelogin.com)"
+    )
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    client_secret: str = Field(..., description="Adobe Client Secret")
+    scopes: str = Field(
+        default="AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+        description="OAuth Scopes (default: standard Adobe scopes)"
+    )
+    
+    @validator('ims')
+    def validate_ims(cls, v):
+        if not v.startswith('http'):
+            raise ValueError('IMS URL must start with http or https')
+        return v.rstrip('/')
+    
+    @validator('scopes')
+    def validate_scopes(cls, v):
+        if not v.strip():
+            raise ValueError('Scopes cannot be empty')
+        return v.strip()
+
 class AdobeAuthService:
     @staticmethod
     async def get_access_token(autotag_config: AutotagDB) -> str:
@@ -148,9 +249,32 @@ class AdobeAuthService:
         return await AdobeAuthService._fetch_new_token(autotag_config)
     
     @staticmethod
+    async def get_access_token_dynamic(token_params: TokenRequestParams) -> str:
+        """Get access token using dynamic parameters from client"""
+        # Create a unique key based on client_id for token storage
+        token_key = f"dynamic_token_{token_params.api_key}"
+        
+        if AdobeAuthService._is_dynamic_token_valid(token_key):
+            return token_storage[token_key]["access_token"]
+        
+        return await AdobeAuthService._fetch_new_token_dynamic(token_params)
+    
+    @staticmethod
     def _is_token_valid(config_id: int) -> bool:
         """Check if stored token is still valid"""
         token_key = f"token_{config_id}"
+        if token_key not in token_storage:
+            return False
+        
+        expires_at = token_storage[token_key].get("expires_at")
+        if not expires_at:
+            return False
+        
+        return datetime.now() < expires_at
+    
+    @staticmethod
+    def _is_dynamic_token_valid(token_key: str) -> bool:
+        """Check if stored dynamic token is still valid"""
         if token_key not in token_storage:
             return False
         
@@ -195,6 +319,48 @@ class AdobeAuthService:
                 "token_type": token_data["token_type"],
                 "expires_in": token_data["expires_in"],
                 "expires_at": expires_at
+            }
+            
+            return token_data["access_token"]
+    
+    @staticmethod
+    async def _fetch_new_token_dynamic(token_params: TokenRequestParams) -> str:
+        """Fetch new token from Adobe IMS using dynamic parameters"""
+        params = {
+            "grant_type": "client_credentials",
+            "client_id": token_params.api_key,
+            "client_secret": token_params.client_secret,
+            "scope": token_params.scopes
+        }
+        
+        # Construct the IMS URL with /ims/token/v2 endpoint
+        ims_url = f"{token_params.ims}/ims/token/v2"
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                ims_url,
+                params=params,
+                headers={"Content-Type": "application/x-www-form-urlencoded"}
+            )
+            
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=401,
+                    detail=f"OAuth authentication failed: {response.text}"
+                )
+            
+            token_data = response.json()
+            
+            # Store token with expiration
+            expires_at = datetime.now() + timedelta(seconds=token_data["expires_in"] - 300)
+            token_key = f"dynamic_token_{token_params.api_key}"
+            token_storage[token_key] = {
+                "access_token": token_data["access_token"],
+                "token_type": token_data["token_type"],
+                "expires_in": token_data["expires_in"],
+                "expires_at": expires_at,
+                "client_id": token_params.api_key,
+                "ims": token_params.ims
             }
             
             return token_data["access_token"]
@@ -295,6 +461,79 @@ class AdobePropertyService:
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏢 Company ID: {autotag_config.company_id}")
             logger.info(f"🔗 Property URL: https://experience.adobe.com/#/@{autotag_config.ims}/launch/properties/{property_id}")
+            logger.info("=" * 80)
+            
+            return response_data
+    
+    @staticmethod
+    async def create_property_dynamic(
+        domain: str, 
+        platform: str, 
+        company_id: str,
+        bearer_token: str,
+        api_key: str,
+        ims_org: str,
+        custom_name: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Create a new property in Adobe AEP using dynamic parameters"""
+        logger.info(f"🏗️ Creating property with dynamic params for domain: {domain}, platform: {platform}")
+        
+        property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
+        
+        property_data = {
+            "data": {
+                "attributes": {
+                    "name": property_name,
+                    "domains": [domain],
+                    "platform": platform
+                },
+                "type": "properties"
+            }
+        }
+        
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {bearer_token}",
+            "X-Api-Key": api_key,
+            "X-Gw-Ims-Org-Id": ims_org
+        }
+        
+        url = f"https://reactor.adobe.io/companies/{company_id}/properties"
+        
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                url,
+                json=property_data,
+                headers=headers
+            )
+            
+            if response.status_code not in [200, 201]:
+                logger.error(f"❌ Property creation failed - Status: {response.status_code}, Response: {response.text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Property creation failed: {response.text}"
+                )
+            
+            response_data = response.json()
+            property_id = response_data.get("data", {}).get("id")
+            property_token = response_data.get("data", {}).get("attributes", {}).get("token")
+            created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
+            
+            # ✅ LOG CREATION FOR NEW PROPERTY (Dynamic)
+            logger.info("=" * 80)
+            logger.info("🎉 CREATE NEW PROPERTY (DYNAMIC) - LOG CREATION SUCCESS")
+            logger.info("=" * 80)
+            logger.info(f"✅ Property ID: {property_id}")
+            logger.info(f"📝 Property Name: {property_name}")
+            logger.info(f"🌐 Domain: {domain}")
+            logger.info(f"📱 Platform: {platform}")
+            logger.info(f"🎫 Property Token: {property_token}")
+            logger.info(f"⏰ Created At: {created_at}")
+            logger.info(f"🏢 Company ID: {company_id}")
+            logger.info(f"🔑 API Key: {api_key}")
+            logger.info(f"🏛️ IMS Org: {ims_org}")
+            logger.info(f"🔗 Property URL: https://experience.adobe.com/#/@{ims_org}/launch/properties/{property_id}")
             logger.info("=" * 80)
             
             return response_data
@@ -729,6 +968,41 @@ def get_autotag_config(autotag_id: int, db: Session) -> AutotagDB:
 # =============================================================================
 
 # Authentication Endpoints
+@router.post("/auth/token/dynamic", response_model=dict)
+async def get_access_token_dynamic(token_params: TokenRequestParams):
+    """🔑 Get OAuth access token from Adobe IMS using dynamic client parameters
+    
+    Creates token using the URL format: https://{{IMS}}/ims/token/v2?grant_type=client_credentials&client_id={{API_KEY}}&client_secret={{CLIENT_SECRET}}&scope={{SCOPES}}
+    
+    Required parameters:
+    - api_key: Adobe API Key / Client ID
+    - client_secret: Adobe Client Secret
+    
+    Optional parameters (with defaults):
+    - ims: IMS URL (default: https://ims-na1.adobelogin.com)
+    - scopes: OAuth Scopes (default: standard Adobe scopes)
+    """
+    try:
+        access_token = await AdobeAuthService.get_access_token_dynamic(token_params)
+        
+        # Build the final API URL for reference
+        final_url = f"{token_params.ims}/ims/token/v2?grant_type=client_credentials&client_id={token_params.api_key}&client_secret={token_params.client_secret}&scope={token_params.scopes}"
+        
+        return {
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "message": "Token retrieved successfully using dynamic parameters",
+            "final_api_url": final_url,
+            "parameters_used": {
+                "ims": token_params.ims,
+                "api_key": token_params.api_key,
+                "scopes": token_params.scopes,
+                "client_secret": "***HIDDEN***"
+            }
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.post("/auth/token/{autotag_id}", response_model=dict)
 async def get_access_token_for_config(autotag_id: int, db: Session = Depends(get_db)):
     """Get OAuth access token from Adobe IMS using autotag configuration"""
@@ -743,6 +1017,25 @@ async def get_access_token_for_config(autotag_id: int, db: Session = Depends(get
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/token/status/dynamic/{api_key}")
+async def token_status_for_dynamic(api_key: str):
+    """Check current token status for dynamic token by API key"""
+    token_key = f"dynamic_token_{api_key}"
+    
+    if token_key not in token_storage:
+        return {"status": "No token available", "api_key": api_key}
+    
+    is_valid = AdobeAuthService._is_dynamic_token_valid(token_key)
+    expires_at = token_storage[token_key].get("expires_at")
+    
+    return {
+        "status": "Valid" if is_valid else "Expired",
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "token_type": token_storage[token_key].get("token_type"),
+        "api_key": api_key,
+        "ims": token_storage[token_key].get("ims")
+    }
 
 @router.get("/token/status/{autotag_id}")
 async def token_status_for_config(autotag_id: int, db: Session = Depends(get_db)):
@@ -875,6 +1168,108 @@ async def create_property_with_extensions_adobe_format(company_id: str, request:
         raise HTTPException(status_code=500, detail=str(e))
 
 # Property Management Endpoints
+@router.post("/properties/dynamic/{company_id}", response_model=dict)
+async def create_property_dynamic_endpoint(company_id: str, request: DynamicPropertyRequest):
+    """🏗️ Create a new property using dynamic parameters (Bearer token, API key, IMS org)
+    
+    Request body includes:
+    - bearer_token: Adobe Bearer/Access Token
+    - api_key: Adobe API Key / Client ID
+    - ims_org: Adobe IMS Organization ID
+    - domain: Domain name for the property
+    - platform: Platform type (web/mobile)
+    - property_name: Optional custom property name
+    
+    Company ID is passed as path parameter.
+    """
+    try:
+        result = await AdobePropertyService.create_property_dynamic(
+            domain=request.domain,
+            platform=request.platform,
+            company_id=company_id,
+            bearer_token=request.bearer_token,
+            api_key=request.api_key,
+            ims_org=request.ims_org,
+            custom_name=request.property_name
+        )
+        
+        return {
+            "property": result,
+            "parameters_used": {
+                "company_id": company_id,
+                "api_key": request.api_key,
+                "ims_org": request.ims_org,
+                "bearer_token": "***HIDDEN***",
+                "domain": request.domain,
+                "platform": request.platform
+            },
+            "success": True,
+            "message": "Property created successfully using dynamic parameters"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/companies/{company_id}/properties/dynamic", response_model=dict)
+async def create_property_dynamic_adobe_format(company_id: str, request: DynamicAdobeFormatPropertyRequest):
+    """🏗️ Create a new property using Adobe API format with dynamic parameters
+    
+    Request body includes:
+    - bearer_token: Adobe Bearer/Access Token
+    - api_key: Adobe API Key / Client ID  
+    - ims_org: Adobe IMS Organization ID
+    - data: Property data in Adobe format
+    
+    Company ID is passed as path parameter.
+    """
+    try:
+        # Extract domain from the domains array
+        if not request.data.attributes.domains:
+            raise HTTPException(status_code=400, detail="At least one domain is required")
+        
+        domain = request.data.attributes.domains[0]  # Take first domain
+        platform = request.data.attributes.platform
+        custom_name = request.data.attributes.name
+        
+        # Validate domain
+        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
+            raise HTTPException(status_code=400, detail="Invalid domain format")
+        
+        # Validate platform
+        if platform.lower() not in ['web', 'mobile']:
+            raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
+        
+        result = await AdobePropertyService.create_property_dynamic(
+            domain=domain.lower().strip(),
+            platform=platform.lower(),
+            company_id=company_id,
+            bearer_token=request.bearer_token,
+            api_key=request.api_key,
+            ims_org=request.ims_org,
+            custom_name=custom_name
+        )
+        
+        return {
+            "property": result,
+            "parameters_used": {
+                "company_id": company_id,
+                "api_key": request.api_key,
+                "ims_org": request.ims_org,
+                "bearer_token": "***HIDDEN***",
+                "domain": domain,
+                "platform": platform
+            },
+            "success": True,
+            "message": "Property created successfully using dynamic parameters (Adobe format)"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.post("/companies/{company_id}/properties", response_model=dict)
 async def create_property_with_company_id(company_id: str, request: AdobeFormatPropertyRequest, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
     """Create a new property using Adobe API format with company ID in path"""
@@ -1242,7 +1637,8 @@ async def adobe_aep_health():
         "features": [
             "Property Management",
             "Extension Management", 
-            "OAuth Token Management",
+            "OAuth Token Management with Dynamic Parameters",
+            "Client-Side Parameter Support",
             "Automated Workflows",
             "Batch Processing",
             "Retry Logic",
@@ -1250,21 +1646,28 @@ async def adobe_aep_health():
             "Autotag Configuration Integration"
         ],
         "main_endpoints": {
+            "dynamic_auth": "/api/adobe/auth/token/dynamic",
+            "dynamic_property": "/api/adobe/properties/dynamic/{company_id}",
+            "dynamic_property_adobe_format": "/api/adobe/companies/{company_id}/properties/dynamic",
             "workflow": "/api/adobe/workflow/property-with-extensions",
             "adobe_format_workflow": "/api/adobe/workflow/companies/{company_id}/property-with-extensions",
             "properties": "/api/adobe/properties",
             "extensions": "/api/adobe/properties/{property_id}/extensions",
             "extension_templates": "/api/adobe/extensions/templates",
-            "token": "/api/adobe/auth/token/{autotag_id}",
+            "token_autotag": "/api/adobe/auth/token/{autotag_id}",
             "configs": "/api/adobe/autotag-configs"
         },
         "authentication": [
-            "POST /api/adobe/auth/token/{autotag_id} - Get OAuth token",
-            "GET /api/adobe/token/status/{autotag_id} - Check token status"
+            "POST /api/adobe/auth/token/dynamic - Get OAuth token with dynamic parameters",
+            "GET /api/adobe/token/status/dynamic/{api_key} - Check dynamic token status",
+            "POST /api/adobe/auth/token/{autotag_id} - Get OAuth token with autotag config",
+            "GET /api/adobe/token/status/{autotag_id} - Check autotag token status"
         ],
         "property_management": [
-            "POST /api/adobe/properties - Create property (simplified)",
-            "POST /api/adobe/companies/{company_id}/properties - Create property (Adobe format)",
+            "POST /api/adobe/properties/dynamic/{company_id} - Create property (dynamic params)",
+            "POST /api/adobe/companies/{company_id}/properties/dynamic - Create property (Adobe format + dynamic)",
+            "POST /api/adobe/properties - Create property (simplified with autotag)",
+            "POST /api/adobe/companies/{company_id}/properties - Create property (Adobe format with autotag)",
             "POST /api/adobe/workflow/property-with-extensions - Complete workflow"
         ],
         "extension_management": [
