@@ -25,6 +25,7 @@ DIMENSION_NAME = "dimension.name"
 EVENT_NAME = "event.name"
 PROPERTY_NAME = "property.name"
 EVAR_NAME = "evar.name"
+INDUSTRY_NAME = "industry.name"
 
 # SQLAdmin Authentication
 class AdminAuth(AuthenticationBackend):
@@ -271,16 +272,16 @@ class MapGoalIndustryAdmin(ModelView, model=MapGoalIndustryDB):
     column_list = [
         MapGoalIndustryDB.id,
         GOAL_NAME,           # requires relationship setup
-        "industry.name",       # requires relationship setup
+        INDUSTRY_NAME,       # requires relationship setup
         MapGoalIndustryDB.is_active,
         MapGoalIndustryDB.created_date
     ]
     
-    column_searchable_list = [GOAL_NAME, "industry.name"]
+    column_searchable_list = [GOAL_NAME, INDUSTRY_NAME]
     column_sortable_list = [
         MapGoalIndustryDB.id,
         GOAL_NAME,
-        "industry.name",
+        INDUSTRY_NAME,
         MapGoalIndustryDB.created_date
     ]
     

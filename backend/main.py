@@ -12,16 +12,8 @@ except ImportError:
     adobe_router_available = False
 from admin import setup_admin
 from models import *
-# Explicitly import all models to ensure they're loaded for table creation
-from models import (
-    UserDB, Industry, ProjectDB, GoalDB, KpiCategoryDB, KpiDB, 
-    TypeDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
-    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB,
-    MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
-    MapDimensionEvarDB, MapDimensionPropertyDB, MapGoalKpiCategoryKpiDB,
-    KpiStructuredDetailsDB, ProjectCompleteDetailsDB, MapGoalIndustryDB,
-    AutotagDB
-)
+# Explicitly import AutotagDB to ensure it's loaded for table creation
+from models import AutotagDB
 
 # Create FastAPI app instance
 app = FastAPI(
@@ -122,7 +114,6 @@ def read_root():
                 "description": "Integrated Adobe AEP API using Autotag Configuration Management",
                 "endpoints": {
                     "dynamic_auth": "/api/adobe/auth/token/dynamic",
-                    "dynamic_property": "/api/adobe/properties/dynamic/{company_id}",
                     "workflow": "/api/adobe/workflow/property-with-extensions",
                     "properties": "/api/adobe/properties",
                     "extensions": "/api/adobe/extensions/templates",
@@ -131,7 +122,6 @@ def read_root():
                 },
                 "features": [
                     "Dynamic OAuth Token Management with Client Parameters",
-                    "Dynamic Property Creation with Bearer Token",
                     "Property Creation with Autotag Configs",
                     "Extension Management with Templates",
                     "Flexible Authentication (Autotag + Dynamic)",
