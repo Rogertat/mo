@@ -679,3 +679,29 @@ export async function resetProjectAction(projectId: number) {
     return { success: false, message: `Failed to reset project: ${errorMessage}` };
   }
 }
+
+export async function getXdrDashboardCounts() {
+  try {
+    return await ProjectsApi.getXdrDashboardCounts();
+  } catch (error) {
+    console.error('Error fetching XDR dashboard counts:', error);
+    return {
+      total_projects: 0,
+      total_goals_mapped: 0,
+      total_kpis_mapped: 0,
+    };
+  }
+}
+
+export async function getDashboardCounts() {
+  try {
+    return await ProjectsApi.getDashboardCounts();
+  } catch (error) {
+    console.error('Error fetching dashboard counts:', error);
+    return {
+      total_websites: 0,
+      total_projects: 0,
+      total_goals: 0,
+    };
+  }
+}
