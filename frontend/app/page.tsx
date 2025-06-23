@@ -1,0 +1,775 @@
+"use client"
+
+import { DialogTrigger, DialogFooter } from "@/components/ui/dialog"
+
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import {
+  Globe,
+  FolderOpen,
+  Tag,
+  Target,
+  Download,
+  Eye,
+  Play,
+  Search,
+  Filter,
+  ArrowDownWideNarrow,
+  Edit,
+  Trash2,
+  CheckCircle,
+  XCircle,
+  MoreHorizontal,
+  X,
+} from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu"
+import { CreateProjectForm } from "@/components/create-project-form"
+import { useEffect, useState, useMemo } from "react"
+import { getProjects, getProjectById, type ProjectStage, type ProjectStatus } from "@/app/actions"
+import { Input } from "@/components/ui/input"
+import Link from "next/link"
+
+interface Project {
+  id: number
+  name: string
+  platform: string
+  domain: string
+  analyticsTool: string
+  stage: ProjectStage
+  status: ProjectStatus
+  createdDate: string
+  description?: string
+  industry?: string
+  environment?: string
+  // Goal Definition
+  goals?: {
+    name: string
+    kpiCategory: string
+    kpis: string[]
+    metrics: string[]
+    dimensions: string[]
+  }[]
+  // Tag Configuration
+  tagConfig?: {
+    propertyName?: string // Changed from propertyName
+    reportSuiteName1?: string // New field
+    reportSuiteName2?: string // New field
+    dataLayerName?: string
+  }
+  // Validation Results
+  validationResults?: {
+    overallStatus: ProjectStatus
+    logCount: number
+    errorLogs: string[]
+    breakdown: {
+      expected: number
+      actual: number
+      tag: string
+    }[]
+  }
+}
+
+const getStatusColor = (status: ProjectStatus) => {
+  switch (status) {
+    case "Validated":
+      return "bg-green-100 text-green-800"
+    case "In Progress":
+      return "bg-blue-100 text-blue-800"
+    case "Warning":
+      return "bg-yellow-100 text-yellow-800"
+    case "Issue":
+      return "bg-red-100 text-red-800"
+    default:
+      return "bg-gray-100 text-gray-800"
+  }
+}
+
+const getStageColor = (stage: ProjectStage) => {
+  switch (stage) {
+    case "Complete":
+      return "bg-green-100 text-green-800"
+    case "Auto-Tag":
+      return "bg-blue-100 text-blue-800"
+    case "Xrapper":
+      return "bg-purple-100 text-purple-800"
+    case "XDR":
+      return "bg-orange-100 text-orange-800"
+    default:
+      return "bg-gray-100 text-gray-800"
+  }
+}
+
+export default function Dashboard() {
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false)
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [searchTerm, setSearchTerm] = useState("")
+  const [filterIndustry, setFilterIndustry] = useState("")
+  const [filterPlatform, setFilterPlatform] = useState("")
+  const [filterTool, setFilterTool] = useState("")
+  const [filterStage, setFilterStage] = useState("")
+  const [filterStatus, setFilterStatus] = useState("")
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
+  const [loadingDetails, setLoadingDetails] = useState(false)
+  const [detailsError, setDetailsError] = useState<string | null>(null)
+
+  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
+  const [showTipsCard, setShowTipsCard] = useState(false)
+
+  useEffect(() => {
+    const fetchProjects = async () => {
+      const fetchedProjects = await getProjects()
+      setProjects(fetchedProjects)
+    }
+    fetchProjects()
+  }, [])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsWelcomeModalOpen(true)
+    }, 3000) // Open after 3 seconds
+    return () => clearTimeout(timer)
+  }, [])
+
+  const handleProjectCreated = async () => {
+    setIsCreateModalOpen(false)
+    const updatedProjects = await getProjects()
+    setProjects(updatedProjects)
+  }
+
+  const handleViewProject = async (projectId: number) => {
+    setLoadingDetails(true)
+    setDetailsError(null)
+    try {
+      const projectDetails = await getProjectById(projectId)
+      if (projectDetails) {
+        setSelectedProject(projectDetails)
+        setIsDetailsModalOpen(true)
+      } else {
+        setDetailsError("Project not found.")
+      }
+    } catch (err) {
+      setDetailsError("Failed to load project details.")
+      console.error(err)
+    } finally {
+      setLoadingDetails(false)
+    }
+  }
+
+  const handleGetStarted = () => {
+    setIsWelcomeModalOpen(false)
+    setShowTipsCard(true)
+  }
+
+  const filteredAndSortedProjects = useMemo(() => {
+    let currentProjects = [...projects]
+
+    // Apply search term
+    if (searchTerm) {
+      currentProjects = currentProjects.filter(
+        (project) =>
+          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase()),
+      )
+    }
+
+    // Apply filters
+    if (filterIndustry) {
+      currentProjects = currentProjects.filter((project) => project.industry === filterIndustry)
+    }
+    if (filterPlatform) {
+      currentProjects = currentProjects.filter((project) => project.platform === filterPlatform)
+    }
+    if (filterTool) {
+      currentProjects = currentProjects.filter((project) => project.analyticsTool === filterTool)
+    }
+    if (filterStage) {
+      currentProjects = currentProjects.filter((project) => project.stage === filterStage)
+    }
+    if (filterStatus) {
+      currentProjects = currentProjects.filter((project) => project.status === filterStatus)
+    }
+
+    // Apply sort
+    if (sortOrder === "newest") {
+      currentProjects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime())
+    } else if (sortOrder === "oldest") {
+      currentProjects.sort((a, b) => new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime())
+    }
+
+    return currentProjects
+  }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+
+  // Extract unique values for filter options
+  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry))], [projects])
+  const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
+  const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
+  const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
+  const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+
+  return (
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+      <div className="flex items-center justify-between space-y-2 relative">
+        {" "}
+        {/* Added relative for positioning */}
+        <div className="flex items-center space-x-2">
+          <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+        </div>
+        <div className="flex items-center space-x-2">
+          <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
+            <DialogTrigger asChild>
+              <Button>New Project</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[600px]">
+              <DialogHeader>
+                <DialogTitle>Create New Project</DialogTitle>
+                <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
+              </DialogHeader>
+              <CreateProjectForm onSuccess={handleProjectCreated} />
+            </DialogContent>
+          </Dialog>
+          {showTipsCard && (
+            <Card className="absolute top-full right-0 mt-2 w-72 z-10 shadow-lg">
+              {" "}
+              {/* Positioned the card */}
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardTitle className="text-base">Set Up Your First Project</CardTitle>
+                <Button variant="ghost" size="icon" onClick={() => setShowTipsCard(false)} className="h-6 w-6">
+                  <X className="h-4 w-4" />
+                  <span className="sr-only">Close tips</span>
+                </Button>
+              </CardHeader>
+              <CardContent className="text-sm text-muted-foreground">
+                Define your project's name, industry, platform (Web/Mobile), environment, and analytics tool (GA4,
+                Adobe, or Matomo). This is the foundation for all automation workflows.
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      {/* Stats Summary */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Total Websites</CardTitle>
+            <Globe className="text-[rgba(41,44,137,1)] w-7 h-7" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">24</div>
+            <p className="text-xs text-muted-foreground">+2 from last month</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Total Projects</CardTitle>
+            <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{projects.length}</div>
+            <p className="text-xs text-muted-foreground">+3 from last month</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Tag Integrations</CardTitle>
+            <Tag className="w-7 h-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">8</div>
+            <p className="text-xs text-muted-foreground">+1 from last month</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Goals Defined</CardTitle>
+            <Target className="text-[rgba(41,44,137,1)] w-7 h-7" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">45</div>
+            <p className="text-xs text-muted-foreground">+12 from last month</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Project Table */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div className="space-y-1">
+            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
+          </div>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                type="search"
+                placeholder="Search projects..."
+                className="w-full rounded-lg bg-background pl-8"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0">
+                  <Filter className="h-4 w-4" />
+                  <span className="sr-only">Filter projects</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[200px]">
+                <DropdownMenuLabel>Filter by</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Industry</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={filterIndustry} onValueChange={setFilterIndustry}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniqueIndustries.map((industry) => (
+                        <DropdownMenuRadioItem key={industry} value={industry || ""}>
+                          {industry || "Unknown"}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Platform</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={filterPlatform} onValueChange={setFilterPlatform}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniquePlatforms.map((platform) => (
+                        <DropdownMenuRadioItem key={platform} value={platform}>
+                          {platform}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Analytics Tool</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={filterTool} onValueChange={setFilterTool}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniqueTools.map((tool) => (
+                        <DropdownMenuRadioItem key={tool} value={tool}>
+                          {tool}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Stage</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={filterStage} onValueChange={setFilterStage}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniqueStages.map((stage) => (
+                        <DropdownMenuRadioItem key={stage} value={stage}>
+                          {stage}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Status</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={filterStatus} onValueChange={setFilterStatus}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniqueStatuses.map((status) => (
+                        <DropdownMenuRadioItem key={status} value={status}>
+                          {status}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0">
+                  <ArrowDownWideNarrow className="h-4 w-4" />
+                  <span className="sr-only">Sort projects</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[180px]">
+                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioGroup value={sortOrder} onValueChange={(value) => setSortOrder(value as "newest" | "oldest" | "")}>
+                  <DropdownMenuRadioItem value="newest">Newest First</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="oldest">Oldest First</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Project Name</TableHead>
+                <TableHead>Industry</TableHead>
+                <TableHead>Platform</TableHead>
+                <TableHead>Analytics Tool</TableHead>
+                <TableHead>Stage</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredAndSortedProjects.map((project) => (
+                <TableRow key={project.id}>
+                  <TableCell className="font-medium">{project.name}</TableCell>
+                  <TableCell>{project.industry}</TableCell>
+                  <TableCell>{project.platform}</TableCell>
+                  <TableCell>{project.analyticsTool}</TableCell>
+                  <TableCell>
+                    <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center space-x-2">
+                      <Button variant="ghost" size="sm" onClick={() => handleViewProject(project.id)}>
+                        <Eye className="mr-2 h-4 w-4" />
+                        View
+                      </Button>
+                      <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
+                        <Button variant="ghost" size="sm">
+                          <Play className="mr-2 h-4 w-4" />
+                          Run
+                        </Button>
+                      </Link>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                            <span className="sr-only">Open menu</span>
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem>
+                            <Edit className="mr-2 h-4 w-4" />
+                            Edit
+                          </DropdownMenuItem>
+                          <DropdownMenuItem>
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem>
+                            <Download className="mr-2 h-4 w-4" />
+                            Download
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+
+      {/* Project Details Modal */}
+      <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
+        <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
+            <DialogDescription>Detailed information and actions for this project.</DialogDescription>
+          </DialogHeader>
+          {loadingDetails ? (
+            <div className="flex items-center justify-center h-48">
+              <p>Loading project details...</p>
+            </div>
+          ) : detailsError ? (
+            <div className="flex items-center justify-center h-48">
+              <p className="text-red-500">{detailsError}</p>
+            </div>
+          ) : selectedProject ? (
+            <div className="space-y-6 py-4">
+              {/* Project Details */}
+              <Card>
+                <CardHeader>
+                  <CardTitle>Project Details</CardTitle>
+                </CardHeader>
+                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Project Name</p>
+                    <p className="font-medium">{selectedProject.name}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
+                    <p className="font-medium">{selectedProject.analyticsTool}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Platform</p>
+                    <p className="font-medium">{selectedProject.platform}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Industry</p>
+                    <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Stage</p>
+                    <Badge className={getStageColor(selectedProject.stage)}>{selectedProject.stage}</Badge>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Status</p>
+                    <Badge className={getStatusColor(selectedProject.status)}>{selectedProject.status}</Badge>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Created Date</p>
+                    <p className="font-medium">{selectedProject.createdDate}</p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Goal Definition */}
+              {selectedProject.goals && selectedProject.goals.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Goal Definition</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {selectedProject.goals.map((goal, index) => (
+                      <div key={index} className="border-b pb-4 last:border-b-0 last:pb-0">
+                        <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <p className="text-sm text-muted-foreground">KPI Category</p>
+                            <p className="font-medium">{goal.kpiCategory}</p>
+                          </div>
+                          <div>
+                            <p className="text-sm text-muted-foreground">KPIs</p>
+                            <div className="flex flex-wrap gap-1">
+                              {goal.kpis.map((kpi) => (
+                                <Badge key={kpi} variant="outline">
+                                  {kpi}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                          <div>
+                            <p className="text-sm text-muted-foreground">Metrics</p>
+                            <div className="flex flex-wrap gap-1">
+                              {goal.metrics.map((metric) => (
+                                <Badge key={metric} variant="outline">
+                                  {metric}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                          <div>
+                            <p className="text-sm text-muted-foreground">Dimensions</p>
+                            <div className="flex flex-wrap gap-1">
+                              {goal.dimensions.map((dimension) => (
+                                <Badge key={dimension} variant="outline">
+                                  {dimension}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Tag Configuration (for Auto-Tag and Xrapper stages) */}
+              {(selectedProject.stage === "Auto-Tag" ||
+                selectedProject.stage === "Xrapper" ||
+                selectedProject.stage === "Complete") &&
+                selectedProject.tagConfig && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Tag Configuration</CardTitle>
+                    </CardHeader>
+                    <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-sm text-muted-foreground">Property Name</p>
+                        <p className="font-medium">{selectedProject.tagConfig.propertyName || "N/A"}</p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Report Suite Name 1</p>
+                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName1 || "N/A"}</p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Report Suite Name 2</p>
+                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName2 || "N/A"}</p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Data Layer Name</p>
+                        <p className="font-medium">{selectedProject.tagConfig.dataLayerName || "N/A"}</p>
+                      </div>
+                    </CardContent>
+                  </Card>
+                )}
+
+              {/* Validation Results (for Xrapper stage) */}
+              {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") &&
+                selectedProject.validationResults && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>Validation Results</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div>
+                        <p className="text-sm text-muted-foreground">Overall Status</p>
+                        <Badge className={getStatusColor(selectedProject.validationResults.overallStatus)}>
+                          {selectedProject.validationResults.overallStatus}
+                        </Badge>
+                      </div>
+                      <div>
+                        <p className="text-sm text-muted-foreground">Total Log Count</p>
+                        <p className="font-medium">{selectedProject.validationResults.logCount}</p>
+                      </div>
+
+                      {selectedProject.validationResults.errorLogs.length > 0 && (
+                        <div>
+                          <p className="text-sm text-muted-foreground mb-1">Error Logs</p>
+                          <ul className="list-disc list-inside text-sm text-red-600">
+                            {selectedProject.validationResults.errorLogs.map((log, index) => (
+                              <li key={index}>{log}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {selectedProject.validationResults.breakdown.length > 0 && (
+                        <div>
+                          <p className="text-sm text-muted-foreground mb-1">Breakdown: Expected vs Actual Tag Events</p>
+                          <div className="rounded-md border">
+                            <table className="w-full text-sm">
+                              <thead>
+                                <tr className="border-b">
+                                  <th className="text-left p-2 font-medium">Tag</th>
+                                  <th className="text-left p-2 font-medium">Expected</th>
+                                  <th className="text-left p-2 font-medium">Actual</th>
+                                  <th className="text-left p-2 font-medium">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {selectedProject.validationResults.breakdown.map((item, index) => (
+                                  <tr key={index} className="border-b last:border-b-0">
+                                    <td className="p-2">{item.tag}</td>
+                                    <td className="p-2">{item.expected}</td>
+                                    <td className="p-2">{item.actual}</td>
+                                    <td className="p-2">
+                                      {item.expected === item.actual ? (
+                                        <CheckCircle className="h-4 w-4 text-green-500" />
+                                      ) : (
+                                        <XCircle className="h-4 w-4 text-red-500" />
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+
+              {/* Action CTAs */}
+              <div className="flex justify-end space-x-2">
+                {selectedProject.stage === "XDR" && (
+                  <>
+                    <Button variant="outline">
+                      <Edit className="mr-2 h-4 w-4" />
+                      Edit
+                    </Button>
+                    <Button variant="destructive">
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Delete
+                    </Button>
+                    <Link href="/auto-tag">
+                      <Button>Proceed to Auto-Tag</Button>
+                    </Link>
+                  </>
+                )}
+                {selectedProject.stage === "Auto-Tag" && (
+                  <>
+                    <Button variant="outline">
+                      <Edit className="mr-2 h-4 w-4" />
+                      Edit
+                    </Button>
+                    <Button variant="destructive">
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Delete
+                    </Button>
+                    <Link href="/xrapper">
+                      <Button>Proceed to Xrapper</Button>
+                    </Link>
+                  </>
+                )}
+                {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") && (
+                  <>
+                    <Button variant="outline">
+                      <Play className="mr-2 h-4 w-4" />
+                      Revalidate
+                    </Button>
+                    <Button variant="outline">
+                      <Download className="mr-2 h-4 w-4" />
+                      Download Logs
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Welcome Modal */}
+      <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between">Welcome to Xeleria.ai</DialogTitle>
+            <DialogDescription>
+              Start streamlining your analytics and tag management workflows. Xeleria.ai helps you manage XDRs,
+              Auto-Tags, and validations — all from one dashboard.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={handleGetStarted}>Get Started</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
