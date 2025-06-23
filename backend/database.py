@@ -25,7 +25,7 @@ def create_connection_string():
     
     # Create the connection string
     if MYSQL_CONFIG['password']:
-        connection_string = f"mysql+pymysql://{MYSQL_CONFIG['user']}:{encoded_password}@{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}/{MYSQL_CONFIG['database']}"
+        connection_string = f"mysql+pymysql://{MYSQL_CONFIG['user']}@{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}/{MYSQL_CONFIG['database']}"
     else:
         # If no password, don't include the colon and password part
         connection_string = f"mysql+pymysql://{MYSQL_CONFIG['user']}@{MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}/{MYSQL_CONFIG['database']}"
@@ -80,29 +80,12 @@ def create_db_and_tables():
             test_result = result.fetchone()
             print("✅ Database connection test successful!")
         
-        # Import all models to ensure they're registered with SQLModel
-        print("📝 Loading all models...")
-        from models import (
-            UserDB, Industry, ProjectDB, GoalDB, KpiCategoryDB, KpiDB, 
-            TypeDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,
-            MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB,
-            MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
-            MapDimensionEvarDB, MapDimensionPropertyDB, MapGoalKpiCategoryKpiDB,
-            KpiStructuredDetailsDB, ProjectCompleteDetailsDB, MapGoalIndustryDB,
-            AutotagDB
-        )
+        print("🏗️  Creating database tables...")
         
         # Debug: Show which tables SQLModel knows about
-        known_tables = list(SQLModel.metadata.tables.keys())
-        print(f"🧠 SQLModel knows about {len(known_tables)} tables: {', '.join(known_tables)}")
+        table_names = [table.name for table in SQLModel.metadata.tables.values()]
+        print(f"📊 SQLModel knows about {len(table_names)} tables: {', '.join(table_names)}")
         
-        # Verify AutotagDB is in the metadata
-        if 'autotag' in known_tables:
-            print("✅ AutotagDB model properly registered")
-        else:
-            print("❌ AutotagDB model not found in SQLModel metadata")
-        
-        print("🏗️  Creating database tables...")
         SQLModel.metadata.create_all(engine)
         print("✅ All tables created successfully!")
         
@@ -114,9 +97,10 @@ def create_db_and_tables():
             
             # Specifically check for autotag table
             if 'autotag' in tables:
-                print("✅ Autotag table confirmed in database")
+                print("✅ Autotag table found!")
             else:
-                print("❌ Autotag table missing from database")
+                print("⚠️  Autotag table not found in database")
+                print("   Tables found:", tables)
         
         return True
         
