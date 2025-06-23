@@ -1140,3 +1140,20 @@ def create_industry(
             status_code=500,
             detail=f"Error creating industry: {str(e)}"
         )
+
+@router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
+def get_dashboard_counts(db: Session = Depends(get_db)):
+    # Total Projects
+    total_projects = db.query(ProjectDB).count()
+    # Total Goals
+    total_goals = db.query(GoalDB).count()
+    # Total Websites (count of non-null, non-empty project_domain_url)
+    total_websites = db.query(ProjectDB).filter(
+    ProjectDB.project_domain_url.isnot(None),
+    ProjectDB.project_domain_url != ""
+    ).count()
+    return {
+    "total_websites": total_websites,
+    "total_projects": total_projects,
+    "total_goals": total_goals
+}

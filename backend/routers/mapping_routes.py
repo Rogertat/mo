@@ -2607,3 +2607,35 @@ def get_goals_by_industry(industry_id: int, db: Session = Depends(get_db)):
     goals = db.exec(statement).all()
     
     return [{"id": goal.id, "name": goal.name} for goal in goals]
+
+@router.get("/xdr-dashboard-counts", response_model=Dict, tags=["Dashboard"])
+def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
+    """
+    Returns a summary for the XDR dashboard:
+    - Total number of projects
+    - Total number of goals mapped (across all projects)
+    - Total number of KPIs mapped (across all projects)
+    """
+    # Get all projects with complete details
+    statement = select(ProjectCompleteDetailsDB).where(ProjectCompleteDetailsDB.is_active == True)
+    complete_details = db.exec(statement).all()
+
+    total_projects = len(complete_details)
+    total_goals_mapped = 0
+    total_kpis_mapped = 0
+
+    for detail in complete_details:
+        project_data = detail.project_data or {}
+    # Count goals mapped
+    goals = project_data.get('goals', [])
+    total_goals_mapped += len(goals)
+    # Count KPIs mapped
+    for goal in goals:
+        for kpi_category in goal.get('kpi_categories', []):
+            total_kpis_mapped += len(kpi_category.get('kpis', []))
+
+    return {
+    "total_projects": total_projects,
+    "total_goals_mapped": total_goals_mapped,
+    "total_kpis_mapped": total_kpis_mapped
+}
