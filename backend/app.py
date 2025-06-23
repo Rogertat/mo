@@ -15,6 +15,11 @@ from response_logger import ResponseLogger, ResponseMiddleware
 from file_manager import LogFileManager
 from logging_config import setup_response_logging
 
+# 🔁 Define constants at the top
+DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+PLATFORM_VALUES = ['web', 'mobile']
+EXTENSION_DESC = "List of extension types to create"
+
 # Setup enhanced logging
 setup_response_logging()
 logger = logging.getLogger(__name__)
@@ -93,13 +98,13 @@ class CreatePropertyRequest(BaseModel):
     
     @validator('domain')
     def validate_domain(cls, v):
-        if not v or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', v):
+        if not v or not re.match(DOMAIN_REGEX, v):
             raise ValueError('Invalid domain format')
         return v.lower().strip()
     
     @validator('platform')
     def validate_platform(cls, v):
-        if v.lower() not in ['web', 'mobile']:
+        if v.lower() not in PLATFORM_VALUES:
             raise ValueError('Platform must be either "web" or "mobile"')
         return v.lower()
 
@@ -114,18 +119,18 @@ class PropertyWithExtensionsRequest(BaseModel):
     create_extensions: bool = Field(default=True, description="Automatically create default extensions")
     extension_types: Optional[List[str]] = Field(
         default=["adobe_client_data_layer", "common_analytics_plugins"], 
-        description="List of extension types to create"
+        description=EXTENSION_DESC
     )
     
     @validator('domain')
     def validate_domain(cls, v):
-        if not v or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', v):
+        if not v or not re.match(DOMAIN_REGEX, v):
             raise ValueError('Invalid domain format')
         return v.lower().strip()
     
     @validator('platform')
     def validate_platform(cls, v):
-        if v.lower() not in ['web', 'mobile']:
+        if v.lower() not in PLATFORM_VALUES:
             raise ValueError('Platform must be either "web" or "mobile"')
         return v.lower()
 
@@ -134,7 +139,7 @@ class AdobeFormatWithExtensionsRequest(BaseModel):
     create_extensions: bool = Field(default=True, description="Automatically create default extensions")
     extension_types: Optional[List[str]] = Field(
         default=["adobe_client_data_layer", "common_analytics_plugins"], 
-        description="List of extension types to create"
+        description=EXTENSION_DESC
     )
 
 class PropertyWithExtensionsResponse(BaseModel):
@@ -161,7 +166,7 @@ class ExtensionCreationResult(BaseModel):
 
 class ExtensionBatchRequest(BaseModel):
     extension_types: List[str] = Field(default=["adobe_client_data_layer", "common_analytics_plugins"], 
-                                     description="List of extension types to create")
+                                     description=EXTENSION_DESC)
 
 class ExtensionBatchResponse(BaseModel):
     property_id: str
@@ -849,10 +854,10 @@ async def create_property_with_extensions_adobe_format(company_id: str, request:
         custom_name = request.data.attributes.name
         
         # Validate inputs
-        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
+        if not domain or not re.match(DOMAIN_REGEX, domain):
             raise HTTPException(status_code=400, detail="Invalid domain format")
         
-        if platform.lower() not in ['web', 'mobile']:
+        if platform.lower() not in PLATFORM_VALUES:
             raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
         
         if not request.create_extensions:
@@ -914,11 +919,11 @@ async def create_property_with_company_id(company_id: str, request: AdobeFormatP
         custom_name = request.data.attributes.name
         
         # Validate domain
-        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
+        if not domain or not re.match(DOMAIN_REGEX, domain):
             raise HTTPException(status_code=400, detail="Invalid domain format")
         
         # Validate platform
-        if platform.lower() not in ['web', 'mobile']:
+        if platform.lower() not in PLATFORM_VALUES:
             raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
         
         result = await AdobePropertyService.create_property(
