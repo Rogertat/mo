@@ -113,16 +113,20 @@ def read_root():
                 "base_path": "/api/adobe",
                 "description": "Integrated Adobe AEP API using Autotag Configuration Management",
                 "endpoints": {
+                    "dynamic_auth": "/api/adobe/auth/token/dynamic",
+                    "dynamic_property": "/api/adobe/properties/dynamic/{company_id}",
                     "workflow": "/api/adobe/workflow/property-with-extensions",
                     "properties": "/api/adobe/properties",
                     "extensions": "/api/adobe/extensions/templates",
-                    "auth": "/api/adobe/auth/token/{autotag_id}",
+                    "auth_autotag": "/api/adobe/auth/token/{autotag_id}",
                     "health": "/api/adobe/health"
                 },
                 "features": [
+                    "Dynamic OAuth Token Management with Client Parameters",
+                    "Dynamic Property Creation with Bearer Token",
                     "Property Creation with Autotag Configs",
                     "Extension Management with Templates",
-                    "OAuth Token Management",
+                    "Flexible Authentication (Autotag + Dynamic)",
                     "Workflow Automation",
                     "Comprehensive Logging"
                 ]
