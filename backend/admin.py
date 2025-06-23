@@ -449,13 +449,14 @@ class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
     column_filters = [MapDimensionPropertyDB.is_active]
     column_default_sort = ("created_date", True)
 
+PROJECT_TITLE = "project.title"
 class AutotagAdmin(ModelView, model=AutotagDB):
     name = "Autotag Configuration"
     icon_type = "fa"
     icon = "fa-cog"
     column_list = [
         AutotagDB.id,
-        "project.title",
+        PROJECT_TITLE,
         AutotagDB.ims,
         AutotagDB.client_id,
         AutotagDB.company_id,
@@ -464,14 +465,14 @@ class AutotagAdmin(ModelView, model=AutotagDB):
         AutotagDB.created_date
     ]
     column_searchable_list = [
-        "project.title", 
+        PROJECT_TITLE, 
         AutotagDB.ims,
         AutotagDB.client_id,
         AutotagDB.company_id
     ]
     column_sortable_list = [
         AutotagDB.id,
-        "project.title",
+        PROJECT_TITLE,
         AutotagDB.created_date
     ]
     column_filters = [AutotagDB.is_active]
