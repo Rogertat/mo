@@ -142,8 +142,9 @@ export default function XDRPage() {
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
 
   const handleProjectCreated = async () => {
-    setIsCreateModalOpen(false) // Close the modal
-    const updatedProjects = await getProjects() // Re-fetch projects to update the list
+    setIsCreateModalOpen(false)
+    // Manually refetch projects since we're not using server actions
+    const updatedProjects = await getProjects()
     setProjects(updatedProjects)
   }
 

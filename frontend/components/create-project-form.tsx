@@ -91,16 +91,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
   async function onSubmit(values: ProjectFormValues) {
     setIsLoading(true)
     try {
-      await ProjectsApi.createProject({
-        projectName: values.projectName,
-        platform: values.platform,
-        domainUrl: values.domainUrl,
-        analyticsTool: values.analyticsTool,
-        description: values.description,
-        industry: values.industry,
-        industryId: values.industryId,
-        environment: values.environment,
-      })
+      const result = await ProjectsApi.createProject(values)
       toast({
         title: "Success!",
         description: "Project created successfully.",
