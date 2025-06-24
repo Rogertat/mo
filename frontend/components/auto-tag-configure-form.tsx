@@ -207,12 +207,10 @@ export function AutoTagConfigureForm({
       
       // Save the autotag configuration to database
       console.log("Saving autotag configuration to database...");
-      const autotagData = await autotagApi.createAutotagConfig({
+      console.log("Autotag data being saved:", {
         project_id: projectId,
         ims: "ims-na1.adobelogin.com",
         client_id: storedClientId,
-        client_secret: storedClientSecret,
-        scopes: storedScope,
         company_id: companyId,
         property_id: propertyId,
         report_suite_dev: reportSuiteName1,
@@ -221,10 +219,74 @@ export function AutoTagConfigureForm({
         is_active: true
       });
       
-      console.log("Autotag configuration saved:", autotagData);
+      let autotagData: any = null;
+      
+      try {
+        // Use the enhanced endpoint that ensures property_id is saved
+        const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/create-with-property`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            project_id: projectId,
+            ims: "ims-na1.adobelogin.com",
+            client_id: storedClientId,
+            client_secret: storedClientSecret,
+            scopes: storedScope,
+            company_id: companyId,
+            property_id: propertyId,
+            report_suite_dev: reportSuiteName1,
+            report_suite_staging: reportSuiteName2,
+            report_suite_prod: reportSuiteName3,
+            is_active: true
+          })
+        });
+        
+        if (!response.ok) {
+          const errorData = await response.json();
+          throw new Error(errorData.detail || `Database save failed: ${response.statusText}`);
+        }
+        
+        autotagData = await response.json();
+        
+        console.log("✅ Autotag configuration saved successfully:", autotagData);
+        
+        if (!autotagData || !autotagData.id) {
+          throw new Error("Autotag configuration was not saved properly - missing ID");
+        }
+        
+        // Verify the configuration was saved properly
+        try {
+          const verificationResponse = await fetch(`${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`);
+          if (verificationResponse.ok) {
+            const verification = await verificationResponse.json();
+            console.log("🔍 Database verification:", verification);
+            
+            if (verification.property_ids.includes(propertyId)) {
+              console.log("✅ Property ID confirmed in database:", propertyId);
+            } else {
+              console.warn("⚠️ Property ID not found in database verification");
+            }
+          }
+        } catch (verifyError) {
+          console.warn("Database verification failed:", verifyError);
+        }
+        
+      } catch (dbError) {
+        console.error("❌ Database save error:", dbError);
+        toast({
+          title: "Warning", 
+          description: "Property created but failed to save configuration to database. Please check your database connection.",
+          variant: "destructive",
+        });
+        // Still proceed with navigation but with session storage data
+        // Create a temporary ID for session storage
+        autotagData = { id: `temp_${Date.now()}` };
+      }
       
       // Store autotag session data for the process page
-      sessionStorage.setItem(`autotag_${projectId}_config_id`, autotagData.id);
+      sessionStorage.setItem(`autotag_${projectId}_config_id`, autotagData?.id || `temp_${Date.now()}`);
       sessionStorage.setItem(`autotag_${projectId}_property_id`, propertyId);
       sessionStorage.setItem(`autotag_${projectId}_access_token`, accessToken);
       sessionStorage.setItem(`autotag_${projectId}_client_id`, storedClientId);

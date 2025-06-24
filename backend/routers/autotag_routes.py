@@ -126,11 +126,16 @@ def create_autotag_config(
 ):
     """Create a new autotag configuration"""
     try:
+        logger.info(f"Creating autotag configuration for project {autotag_data.project_id}")
+        logger.info(f"Property ID: {autotag_data.property_id}")
+        
         # Check if project exists if project_id is provided
         if autotag_data.project_id:
             project = db.get(ProjectDB, autotag_data.project_id)
             if not project:
+                logger.error(f"Project {autotag_data.project_id} not found")
                 raise HTTPException(status_code=404, detail="Project not found")
+            logger.info(f"Project found: {project.project_name or project.title}")
         
         # Create autotag configuration
         db_autotag = AutotagDB(**autotag_data.dict())
@@ -138,11 +143,80 @@ def create_autotag_config(
         db.commit()
         db.refresh(db_autotag)
         
+        logger.info(f"✅ Autotag configuration created with ID: {db_autotag.id}")
+        logger.info(f"✅ Property ID saved: {db_autotag.property_id}")
+        
         return db_autotag
         
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
+        logger.error(f"❌ Error creating autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(e)}")
+
+@router.post("/create-with-property", response_model=Autotag)
+def create_autotag_with_property_update(
+    autotag_data: AutotagCreate,
+    db: Session = Depends(get_db)
+):
+    """Create autotag configuration and ensure property_id is properly saved"""
+    try:
+        logger.info(f"Creating autotag configuration with property update")
+        logger.info(f"Project ID: {autotag_data.project_id}")
+        logger.info(f"Property ID: {autotag_data.property_id}")
+        logger.info(f"Company ID: {autotag_data.company_id}")
+        
+        # Check if project exists
+        if autotag_data.project_id:
+            project = db.get(ProjectDB, autotag_data.project_id)
+            if not project:
+                logger.error(f"Project {autotag_data.project_id} not found")
+                raise HTTPException(status_code=404, detail="Project not found")
+            logger.info(f"Project found: {project.project_name or 'Unnamed Project'}")
+        
+        # Check if autotag config already exists for this project
+        existing_autotag = db.exec(
+            select(AutotagDB).where(
+                AutotagDB.project_id == autotag_data.project_id,
+                AutotagDB.is_active == True
+            )
+        ).first()
+        
+        if existing_autotag:
+            logger.info(f"Updating existing autotag configuration: {existing_autotag.id}")
+            # Update existing configuration with new property_id
+            for field, value in autotag_data.dict(exclude_unset=True).items():
+                setattr(existing_autotag, field, value)
+            existing_autotag.updated_date = datetime.utcnow()
+            
+            db.add(existing_autotag)
+            db.commit()
+            db.refresh(existing_autotag)
+            
+            logger.info(f"✅ Autotag configuration updated with ID: {existing_autotag.id}")
+            logger.info(f"✅ Property ID updated: {existing_autotag.property_id}")
+            
+            return existing_autotag
+        else:
+            logger.info("Creating new autotag configuration")
+            # Create new autotag configuration
+            db_autotag = AutotagDB(**autotag_data.dict())
+            db.add(db_autotag)
+            db.commit()
+            db.refresh(db_autotag)
+            
+            logger.info(f"✅ New autotag configuration created with ID: {db_autotag.id}")
+            logger.info(f"✅ Property ID saved: {db_autotag.property_id}")
+            
+            return db_autotag
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"❌ Error creating/updating autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating/updating autotag configuration: {str(e)}")
 
 @router.get("/", response_model=List[Autotag])
 def get_autotag_configs(
@@ -459,3 +533,61 @@ def start_autotag_process(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error starting autotag process: {str(e)}")
+
+@router.get("/verify/{project_id}", response_model=Dict)
+def verify_autotag_config(project_id: int, db: Session = Depends(get_db)):
+    """Verify autotag configuration for a project and check property_id"""
+    try:
+        logger.info(f"Verifying autotag configuration for project {project_id}")
+        
+        # Get project
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Get autotag configurations for this project
+        autotag_configs = db.exec(
+            select(AutotagDB).where(AutotagDB.project_id == project_id)
+        ).all()
+        
+        if not autotag_configs:
+            logger.warning(f"No autotag configurations found for project {project_id}")
+            return {
+                "project_id": project_id,
+                "project_name": project.project_name or project.title,
+                "autotag_exists": False,
+                "active_configs": 0,
+                "total_configs": 0,
+                "property_ids": [],
+                "message": "No autotag configurations found"
+            }
+        
+        active_configs = [config for config in autotag_configs if config.is_active]
+        property_ids = [config.property_id for config in autotag_configs if config.property_id]
+        
+        logger.info(f"Found {len(autotag_configs)} total configs, {len(active_configs)} active")
+        logger.info(f"Property IDs: {property_ids}")
+        
+        return {
+            "project_id": project_id,
+            "project_name": project.project_name or project.title,
+            "autotag_exists": True,
+            "active_configs": len(active_configs),
+            "total_configs": len(autotag_configs),
+            "property_ids": property_ids,
+            "latest_config": {
+                "id": autotag_configs[-1].id,
+                "property_id": autotag_configs[-1].property_id,
+                "company_id": autotag_configs[-1].company_id,
+                "is_active": autotag_configs[-1].is_active,
+                "created_date": autotag_configs[-1].created_date.isoformat() if autotag_configs[-1].created_date else None,
+                "updated_date": autotag_configs[-1].updated_date.isoformat() if autotag_configs[-1].updated_date else None
+            } if autotag_configs else None,
+            "message": f"Found {len(autotag_configs)} autotag configurations"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Error verifying autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error verifying autotag configuration: {str(e)}")
