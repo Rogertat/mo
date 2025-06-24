@@ -163,6 +163,7 @@ export default function GoalDefinition() {
   const searchParams = useSearchParams()
 
   const [nameError, setNameError] = useState<string | null>(null);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
 
   // Reset initialization when project changes
   useEffect(() => {
@@ -231,15 +232,15 @@ export default function GoalDefinition() {
     const fetchCompleteDetails = async () => {
       if (projectId) {
         console.log("Checking if project has details:", projectId);
-
+        
         // First check if the project has details
         const hasDetails = await checkProjectHasDetails(projectId);
-
+        
         if (hasDetails) {
           console.log("Project has details, fetching complete details...");
           const result = await getProjectCompleteDetailsAction(projectId)
           console.log("Complete details result:", result);
-
+          
           if (result.success && result.data) {
             console.log("Fetched saved details:", result.data)
             setCompleteDetails(result.data)
@@ -282,7 +283,7 @@ export default function GoalDefinition() {
       if (completeDetails.goals && Array.isArray(completeDetails.goals)) {
         // Reset initialization state to allow processing
         setIsInitialized(false);
-
+        
         // 1. Select goals
         const savedGoalIds = completeDetails.goals.map(g => g.goal_id)
         console.log("Setting selected goals:", savedGoalIds);
@@ -292,16 +293,16 @@ export default function GoalDefinition() {
         const savedKpiIds: number[] = []
         const savedCategoryGoalPairs: { categoryId: number; goalId: number }[] = []
         const initialRelationships: Record<number, KpiRelationshipData> = {};
-
+        
         completeDetails.goals.forEach(goal => {
           if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
             goal.kpi_categories.forEach(category => {
               // Store the category-goal mapping
-              savedCategoryGoalPairs.push({
-                categoryId: category.kpi_category_id,
-                goalId: goal.goal_id
+              savedCategoryGoalPairs.push({ 
+                categoryId: category.kpi_category_id, 
+                goalId: goal.goal_id 
               })
-
+              
               if (category.kpis && Array.isArray(category.kpis)) {
                 category.kpis.forEach(kpi => {
                   savedKpiIds.push(kpi.kpi_id)
@@ -340,12 +341,12 @@ export default function GoalDefinition() {
 
         console.log("Setting initial KPI relationships:", initialRelationships);
         setKpiRelationships(initialRelationships);
-
+        
         console.log("Setting selected KPIs:", savedKpiIds);
         console.log("Saved category-goal pairs:", savedCategoryGoalPairs);
         setSelectedKpis(savedKpiIds)
         setSavedCategoryGoalPairs(savedCategoryGoalPairs)
-
+        
         console.log("Initialization step 1 complete");
       } else {
         console.log("No goals found in saved data or invalid structure")
@@ -366,7 +367,7 @@ export default function GoalDefinition() {
       console.log("Selected Goals:", selectedGoals);
       console.log("Is Initialized:", isInitialized);
       console.log("Saved Category-Goal Pairs:", savedCategoryGoalPairs);
-
+      
       if (selectedGoals.length > 0) {
         try {
           const { categories } = await getKpiCategoriesByGoal(selectedGoals)
@@ -379,8 +380,8 @@ export default function GoalDefinition() {
             console.log("Available categories:", categories);
 
             const mappingsToSelect = categories
-              .filter(cat => savedCategoryGoalPairs.some(saved =>
-                saved.categoryId === cat.kpi_category_id &&
+              .filter(cat => savedCategoryGoalPairs.some(saved => 
+                saved.categoryId === cat.kpi_category_id && 
                 saved.goalId === cat.associated_goal_id
               ))
               .map(cat => cat.mapping_id);
@@ -616,10 +617,10 @@ export default function GoalDefinition() {
     if (!project) return;
 
     setIsResetting(true);
-
+    
     try {
       const result = await resetProjectAction(projectId);
-
+      
       if (result.success) {
         // Reset all local state
         setSelectedGoals([]);
@@ -629,7 +630,7 @@ export default function GoalDefinition() {
         setCompleteDetails(null);
         setIsInitialized(false);
         setCurrentStep(1);
-
+        
         // Show success message
         toast({
           title: "🔄 Project Reset Complete",
@@ -730,7 +731,7 @@ export default function GoalDefinition() {
 
       const relationships = kpiRelationships[kpiId];
       if (!relationships) return;
-
+      
       const kpiMetrics = relationships.metrics.filter(m => m.kpi_id === kpiId);
       const kpiDimensions = relationships.dimensions.filter(d => d.kpi_id === kpiId);
 
@@ -748,6 +749,56 @@ export default function GoalDefinition() {
   }, [currentStep, selectedKpis, kpis, kpiCategories, goals, kpiRelationships]);
 
   const handlePreview = () => {
+    // Get visible KPI Categories (those that belong to selected goals)
+    const visibleCategories = kpiCategories.filter(cat => 
+      selectedGoals.includes(cat.associated_goal_id)
+    );
+    
+    // Get visible KPIs (those that belong to selected mappings)
+    const visibleKpis = kpis.filter(kpi => {
+      return selectedMappings.some(mappingId => {
+        const category = kpiCategories.find(cat =>
+          cat.mapping_id === mappingId &&
+          cat.kpi_category_id === kpi.kpi_category_id &&
+          cat.associated_goal_id === kpi.kpi_goal_id
+        );
+        return category !== undefined;
+      });
+    });
+    
+    // Check if any visible KPI Category is not selected
+    const unselectedCategories = visibleCategories.filter(cat => 
+      !selectedMappings.includes(cat.mapping_id)
+    );
+    
+    // Check if any visible KPI is not selected
+    const unselectedKpis = visibleKpis.filter(kpi => 
+      !selectedKpis.includes(kpi.kpi_id)
+    );
+    
+    if (unselectedCategories.length > 0) {
+      toast({
+        variant: "destructive",
+        title: "⚠️ KPI Categories Not Selected",
+        description: `Please select all visible KPI Categories: ${unselectedCategories.map(cat => cat.display_name).join(', ')}`,
+        duration: 6000,
+        className: "border-red-200 bg-red-50 text-red-800",
+      });
+      return;
+    }
+    
+    if (unselectedKpis.length > 0) {
+      toast({
+        variant: "destructive", 
+        title: "⚠️ KPIs Not Selected",
+        description: `Please select all visible KPIs: ${unselectedKpis.map(kpi => kpi.kpi_name).join(', ')}`,
+        duration: 6000,
+        className: "border-red-200 bg-red-50 text-red-800",
+      });
+      return;
+    }
+    
+    // If validation passes, proceed to preview
     setCurrentStep(2);
   };
 
@@ -950,8 +1001,18 @@ export default function GoalDefinition() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-2xl font-bold">Select KPIs and metrics</CardTitle>
-            <Button onClick={handlePreview} disabled={selectedKpis.length === 0}>Preview</Button>
+            <Button onClick={handlePreview}>Preview</Button>
           </CardHeader>
+          
+          {/* Add error message display */}
+          {selectionError && (
+            <div className="px-6 pb-4">
+              <div className="bg-red-50 border border-red-200 rounded-md p-3">
+                <p className="text-sm text-red-700">{selectionError}</p>
+              </div>
+            </div>
+          )}
+          
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
               {/* Column 1: Goals */}
@@ -965,10 +1026,10 @@ export default function GoalDefinition() {
                         key={goal.id}
                         className={`flex items-start space-x-2 p-3 rounded-md ${bg} ${border} border-l-4`}
                       >
-                        <Checkbox
+                      <Checkbox
                           id={`goal-${goal.id}`}
-                          checked={selectedGoals.includes(goal.id)}
-                          onCheckedChange={(checked) => handleGoalChange(goal.id, checked as boolean)}
+                        checked={selectedGoals.includes(goal.id)}
+                        onCheckedChange={(checked) => handleGoalChange(goal.id, checked as boolean)}
                         />
                         <label htmlFor={`goal-${goal.id}`} className="text-sm font-medium cursor-pointer">{goal.name}</label>
                       </div>
@@ -1002,7 +1063,7 @@ export default function GoalDefinition() {
                           </div>
                         );
                       })}
-                  </div>
+                        </div>
                 ) : <p className="text-sm text-muted-foreground">Select a goal.</p>}
               </div>
 
@@ -1027,18 +1088,18 @@ export default function GoalDefinition() {
                         const [bg, border] = getGoalColorForKpi(kpi);
                         return (
                           <div key={`${kpi.kpi_id}-${kpi.kpi_goal_id}`} className={`flex items-start space-x-2 p-3 rounded-md ${bg} ${border} border-l-4`}>
-                            <Checkbox
+                              <Checkbox
                               id={`kpi-${kpi.kpi_id}-${kpi.kpi_goal_id}`}
                               checked={selectedKpis.includes(kpi.kpi_id)}
                               onCheckedChange={(checked) => handleKpiChange(kpi.kpi_id, checked as boolean)}
                             />
                             <label htmlFor={`kpi-${kpi.kpi_id}-${kpi.kpi_goal_id}`} className="text-sm cursor-pointer font-medium">
                               {kpi.kpi_name}
-                            </label>
-                          </div>
+                                </label>
+                              </div>
                         );
                       })}
-                  </div>
+                            </div>
                 ) : <p className="text-sm text-muted-foreground">Select a category.</p>}
               </div>
 
@@ -1053,12 +1114,12 @@ export default function GoalDefinition() {
                         return (
                           <div key={metric.metric_id} className={`p-3 rounded-md ${bg} ${border} border-l-4`}>
                             <p className="text-sm font-medium">{metric.metric_name}</p>
-                          </div>
+                      </div>
                         );
                       })
-                    ) : (
+                ) : (
                       <p className="text-sm text-muted-foreground">No metrics found for selected KPIs.</p>
-                    )}
+                )}
                   </div>
                 ) : <p className="text-sm text-muted-foreground">Select KPIs.</p>}
               </div>
@@ -1074,12 +1135,12 @@ export default function GoalDefinition() {
                         return (
                           <div key={dimension.dimension_id} className={`p-3 rounded-md ${bg} ${border} border-l-4`}>
                             <p className="text-sm font-medium">{dimension.dimension_name}</p>
-                          </div>
+                      </div>
                         );
                       })
-                    ) : (
+                ) : (
                       <p className="text-sm text-muted-foreground">No dimensions found for selected KPIs.</p>
-                    )}
+                )}
                   </div>
                 ) : <p className="text-sm text-muted-foreground">Select KPIs.</p>}
               </div>
@@ -1102,24 +1163,24 @@ export default function GoalDefinition() {
                 <Card key={data.kpiId} className={`p-4 border-l-8 ${border}`}>
                   <CardHeader className="p-2">
                     <div className="grid grid-cols-3 gap-4 text-sm">
-                      <div>
+                    <div>
                         <span className="font-semibold text-muted-foreground">Goal:</span>
                         <p className="font-medium">{data.goalName}</p>
-                      </div>
-                      <div>
+                    </div>
+                    <div>
                         <span className="font-semibold text-muted-foreground">KPI Category:</span>
                         <p className="font-medium">{data.kpiCategoryName}</p>
-                      </div>
-                      <div>
+                    </div>
+                    <div>
                         <span className="font-semibold text-muted-foreground">KPI:</span>
                         <p className="font-medium">{data.kpiName}</p>
-                      </div>
                     </div>
+                  </div>
                   </CardHeader>
                   <CardContent className="p-2 mt-4">
                     <div className="grid grid-cols-2 gap-10">
                       {/* Metrics Column */}
-                      <div className="space-y-2">
+                    <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Metrics:</h4>
                         {data.metrics.map(metric => (
                           <div key={metric.metric_id} className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}>
@@ -1130,13 +1191,13 @@ export default function GoalDefinition() {
                               </p>
                             </div>
                             <div className="flex space-x-1">
-                              <Button
-                                variant="ghost"
+                                <Button
+                                  variant="ghost"
                                 size="sm"
                                 onClick={() => handleEditMetric(metric, data.metrics, data.kpiId)}
-                              >
+                                >
                                 <Edit className="h-3 w-3" />
-                              </Button>
+                                </Button>
                               <AlertDialog>
                                 <AlertDialogTrigger asChild>
                                   <Button variant="ghost" size="sm">
@@ -1162,12 +1223,12 @@ export default function GoalDefinition() {
                                 </AlertDialogContent>
                               </AlertDialog>
                             </div>
-                          </div>
-                        ))}
-                      </div>
+                        </div>
+                      ))}
+                    </div>
 
                       {/* Dimensions Column */}
-                      <div className="space-y-2">
+                    <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Dimensions:</h4>
                         {data.dimensions.map(dimension => (
                           <div key={dimension.dimension_id} className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}>
@@ -1178,13 +1239,13 @@ export default function GoalDefinition() {
                               </p>
                             </div>
                             <div className="flex space-x-1">
-                              <Button
-                                variant="ghost"
+                                <Button
+                                  variant="ghost"
                                 size="sm"
                                 onClick={() => handleEditDimension(dimension, data.dimensions, data.kpiId)}
-                              >
+                                >
                                 <Edit className="h-3 w-3" />
-                              </Button>
+                                </Button>
                               <AlertDialog>
                                 <AlertDialogTrigger asChild>
                                   <Button variant="ghost" size="sm">
@@ -1210,8 +1271,8 @@ export default function GoalDefinition() {
                                 </AlertDialogContent>
                               </AlertDialog>
                             </div>
-                          </div>
-                        ))}
+                        </div>
+                      ))}
                       </div>
                     </div>
                   </CardContent>
@@ -1242,7 +1303,7 @@ export default function GoalDefinition() {
                 <AlertDialogTitle>Reset Project Goals</AlertDialogTitle>
                 <AlertDialogDescription asChild>
                   <div className="text-sm text-muted-foreground">
-                    Are you sure you want to reset all goal definitions for "{project?.name}"?
+                    Are you sure you want to reset all goal definitions for "{project?.name}"? 
                     This action will:
                     <ul className="list-disc list-inside mt-2 space-y-1">
                       <li>Clear all selected goals, KPIs, metrics, and dimensions</li>
@@ -1274,12 +1335,12 @@ export default function GoalDefinition() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-
+          
           <Button variant="outline" onClick={handleSave} disabled={isSaving}>
             {isSaving ? "Saving..." : "Save My Goal"}
           </Button>
         </div>
-
+        
         <div className="space-x-2">
           {currentStep === 2 && (
             <>
@@ -1385,7 +1446,7 @@ function Combobox({
             {options.map((option) => {
               const isUsed = usedItems.includes(option.value);
               const isCurrentlySelected = value === option.value;
-
+              
               return (
                 <CommandItem
                   key={option.value}
@@ -1423,22 +1484,22 @@ function Combobox({
   );
 }
 
-function EditItemModal({
-  isOpen,
-  onClose,
-  item,
-  onSave,
-  availableEvents,
+function EditItemModal({ 
+  isOpen, 
+  onClose, 
+  item, 
+  onSave, 
+  availableEvents, 
   availableEVars,
   allKpiRelationships,
   onGlobalUpdate
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  item: { type: 'metric' | 'dimension'; currentItem: any; allItems: any[], kpiId: number } | null;
-  onSave: (updatedList: any[]) => void;
-  availableEvents: AnalyticsEvent[];
-  availableEVars: AnalyticsEVar[];
+}: { 
+  isOpen: boolean; 
+  onClose: () => void; 
+  item: { type: 'metric' | 'dimension'; currentItem: any; allItems: any[], kpiId: number } | null; 
+  onSave: (updatedList: any[]) => void; 
+  availableEvents: AnalyticsEvent[]; 
+  availableEVars: AnalyticsEVar[]; 
   allKpiRelationships: Record<number, KpiRelationshipData>;
   onGlobalUpdate: (updatedRelationships: Record<number, KpiRelationshipData>) => void;
 }) {
@@ -1462,7 +1523,7 @@ function EditItemModal({
     setSwapMessage(message);
     setIsAnimating(true);
     setShowSwapMessage(true);
-
+    
     // Auto-hide message after 5 seconds with smooth fade out
     setTimeout(() => {
       setIsAnimating(false);
@@ -1483,25 +1544,25 @@ function EditItemModal({
 
   if (!item || !listData) return null;
 
-  const itemToEdit = listData.find(i =>
-    item.type === 'metric'
-      ? i.metric_id === item.currentItem.metric_id
-      : i.dimension_id === item.currentItem.dimension_id
+  const itemToEdit = listData.find(i => 
+    item.type === 'metric' 
+    ? i.metric_id === item.currentItem.metric_id
+    : i.dimension_id === item.currentItem.dimension_id
   );
-
+  
   if (!itemToEdit) return null;
 
   // Get currently used events and eVars from ALL KPIs (across all goal cards)
   const getUsedEvents = () => {
     const usedEvents: number[] = [];
-
+    
     // Check all KPI relationships
     Object.values(allKpiRelationships).forEach(relationship => {
       if (relationship && relationship.metrics) {
         relationship.metrics.forEach(metric => {
           // Skip the current metric being edited
           if (metric.metric_id === itemToEdit.metric_id) return;
-
+          
           if (metric.events) {
             metric.events.forEach((event: any) => {
               if (event.id) usedEvents.push(event.id);
@@ -1510,20 +1571,20 @@ function EditItemModal({
         });
       }
     });
-
+    
     return usedEvents;
   };
 
   const getUsedEVars = () => {
     const usedEVars: number[] = [];
-
+    
     // Check all KPI relationships
     Object.values(allKpiRelationships).forEach(relationship => {
       if (relationship && relationship.dimensions) {
         relationship.dimensions.forEach(dimension => {
           // Skip the current dimension being edited
           if (dimension.dimension_id === itemToEdit.dimension_id) return;
-
+          
           if (dimension.evars) {
             dimension.evars.forEach((evar: any) => {
               if (evar.id) usedEVars.push(evar.id);
@@ -1532,7 +1593,7 @@ function EditItemModal({
         });
       }
     });
-
+    
     return usedEVars;
   };
 
@@ -1553,28 +1614,28 @@ function EditItemModal({
     });
     setListData(updatedListData);
   };
-
+  
   const handleEventChange = (eventIndex: number, newValue: number | undefined) => {
     const newEvents = [...itemToEdit.events];
     const previousValueInSlot = newEvents[eventIndex].id;
     const selectedItem = availableEvents.find(ae => ae.id === newValue);
-
+    
     // Check if the new value is already used by another metric across ALL KPIs
     const usedEvents = getUsedEvents();
     const isAlreadyUsed = usedEvents.includes(newValue!);
-
+    
     // Declare these variables outside the if block
     let usedByMetric: any = null;
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
-
+    
     if (isAlreadyUsed && newValue !== previousValueInSlot) {
       // First check if it's used within the same KPI
-      const sameKpiMetric = listData.find(metric =>
-        metric.metric_id !== itemToEdit.metric_id &&
+      const sameKpiMetric = listData.find(metric => 
+        metric.metric_id !== itemToEdit.metric_id && 
         metric.events?.some((e: any) => e.id === newValue)
       );
-
+      
       if (sameKpiMetric) {
         // Same KPI swap
         usedByMetric = sameKpiMetric;
@@ -1595,13 +1656,13 @@ function EditItemModal({
             });
           }
         });
-
+        
         showMessage(`This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`);
       }
     } else {
       setShowSwapMessage(false);
     }
-
+    
     // Update current event
     newEvents[eventIndex] = { ...newEvents[eventIndex], id: selectedItem?.id, name: selectedItem?.name || '' };
 
@@ -1615,8 +1676,8 @@ function EditItemModal({
           const previousItem = availableEvents.find(ae => ae.id === previousValueInSlot);
           return {
             ...listItem,
-            events: listItem.events.map((e: any) =>
-              e.id === newValue
+            events: listItem.events.map((e: any) => 
+              e.id === newValue 
                 ? { ...e, id: previousItem?.id, name: previousItem?.name || '' }
                 : e
             )
@@ -1639,7 +1700,7 @@ function EditItemModal({
     // Update global state for cross-KPI smart swap
     if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
       const updatedRelationships = { ...allKpiRelationships };
-
+      
       // Update the current KPI's metrics
       if (updatedRelationships[item.kpiId] && updatedRelationships[item.kpiId].metrics) {
         updatedRelationships[item.kpiId].metrics = updatedRelationships[item.kpiId].metrics.map(metric => {
@@ -1649,7 +1710,7 @@ function EditItemModal({
           return metric;
         });
       }
-
+      
       // Update the other KPI's metrics (swap)
       if (updatedRelationships[usedByKpiId] && updatedRelationships[usedByKpiId].metrics) {
         const previousItem = availableEvents.find(ae => ae.id === previousValueInSlot);
@@ -1657,8 +1718,8 @@ function EditItemModal({
           if (metric.events) {
             return {
               ...metric,
-              events: metric.events.map((e: any) =>
-                e.id === newValue
+              events: metric.events.map((e: any) => 
+                e.id === newValue 
                   ? { ...e, id: previousItem?.id, name: previousItem?.name || '' }
                   : e
               )
@@ -1667,7 +1728,7 @@ function EditItemModal({
           return metric;
         });
       }
-
+      
       // Call the global update function
       onGlobalUpdate(updatedRelationships);
     }
@@ -1681,19 +1742,19 @@ function EditItemModal({
     // Check if the new value is already used by another dimension across ALL KPIs
     const usedEVars = getUsedEVars();
     const isAlreadyUsed = usedEVars.includes(newValue!);
-
+    
     // Declare these variables outside the if block
     let usedByDimension: any = null;
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
-
+    
     if (isAlreadyUsed && newValue !== previousValueInSlot) {
       // First check if it's used within the same KPI
-      const sameKpiDimension = listData.find(dimension =>
-        dimension.dimension_id !== itemToEdit.dimension_id &&
+      const sameKpiDimension = listData.find(dimension => 
+        dimension.dimension_id !== itemToEdit.dimension_id && 
         dimension.evars?.some((e: any) => e.id === newValue)
       );
-
+      
       if (sameKpiDimension) {
         // Same KPI swap
         usedByDimension = sameKpiDimension;
@@ -1714,7 +1775,7 @@ function EditItemModal({
             });
           }
         });
-
+        
         showMessage(`This eVar is currently used by "${usedByDimension?.dimension_name}" in another goal. Selecting it will swap the assignments.`);
       }
     } else {
@@ -1733,8 +1794,8 @@ function EditItemModal({
           const previousItem = availableEVars.find(av => av.id === previousValueInSlot);
           return {
             ...listItem,
-            evars: listItem.evars.map((e: any) =>
-              e.id === newValue
+            evars: listItem.evars.map((e: any) => 
+              e.id === newValue 
                 ? { ...e, id: previousItem?.id, name: previousItem?.name || '' }
                 : e
             )
@@ -1757,7 +1818,7 @@ function EditItemModal({
     // Update global state for cross-KPI smart swap
     if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
       const updatedRelationships = { ...allKpiRelationships };
-
+      
       // Update the current KPI's dimensions
       if (updatedRelationships[item.kpiId] && updatedRelationships[item.kpiId].dimensions) {
         updatedRelationships[item.kpiId].dimensions = updatedRelationships[item.kpiId].dimensions.map(dimension => {
@@ -1767,7 +1828,7 @@ function EditItemModal({
           return dimension;
         });
       }
-
+      
       // Update the other KPI's dimensions (swap)
       if (updatedRelationships[usedByKpiId] && updatedRelationships[usedByKpiId].dimensions) {
         const previousItem = availableEVars.find(av => av.id === previousValueInSlot);
@@ -1775,8 +1836,8 @@ function EditItemModal({
           if (dimension.evars) {
             return {
               ...dimension,
-              evars: dimension.evars.map((e: any) =>
-                e.id === newValue
+              evars: dimension.evars.map((e: any) => 
+                e.id === newValue 
                   ? { ...e, id: previousItem?.id, name: previousItem?.name || '' }
                   : e
               )
@@ -1785,7 +1846,7 @@ function EditItemModal({
           return dimension;
         });
       }
-
+      
       // Call the global update function
       onGlobalUpdate(updatedRelationships);
     }
@@ -1851,32 +1912,32 @@ function EditItemModal({
             Make changes to your item here. Click save when you're done.
           </DialogDescription>
         </DialogHeader>
-
+        
         {/* Animated Swap Message Alert */}
         {showSwapMessage && (
-          <div
+          <div 
             className={cn(
               "bg-blue-50 border border-blue-200 rounded-md p-3 mb-4 transition-all duration-300 ease-in-out",
-              isAnimating
-                ? "opacity-100 transform translate-y-0 scale-100"
+              isAnimating 
+                ? "opacity-100 transform translate-y-0 scale-100" 
                 : "opacity-0 transform -translate-y-2 scale-95"
             )}
           >
             <div className="flex">
               <div className="flex-shrink-0">
-                <svg
+                <svg 
                   className={cn(
                     "h-5 w-5 text-blue-400 transition-transform duration-300",
                     isAnimating ? "rotate-0" : "rotate-12"
-                  )}
-                  viewBox="0 0 20 20"
+                  )} 
+                  viewBox="0 0 20 20" 
                   fill="currentColor"
                 >
                   <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clipRule="evenodd" />
                 </svg>
               </div>
               <div className="ml-3">
-                <p
+                <p 
                   className={cn(
                     "text-sm text-blue-700 transition-all duration-300",
                     isAnimating ? "opacity-100" : "opacity-0"
@@ -1888,7 +1949,7 @@ function EditItemModal({
             </div>
           </div>
         )}
-
+        
         <div className="space-y-4 py-4">
           {/* Name Field */}
           <div>
@@ -2051,7 +2112,7 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
       });
     });
   });
-
+  
   const wsEvars = XLSX.utils.aoa_to_sheet(evarWorksheetData);
   wsEvars['!cols'] = [
     { wch: 30 }, { wch: 30 }, { wch: 30 }, { wch: 30 }, // Goal, KPI Category, KPI, Dimension
@@ -2083,10 +2144,10 @@ const generateDatalayerDoc = async (data: PreviewKpiData[], projectName: string)
           name: metric.metric_name,
           events: metric.events,
           context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`]
-        });
-      }
+          });
+        }
+      });
     });
-  });
 
   // Convert to array for easier processing
   const metricsArray = Array.from(allMetrics.values());
@@ -2386,24 +2447,24 @@ const generateTechSpec = async (data: PreviewKpiData[], projectName: string): Pr
   });
 
   const doc = new Document({
-    sections: [{ children }],
-    styles: {
-      paragraphStyles: [{
-        id: "code",
-        name: "Code",
-        basedOn: "Normal",
-        next: "Normal",
-        paragraph: {
-          spacing: { after: 0, line: 240, lineRule: 'auto' }
-        },
-        run: {
-          font: "Courier New",
-          size: 20,
-        }
-      }]
-    },
+      sections: [{ children }],
+      styles: {
+        paragraphStyles: [{
+          id: "code",
+          name: "Code",
+          basedOn: "Normal",
+          next: "Normal",
+          paragraph: {
+            spacing: { after: 0, line: 240, lineRule: 'auto' }
+          },
+          run: {
+            font: "Courier New",
+            size: 20,
+          }
+        }]
+      },
   });
-
+  
   return await Packer.toBlob(doc);
 }
 
