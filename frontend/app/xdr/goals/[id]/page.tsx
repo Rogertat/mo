@@ -928,7 +928,7 @@ export default function GoalDefinition() {
           </div>
           <div className="mt-4 flex items-center space-x-4 text-sm text-muted-foreground">
             <Badge variant="outline" className="font-medium">Stage: {project.stage}</Badge>
-            <span>Created: {project.createdDate ? new Date(project.createdDate).toISOString().split('T')[0] : 'N/A'}</span>
+            <span>Created: {project.createdDate || 'N/A'}</span>
           </div>
         </CardContent>
       </Card>
