@@ -71,7 +71,7 @@ class ProjectDB(SQLModel, table=True):
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
-    # autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
+    autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
         back_populates="project",
@@ -543,7 +543,7 @@ class AutotagDB(SQLModel, table=True):
     updated_date: Optional[datetime] = Field(default=None)
     
     # Relationship
-    # project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
+    project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
     
     class Config:
         from_attributes = True

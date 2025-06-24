@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, Header
 from sqlmodel import Session, select
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, validator
@@ -27,6 +27,18 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str
     expires_in: int
+
+# Rule Models
+class RuleAttributes(BaseModel):
+    name: str
+    enabled: bool = True
+
+class RuleRequest(BaseModel):
+    attributes: RuleAttributes
+    type: str = "rules"
+
+class RuleData(BaseModel):
+    data: RuleRequest
 
 class PropertyAttributes(BaseModel):
     name: str
@@ -847,6 +859,118 @@ class AdobeExtensionService:
             raise HTTPException(status_code=500, detail=str(e))
 
 # Enhanced Workflow Service
+# Adobe Rule Service for managing rules
+class AdobeRuleService:
+    @staticmethod
+    async def create_rule(
+        property_id: str,
+        rule_name: str,
+        enabled: bool,
+        autotag_config: AutotagDB
+    ) -> Dict[str, Any]:
+        """Create a rule in a property"""
+        try:
+            access_token = await AdobeAuthService.get_access_token(autotag_config)
+            
+            headers = {
+                "Content-Type": "application/vnd.api+json",
+                "Accept": "application/vnd.api+json;revision=1",
+                "Authorization": f"Bearer {access_token}",
+                "X-Api-Key": autotag_config.client_id,
+                "X-Gw-Ims-Org-Id": autotag_config.ims
+            }
+            
+            url = f"{REACTOR_BASE_URL}/properties/{property_id}/rules"
+            
+            payload = {
+                "data": {
+                    "attributes": {
+                        "name": rule_name,
+                        "enabled": enabled
+                    },
+                    "type": "rules"
+                }
+            }
+            
+            logger.info(f"Creating rule '{rule_name}' for property {property_id}")
+            logger.info(f"Request URL: {url}")
+            logger.info(f"Request payload: {json.dumps(payload, indent=2)}")
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.post(url, headers=headers, json=payload)
+                
+                if response.status_code in [200, 201]:
+                    rule_data = response.json()
+                    rule_id = rule_data.get("data", {}).get("id")
+                    logger.info(f"✅ Rule created successfully: {rule_id}")
+                    return rule_data
+                else:
+                    error_msg = f"Failed to create rule: {response.text}"
+                    logger.error(f"❌ {error_msg}")
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=error_msg
+                    )
+                    
+        except Exception as e:
+            logger.error(f"❌ Error creating rule: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+    @staticmethod
+    async def create_rule_dynamic(
+        property_id: str,
+        rule_name: str,
+        enabled: bool,
+        bearer_token: str,
+        api_key: str,
+        ims_org: str
+    ) -> Dict[str, Any]:
+        """Create a rule in a property using dynamic credentials"""
+        try:
+            headers = {
+                "Content-Type": "application/vnd.api+json",
+                "Accept": "application/vnd.api+json;revision=1",
+                "Authorization": f"Bearer {bearer_token}",
+                "X-Api-Key": api_key,
+                "X-Gw-Ims-Org-Id": ims_org
+            }
+            
+            url = f"{REACTOR_BASE_URL}/properties/{property_id}/rules"
+            
+            payload = {
+                "data": {
+                    "attributes": {
+                        "name": rule_name,
+                        "enabled": enabled
+                    },
+                    "type": "rules"
+                }
+            }
+            
+            logger.info(f"Creating rule '{rule_name}' for property {property_id} with dynamic credentials")
+            logger.info(f"Request URL: {url}")
+            logger.info(f"Request payload: {json.dumps(payload, indent=2)}")
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.post(url, headers=headers, json=payload)
+                
+                if response.status_code in [200, 201]:
+                    rule_data = response.json()
+                    rule_id = rule_data.get("data", {}).get("id")
+                    logger.info(f"✅ Rule created successfully: {rule_id}")
+                    return rule_data
+                else:
+                    error_msg = f"Failed to create rule: {response.text}"
+                    logger.error(f"❌ {error_msg}")
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=error_msg
+                    )
+                    
+        except Exception as e:
+            logger.error(f"❌ Error creating rule: {str(e)}")
+            raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
 class AdobeWorkflowService:
     @staticmethod
     async def create_property_with_extensions(
@@ -1212,63 +1336,104 @@ async def create_property_dynamic_endpoint(company_id: str, request: DynamicProp
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/companies/{company_id}/properties/dynamic", response_model=dict)
-async def create_property_dynamic_adobe_format(company_id: str, request: DynamicAdobeFormatPropertyRequest):
-    """🏗️ Create a new property using Adobe API format with dynamic parameters
-    
-    Request body includes:
-    - bearer_token: Adobe Bearer/Access Token
-    - api_key: Adobe API Key / Client ID  
-    - ims_org: Adobe IMS Organization ID
-    - data: Property data in Adobe format
-    
-    Company ID is passed as path parameter.
-    """
+@router.post("/companies/{company_id}/properties/dynamic", response_model=Dict)
+async def create_adobe_property(
+    company_id: str,
+    property_data: PropertyAttributes,
+    request: Request,
+    authorization: Optional[str] = Header(None),
+    x_api_key: Optional[str] = Header(None),
+    x_gw_ims_org_id: Optional[str] = Header(None),
+    db: Session = Depends(get_db)
+):
+    """Create a new Adobe Launch property"""
     try:
-        # Extract domain from the domains array
-        if not request.data.attributes.domains:
-            raise HTTPException(status_code=400, detail="At least one domain is required")
+        # Check if we have the token in the session or use the provided header
+        bearer_token = None
+        api_key = None
         
-        domain = request.data.attributes.domains[0]  # Take first domain
-        platform = request.data.attributes.platform
-        custom_name = request.data.attributes.name
+        if hasattr(request.session, "adobe_tokens") and request.session["adobe_tokens"].get("access_token"):
+            bearer_token = request.session["adobe_tokens"].get("access_token")
+            api_key = request.session["adobe_tokens"].get("api_key")
+        elif authorization and x_api_key:
+            bearer_token = authorization.replace("Bearer ", "")
+            api_key = x_api_key
+        else:
+            raise HTTPException(
+                status_code=401,
+                detail="No authentication token found. Please authenticate first."
+            )
+            
+        # Construct the Adobe Launch API URL
+        api_url = f"https://reactor.adobe.io/companies/{company_id}/properties"
         
-        # Validate domain
-        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
-            raise HTTPException(status_code=400, detail="Invalid domain format")
-        
-        # Validate platform
-        if platform.lower() not in ['web', 'mobile']:
-            raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
-        
-        result = await AdobePropertyService.create_property_dynamic(
-            domain=domain.lower().strip(),
-            platform=platform.lower(),
-            company_id=company_id,
-            bearer_token=request.bearer_token,
-            api_key=request.api_key,
-            ims_org=request.ims_org,
-            custom_name=custom_name
-        )
-        
-        return {
-            "property": result,
-            "parameters_used": {
-                "company_id": company_id,
-                "api_key": request.api_key,
-                "ims_org": request.ims_org,
-                "bearer_token": "***HIDDEN***",
-                "domain": domain,
-                "platform": platform
-            },
-            "success": True,
-            "message": "Property created successfully using dynamic parameters (Adobe format)"
+        # Prepare the request headers
+        headers = {
+            "Authorization": f"Bearer {bearer_token}",
+            "X-Api-Key": api_key,
+            "Content-Type": "application/vnd.api+json",
+            "Accept": "application/vnd.api+json;revision=1"
         }
         
+        if x_gw_ims_org_id:
+            headers["X-Gw-Ims-Org-Id"] = x_gw_ims_org_id
+        
+        # Prepare the request payload
+        payload = {
+            "data": {
+                "attributes": {
+                    "name": property_data.name,
+                    "domains": property_data.domains,
+                    "platform": property_data.platform
+                },
+                "type": "properties"
+            }
+        }
+        
+        # Log the request for debugging
+        logger.info(f"Making request to Adobe API: {api_url}")
+        logger.info(f"Headers: {headers}")
+        logger.info(f"Payload: {payload}")
+        
+        # Make the actual request to Adobe Launch API
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                api_url, 
+                headers=headers,
+                json=payload,
+                timeout=30.0  # Increase timeout to 30 seconds
+            )
+            
+            # Log the response for debugging
+            logger.info(f"Adobe API response status: {response.status_code}")
+            logger.info(f"Adobe API response: {response.text}")
+            
+            if response.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Adobe Launch API error: {response.text}"
+                )
+            
+            property_response = response.json()
+            
+            # Store the property ID in the session
+            if not hasattr(request.session, "adobe_properties"):
+                request.session["adobe_properties"] = {}
+                
+            property_id = property_response.get("data", {}).get("id")
+            if property_id:
+                request.session["adobe_properties"]["property_id"] = property_id
+                
+            return property_response
+            
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error creating Adobe property: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error creating Adobe property: {str(e)}"
+        )
 
 @router.post("/companies/{company_id}/properties", response_model=dict)
 async def create_property_with_company_id(company_id: str, request: AdobeFormatPropertyRequest, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
@@ -1637,6 +1802,7 @@ async def adobe_aep_health():
         "features": [
             "Property Management",
             "Extension Management", 
+            "Rule Management",
             "OAuth Token Management with Dynamic Parameters",
             "Client-Side Parameter Support",
             "Automated Workflows",
@@ -1654,6 +1820,10 @@ async def adobe_aep_health():
             "properties": "/api/adobe/properties",
             "extensions": "/api/adobe/properties/{property_id}/extensions",
             "extension_templates": "/api/adobe/extensions/templates",
+            "rules": "/api/adobe/properties/{property_id}/rules",
+            "rules_dynamic": "/api/adobe/properties/{property_id}/rules/dynamic",
+            "rules_simple": "/api/adobe/properties/{property_id}/rules/simple",
+            "rules_fallback": "/api/adobe/properties/{property_id}/rules/fallback",
             "token_autotag": "/api/adobe/auth/token/{autotag_id}",
             "configs": "/api/adobe/autotag-configs"
         },
@@ -1677,8 +1847,458 @@ async def adobe_aep_health():
             "POST /api/adobe/properties/{property_id}/extensions/batch - Create multiple extensions",
             "POST /api/adobe/properties/{property_id}/extensions/all - Create default extensions"
         ],
+        "rule_management": [
+            "POST /api/adobe/properties/{property_id}/rules - Create rule with autotag config",
+            "POST /api/adobe/properties/{property_id}/rules/dynamic - Create rule with dynamic credentials",
+            "POST /api/adobe/properties/{property_id}/rules/simple - Create rule with credentials in body",
+            "POST /api/adobe/properties/{property_id}/rules/fallback - Super flexible rule creation (JSON, form, headers)"
+        ],
         "logging": [
             "GET /api/adobe/logs/recent - Get recent system logs"
         ],
         "message": "Adobe AEP API Integration with comprehensive property and extension management using autotag configurations"
     } 
+
+class AdobeAuthRequest(BaseModel):
+    ims: str
+    api_key: str
+    client_secret: str
+    scopes: str
+
+@router.post("/auth/token/dynamic", response_model=Dict)
+async def get_adobe_auth_token(
+    auth_data: AdobeAuthRequest,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """Generate Adobe authentication token using provided credentials"""
+    try:
+        # Construct the actual Adobe IMS API URL
+        ims_url = f"{auth_data.ims}/ims/token/v2"
+        
+        # Prepare the request parameters
+        params = {
+            "grant_type": "client_credentials",
+            "client_id": auth_data.api_key,
+            "client_secret": auth_data.client_secret,
+            "scope": auth_data.scopes
+        }
+        
+        # Make the actual request to Adobe IMS API
+        async with httpx.AsyncClient() as client:
+            response = await client.post(ims_url, params=params)
+            
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Adobe IMS API error: {response.text}"
+                )
+            
+            token_data = response.json()
+            
+            # Store the token in the session
+            if not hasattr(request.session, "adobe_tokens"):
+                request.session["adobe_tokens"] = {}
+                
+            request.session["adobe_tokens"]["access_token"] = token_data.get("access_token")
+            request.session["adobe_tokens"]["token_type"] = token_data.get("token_type")
+            request.session["adobe_tokens"]["api_key"] = auth_data.api_key
+            request.session["adobe_tokens"]["expires_at"] = datetime.now().timestamp() + token_data.get("expires_in", 86400)
+            
+            # Return the token response with additional information
+            return {
+                "access_token": token_data.get("access_token"),
+                "token_type": token_data.get("token_type", "Bearer"),
+                "message": "Token retrieved successfully using dynamic parameters",
+                "final_api_url": f"{ims_url}?grant_type=client_credentials&client_id={auth_data.api_key}&client_secret=***HIDDEN***&scope={auth_data.scopes}",
+                "parameters_used": {
+                    "ims": auth_data.ims,
+                    "api_key": auth_data.api_key,
+                    "scopes": auth_data.scopes,
+                    "client_secret": "***HIDDEN***"
+                }
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error generating Adobe authentication token: {str(e)}"
+        )
+
+@router.post("/auth", response_model=Dict)
+async def get_adobe_auth_token(
+    auth_data: AdobeAuthRequest,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """Get Adobe Auth Token using client credentials"""
+    try:
+        # Create token params
+        token_params = TokenRequestParams(
+            ims=auth_data.ims,
+            api_key=auth_data.api_key,
+            client_secret=auth_data.client_secret,
+            scopes=auth_data.scopes
+        )
+        
+        access_token = await AdobeAuthService.get_access_token_dynamic(token_params)
+        
+        return {
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "message": "Token retrieved successfully",
+            "api_key": auth_data.api_key
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error getting Adobe auth token: {str(e)}")
+
+# Rule Endpoints
+@router.post("/properties/{property_id}/rules", response_model=Dict)
+async def create_rule(
+    property_id: str, 
+    rule_data: RuleData, 
+    autotag_config_id: int = Query(...), 
+    db: Session = Depends(get_db)
+):
+    """Create a new rule for a property using autotag configuration"""
+    try:
+        autotag_config = get_autotag_config(autotag_config_id, db)
+        
+        rule_name = rule_data.data.attributes.name
+        enabled = rule_data.data.attributes.enabled
+        
+        result = await AdobeRuleService.create_rule(
+            property_id=property_id,
+            rule_name=rule_name,
+            enabled=enabled,
+            autotag_config=autotag_config
+        )
+        
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+@router.post("/properties/{property_id}/rules/dynamic", response_model=Dict)
+async def create_rule_dynamic(
+    request: Request,
+    property_id: str,
+    rule_data: RuleData,
+    authorization: Optional[str] = Header(None),
+    x_api_key: Optional[str] = Header(None),
+    x_gw_ims_org_id: Optional[str] = Header(None)
+):
+    """Create a new rule for a property using dynamic credentials from headers"""
+    try:
+        # Log all headers for debugging
+        logger.info("Received headers:")
+        for header_name, header_value in request.headers.items():
+            # Mask sensitive values
+            if header_name.lower() in ['authorization', 'x-api-key']:
+                logger.info(f"  {header_name}: {'*' * 10}")
+            else:
+                logger.info(f"  {header_name}: {header_value}")
+        
+        # Get headers from request (case insensitive)
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        
+        # Check if headers are provided
+        if not authorization:
+            authorization = headers.get('authorization') or headers.get('bearer')
+            logger.info(f"Authorization from headers: {'Found' if authorization else 'Not found'}")
+            
+            if not authorization:
+                # Try to get from body for flexibility
+                try:
+                    body = await request.json()
+                    if isinstance(body, dict) and 'bearer_token' in body:
+                        authorization = body['bearer_token']
+                        logger.info("Authorization found in request body")
+                except:
+                    pass
+                    
+            if not authorization:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="Authorization header is required. Please provide a valid Bearer token."
+                )
+        
+        # Check for API key
+        if not x_api_key:
+            x_api_key = headers.get('x-api-key')
+            logger.info(f"API Key from headers: {'Found' if x_api_key else 'Not found'}")
+            
+            if not x_api_key:
+                # Try to get from body for flexibility
+                try:
+                    body = await request.json()
+                    if isinstance(body, dict) and 'api_key' in body:
+                        x_api_key = body['api_key']
+                        logger.info("API Key found in request body")
+                except:
+                    pass
+                    
+            if not x_api_key:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="X-Api-Key header is required."
+                )
+                
+        # Check for IMS org ID
+        if not x_gw_ims_org_id:
+            x_gw_ims_org_id = headers.get('x-gw-ims-org-id')
+            logger.info(f"IMS Org ID from headers: {'Found' if x_gw_ims_org_id else 'Not found'}")
+            
+            if not x_gw_ims_org_id:
+                # Try to get from body for flexibility
+                try:
+                    body = await request.json()
+                    if isinstance(body, dict) and 'ims_org' in body:
+                        x_gw_ims_org_id = body['ims_org']
+                        logger.info("IMS Org ID found in request body")
+                except:
+                    pass
+                    
+            if not x_gw_ims_org_id:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="X-Gw-Ims-Org-Id header is required."
+                )
+        
+        # Extract bearer token from Authorization header
+        bearer_token = authorization
+        if bearer_token and bearer_token.startswith("Bearer "):
+            bearer_token = bearer_token[7:]
+        
+        rule_name = rule_data.data.attributes.name
+        enabled = rule_data.data.attributes.enabled
+        
+        logger.info(f"Creating rule '{rule_name}' for property {property_id} with dynamic credentials")
+        logger.info(f"API Key: {x_api_key}")
+        logger.info(f"IMS Org: {x_gw_ims_org_id}")
+        
+        result = await AdobeRuleService.create_rule_dynamic(
+            property_id=property_id,
+            rule_name=rule_name,
+            enabled=enabled,
+            bearer_token=bearer_token,
+            api_key=x_api_key,
+            ims_org=x_gw_ims_org_id
+        )
+        
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+# New model for simplified rule creation with credentials in body
+class RuleWithCredentialsRequest(BaseModel):
+    rule_name: str = Field(..., description="Name of the rule")
+    enabled: bool = Field(default=True, description="Whether the rule is enabled")
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+
+@router.post("/properties/{property_id}/rules/simple", response_model=Dict)
+async def create_rule_simple(
+    property_id: str,
+    request_data: RuleWithCredentialsRequest
+):
+    """Create a new rule for a property using credentials provided in the request body"""
+    try:
+        logger.info(f"Creating rule '{request_data.rule_name}' for property {property_id} with simplified endpoint")
+        logger.info(f"API Key: {request_data.api_key}")
+        logger.info(f"IMS Org: {request_data.ims_org}")
+        
+        # Extract bearer token if it has Bearer prefix
+        bearer_token = request_data.bearer_token
+        if bearer_token and bearer_token.startswith("Bearer "):
+            bearer_token = bearer_token[7:]
+        
+        result = await AdobeRuleService.create_rule_dynamic(
+            property_id=property_id,
+            rule_name=request_data.rule_name,
+            enabled=request_data.enabled,
+            bearer_token=bearer_token,
+            api_key=request_data.api_key,
+            ims_org=request_data.ims_org
+        )
+        
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+@router.post("/properties/{property_id}/rules/fallback", response_model=Dict)
+async def create_rule_fallback(
+    request: Request,
+    property_id: str
+):
+    """Fallback endpoint for creating rules that accepts any form of input (JSON, form, headers)"""
+    try:
+        logger.info(f"Creating rule for property {property_id} with fallback endpoint")
+        
+        # Initialize variables
+        rule_name = None
+        enabled = True
+        bearer_token = None
+        api_key = None
+        ims_org = None
+        
+        # Try to get data from headers
+        headers = {k.lower(): v for k, v in request.headers.items()}
+        
+        # Get authorization from header
+        authorization = headers.get('authorization') or headers.get('bearer')
+        if authorization:
+            logger.info("Found authorization in headers")
+            bearer_token = authorization
+            if bearer_token.startswith("Bearer "):
+                bearer_token = bearer_token[7:]
+        
+        # Get API key from header
+        api_key_header = headers.get('x-api-key')
+        if api_key_header:
+            logger.info("Found API key in headers")
+            api_key = api_key_header
+            
+        # Get IMS org from header
+        ims_org_header = headers.get('x-gw-ims-org-id')
+        if ims_org_header:
+            logger.info("Found IMS org ID in headers")
+            ims_org = ims_org_header
+        
+        # Try to get data from body (JSON)
+        try:
+            content_type = headers.get('content-type', '')
+            
+            if 'application/json' in content_type:
+                # Parse JSON body
+                body = await request.json()
+                logger.info(f"Parsed JSON body: {body}")
+                
+                # Extract fields from various possible formats
+                if isinstance(body, dict):
+                    # Direct fields
+                    if 'rule_name' in body:
+                        rule_name = body['rule_name']
+                    elif 'name' in body:
+                        rule_name = body['name']
+                        
+                    if 'enabled' in body:
+                        enabled = body['enabled']
+                        
+                    if 'bearer_token' in body and not bearer_token:
+                        bearer_token = body['bearer_token']
+                    elif 'access_token' in body and not bearer_token:
+                        bearer_token = body['access_token']
+                        
+                    if 'api_key' in body and not api_key:
+                        api_key = body['api_key']
+                    elif 'client_id' in body and not api_key:
+                        api_key = body['client_id']
+                        
+                    if 'ims_org' in body and not ims_org:
+                        ims_org = body['ims_org']
+                    elif 'organization_id' in body and not ims_org:
+                        ims_org = body['organization_id']
+                    
+                    # Adobe API format
+                    if 'data' in body and isinstance(body['data'], dict):
+                        data = body['data']
+                        
+                        if 'attributes' in data and isinstance(data['attributes'], dict):
+                            attributes = data['attributes']
+                            
+                            if 'name' in attributes and not rule_name:
+                                rule_name = attributes['name']
+                                
+                            if 'enabled' in attributes:
+                                enabled = attributes['enabled']
+            
+            elif 'application/x-www-form-urlencoded' in content_type or 'multipart/form-data' in content_type:
+                # Parse form data
+                form = await request.form()
+                logger.info(f"Parsed form data: {form}")
+                
+                if 'rule_name' in form:
+                    rule_name = form['rule_name']
+                elif 'name' in form:
+                    rule_name = form['name']
+                    
+                if 'enabled' in form:
+                    enabled_val = form['enabled']
+                    enabled = enabled_val.lower() in ['true', '1', 'yes', 'y']
+                    
+                if 'bearer_token' in form and not bearer_token:
+                    bearer_token = form['bearer_token']
+                elif 'access_token' in form and not bearer_token:
+                    bearer_token = form['access_token']
+                    
+                if 'api_key' in form and not api_key:
+                    api_key = form['api_key']
+                elif 'client_id' in form and not api_key:
+                    api_key = form['client_id']
+                    
+                if 'ims_org' in form and not ims_org:
+                    ims_org = form['ims_org']
+                elif 'organization_id' in form and not ims_org:
+                    ims_org = form['organization_id']
+                
+        except Exception as e:
+            logger.error(f"Error parsing request body: {str(e)}")
+            # Continue with what we have from headers
+        
+        # Validate required fields
+        if not rule_name:
+            rule_name = f"Rule created via fallback API - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            logger.info(f"No rule name provided, using default: {rule_name}")
+            
+        if not bearer_token:
+            raise HTTPException(
+                status_code=400,
+                detail="Bearer token is required. Provide it in the Authorization header or in the request body."
+            )
+            
+        if not api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="API key is required. Provide it in the X-Api-Key header or in the request body."
+            )
+            
+        if not ims_org:
+            raise HTTPException(
+                status_code=400,
+                detail="IMS organization ID is required. Provide it in the X-Gw-Ims-Org-Id header or in the request body."
+            )
+        
+        # Log the final values
+        logger.info(f"Creating rule with the following parameters:")
+        logger.info(f"  Property ID: {property_id}")
+        logger.info(f"  Rule Name: {rule_name}")
+        logger.info(f"  Enabled: {enabled}")
+        logger.info(f"  API Key: {api_key}")
+        logger.info(f"  IMS Org: {ims_org}")
+        
+        # Create the rule
+        result = await AdobeRuleService.create_rule_dynamic(
+            property_id=property_id,
+            rule_name=rule_name,
+            enabled=enabled,
+            bearer_token=bearer_token,
+            api_key=api_key,
+            ims_org=ims_org
+        )
+        
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
