@@ -71,10 +71,12 @@ interface DimensionDisplayData {
 interface EventDetailsCreate {
   event_id: number;
   event_name: string;
+  datalayer_path?: string[]; // Add this field
 }
 interface EvarDetailsCreate {
   evar_id: number;
   evar_name: string;
+  datalayer_path?: string[]; // Add this field
 }
 interface PropertyDetailsCreate {
   property_id: number;
@@ -522,13 +524,17 @@ export default function GoalDefinition() {
         const kpiDetails: KpiDetailsCreate[] = kpiIds.map(kpiId => {
           const kpi = kpis.find(k => k.kpi_id === kpiId);
           const relationships = kpiRelationships[kpiId];
-
+          
           const metrics: MetricDetailsCreate[] = relationships?.metrics
             .filter(m => m.kpi_id === kpiId)
             .map(m => ({
               metric_id: m.metric_id,
               metric_name: m.metric_name,
-              events: m.events.map(e => ({ event_id: e.id, event_name: e.name })),
+              events: m.events.map(e => ({ 
+                event_id: e.id, 
+                event_name: e.name,
+                datalayer_path: e.datalayer_path || [] // Added datalayer_path
+              })),
             })) || [];
 
           const dimensions: DimensionDetailsCreate[] = relationships?.dimensions
@@ -536,7 +542,11 @@ export default function GoalDefinition() {
             .map(d => ({
               dimension_id: d.dimension_id,
               dimension_name: d.dimension_name,
-              evars: d.evars.map(ev => ({ evar_id: ev.id, evar_name: ev.name })),
+              evars: d.evars.map(ev => ({ 
+                evar_id: ev.id, 
+                evar_name: ev.name,
+                datalayer_path: ev.datalayer_path || [] // Added datalayer_path
+              })),
               properties: d.properties.map(p => ({ property_id: p.id, property_name: p.name }))
             })) || [];
 

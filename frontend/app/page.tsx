@@ -774,9 +774,9 @@ export default function Dashboard() {
       <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">Welcome to Xeleria.ai</DialogTitle>
+            <DialogTitle className="flex items-center justify-between">Welcome to Xelera.ai</DialogTitle>
             <DialogDescription>
-              Start streamlining your analytics and tag management workflows. Xeleria.ai helps you manage XDRs,
+              Start streamlining your analytics and tag management workflows. Xelera.ai helps you manage XDRs,
               Auto-Tags, and validations — all from one dashboard.
             </DialogDescription>
           </DialogHeader>
