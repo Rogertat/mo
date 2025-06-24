@@ -15,9 +15,19 @@ import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms } from 
 
 // Form validation schema based on backend requirements
 const formSchema = z.object({
-  projectName: z.string().min(2, "Project name must be at least 2 characters"),
+  projectName: z.string()
+    .min(2, "Project name must be at least 2 characters")
+    .max(100, "Project name must be less than 100 characters")
+    .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
+    .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces"),
   platform: z.string().min(1, "Please select a platform"),
-  domainUrl: z.string().url("Please enter a valid URL"),
+  domainUrl: z.string()
+    .min(1, "Domain URL is required")
+    .regex(
+      /^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/,
+      "Enter a valid domain (e.g., www.example.com, no http/https)"
+    )
+    .refine(val => !val.includes('://'), "Do not include http:// or https://"),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
   description: z.string().optional(),
   industry: z.string().min(1, "Please select an industry"),
@@ -76,6 +86,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
 
   const form = useForm<ProjectFormValues>({
     resolver: zodResolver(formSchema),
+    mode: "onChange",
     defaultValues: {
       projectName: "",
       platform: "",
@@ -116,12 +127,12 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
           control={form.control}
           name="projectName"
           render={({ field }) => (
-            <FormItem>
-              <FormLabel>Project Name</FormLabel>
+            <FormItem className="relative mb-8">
+              <FormLabel className="text-gray-900">Project Name</FormLabel>
               <FormControl>
                 <Input placeholder="Enter project name" {...field} />
               </FormControl>
-              <FormMessage />
+              <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
             </FormItem>
           )}
         />
@@ -130,8 +141,8 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
           control={form.control}
           name="description"
           render={({ field }) => (
-            <FormItem>
-              <FormLabel>Description</FormLabel>
+            <FormItem className="mb-8">
+              <FormLabel className="text-gray-900">Description</FormLabel>
               <FormControl>
                 <Textarea placeholder="Describe your project" {...field} />
               </FormControl>
@@ -145,14 +156,14 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             control={form.control}
             name="industry"
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>Industry</FormLabel>
-                <Select 
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">Industry</FormLabel>
+                <Select
                   onValueChange={(value) => {
                     const selectedIndustry = industries.find(ind => ind.name === value);
                     field.onChange(value);
                     form.setValue('industryId', selectedIndustry?.id);
-                  }} 
+                  }}
                   defaultValue={field.value}
                 >
                   <FormControl>
@@ -168,7 +179,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                     ))}
                   </SelectContent>
                 </Select>
-                <FormMessage />
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
               </FormItem>
             )}
           />
@@ -177,38 +188,40 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             control={form.control}
             name="platform"
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>Platform</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
-                  <FormControl>
-            <SelectTrigger>
-              <SelectValue placeholder="Select platform" />
-            </SelectTrigger>
-                  </FormControl>
-            <SelectContent>
-                    {platforms.map((platform) => (
-                      <SelectItem key={platform.id} value={platform.name}>
-                        {platform.name}
-                      </SelectItem>
-                    ))}
-            </SelectContent>
-          </Select>
-                <FormMessage />
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">Platform</FormLabel>
+                <FormControl>
+                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select platform" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {platforms.map((platform) => (
+                        <SelectItem key={platform.id} value={platform.name}>
+                          {platform.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormControl>
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
               </FormItem>
             )}
           />
-      </div>
+        </div>
 
         <FormField
           control={form.control}
           name="domainUrl"
           render={({ field }) => (
-            <FormItem>
-              <FormLabel>Domain URL</FormLabel>
+            <FormItem className="relative mb-8">
+              <FormLabel className="text-gray-900">Domain URL</FormLabel>
               <FormControl>
-                <Input placeholder="https://example.com" {...field} />
+                <Input placeholder="www.example.com" {...field} />
               </FormControl>
-              <FormMessage />
+              <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
             </FormItem>
           )}
         />
@@ -218,23 +231,23 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             control={form.control}
             name="environment"
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>Environment</FormLabel>
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">Environment</FormLabel>
                 <Select onValueChange={field.onChange} defaultValue={field.value}>
                   <FormControl>
-            <SelectTrigger>
-              <SelectValue placeholder="Select environment" />
-            </SelectTrigger>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select environment" />
+                    </SelectTrigger>
                   </FormControl>
-            <SelectContent>
+                  <SelectContent>
                     {environments.map((env) => (
                       <SelectItem key={env.id} value={env.name}>
                         {env.name}
                       </SelectItem>
                     ))}
-            </SelectContent>
-          </Select>
-                <FormMessage />
+                  </SelectContent>
+                </Select>
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
               </FormItem>
             )}
           />
@@ -243,34 +256,34 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             control={form.control}
             name="analyticsTool"
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>Analytics Tool</FormLabel>
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">Analytics Tool</FormLabel>
                 <Select onValueChange={field.onChange} defaultValue={field.value}>
                   <FormControl>
-            <SelectTrigger>
-              <SelectValue placeholder="Select analytics tool" />
-            </SelectTrigger>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select analytics tool" />
+                    </SelectTrigger>
                   </FormControl>
-            <SelectContent>
+                  <SelectContent>
                     {analyticsTools.map((tool) => (
                       <SelectItem key={tool.id} value={tool.name}>
                         {tool.name}
                       </SelectItem>
                     ))}
-            </SelectContent>
-          </Select>
-                <FormMessage />
+                  </SelectContent>
+                </Select>
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
               </FormItem>
             )}
           />
-      </div>
+        </div>
 
         <div className="flex justify-end">
           <Button type="submit" disabled={isLoading}>
             {isLoading ? "Creating..." : "Create Project"}
-        </Button>
-      </div>
-    </form>
+          </Button>
+        </div>
+      </form>
     </Form>
   )
 }
