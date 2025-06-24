@@ -7,7 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { FolderOpen, Target, BarChart3, Download, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
-import { getProjects, type Project, type ProjectStage, type ProjectStatus } from "@/app/actions" // Import getProjects and Project type
+import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type
 import {
   Dialog,
   DialogContent,
@@ -73,14 +73,26 @@ export default function XDRPage() {
   const [filterStage, setFilterStage] = useState("")
   const [filterStatus, setFilterStatus] = useState("")
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
+  const [dashboardCounts, setDashboardCounts] = useState({
+    total_projects: 0,
+    total_goals_mapped: 0,
+    total_kpis_mapped: 0,
+  });
 
   useEffect(() => {
-    const fetchProjects = async () => {
-      const fetchedProjects = await getProjects()
-      setProjects(fetchedProjects)
-    }
-    fetchProjects()
-  }, [])
+    const fetchData = async () => {
+      const [fetchedProjects, fetchedCounts] = await Promise.all([
+        getProjects(),
+        getXdrDashboardCounts(),
+      ]);
+      setProjects(fetchedProjects);
+      setDashboardCounts(fetchedCounts);
+
+      // Console log the dashboard counts here
+      console.log("XDR Dashboard Counts API response:", fetchedCounts);
+    };
+    fetchData();
+  }, []);
 
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...projects]
@@ -130,8 +142,9 @@ export default function XDRPage() {
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
 
   const handleProjectCreated = async () => {
-    setIsCreateModalOpen(false) // Close the modal
-    const updatedProjects = await getProjects() // Re-fetch projects to update the list
+    setIsCreateModalOpen(false)
+    // Manually refetch projects since we're not using server actions
+    const updatedProjects = await getProjects()
     setProjects(updatedProjects)
   }
 
@@ -168,7 +181,7 @@ export default function XDRPage() {
             <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">12</div>
+            <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
             <p className="text-xs text-muted-foreground">+3 from last month</p>
           </CardContent>
         </Card>
@@ -178,7 +191,7 @@ export default function XDRPage() {
             <Target className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">45</div>
+            <div className="text-2xl font-bold">{dashboardCounts.total_goals_mapped}</div>
             <p className="text-xs text-muted-foreground">+12 from last month</p>
           </CardContent>
         </Card>
@@ -188,7 +201,7 @@ export default function XDRPage() {
             <BarChart3 className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">128</div>
+            <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
             <p className="text-xs text-muted-foreground">+24 from last month</p>
           </CardContent>
         </Card>

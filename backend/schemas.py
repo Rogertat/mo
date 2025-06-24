@@ -551,6 +551,44 @@ class KpiRelationshipRequest(BaseModel):
             }
         }
         
+# Autotag Pydantic models
+class AutotagBase(BaseModel):
+    project_id: Optional[int] = None
+    ims: str = Field(..., min_length=1, max_length=255)
+    client_id: str = Field(..., min_length=1, max_length=255)
+    client_secret: str = Field(..., min_length=1, max_length=255)
+    scopes: str = Field(..., min_length=1, max_length=1000)
+    company_id: str = Field(..., min_length=1, max_length=255)
+    property_id: str = Field(..., min_length=1, max_length=255)
+    report_suite_dev: str = Field(..., min_length=1, max_length=255)
+    report_suite_staging: str = Field(..., min_length=1, max_length=255)
+    report_suite_prod: str = Field(..., min_length=1, max_length=255)
+    is_active: Optional[bool] = True
+
+class AutotagCreate(AutotagBase):
+    pass
+
+class AutotagUpdate(BaseModel):
+    project_id: Optional[int] = None
+    ims: Optional[str] = Field(None, min_length=1, max_length=255)
+    client_id: Optional[str] = Field(None, min_length=1, max_length=255)
+    client_secret: Optional[str] = Field(None, min_length=1, max_length=255)
+    scopes: Optional[str] = Field(None, min_length=1, max_length=1000)
+    company_id: Optional[str] = Field(None, min_length=1, max_length=255)
+    property_id: Optional[str] = Field(None, min_length=1, max_length=255)
+    report_suite_dev: Optional[str] = Field(None, min_length=1, max_length=255)
+    report_suite_staging: Optional[str] = Field(None, min_length=1, max_length=255)
+    report_suite_prod: Optional[str] = Field(None, min_length=1, max_length=255)
+    is_active: Optional[bool] = None
+
+class Autotag(AutotagBase):
+    id: int
+    created_date: Optional[datetime] = None
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
 class ProjectStatusUpdate(BaseModel):
     is_active: bool = Field(..., description="Active status - if false, will reset/clear project data")
     

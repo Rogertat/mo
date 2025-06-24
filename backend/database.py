@@ -70,25 +70,49 @@ def get_db():
 
 # Function to create all tables
 def create_db_and_tables():
-    """Create all database tables with error handling."""
+    """
+    Create all database tables with error handling.
+    This function now dynamically imports all models from the `models` module
+    to ensure SQLModel's metadata is aware of all tables.
+    """
     try:
         print("🔧 Testing database connection...")
         
         # Test the connection first
         with engine.connect() as connection:
-            result = connection.execute(text("SELECT 1"))
-            test_result = result.fetchone()
+            connection.execute(text("SELECT 1"))
             print("✅ Database connection test successful!")
         
+        # Dynamically import all models from the models module
+        # This ensures that all classes inheriting from SQLModel are registered
+        print("🔍 Importing all database models...")
+        import models  # Import the module
+        for name in dir(models):
+            obj = getattr(models, name)
+            if isinstance(obj, type) and issubclass(obj, SQLModel) and hasattr(obj, '__tablename__'):
+                print(f"  - Found model: {name}")
+
         print("🏗️  Creating database tables...")
+        
+        # Debug: Show which tables SQLModel knows about
+        table_names = sorted([table.name for table in SQLModel.metadata.tables.values()])
+        print(f"📊 SQLModel is aware of {len(table_names)} tables: {', '.join(table_names)}")
+        
         SQLModel.metadata.create_all(engine)
         print("✅ All tables created successfully!")
         
         # Verify tables were created
         with engine.connect() as connection:
             result = connection.execute(text("SHOW TABLES"))
-            tables = [row[0] for row in result.fetchall()]
-            print(f"📋 Created {len(tables)} tables: {', '.join(tables)}")
+            tables = sorted([row[0] for row in result.fetchall()])
+            print(f"📋 Found {len(tables)} tables in database: {', '.join(tables)}")
+            
+            # Specifically check for autotag table
+            if 'autotag' in tables:
+                print("✅ Autotag table created successfully!")
+            else:
+                print("⚠️  Autotag table NOT found in database.")
+                print("   Registered SQLModel tables:", table_names)
         
         return True
         

@@ -70,9 +70,8 @@ class ProjectDB(SQLModel, table=True):
     
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
-    project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
-
+    autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
         back_populates="project",
@@ -520,3 +519,37 @@ class MapGoalIndustryDB(SQLModel, table=True):
     
     def __repr__(self) -> str:
         return f"<MapGoalIndustryDB(id={self.id}, goal_id={self.goal_id_bigint}, industry_id={self.industry_id_bigint}, active={self.is_active})>"
+
+
+# AutoTag Configuration Model
+class AutotagDB(SQLModel, table=True):
+    """AutoTag configuration for projects."""
+    
+    __tablename__ = "autotag"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: Optional[int] = Field(default=None, foreign_key="projects.id")
+    ims: str = Field(max_length=255)
+    client_id: str = Field(max_length=255)
+    client_secret: str = Field(max_length=255)
+    scopes: str = Field(max_length=1000)
+    company_id: str = Field(max_length=255)
+    property_id: str = Field(max_length=255)
+    report_suite_dev: str = Field(max_length=255)
+    report_suite_staging: str = Field(max_length=255)
+    report_suite_prod: str = Field(max_length=255)
+    is_active: bool = Field(default=True)
+    created_date: datetime = Field(default_factory=datetime.utcnow)
+    updated_date: Optional[datetime] = Field(default=None)
+    
+    # Relationship
+    project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AutotagDB(id={self.id}, project_id={self.project_id}, ims='{self.ims}', active={self.is_active})>"
+
+    def __str__(self):
+        return f"Autotag Config for Project {self.project_id} - {self.ims}"

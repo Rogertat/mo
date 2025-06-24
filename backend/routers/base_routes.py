@@ -500,57 +500,76 @@ def get_projects(
     db: Session = Depends(get_db)
 ):
     """Get all projects or filter by query parameters"""
-    statement = select(ProjectDB)
-    
-    # Apply filters
-    if owner:
-        statement = statement.where(ProjectDB.owner == owner)
-    if project_type:
-        statement = statement.where(ProjectDB.project_type == project_type)
-    if industry:
-        statement = statement.where(ProjectDB.project_industry == industry)
-    if platform:
-        statement = statement.where(ProjectDB.project_platform == platform)
-    if environment:
-        statement = statement.where(ProjectDB.project_environment == environment)
-    if analytics_tool:
-        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
-    if is_active is not None:
-        statement = statement.where(ProjectDB.is_active == is_active)
+    try:
+        statement = select(ProjectDB)
+        
+        # Apply filters
+        if owner:
+            statement = statement.where(ProjectDB.owner == owner)
+        if project_type:
+            statement = statement.where(ProjectDB.project_type == project_type)
+        if industry:
+            statement = statement.where(ProjectDB.project_industry == industry)
+        if platform:
+            statement = statement.where(ProjectDB.project_platform == platform)
+        if environment:
+            statement = statement.where(ProjectDB.project_environment == environment)
+        if analytics_tool:
+            statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
+        if is_active is not None:
+            statement = statement.where(ProjectDB.is_active == is_active)
 
-    # Sort by creation date descending
-    statement = statement.order_by(desc(ProjectDB.created_date))
-    
-    projects = db.exec(statement).all()
-    
-    # Convert datetime to string format for response
-    result = []
-    for project in projects:
-        project_dict = {
-            'id': project.id,
-            'title': project.title,
-            'owner': project.owner,
-            'created_date': project.created_date.strftime('%B %d, %Y'),
-            'xdr_status': project.xdr_status,
-            'tagxpert_status': project.tagxpert_status,
-            'project_type': project.project_type,
-            'project_name': project.project_name,
-            'project_description': project.project_description,
-            'project_industry': project.project_industry,
-            'project_platform': project.project_platform,
-            'project_domain_url': project.project_domain_url,
-            'project_environment': project.project_environment,
-            'project_analytics_tool': project.project_analytics_tool,
-            "has_details": project.complete_details is not None,
-            "project_industry_id": project.project_industry_id,
-            "industry_name": project.industry.name if project.industry else None,
+        # Sort by creation date descending
+        statement = statement.order_by(desc(ProjectDB.created_date))
+        
+        projects = db.exec(statement).all()
+        
+        # Get industry lookup once to optimize queries
+        industry_lookup = {}
+        if projects:
+            industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
+            if industry_ids:
+                industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
+                industries = db.exec(industry_statement).all()
+                industry_lookup = {ind.id: ind.name for ind in industries}
+        
+        # Convert datetime to string format for response
+        result = []
+        for project in projects:
+            # Safely get industry name without triggering relationship loading
+            industry_name = None
+            if project.project_industry_id and project.project_industry_id in industry_lookup:
+                industry_name = industry_lookup[project.project_industry_id]
+                
+            project_dict = {
+                'id': project.id,
+                'title': project.title,
+                'owner': project.owner,
+                'created_date': project.created_date.strftime('%B %d, %Y'),
+                'xdr_status': project.xdr_status,
+                'tagxpert_status': project.tagxpert_status,
+                'project_type': project.project_type,
+                'project_name': project.project_name,
+                'project_description': project.project_description,
+                'project_industry': project.project_industry,
+                'project_platform': project.project_platform,
+                'project_domain_url': project.project_domain_url,
+                'project_environment': project.project_environment,
+                'project_analytics_tool': project.project_analytics_tool,
+                "has_details": False,  # Simplified - avoid relationship loading
+                "project_industry_id": project.project_industry_id,
+                "industry_name": industry_name,
+            }
+            result.append(project_dict)
+        
+        return {
+            'count': len(result),
+            'projects': result
         }
-        result.append(project_dict)
-    
-    return {
-        'count': len(result),
-        'projects': result
-    }
+        
+    except Exception as e:
+        print(f"Error in get_projects: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def get_project(project_id: int, db: Session = Depends(get_db)):
@@ -1140,3 +1159,21 @@ def create_industry(
             status_code=500,
             detail=f"Error creating industry: {str(e)}"
         )
+
+@router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
+def get_dashboard_counts(db: Session = Depends(get_db)):
+    # Total Projects
+    total_projects = len(db.exec(select(ProjectDB)).all())
+    # Total Goals
+    total_goals = len(db.exec(select(GoalDB)).all())
+    # Total Websites (count of non-null, non-empty project_domain_url)
+    websites_statement = select(ProjectDB).where(
+        ProjectDB.project_domain_url.isnot(None),
+        ProjectDB.project_domain_url != ""
+    )
+    total_websites = len(db.exec(websites_statement).all())
+    return {
+        "total_websites": total_websites,
+        "total_projects": total_projects,
+        "total_goals": total_goals
+    }

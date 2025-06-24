@@ -43,6 +43,19 @@ interface ProjectsApiResponse {
   projects: Project[];
 }
 
+export interface XdrDashboardCounts {
+  total_projects: number;
+  total_goals_mapped: number;
+  total_kpis_mapped: number;
+}
+
+// Add this interface
+export interface DashboardCounts {
+  total_websites: number;
+  total_projects: number;
+  total_goals: number;
+}
+
 // Projects API service
 export class ProjectsApi {
   // Fetch all projects
@@ -130,12 +143,23 @@ export class ProjectsApi {
   // Reset project - clear all goal definitions and details
   static async resetProject(projectId: number): Promise<{ success: boolean; message: string }> {
     try {
-      const response = await ApiClient.post(`/projects/${projectId}/reset`);
+      const response = await ApiClient.delete(`/projects/${projectId}/complete-details`);
       return { success: true, message: "Project reset successfully" };
     } catch (error) {
       console.error('Error resetting project:', error);
       return { success: false, message: "Failed to reset project" };
     }
+  }
+
+  static async getXdrDashboardCounts(): Promise<XdrDashboardCounts> {
+    const response = await ApiClient.get<XdrDashboardCounts>('/xdr-dashboard-counts');
+    return response;
+  }
+
+  // Add this method to ProjectsApi
+  static async getDashboardCounts(): Promise<DashboardCounts> {
+    const response = await ApiClient.get<DashboardCounts>('/dashboard-counts');
+    return response;
   }
 }
 
@@ -163,5 +187,18 @@ export class ReferenceDataApi {
   static async getIndustries(): Promise<any[]> {
     const response = await ApiClient.get<ApiResponse<any[]>>('/industries');
     return response.data || [];
+  }
+}
+
+export async function getDashboardCounts() {
+  try {
+    return await ProjectsApi.getDashboardCounts();
+  } catch (error) {
+    console.error('Error fetching dashboard counts:', error);
+    return {
+      total_websites: 0,
+      total_projects: 0,
+      total_goals: 0,
+    };
   }
 }

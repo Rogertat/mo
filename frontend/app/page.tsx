@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { CreateProjectForm } from "@/components/create-project-form"
 import { useEffect, useState, useMemo } from "react"
-import { getProjects, getProjectById, type ProjectStage, type ProjectStatus } from "@/app/actions"
+import { getProjects, getProjectById, type ProjectStage, type ProjectStatus, getDashboardCounts } from "@/app/actions"
 import { Input } from "@/components/ui/input"
 import Link from "next/link"
 
@@ -132,12 +132,27 @@ export default function Dashboard() {
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
   const [showTipsCard, setShowTipsCard] = useState(false)
 
+  const [dashboardCounts, setDashboardCounts] = useState({
+    total_websites: 0,
+    total_projects: 0,
+    total_goals: 0,
+  })
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects()
       setProjects(fetchedProjects)
     }
     fetchProjects()
+  }, [])
+
+  useEffect(() => {
+    const fetchCounts = async () => {
+      const counts = await getDashboardCounts()
+      setDashboardCounts(counts)
+      console.log("Dashboard Counts API response:", counts)
+    }
+    fetchCounts()
   }, [])
 
   useEffect(() => {
@@ -273,7 +288,7 @@ export default function Dashboard() {
             <Globe className="text-[rgba(41,44,137,1)] w-7 h-7" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">24</div>
+            <div className="text-2xl font-bold">{dashboardCounts.total_websites}</div>
             <p className="text-xs text-muted-foreground">+2 from last month</p>
           </CardContent>
         </Card>
@@ -283,8 +298,18 @@ export default function Dashboard() {
             <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{projects.length}</div>
+            <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
             <p className="text-xs text-muted-foreground">+3 from last month</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Total Goals</CardTitle>
+            <Target className="text-[rgba(41,44,137,1)] w-7 h-7" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{dashboardCounts.total_goals}</div>
+            <p className="text-xs text-muted-foreground">+12 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -295,16 +320,6 @@ export default function Dashboard() {
           <CardContent>
             <div className="text-2xl font-bold">8</div>
             <p className="text-xs text-muted-foreground">+1 from last month</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Goals Defined</CardTitle>
-            <Target className="text-[rgba(41,44,137,1)] w-7 h-7" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">45</div>
-            <p className="text-xs text-muted-foreground">+12 from last month</p>
           </CardContent>
         </Card>
       </div>
