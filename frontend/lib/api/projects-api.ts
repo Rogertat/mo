@@ -143,7 +143,7 @@ export class ProjectsApi {
   // Reset project - clear all goal definitions and details
   static async resetProject(projectId: number): Promise<{ success: boolean; message: string }> {
     try {
-      const response = await ApiClient.post(`/projects/${projectId}/reset`);
+      const response = await ApiClient.delete(`/projects/${projectId}/complete-details`);
       return { success: true, message: "Project reset successfully" };
     } catch (error) {
       console.error('Error resetting project:', error);

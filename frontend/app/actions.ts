@@ -1,6 +1,4 @@
-"use server"
-
-import { revalidatePath } from "next/cache"
+// import { revalidatePath } from "next/cache"
 import { ProjectsApi, ReferenceDataApi } from "@/lib/api/projects-api"
 import { AnalyticsApi } from "@/lib/api/analytics-api"
 import { KpiApi } from "@/lib/api/kpi-api"
@@ -61,146 +59,7 @@ export interface Project {
   industry_name?: string
 }
 
-const mockProjects: Project[] = [
-  {
-    id: 1,
-    name: "E-commerce Website",
-    platform: "Web",
-    domain: "shop.example.com",
-    analyticsTool: "GA4",
-    stage: "XDR", // Changed to XDR for demonstration
-    status: "In Progress",
-    createdDate: "2024-01-15",
-    description: "Tracking sales and user behavior on an e-commerce platform.",
-    industry: "Retail",
-    environment: "production",
-    goals: [
-      {
-        name: "Purchase Completion",
-        kpiCategory: "Revenue",
-        kpis: ["Total Revenue", "Transactions"],
-        metrics: ["purchase_revenue", "transactions"],
-        dimensions: ["item_category", "payment_type"],
-      },
-    ],
-    analyticsToolCredentials: {
-      bearerToken: "mock-ga4-token-123",
-    },
-    tagConfig: {
-      propertyName: "UA-12345-A",
-      reportSuiteName2: "G-ABCDEFG",
-      dataLayerName: "dataLayer",
-    },
-  },
-  {
-    id: 2,
-    name: "Mobile App Analytics",
-    platform: "Mobile",
-    domain: "app.example.com",
-    analyticsTool: "Adobe",
-    stage: "Auto-Tag", // Changed to Auto-Tag
-    status: "In Progress",
-    createdDate: "2024-02-01",
-    description: "Analyzing user engagement and feature usage in a mobile application.",
-    industry: "Technology",
-    environment: "staging",
-    goals: [
-      {
-        name: "Session Duration",
-        kpiCategory: "Engagement",
-        kpis: ["Average Session Duration"],
-        metrics: ["session_duration"],
-        dimensions: ["device_type"],
-      },
-    ],
-    tagConfig: {
-      propertyName: "MobileAppProd",
-      reportSuiteName2: "MobileAppDev",
-      reportSuiteName1: "RS_MobileApp",
-      dataLayerName: "appDataLayer",
-    },
-    analyticsToolCredentials: {
-      organizationId: "adobe-org-id-abc",
-      companyId: "adobe-comp-id-xyz",
-      secretKey: "mock-adobe-secret-key",
-    },
-  },
-  {
-    id: 3,
-    name: "Blog Platform",
-    platform: "Web",
-    domain: "blog.example.com",
-    analyticsTool: "Matomo",
-    stage: "Xrapper", // Changed to Xrapper
-    status: "Issue",
-    createdDate: "2024-03-10",
-    description: "Tracking content consumption and user interactions on a blog.",
-    industry: "Media",
-    environment: "production",
-    goals: [
-      {
-        name: "Article Views",
-        kpiCategory: "Content",
-        kpis: ["Page Views", "Scroll Depth"],
-        metrics: ["page_views", "scroll_depth"],
-        dimensions: ["article_category", "author"],
-      },
-    ],
-    tagConfig: {
-      propertyName: "BlogProd",
-      reportSuiteName2: "BlogDev",
-      reportSuiteName1: "RS_Blog",
-      dataLayerName: "matomoDataLayer",
-    },
-    validationResults: {
-      overallStatus: "Issue",
-      logCount: 5,
-      errorLogs: ["Tag 'article_view' not firing on category pages.", "Data mismatch for 'author' dimension."],
-      breakdown: [
-        { tag: "page_view", expected: 100, actual: 100 },
-        { tag: "article_view", expected: 50, actual: 30 },
-        { tag: "scroll_depth", expected: 50, actual: 50 },
-      ],
-    },
-  },
-  {
-    id: 4,
-    name: "Marketing Landing Page",
-    platform: "Web",
-    domain: "promo.example.com",
-    analyticsTool: "GA4",
-    stage: "Complete",
-    status: "Validated",
-    createdDate: "2024-04-20",
-    description: "Tracking conversions and lead generation from a marketing campaign.",
-    industry: "Marketing",
-    environment: "production",
-    goals: [
-      {
-        name: "Form Submissions",
-        kpiCategory: "Conversion",
-        kpis: ["Form Submissions", "Conversion Rate"],
-        metrics: ["form_submit", "conversions"],
-        dimensions: ["campaign_source"],
-      },
-    ],
-    tagConfig: {
-      propertyName: "LandingPageGA4",
-      reportSuiteName2: "LandingPageGA4Test",
-      dataLayerName: "dataLayer",
-    },
-    validationResults: {
-      overallStatus: "Validated",
-      logCount: 0,
-      errorLogs: [],
-      breakdown: [
-        { tag: "page_view", expected: 200, actual: 200 },
-        { tag: "form_submit", expected: 10, actual: 10 },
-      ],
-    },
-  },
-]
-
+// Convert server actions to client-side functions
 export async function getProjects(): Promise<Project[]> {
   try {
     const apiProjects = await ProjectsApi.getProjects()
@@ -216,21 +75,17 @@ export async function getProjectById(id: number): Promise<Project | undefined> {
     console.log('=== FETCHING PROJECT ===');
     console.log('Fetching project with ID:', id);
     
-    // First, try to get the individual project
     const apiProject = await ProjectsApi.getProjectById(id);
     console.log('Raw API response for individual project:', JSON.stringify(apiProject, null, 2));
     
-    // Check if the individual project has the industry ID
     if (!apiProject.project_industry_id || apiProject.project_industry_id === null) {
       console.log('Individual project missing industry ID, fetching from list...');
       
-      // Fetch all projects to get the industry ID
       const allProjects = await ProjectsApi.getProjects();
       const projectFromList = allProjects.find(p => p.id === id);
       
       if (projectFromList && projectFromList.project_industry_id) {
         console.log('Found project in list with industry ID:', projectFromList.project_industry_id);
-        // Merge the industry ID from the list into the individual project data
         apiProject.project_industry_id = projectFromList.project_industry_id;
       } else {
         console.log('Project not found in list or missing industry ID');
@@ -247,156 +102,42 @@ export async function getProjectById(id: number): Promise<Project | undefined> {
   }
 }
 
-export async function updateProjectTagConfig(projectId: number, formData: FormData | null | undefined) {
-  if (!formData) {
-    return { success: false, message: "No form data provided" }
+// Convert user management functions
+export async function addUser(userData: {
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  features: string[];
+}) {
+  // This would need to be implemented with your API
+  // For now, return mock response
+  return {
+    success: true,
+    message: "User added successfully!",
+    user: {
+      id: Math.random(),
+      ...userData
+    }
   }
+}
 
+// export async function getUsers(): Promise<User[]> {
+//   // This would need to be implemented with your API
+//   return mockUsers
+// }
+
+export async function addProject(projectData: {
+  projectName: string;
+  platform: string;
+  domainUrl: string;
+  analyticsTool: string;
+  description?: string;
+  industry?: string;
+  environment?: string;
+}) {
   try {
-    const tagConfigData = {
-      propertyName: formData.get("propertyName") as string,
-      reportSuiteName1: formData.get("reportSuiteName1") as string,
-      reportSuiteName2: formData.get("reportSuiteName2") as string,
-      dataLayerName: formData.get("dataLayerName") as string,
-    }
-
-    // This would need to be implemented based on your API structure
-    // await ProjectsApi.updateProjectTagConfig(projectId, tagConfigData)
-    
-    revalidatePath("/auto-tag/configure/[id]")
-    return { success: true }
-  } catch (error) {
-    console.error('Error updating tag config:', error)
-    return { success: false, message: "Failed to update tag configuration" }
-  }
-}
-
-// --- User Management Actions ---
-
-export type UserRole = "admin" | "editor" | "viewer"
-export type UserFeature =
-  | "manage-roles"
-  | "view-analytics"
-  | "smartassist-intelligence-center"
-  | "leave-feedback"
-  | "content-control"
-  | "setup-wizard"
-  | "edit-targeting-script"
-  | "preview-pages"
-  | "approve-actions"
-  | "manage-products"
-  | "look-feel-customization"
-  | "approve-reject-updates"
-  | "setup-access"
-
-export interface User {
-  id: number
-  name: string
-  email: string
-  role: UserRole
-  features: UserFeature[]
-  status: "active" | "inactive" // Added status field
-}
-
-const mockUsers: User[] = [
-  {
-    id: 1,
-    name: "Alice Smith",
-    email: "alice@example.com",
-    role: "admin",
-    features: [
-      "manage-roles",
-      "view-analytics",
-      "smartassist-intelligence-center",
-      "leave-feedback",
-      "content-control",
-      "setup-wizard",
-      "edit-targeting-script",
-      "preview-pages",
-      "approve-actions",
-      "manage-products",
-      "look-feel-customization",
-      "approve-reject-updates",
-      "setup-access",
-    ],
-    status: "active",
-  },
-  {
-    id: 2,
-    name: "Bob Johnson",
-    email: "bob@example.com",
-    role: "editor",
-    features: ["view-analytics", "smartassist-intelligence-center", "edit-targeting-script", "preview-pages"],
-    status: "active",
-  },
-  {
-    id: 3,
-    name: "Charlie Brown",
-    email: "charlie@example.com",
-    role: "viewer",
-    features: ["view-analytics"],
-    status: "active",
-  },
-]
-
-export async function addUser(formData: FormData | null | undefined) {
-  if (!formData) {
-    return {
-      success: false,
-      message: "Form data not received.",
-    }
-  }
-
-  await new Promise((resolve) => setTimeout(resolve, 500))
-
-  const name = formData.get("name") as string
-  const email = formData.get("email") as string
-  const role = formData.get("role") as UserRole
-  const status = formData.get("status") as "active" | "inactive" // Get status from form data
-  const featuresString = formData.get("features") as string
-
-  const features: UserFeature[] = featuresString ? (featuresString.split(",") as UserFeature[]) : []
-
-  const newUser: User = {
-    id: mockUsers.length + 1,
-    name,
-    email,
-    role,
-    features,
-    status, // Assign status
-  }
-
-  mockUsers.push(newUser)
-
-  revalidatePath("/settings")
-
-  return { success: true, message: "User added successfully!", user: newUser }
-}
-
-export async function getUsers(): Promise<User[]> {
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  return mockUsers
-}
-
-export async function addProject(formData: FormData | null | undefined) {
-  if (!formData) {
-    return { success: false, message: "No form data provided" }
-  }
-
-  try {
-    const projectData = {
-      projectName: formData.get("projectName") as string,
-      platform: formData.get("platform") as string,
-      domainUrl: formData.get("domainUrl") as string,
-      analyticsTool: formData.get("analyticsTool") as string,
-      description: formData.get("description") as string,
-      industry: formData.get("industry") as string,
-      environment: formData.get("environment") as string,
-    }
-
     const createdProject = await ProjectsApi.createProject(projectData)
-    
-    revalidatePath("/")
     return { success: true, project: createdProject }
   } catch (error) {
     console.error('Error creating project:', error)
@@ -404,7 +145,7 @@ export async function addProject(formData: FormData | null | undefined) {
   }
 }
 
-// Reference data functions
+// Keep all the reference data functions
 export async function getAnalyticsTools() {
   try {
     return await ReferenceDataApi.getAnalyticsTools()
@@ -441,7 +182,7 @@ export async function getIndustries() {
   }
 }
 
-// Analytics functions
+// Keep all analytics functions
 export async function getEvents() {
   try {
     return await AnalyticsApi.getEvents()
@@ -469,7 +210,7 @@ export async function getProps() {
   }
 }
 
-// KPI functions
+// Keep all KPI functions
 export async function getGoals(industryId: number) {
   try {
     return await KpiApi.getGoals(industryId)
@@ -506,7 +247,7 @@ export async function getKpiRelationships(kpiIds: number | number[]) {
   }
 }
 
-// Transform API project to internal format
+// Keep all the helper functions
 function transformApiProject(apiProject: any): Project {
   // Add comprehensive debugging
   console.log('=== TRANSFORM DEBUG ===');
@@ -567,7 +308,6 @@ function transformApiProject(apiProject: any): Project {
   return transformedProject;
 }
 
-// Helper functions to map API status to internal format
 function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectStage {
   if (xdrStatus === 100 && tagxpertStatus === 100) return "Complete"
   if (xdrStatus < 100) return "XDR"
@@ -588,23 +328,19 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
     const details = await ProjectsApi.getProjectCompleteDetails(projectId);
     console.log('Raw complete details response:', JSON.stringify(details, null, 2));
     
-    // Handle different possible response structures
     if (!details) {
       console.log('No details returned from API');
       return { success: true, data: null };
     }
     
-    // Check if it's an error response
     if (details.detail || details.error || details.message) {
       console.log('API returned error:', details);
       return { success: true, data: null };
     }
     
-    // The API returns data nested under 'details.goals'
     if (details.details && details.details.goals && Array.isArray(details.details.goals)) {
       console.log('Valid complete details found with', details.details.goals.length, 'goals');
       
-      // Transform the response to match our expected structure
       const transformedData = {
         project_title: details.project_title || details.details.project_title,
         goals: details.details.goals
@@ -614,13 +350,11 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
       return { success: true, data: transformedData };
     }
     
-    // Fallback: check if the response has the expected structure directly
     if (details.goals && Array.isArray(details.goals)) {
       console.log('Valid complete details found (direct structure)');
       return { success: true, data: details };
     }
     
-    // If the structure is different, log it
     console.log('Unexpected response structure:', Object.keys(details));
     return { success: true, data: null };
     
@@ -630,10 +364,8 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
   }
 }
 
-// Add a new function to check if project has details
 export async function checkProjectHasDetails(projectId: number): Promise<boolean> {
   try {
-    // First, get the project from the projects list to check has_details
     const projects = await ProjectsApi.getProjects();
     const project = projects.find(p => p.id === projectId);
     
@@ -653,7 +385,6 @@ export async function checkProjectHasDetails(projectId: number): Promise<boolean
 export async function saveProjectCompleteDetailsAction(projectId: number, details: any) {
   try {
     const response = await ProjectsApi.saveProjectCompleteDetails(projectId, details);
-    revalidatePath(`/xdr/goals/${projectId}`);
     return { success: true, message: "Goals saved successfully.", data: response };
   } catch (error) {
     console.error('Error saving project goals:', error);
@@ -668,7 +399,6 @@ export async function resetProjectAction(projectId: number) {
     const response = await ProjectsApi.resetProject(projectId);
     
     if (response.success) {
-      revalidatePath(`/xdr/goals/${projectId}`);
       return { success: true, message: response.message };
     } else {
       return { success: false, message: response.message };
