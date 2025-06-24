@@ -258,7 +258,7 @@ def get_autotag_configs_by_project(
         statement = statement.order_by(desc(AutotagDB.created_date))
         
         autotag_configs = db.exec(statement).all()
-        return autotag_configs
+        return autotag_configs 
         
     except HTTPException:
         raise

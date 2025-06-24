@@ -1,6 +1,6 @@
 // API configuration and base URL
 export const API_CONFIG = {
-  BASE_URL: process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api',
+  BASE_URL: 'http://localhost:8000/api', // Force localhost for development
   TIMEOUT: 10000,
   HEADERS: {
     'Content-Type': 'application/json',
