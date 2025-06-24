@@ -752,18 +752,19 @@ export default function GoalDefinition() {
 
       // 1. Generate SDR Excel file
       const sdrExcelBlob = generateSdrExcel(data, project.name);
-      zip.file(`${project.name} - SDR.xlsx`, sdrExcelBlob);
+      const baseFileName = getExportFileName(project.name);
+      zip.file(`${baseFileName}_XDR.xlsx`, sdrExcelBlob);
 
       // 2. Generate Datalayer Documentation
       const datalayerDocBlob = await generateDatalayerDoc(data, project.name);
-      zip.file(`${project.name} - Datalayer Documentation.docx`, datalayerDocBlob);
+      zip.file(`${baseFileName}_Datalayer.docx`, datalayerDocBlob);
 
       // 3. Generate Adobe Analytics Tech Spec
       const techSpecBlob = await generateTechSpec(data, project.name);
-      zip.file(`${project.name} - Adobe Analytics Tech Spec.docx`, techSpecBlob);
+      zip.file(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, techSpecBlob);
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
-      saveAs(zipBlob, `${project.name} - XDR Package.zip`);
+      saveAs(zipBlob, `${baseFileName}_Export.zip`);
 
     } catch (error) {
       console.error("Failed to generate download package:", error);
@@ -1975,7 +1976,18 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
 
   // Sheet 1: XDR-Event
   const eventWorksheetData: any[][] = [
-    ["Goal", "KPI Category", "KPI", "Metric", "Event", "Name", "Type", "Visibility", "Unique Event Recording", "Description"]
+    [
+      "Goal",
+      "KPI Category", 
+      "KPI",
+      "Metric",
+      "Event",
+      "Adobe analytics name",
+      "Type",
+      "Visibility",
+      "Unique Event Recording",
+      "Description"
+    ]
   ];
 
   data.forEach(kpiData => {
@@ -1986,12 +1998,12 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
           kpiData.kpiCategoryName,
           kpiData.kpiName,
           metric.metric_name,
-          `event${event.id}`,
           event.name,
-          "Custom",
-          "All Visitors",
-          "Always Record Event",
-          metric.metric_name
+          event.adobe_analytics_name || "",
+          event.type || "",
+          event.visibility || "",
+          event.unique_event_recording || "",
+          event.description || ""
         ]);
       });
     });
@@ -2000,14 +2012,14 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
   const wsEvents = XLSX.utils.aoa_to_sheet(eventWorksheetData);
   wsEvents['!cols'] = [
     { wch: 30 }, { wch: 30 }, { wch: 30 }, { wch: 30 }, // Goal, KPI Category, KPI, Metric
-    { wch: 15 }, { wch: 30 }, { wch: 15 }, { wch: 15 }, // Event, Name, Type, Visibility
+    { wch: 20 }, { wch: 30 }, { wch: 15 }, { wch: 20 }, // Event, Adobe analytics name, Type, Visibility
     { wch: 25 }, { wch: 40 }                             // Unique Event Recording, Description
   ];
   XLSX.utils.book_append_sheet(wb, wsEvents, "XDR-Event");
 
   // Sheet 2: XDR-Evar
   const evarWorksheetData: any[][] = [
-    ["Goal", "KPI Category", "KPI", "Dimension", "Alias", "Adobe Analytics Name", "Status", "Expiration", "Allocation", "Type", "Description"]
+    ["Goal", "KPI Category", "KPI", "Dimension", "Evar", "Adobe Analytics Name", "Allocation", "Expiration", "Type", "Status", "Description"] 
   ];
 
   data.forEach(kpiData => {
@@ -2018,13 +2030,13 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
           kpiData.kpiCategoryName,
           kpiData.kpiName,
           dimension.dimension_name,
-          "", // Alias
-          `eVar${evar.id}`,
-          "Enabled",
-          "Visit",
-          "Most Recent (Last)",
-          "Text String",
-          evar.name, // Description
+          evar.name,
+          evar.adobe_analytics_name || `eVar${evar.id}`,
+          evar.allocation || "Most Recent (Last)",
+          evar.expiration || "Visit",
+          evar.type || "Text String",
+          evar.status || "Enabled",
+          evar.description || "" // Added Description column
         ]);
       });
     });
@@ -2033,8 +2045,8 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
   const wsEvars = XLSX.utils.aoa_to_sheet(evarWorksheetData);
   wsEvars['!cols'] = [
     { wch: 30 }, { wch: 30 }, { wch: 30 }, { wch: 30 }, // Goal, KPI Category, KPI, Dimension
-    { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 15 }, // Alias, Adobe Name, Status, Expiration
-    { wch: 25 }, { wch: 15 }, { wch: 40 }              // Allocation, Type, Description
+    { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 15 }, // Evar, Adobe Name, Allocation, Expiration
+    { wch: 25 }, { wch: 15 }, { wch: 40 }               // Type, Status, Description
   ];
   XLSX.utils.book_append_sheet(wb, wsEvars, "XDR-Evar");
 
@@ -2383,4 +2395,12 @@ const generateTechSpec = async (data: PreviewKpiData[], projectName: string): Pr
   });
 
   return await Packer.toBlob(doc);
+}
+
+function getExportFileName(projectName: string) {
+  const now = new Date();
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const dateStr = `${now.getFullYear()}_${pad(now.getMonth() + 1)}_${pad(now.getDate())}_${pad(now.getHours())}_${pad(now.getMinutes())}`;
+  const safeProjectName = projectName.replace(/[^a-zA-Z0-9]/g, '_');
+  return `${safeProjectName}_${dateStr}`;
 }
