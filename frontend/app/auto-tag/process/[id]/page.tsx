@@ -48,30 +48,45 @@ export default function AutoTagProcessPage() {
         if (fetchedProject) {
           setProject(fetchedProject)
           
-          // Fetch autotag configuration
-          try {
-            const autotagConfig = await getAutotagByProject(projectId)
-            if (autotagConfig) {
-              setAutotagId(autotagConfig.id)
-              // Check if there's a stored property ID and token from the configuration step
-              const storedPropertyId = localStorage.getItem(`autotag_${projectId}_property_id`)
-              const storedToken = localStorage.getItem(`autotag_${projectId}_access_token`)
-              
-              if (storedPropertyId && storedToken) {
-                console.log("Found stored credentials, starting process automatically...")
-                // Start the process automatically if we have the property ID and token
-                setTimeout(() => {
-                  startProcess(autotagConfig.id)
-                }, 500)
+          // Check for session storage data first
+          const storedConfigId = sessionStorage.getItem(`autotag_${projectId}_config_id`)
+          const storedPropertyId = sessionStorage.getItem(`autotag_${projectId}_property_id`)
+          const storedToken = sessionStorage.getItem(`autotag_${projectId}_access_token`)
+          
+          if (storedConfigId && storedPropertyId && storedToken) {
+            console.log("Found session storage data from configuration, starting process automatically...")
+            setAutotagId(Number(storedConfigId))
+            
+            // Add initial log entry
+            setLogs([{
+              timestamp: new Date().toISOString(),
+              level: "info",
+              message: `Starting Auto-Tag process for property ${storedPropertyId}`
+            }])
+            
+            // Start the process automatically
+            setTimeout(() => {
+              startProcess(Number(storedConfigId))
+            }, 1000)
+          } else {
+            // Fallback: Try to fetch autotag configuration from database
+            try {
+              const autotagConfig = await getAutotagByProject(projectId)
+              if (autotagConfig) {
+                setAutotagId(autotagConfig.id)
+                setShowCTAs(true) // Show start button if no session data
+                setLogs([{
+                  timestamp: new Date().toISOString(),
+                  level: "info",
+                  message: "Auto-Tag configuration loaded. Ready to start process."
+                }])
               } else {
-                setShowCTAs(true) // Show start button if we don't have stored credentials
+                setProjectError("No Auto-Tag configuration found for this project. Please configure Auto-Tag first.")
               }
-            } else {
-              setProjectError("No Auto-Tag configuration found for this project.")
+            } catch (autotagError) {
+              console.error("Error fetching autotag config:", autotagError)
+              setProjectError("Failed to load Auto-Tag configuration.")
             }
-          } catch (autotagError) {
-            console.error("Error fetching autotag config:", autotagError)
-            setProjectError("Failed to load Auto-Tag configuration.")
           }
         } else {
           setProjectError("Project not found.")
@@ -104,7 +119,6 @@ export default function AutoTagProcessPage() {
       return
     }
     
-    setLogs([])
     setIsProcessRunning(true)
     setShowCTAs(false)
     setProcessSuccess(null)
@@ -116,9 +130,23 @@ export default function AutoTagProcessPage() {
       { name: "Rules Created", completed: false },
     ])
 
+    // Add starting log
+    setLogs(prev => [...prev, {
+      timestamp: new Date().toISOString(),
+      level: "info",
+      message: "Auto-Tag process started..."
+    }])
+
     try {
       // Start the autotag process
       await startAutotagProcess(id)
+      
+      // Add success log
+      setLogs(prev => [...prev, {
+        timestamp: new Date().toISOString(),
+        level: "success",
+        message: "Auto-Tag process initiated successfully"
+      }])
       
       // Start polling for status updates
       startStatusPolling(id)
@@ -127,6 +155,14 @@ export default function AutoTagProcessPage() {
       setIsProcessRunning(false)
       setProcessSuccess(false)
       setShowCTAs(true)
+      
+      // Add error log
+      setLogs(prev => [...prev, {
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: `Failed to start Auto-Tag process: ${error instanceof Error ? error.message : 'Unknown error'}`
+      }])
+      
       toast({
         title: "Error",
         description: "Failed to start Auto-Tag process",
@@ -148,7 +184,13 @@ export default function AutoTagProcessPage() {
         
         // Update UI with status information
         setProgress(status.progress)
-        setLogs(status.logs)
+        
+        // Merge new logs with existing ones, avoiding duplicates
+        setLogs(prev => {
+          const existingTimestamps = new Set(prev.map(log => log.timestamp))
+          const newLogs = status.logs.filter(log => !existingTimestamps.has(log.timestamp))
+          return [...prev, ...newLogs]
+        })
         
         // Update process steps
         setProcessSteps([
@@ -164,22 +206,62 @@ export default function AutoTagProcessPage() {
           setProcessSuccess(true)
           setShowCTAs(true)
           
-          // Stop polling
-          if (statusPollingRef.current) {
-            clearInterval(statusPollingRef.current)
-          }
-        } else if (status.status === 'failed') {
-          setIsProcessRunning(false)
-          setProcessSuccess(false)
-          setShowCTAs(true)
+          // Add completion log
+          setLogs(prev => [...prev, {
+            timestamp: new Date().toISOString(),
+            level: "success",
+            message: "🎉 Auto-Tag process completed successfully!"
+          }])
+          
+          // Clear session storage data as process is complete
+          sessionStorage.removeItem(`autotag_${projectId}_config_id`)
+          sessionStorage.removeItem(`autotag_${projectId}_property_id`)
+          sessionStorage.removeItem(`autotag_${projectId}_access_token`)
+          sessionStorage.removeItem(`autotag_${projectId}_client_id`)
+          sessionStorage.removeItem(`autotag_${projectId}_org_id`)
           
           // Stop polling
           if (statusPollingRef.current) {
             clearInterval(statusPollingRef.current)
           }
+          
+          toast({
+            title: "Success",
+            description: "Auto-Tag process completed successfully!",
+            variant: "default",
+          })
+        } else if (status.status === 'failed') {
+          setIsProcessRunning(false)
+          setProcessSuccess(false)
+          setShowCTAs(true)
+          
+          // Add failure log
+          setLogs(prev => [...prev, {
+            timestamp: new Date().toISOString(),
+            level: "error",
+            message: "❌ Auto-Tag process failed"
+          }])
+          
+          // Stop polling
+          if (statusPollingRef.current) {
+            clearInterval(statusPollingRef.current)
+          }
+          
+          toast({
+            title: "Error",
+            description: "Auto-Tag process failed",
+            variant: "destructive",
+          })
         }
       } catch (error) {
         console.error("Error polling for status:", error)
+        
+        // Add polling error log
+        setLogs(prev => [...prev, {
+          timestamp: new Date().toISOString(),
+          level: "warning",
+          message: "Status polling error - retrying..."
+        }])
       }
     }, 2000)
   }
@@ -191,182 +273,261 @@ export default function AutoTagProcessPage() {
   }
 
   const handleDownloadData = () => {
+    // Get session storage data
+    const propertyId = sessionStorage.getItem(`autotag_${projectId}_property_id`)
+    const clientId = sessionStorage.getItem(`autotag_${projectId}_client_id`)
+    const orgId = sessionStorage.getItem(`autotag_${projectId}_org_id`)
+    
+    const configData = {
+      project_id: projectId,
+      property_id: propertyId,
+      client_id: clientId,
+      organization_id: orgId,
+      timestamp: new Date().toISOString(),
+      logs: logs
+    }
+    
+    // Create and download JSON file
+    const dataStr = JSON.stringify(configData, null, 2)
+    const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr)
+    
+    const exportFileDefaultName = `autotag-config-${projectId}-${new Date().toISOString().split('T')[0]}.json`
+    
+    const linkElement = document.createElement('a')
+    linkElement.setAttribute('href', dataUri)
+    linkElement.setAttribute('download', exportFileDefaultName)
+    linkElement.click()
+    
     toast({
-      title: "Info",
-      description: "Downloading Auto-Tag configuration data...",
+      title: "Success",
+      description: "Auto-Tag configuration data downloaded",
     })
-    // In a real app, trigger a server action to generate and download data
   }
 
-  const handleShowDebugInfo = () => {
-    toast({
-      title: "Debug Info",
-      description: "Check the browser console for detailed debug information",
-    })
-    console.log("Auto-Tag Debug Info:", {
-      projectId,
-      autotagId,
-      processSteps,
-      logs
-    })
+  const renderStep = (step: { name: string; completed: boolean }, index: number) => (
+    <div key={index} className="flex items-center space-x-3">
+      <div className={cn(
+        "w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium",
+        step.completed
+          ? "bg-green-500 text-white"
+          : isProcessRunning && index === processSteps.findIndex(s => !s.completed)
+          ? "bg-blue-500 text-white animate-pulse"
+          : "bg-gray-200 text-gray-600"
+      )}>
+        {step.completed ? (
+          <CheckCircle className="w-4 h-4" />
+        ) : (
+          index + 1
+        )}
+      </div>
+      <span className={cn(
+        "text-sm",
+        step.completed ? "text-green-700 font-medium" : "text-gray-600"
+      )}>
+        {step.name}
+      </span>
+    </div>
+  )
+
+  const LogEntry = ({ log }: { log: { timestamp: string, level: string, message: string } }) => {
+    const levelColors = {
+      info: "text-blue-600",
+      success: "text-green-600",
+      warning: "text-yellow-600",
+      error: "text-red-600"
+    }
+    
+    return (
+      <div className="text-sm font-mono border-b border-gray-100 pb-2 mb-2 last:border-0 last:pb-0 last:mb-0">
+        <span className="text-gray-500">
+          [{new Date(log.timestamp).toLocaleTimeString()}]
+        </span>
+        <span className={cn("ml-2 font-medium", levelColors[log.level as keyof typeof levelColors] || "text-gray-600")}>
+          [{log.level.toUpperCase()}]
+        </span>
+        <span className="ml-2">{log.message}</span>
+      </div>
+    )
   }
 
   if (loadingProject) {
     return (
-      <div className="flex-1 p-4 md:p-8 pt-6 flex items-center justify-center">
-        <p>Loading project details...</p>
+      <div className="container mx-auto p-6">
+        <div className="flex items-center justify-center h-64">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
+        </div>
       </div>
     )
   }
 
   if (projectError) {
     return (
-      <div className="flex-1 p-4 md:p-8 pt-6 flex items-center justify-center">
-        <p className="text-red-500">{projectError}</p>
-      </div>
-    )
-  }
-
-  if (!project) {
-    return (
-      <div className="flex-1 p-4 md:p-8 pt-6 flex items-center justify-center">
-        <p>Project data is unavailable.</p>
+      <div className="container mx-auto p-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-red-600">Error</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-gray-600 mb-4">{projectError}</p>
+            <div className="flex space-x-2">
+              <Button variant="outline" onClick={() => router.back()}>
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                Go Back
+              </Button>
+              <Link href={`/auto-tag/configure/${projectId}`}>
+                <Button>
+                  Configure Auto-Tag
+                </Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
       </div>
     )
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center space-x-2">
-        <Link href="/auto-tag">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Auto-Tag Dashboard
-          </Button>
-        </Link>
-        <h2 className="text-3xl font-bold tracking-tight">Auto-Tag Process: {project.name}</h2>
+    <div className="container mx-auto p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Auto-Tag Process</h1>
+          <p className="text-muted-foreground">
+                         {project?.project_name || project?.title || `Project ${projectId}`} • Monitor and manage your Auto-Tag configuration
+          </p>
+        </div>
+        <Button variant="outline" onClick={() => router.back()}>
+          <ArrowLeft className="w-4 h-4 mr-2" />
+          Back
+        </Button>
       </div>
 
-      {isProcessRunning || logs.length > 0 ? (
-        // Display logs and process status side-by-side while running
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-200px)]">
-          {/* Left Side: Log Data */}
-          <Card className="flex flex-col">
-            <CardHeader>
-              <CardTitle>Auto-Tag Log Data</CardTitle>
-              <CardDescription>Real-time output from the Auto-Tag configuration process.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 overflow-y-auto text-sm font-mono bg-gray-50 p-4 rounded-md">
-              {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting process...</p>}
-              {logs.map((log, index) => (
-                <p key={index} className={cn(
-                  "whitespace-pre-wrap",
-                  log.level === "ERROR" && "text-red-500",
-                  log.level === "WARNING" && "text-amber-500",
-                  log.level === "SUCCESS" && "text-green-500"
-                )}>
-                  [{log.timestamp}] {log.level}: {log.message}
-                </p>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* Right Side: Process Summary / Status */}
-          <Card className="flex flex-col border-none shadow-none">
-            <CardHeader>
-              <CardTitle>Process Status</CardTitle>
-              <CardDescription>Current progress and outcome of the Auto-Tag process.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 space-y-8 flex flex-col justify-center">
-              <div className="space-y-2">
-                <div className="flex justify-between">
-                  <span>Auto-Tagging in progress...</span>
-                  <span>{progress}% Complete</span>
-                </div>
-                <Progress value={progress} className="h-2" />
-              </div>
-
-              <div className="space-y-4">
-                {processSteps.map((step, index) => (
-                  <div key={index} className="flex items-center">
-                    {step.completed ? (
-                      <CheckCircle className="h-5 w-5 text-green-500 mr-2" />
-                    ) : (
-                      <div className={cn(
-                        "h-5 w-5 rounded-full mr-2",
-                        isProcessRunning ? "bg-blue-200" : "bg-gray-200"
-                      )} />
-                    )}
-                    <span>{step.name}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Show CTAs when process completes */}
-              {showCTAs && (
-                <div className="space-y-4 pt-4">
-                  {processSuccess === true && (
-                    <div className="bg-green-50 p-4 rounded-md border border-green-200 flex items-start">
-                      <CheckCircle className="h-5 w-5 text-green-500 mr-2 mt-0.5 flex-shrink-0" />
-                      <div>
-                        <p className="font-medium text-green-800">Auto-Tag Process Completed Successfully</p>
-                        <p className="text-sm text-green-600 mt-1">
-                          Your Adobe Launch property has been configured with all necessary tags, data elements, and rules.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {processSuccess === false && (
-                    <div className="bg-red-50 p-4 rounded-md border border-red-200 flex items-start">
-                      <XCircle className="h-5 w-5 text-red-500 mr-2 mt-0.5 flex-shrink-0" />
-                      <div>
-                        <p className="font-medium text-red-800">Auto-Tag Process Encountered Issues</p>
-                        <p className="text-sm text-red-600 mt-1">
-                          There were some problems during the Auto-Tag configuration. Please check the logs for details.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap gap-2">
-                    <Button onClick={handleRerun} variant="outline" size="sm">
-                      <RotateCcw className="mr-2 h-4 w-4" />
-                      Re-run Process
-                    </Button>
-                    <Button onClick={handleDownloadData} variant="outline" size="sm">
-                      <Copy className="mr-2 h-4 w-4" />
-                      Download Configuration
-                    </Button>
-                    <Button onClick={handleShowDebugInfo} variant="outline" size="sm">
-                      <Info className="mr-2 h-4 w-4" />
-                      Debug Info
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      ) : (
-        // Show start button if process hasn't started yet
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Process Status */}
         <Card>
           <CardHeader>
-            <CardTitle>Start Auto-Tag Process</CardTitle>
+            <div className="flex items-center justify-between">
+              <CardTitle className="flex items-center gap-2">
+                Process Status
+                {processSuccess === true && <CheckCircle className="w-5 h-5 text-green-500" />}
+                {processSuccess === false && <XCircle className="w-5 h-5 text-red-500" />}
+              </CardTitle>
+              {showCTAs && (
+                <div className="flex space-x-2">
+                  {autotagId && (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={handleRerun}
+                            disabled={isProcessRunning}
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          <p>Rerun process</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  )}
+                  {!isProcessRunning && autotagId && (
+                    <Button
+                      size="sm"
+                      onClick={() => startProcess(autotagId)}
+                    >
+                      <Play className="w-4 h-4 mr-2" />
+                      Start
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
             <CardDescription>
-              Configure Adobe Launch tags, data elements, and rules automatically based on your project settings.
+              {isProcessRunning 
+                ? "Auto-Tag process is currently running..." 
+                : processSuccess === true 
+                ? "Process completed successfully"
+                : processSuccess === false
+                ? "Process failed"
+                : "Ready to start Auto-Tag process"
+              }
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div>
+              <div className="flex justify-between text-sm mb-2">
+                <span>Progress</span>
+                <span>{progress}%</span>
+              </div>
+              <Progress value={progress} className="w-full" />
+            </div>
+            
+            <div className="space-y-3">
+              {processSteps.map((step, index) => renderStep(step, index))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Process Logs */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle>Process Logs</CardTitle>
+              <Button 
+                size="sm" 
+                variant="outline"
+                onClick={handleDownloadData}
+              >
+                <Copy className="w-4 h-4 mr-2" />
+                Download
+              </Button>
+            </div>
+            <CardDescription>
+              Real-time logs from the Auto-Tag configuration process
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button onClick={() => autotagId && startProcess(autotagId)} disabled={!autotagId}>
-              <Play className="mr-2 h-4 w-4" />
-              Start Auto-Tag Process
-            </Button>
-            {!autotagId && (
-              <p className="text-sm text-red-500 mt-2">
-                No Auto-Tag configuration found. Please configure Auto-Tag first.
-              </p>
-            )}
+            <div className="max-h-80 overflow-y-auto bg-gray-50 p-4 rounded-md">
+              {logs.length === 0 ? (
+                <div className="text-gray-500 text-sm text-center py-4">
+                  No logs available yet
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {logs.map((log, index) => (
+                    <LogEntry key={index} log={log} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Action buttons when process is complete */}
+      {processSuccess === true && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-green-600">Process Completed Successfully! 🎉</CardTitle>
+            <CardDescription>
+              Your Auto-Tag configuration has been set up successfully. You can now proceed with the next steps.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex space-x-4">
+              <Link href={`/xdr/goals/${projectId}`}>
+                <Button>
+                  Continue to XDR Goals
+                  <ArrowLeft className="w-4 h-4 ml-2 rotate-180" />
+                </Button>
+              </Link>
+              <Button variant="outline" onClick={handleDownloadData}>
+                <Copy className="w-4 h-4 mr-2" />
+                Download Configuration
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
