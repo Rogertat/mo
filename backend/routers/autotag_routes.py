@@ -257,3 +257,93 @@ def get_autotag_adobe_config(autotag_id: int, db: Session = Depends(get_db)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving Adobe configuration: {str(e)}")
+
+@router.get("/{autotag_id}/process", response_model=Dict)
+def get_autotag_process_status(
+    autotag_id: int,
+    db: Session = Depends(get_db)
+):
+    """Get the current status of the auto-tag process for a specific configuration"""
+    try:
+        autotag = db.get(AutotagDB, autotag_id)
+        if not autotag:
+            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        
+        # In a real implementation, you would check the actual status from a job queue or database
+        # For now, we'll return a mock status
+        import random
+        
+        # Generate a random progress percentage between 0 and 100
+        progress = random.randint(0, 100)
+        
+        # Determine which steps are completed based on the progress
+        steps_completed = {
+            "property_created": progress >= 25,
+            "data_element_created": progress >= 50,
+            "extension_created": progress >= 75,
+            "rules_created": progress >= 100
+        }
+        
+        # Generate some mock logs
+        logs = [
+            {"timestamp": "10:54:47", "level": "INFO", "message": f"Initializing Auto-Tag for project {autotag.project_id}..."},
+            {"timestamp": "10:54:48", "level": "DEBUG", "message": "Analyzing website structure..."},
+            {"timestamp": "10:54:50", "level": "SUCCESS", "message": "Identified 5 key elements for tagging."},
+            {"timestamp": "10:54:51", "level": "INFO", "message": "Generating tag configuration based on XDR goals."}
+        ]
+        
+        if steps_completed["property_created"]:
+            logs.append({"timestamp": "10:55:02", "level": "SUCCESS", "message": f"Created property {autotag.property_id}"})
+        
+        if steps_completed["data_element_created"]:
+            logs.append({"timestamp": "10:55:15", "level": "SUCCESS", "message": "Created data elements for tracking"})
+        
+        if steps_completed["extension_created"]:
+            logs.append({"timestamp": "10:55:30", "level": "SUCCESS", "message": "Installed and configured extensions"})
+        
+        if steps_completed["rules_created"]:
+            logs.append({"timestamp": "10:55:45", "level": "SUCCESS", "message": "Created rules for event tracking"})
+            logs.append({"timestamp": "10:56:00", "level": "INFO", "message": "Auto-Tag process completed successfully"})
+        
+        return {
+            "autotag_id": autotag_id,
+            "project_id": autotag.project_id,
+            "status": "completed" if progress == 100 else "in_progress",
+            "progress": progress,
+            "steps": steps_completed,
+            "logs": logs,
+            "property_id": autotag.property_id,
+            "company_id": autotag.company_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving autotag process status: {str(e)}")
+
+@router.post("/{autotag_id}/process/start", response_model=Dict)
+def start_autotag_process(
+    autotag_id: int,
+    db: Session = Depends(get_db)
+):
+    """Start the auto-tag process for a specific configuration"""
+    try:
+        autotag = db.get(AutotagDB, autotag_id)
+        if not autotag:
+            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        
+        # In a real implementation, you would start a background task or job
+        # For now, we'll just return a success message
+        
+        return {
+            "autotag_id": autotag_id,
+            "project_id": autotag.project_id,
+            "message": "Auto-tag process started successfully",
+            "status": "in_progress",
+            "job_id": f"autotag-job-{autotag_id}-{int(datetime.utcnow().timestamp())}"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error starting autotag process: {str(e)}")
