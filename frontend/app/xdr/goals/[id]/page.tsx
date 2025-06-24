@@ -2034,115 +2034,133 @@ const generateSdrExcel = (data: PreviewKpiData[], projectName: string): Blob => 
 };
 
 const generateDatalayerDoc = async (data: PreviewKpiData[], projectName: string): Promise<Blob> => {
-  // Extract all unique events and eVars from the data
-  const allEvents = new Map<number, { id: number; name: string; context: string[] }>();
-  const allEVars = new Map<number, { id: number; name: string; context: string[] }>();
-  const allProperties = new Map<number, { id: number; name: string; context: string[] }>();
+  // Extract all unique metrics and their events
+  const allMetrics = new Map<number, { 
+    id: number; 
+    name: string; 
+    events: any[];
+    context: string[];
+  }>();
 
-  // Process the data to extract events and eVars
+  // Process the data to extract metrics and their events
   data.forEach(kpiData => {
-    // Extract events from metrics
+    // Extract metrics and their events
     kpiData.metrics.forEach(metric => {
-      metric.events.forEach(event => {
-        if (!allEvents.has(event.id)) {
-          allEvents.set(event.id, {
-            id: event.id,
-            name: event.name,
-            context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`, `Metric: ${metric.metric_name}`]
-          });
-        }
-      });
-    });
-
-    // Extract eVars from dimensions
-    kpiData.dimensions.forEach(dimension => {
-      dimension.evars.forEach(evar => {
-        if (!allEVars.has(evar.id)) {
-          allEVars.set(evar.id, {
-            id: evar.id,
-            name: evar.name,
-            context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`, `Dimension: ${dimension.dimension_name}`]
-          });
-        }
-      });
-
-      // Extract properties from dimensions
-      dimension.properties.forEach(property => {
-        if (!allProperties.has(property.id)) {
-          allProperties.set(property.id, {
-            id: property.id,
-            name: property.name,
-            context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`, `Dimension: ${dimension.dimension_name}`]
-          });
-        }
-      });
+      if (!allMetrics.has(metric.metric_id)) {
+        allMetrics.set(metric.metric_id, {
+          id: metric.metric_id,
+          name: metric.metric_name,
+          events: metric.events,
+          context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`]
+        });
+      }
     });
   });
 
-  // Convert to arrays for easier processing
-  const eventsArray = Array.from(allEvents.values());
-  const evarsArray = Array.from(allEVars.values());
-  const propertiesArray = Array.from(allProperties.values());
+  // Convert to array for easier processing
+  const metricsArray = Array.from(allMetrics.values());
 
-  // Create GTM event structures based on actual events
-  const gtmEvents = eventsArray.map((event, index) => {
-    // Create a GTM-friendly event name from the actual event name
-    const eventName = event.name.toLowerCase()
+  // Create simplified event structures based on metric names
+  const gtmEvents = metricsArray.map((metric) => {
+    // Create a simplified event name from the metric name
+    const eventName = metric.name.toLowerCase()
       .replace(/[^a-z0-9]/g, '')
       .replace(/\s+/g, '')
       .substring(0, 30); // Limit length for GTM
 
+    // Create event-specific data structure based on metric name
+    let dataLayerStructure: any = {
+      event: eventName || `metric${metric.id}`
+    };
+
+    // Add event-specific data based on the metric name
+    if (metric.name.toLowerCase().includes('form loaded')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>"
+      };
+    } else if (metric.name.toLowerCase().includes('form started')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>"
+      };
+    } else if (metric.name.toLowerCase().includes('form completed')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>"
+      };
+    } else if (metric.name.toLowerCase().includes('form steps completed')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>"
+      };
+    } else if (metric.name.toLowerCase().includes('abandonment')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>",
+        fieldAbandonment: "<Field Abandonment>"
+      };
+    } else if (metric.name.toLowerCase().includes('form completion time')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>"
+      };
+    } else if (metric.name.toLowerCase().includes('validation errors')) {
+      dataLayerStructure.form = {
+        name: "<Name>",
+        category: "<Category>",
+        applicationStatus: "<Application Status>",
+        validationError: "<Validation Error>"
+      };
+    } else if (metric.name.toLowerCase().includes('internal campaign clicks')) {
+      dataLayerStructure.internalCampaign = {
+        category: "<Category>"
+      };
+    } else if (metric.name.toLowerCase().includes('searches with result')) {
+      dataLayerStructure.searches = {
+        withResult: "<Searches With Result With Result>",
+        withoutResult: "<Searches With Result Without Result>"
+      };
+      dataLayerStructure.search = {
+        resultClick: "<Searches With Result Result Click>"
+      };
+    } else if (metric.name.toLowerCase().includes('searches without result')) {
+      dataLayerStructure.searches = {
+        withResult: "<Searches Without Result With Result>",
+        withoutResult: "<Searches Without Result Without Result>"
+      };
+      dataLayerStructure.search = {
+        resultClick: "<Searches Without Result Result Click>"
+      };
+    } else if (metric.name.toLowerCase().includes('search result click')) {
+      dataLayerStructure.searches = {
+        withResult: "<Search Result Click With Result>",
+        withoutResult: "<Search Result Click Without Result>"
+      };
+      dataLayerStructure.search = {
+        resultClick: "<Search Result Click Result Click>"
+      };
+    }
+
     return {
-      eventName: eventName || `event${event.id}`,
-      originalEventName: event.name,
-      eventId: event.id,
-      description: `Triggered when: ${event.name}`,
-      context: event.context,
-      dataLayerStructure: {
-        event: eventName || `event${event.id}`,
-        eventDetails: {
-          id: event.id,
-          name: event.name,
-          goal: event.context[0].replace('Goal: ', ''),
-          kpiCategory: event.context[1].replace('KPI Category: ', ''),
-          kpi: event.context[2].replace('KPI: ', ''),
-          metric: event.context[3].replace('Metric: ', '')
-        }
-      },
-      gtmVariables: [
-        "eventDetails.id",
-        "eventDetails.name", 
-        "eventDetails.goal",
-        "eventDetails.kpiCategory",
-        "eventDetails.kpi",
-        "eventDetails.metric"
-      ]
+      eventName: eventName || `metric${metric.id}`,
+      originalMetricName: metric.name,
+      metricId: metric.id,
+      description: `Triggered when: ${metric.name}`,
+      context: metric.context,
+      dataLayerStructure
     };
   });
 
-  // Create GTM variable structures for eVars
-  const gtmEVars = evarsArray.map(evar => ({
-    variableName: `eVar${evar.id}`,
-    originalName: evar.name,
-    evarId: evar.id,
-    context: evar.context,
-    gtmVariablePath: `dimensionData.eVar${evar.id}`,
-    description: `eVar ${evar.id}: ${evar.name}`
-  }));
-
-  // Create GTM variable structures for properties
-  const gtmProperties = propertiesArray.map(property => ({
-    variableName: `prop${property.id}`,
-    originalName: property.name,
-    propertyId: property.id,
-    context: property.context,
-    gtmVariablePath: `dimensionData.prop${property.id}`,
-    description: `Property ${property.id}: ${property.name}`
-  }));
-
   const children: (Paragraph | Table)[] = [
     new Paragraph({
-      text: `Google Tag Manager (GTM) Data Layer Documentation`,
+      text: `Datalayer Documentation`,
       heading: HeadingLevel.TITLE,
     }),
     new Paragraph({
@@ -2155,62 +2173,23 @@ const generateDatalayerDoc = async (data: PreviewKpiData[], projectName: string)
       spacing: { after: 400 }
     }),
     new Paragraph({
-      text: "Overview",
+      text: "Datalayer Structure",
       heading: HeadingLevel.HEADING_1,
       spacing: { after: 200 }
     }),
-    new Paragraph({
-      text: `This document provides the complete Google Tag Manager (GTM) Data Layer structure for tracking user interactions based on ${eventsArray.length} events, ${evarsArray.length} eVars, and ${propertiesArray.length} properties from your selected KPIs.`,
-      spacing: { after: 300 }
-    }),
-    new Paragraph({
-      text: "Event Definitions",
-      heading: HeadingLevel.HEADING_1,
-      spacing: { before: 400, after: 200 }
-    }),
   ];
 
-  // Generate event sections
-  gtmEvents.forEach((event, index) => {
+  // Generate event sections with simplified structure
+  gtmEvents.forEach((event) => {
     children.push(new Paragraph({
-      text: `🧩 ${index + 1}. Event: ${event.eventName}`,
+      text: event.originalMetricName,
       heading: HeadingLevel.HEADING_2,
       spacing: { before: 300, after: 150 }
     }));
 
-    children.push(new Paragraph({
-      text: `Original Event: ${event.originalEventName}`,
-      spacing: { after: 100 }
-    }));
-
-    children.push(new Paragraph({
-      text: event.description,
-      spacing: { after: 150 }
-    }));
-
-    // Context information
-    children.push(new Paragraph({
-      text: "Context:",
-      heading: HeadingLevel.HEADING_3,
-      spacing: { before: 200, after: 100 }
-    }));
-
-    event.context.forEach(contextItem => {
-      children.push(new Paragraph({
-        children: [new TextRun({ text: `• ${contextItem}` })],
-        spacing: { after: 50 }
-      }));
-    });
-
     // Data Layer Code
     const jsonString = JSON.stringify(event.dataLayerStructure, null, 4);
     const codeText = `window.dataLayer.push(${jsonString});`;
-
-    children.push(new Paragraph({
-      text: "Data Layer Code:",
-      heading: HeadingLevel.HEADING_3,
-      spacing: { before: 200, after: 100 }
-    }));
 
     codeText.split('\n').forEach(line => {
       children.push(new Paragraph({
@@ -2219,172 +2198,11 @@ const generateDatalayerDoc = async (data: PreviewKpiData[], projectName: string)
       }));
     });
 
-    // GTM Variables
     children.push(new Paragraph({
-      text: "Data Layer Variables to Create in GTM:",
-      heading: HeadingLevel.HEADING_3,
-      spacing: { before: 200, after: 100 }
+      text: "",
+      spacing: { after: 200 }
     }));
-
-    event.gtmVariables.forEach(variable => {
-      children.push(new Paragraph({
-        children: [new TextRun({ text: `• ${variable}` })],
-        spacing: { after: 50 }
-      }));
-    });
   });
-
-  // Add eVars section if there are any
-  if (gtmEVars.length > 0) {
-    children.push(new Paragraph({
-      text: "eVar Definitions",
-      heading: HeadingLevel.HEADING_1,
-      spacing: { before: 400, after: 200 }
-    }));
-
-    gtmEVars.forEach((evar, index) => {
-      children.push(new Paragraph({
-        text: `📊 ${index + 1}. ${evar.variableName}: ${evar.originalName}`,
-        heading: HeadingLevel.HEADING_2,
-        spacing: { before: 300, after: 150 }
-      }));
-
-      children.push(new Paragraph({
-        text: evar.description,
-        spacing: { after: 150 }
-      }));
-
-      // Context information
-      evar.context.forEach(contextItem => {
-        children.push(new Paragraph({
-          children: [new TextRun({ text: `• ${contextItem}` })],
-          spacing: { after: 50 }
-        }));
-      });
-    });
-  }
-
-  // Add Properties section if there are any
-  if (gtmProperties.length > 0) {
-    children.push(new Paragraph({
-      text: "Property Definitions",
-      heading: HeadingLevel.HEADING_1,
-      spacing: { before: 400, after: 200 }
-    }));
-
-    gtmProperties.forEach((property, index) => {
-      children.push(new Paragraph({
-        text: `🏷️ ${index + 1}. ${property.variableName}: ${property.originalName}`,
-        heading: HeadingLevel.HEADING_2,
-        spacing: { before: 300, after: 150 }
-      }));
-
-      children.push(new Paragraph({
-        text: property.description,
-        spacing: { after: 150 }
-      }));
-
-      // Context information
-      property.context.forEach(contextItem => {
-        children.push(new Paragraph({
-          children: [new TextRun({ text: `• ${contextItem}` })],
-          spacing: { after: 50 }
-        }));
-      });
-    });
-  }
-
-  // Add GTM Setup Recommendations Table
-  children.push(new Paragraph({
-    text: "✅ GTM Setup Recommendations",
-    heading: HeadingLevel.HEADING_1,
-    spacing: { before: 400, after: 200 }
-  }));
-
-  children.push(new Paragraph({
-    text: "Create the following Data Layer Variables in Google Tag Manager:",
-    spacing: { after: 150 }
-  }));
-
-  // Create table for GTM variables
-  const tableRows = [
-    ["Variable Name", "Variable Type", "Data Layer Variable Name", "Description"]
-  ];
-
-  // Add event variables
-  gtmEvents.forEach(event => {
-    event.gtmVariables.forEach(variable => {
-      tableRows.push([
-        `DLV - ${variable.split('.').pop()}`,
-        "Data Layer Variable",
-        variable,
-        `From event: ${event.originalEventName}`
-      ]);
-    });
-  });
-
-  // Add eVar variables
-  gtmEVars.forEach(evar => {
-    tableRows.push([
-      `DLV - ${evar.variableName}`,
-      "Data Layer Variable",
-      evar.gtmVariablePath,
-      evar.description
-    ]);
-  });
-
-  // Add property variables
-  gtmProperties.forEach(property => {
-    tableRows.push([
-      `DLV - ${property.variableName}`,
-      "Data Layer Variable",
-      property.gtmVariablePath,
-      property.description
-    ]);
-  });
-
-  const table = new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    rows: tableRows.map(row => 
-      new TableRow({
-        children: row.map(cell => 
-          new TableCell({
-            children: [new Paragraph({ text: cell })],
-            width: { size: 25, type: WidthType.PERCENTAGE }
-          })
-        )
-      })
-    )
-  });
-
-  children.push(table);
-
-  // Add implementation notes
-  children.push(new Paragraph({
-    text: "Implementation Notes",
-    heading: HeadingLevel.HEADING_1,
-    spacing: { before: 400, after: 200 }
-  }));
-
-  children.push(new Paragraph({
-    text: "1. This structure is based on your actual selected KPIs, metrics, and dimensions.",
-    spacing: { after: 100 }
-  }));
-
-  children.push(new Paragraph({
-    text: "2. Each event includes context information (Goal, KPI Category, KPI, Metric) for comprehensive tracking.",
-    spacing: { after: 100 }
-  }));
-
-  children.push(new Paragraph({
-    text: "3. Use GTM triggers to fire tags based on these events and capture the relevant data layer variables.",
-    spacing: { after: 100 }
-  }));
-
-  children.push(new Paragraph({
-    text: "4. Event names have been sanitized for GTM compatibility while preserving original event information.",
-    spacing: { after: 100 }
-  }));
 
   const doc = new Document({
     styles: {
