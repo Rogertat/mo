@@ -65,6 +65,7 @@ export interface EVar {
   allocation: string;
   type: string;
   platforms?: string;
+  datalayer_path?: string[];
 }
 
 export interface Property {

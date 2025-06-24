@@ -58,7 +58,7 @@ export function AppSidebar() {
             <span className="sr-only">Toggle Sidebar</span>
           </Button>
           <span className="font-bold text-2xl group-data-[state=collapsed]:hidden">
-            <span className="text-secondary">Xeleria</span>
+            <span className="text-secondary">Xelera</span>
             <span className="text-primary">.ai</span>
           </span>
         </div>
