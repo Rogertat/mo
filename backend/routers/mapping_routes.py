@@ -1057,6 +1057,9 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(evar, 'type') and evar.type is not None:
                     evar_dict["type"] = evar.type
+
+                if hasattr(evar, 'datalayer_path') and evar.datalayer_path is not None:
+                    evar_dict["datalayer_path"] = evar.datalayer_path
             except Exception as e:
                 print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
