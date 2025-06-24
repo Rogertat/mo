@@ -16,20 +16,19 @@ import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms } from 
 // Form validation schema based on backend requirements
 const formSchema = z.object({
   projectName: z.string()
-    .min(2, "Project name must be at least 2 characters")
+    .min(3, "Project name must be at least 3 characters")
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
     .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces"),
   platform: z.string().min(1, "Please select a platform"),
   domainUrl: z.string()
     .min(1, "Domain URL is required")
-    .regex(
-      /^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/,
-      "Enter a valid domain (e.g., www.example.com, no http/https)"
-    )
+    .regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/, "Please enter a valid domain URL (eg., www.example.com)")
     .refine(val => !val.includes('://'), "Do not include http:// or https://"),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
-  description: z.string().optional(),
+  description: z.string()
+    .max(200, "Description must be less than 200 characters")
+    .optional(),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
   environment: z.string().min(1, "Please select an environment"),
@@ -128,11 +127,16 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
           name="projectName"
           render={({ field }) => (
             <FormItem className="relative mb-8">
-              <FormLabel className="text-gray-900">Project Name</FormLabel>
+              <FormLabel>Project Name</FormLabel>
               <FormControl>
                 <Input placeholder="Enter project name" {...field} />
               </FormControl>
-              <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+              <div className="flex justify-between items-center">
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                <span className="text-xs text-muted-foreground">
+                  {field.value?.length || 0}/100
+                </span>
+              </div>
             </FormItem>
           )}
         />
@@ -141,12 +145,21 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
           control={form.control}
           name="description"
           render={({ field }) => (
-            <FormItem className="mb-8">
-              <FormLabel className="text-gray-900">Description</FormLabel>
+            <FormItem className="relative mb-8">
+              <FormLabel>Description</FormLabel>
               <FormControl>
-                <Textarea placeholder="Describe your project" {...field} />
+                <Textarea 
+                  placeholder="Enter project description (optional)" 
+                  {...field} 
+                  rows={3}
+                />
               </FormControl>
-              <FormMessage />
+              <div className="flex justify-between items-center">
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                <span className="text-xs text-muted-foreground">
+                  {field.value?.length || 0}/200
+                </span>
+              </div>
             </FormItem>
           )}
         />
