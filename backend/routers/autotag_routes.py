@@ -4,8 +4,120 @@ from typing import List, Optional, Dict
 from database import get_db
 from models import AutotagDB, ProjectDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag
+import httpx
+import logging
+from pydantic import BaseModel
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
+
+# OAuth request model
+class OAuthRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    scope: str
+
+# Property creation request model
+class PropertyCreateRequest(BaseModel):
+    company_id: str
+    property_name: str
+    domains: List[str]
+    access_token: str
+    client_id: str
+    organization_id: str
+
+@router.post("/oauth", response_model=Dict)
+async def adobe_oauth_proxy(oauth_data: OAuthRequest):
+    """Proxy for Adobe IMS OAuth authentication to avoid CORS issues"""
+    try:
+        # Adobe IMS OAuth URL
+        oauth_url = f"https://ims-na1.adobelogin.com/ims/token/v2?grant_type=client_credentials&client_id={oauth_data.client_id}&client_secret={oauth_data.client_secret}&scope={oauth_data.scope}"
+        
+        headers = {
+            'Cookie': 'ftrset=890; relay=96afdeb5-422f-4d5b-8a4e-6a9d6c0fac90'
+        }
+        
+        logger.info(f"Making OAuth request to Adobe IMS for client_id: {oauth_data.client_id}")
+        
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(oauth_url, headers=headers)
+            
+            if response.status_code == 200:
+                oauth_response = response.json()
+                logger.info("✅ Adobe OAuth successful")
+                return {
+                    "access_token": oauth_response.get("access_token"),
+                    "token_type": oauth_response.get("token_type", "Bearer"),
+                    "expires_in": oauth_response.get("expires_in"),
+                    "message": "OAuth authentication successful"
+                }
+            else:
+                error_text = response.text
+                logger.error(f"❌ Adobe OAuth failed: {response.status_code} {error_text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Adobe OAuth failed: {error_text}"
+                )
+                
+    except httpx.TimeoutException:
+        logger.error("❌ Adobe OAuth request timed out")
+        raise HTTPException(status_code=408, detail="OAuth request timed out")
+    except Exception as e:
+        logger.error(f"❌ Error during Adobe OAuth: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"OAuth error: {str(e)}")
+
+@router.post("/property", response_model=Dict)
+async def adobe_property_proxy(property_data: PropertyCreateRequest):
+    """Proxy for Adobe property creation to avoid CORS issues"""
+    try:
+        # Adobe Reactor API URL
+        property_url = f"https://reactor.adobe.io/companies/{property_data.company_id}/properties"
+        
+        headers = {
+            'Accept': 'application/vnd.api+json;revision=1',
+            'Content-Type': 'application/vnd.api+json',
+            'Authorization': f'Bearer {property_data.access_token}',
+            'X-Api-Key': property_data.client_id,
+            'X-Gw-Ims-Org-Id': property_data.organization_id
+        }
+        
+        payload = {
+            "data": {
+                "attributes": {
+                    "name": property_data.property_name,
+                    "domains": property_data.domains,
+                    "platform": "web"
+                },
+                "type": "properties"
+            }
+        }
+        
+        logger.info(f"Creating property '{property_data.property_name}' for company {property_data.company_id}")
+        
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(property_url, headers=headers, json=payload)
+            
+            if response.status_code in [200, 201]:
+                property_response = response.json()
+                property_id = property_response.get("data", {}).get("id")
+                logger.info(f"✅ Property created successfully: {property_id}")
+                return property_response
+            else:
+                error_text = response.text
+                logger.error(f"❌ Adobe property creation failed: {response.status_code} {error_text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Property creation failed: {error_text}"
+                )
+                
+    except httpx.TimeoutException:
+        logger.error("❌ Adobe property creation request timed out")
+        raise HTTPException(status_code=408, detail="Property creation request timed out")
+    except Exception as e:
+        logger.error(f"❌ Error during Adobe property creation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Property creation error: {str(e)}")
 
 @router.post("/", response_model=Autotag)
 def create_autotag_config(
