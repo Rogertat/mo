@@ -2389,6 +2389,8 @@ def get_kpis_hierarchical_relationships(
                             evar_data["allocation"] = evar.allocation
                         if evar.type:
                             evar_data["type"] = evar.type
+                        if evar.datalayer_path:
+                            evar_data["datalayer_path"] = evar.datalayer_path
                         
                         evars.append(evar_data)
                 
