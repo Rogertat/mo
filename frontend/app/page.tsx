@@ -772,16 +772,76 @@ export default function Dashboard() {
 
       {/* Welcome Modal */}
       <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">Welcome to Xeleria.ai</DialogTitle>
-            <DialogDescription>
-              Start streamlining your analytics and tag management workflows. Xeleria.ai helps you manage XDRs,
-              Auto-Tags, and validations — all from one dashboard.
+            <DialogTitle className="flex items-center justify-between text-xl font-semibold">
+              Welcome to Xelera
+            </DialogTitle>
+            <DialogDescription className="text-base text-muted-foreground mb-6">
+              Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
             </DialogDescription>
           </DialogHeader>
+          
+          <div className="space-y-6 py-4">
+            {/* Step 1: XDR */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
+                  <CheckCircle className="w-5 h-5 text-green-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 1: XDR</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Define your Goals and KPIs, then download the XDR spec file.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Once done, proceed to Step 2.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 2: Auto-Tag */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+                  <Tag className="w-5 h-5 text-blue-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 2: Auto-Tag</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Configure and generate tags automatically. Integrate them into your website using the provided code.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Once done, proceed to Step 3.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 3: Run Xrapper */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
+                  <Target className="w-5 h-5 text-purple-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 3: Run Xrapper</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Validate your implementation with automated tag checks.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Monitor real-time results, fix any issues, and finalize your setup.
+                </p>
+              </div>
+            </div>
+          </div>
+
           <DialogFooter>
-            <Button onClick={handleGetStarted}>Get Started</Button>
+            <Button onClick={handleGetStarted}>
+              Get Started
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
