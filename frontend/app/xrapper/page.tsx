@@ -33,6 +33,9 @@ import {
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
 
+import { useProgress } from "@/context/progress-context"
+
+
 const getStatusIcon = (status: string) => {
   switch (status) {
     case "Validated":
@@ -91,12 +94,17 @@ export default function XrapperPage() {
   const [filterStatus, setFilterStatus] = useState("")
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
 
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress()
+
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects()
       setProjects(fetchedProjects)
     }
     fetchProjects()
+    setCurrentMainStep("xrapper")
+    setCurrentSubStep("run-xrapper")
   }, [])
 
   const filteredAndSortedProjects = useMemo(() => {

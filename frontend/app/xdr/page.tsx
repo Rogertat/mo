@@ -30,6 +30,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
+import { useProgress } from "@/context/progress-context"
+
 
 // Removed the hardcoded 'projects' array as it will be fetched dynamically
 
@@ -79,6 +81,8 @@ export default function XDRPage() {
     total_kpis_mapped: 0,
   });
 
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress()
+
   useEffect(() => {
     const fetchData = async () => {
       const [fetchedProjects, fetchedCounts] = await Promise.all([
@@ -87,6 +91,8 @@ export default function XDRPage() {
       ]);
       setProjects(fetchedProjects);
       setDashboardCounts(fetchedCounts);
+      setCurrentMainStep("xdr")
+      setCurrentSubStep("define-goals")
 
       // Console log the dashboard counts here
       console.log("XDR Dashboard Counts API response:", fetchedCounts);

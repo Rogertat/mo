@@ -233,24 +233,24 @@ export default function GoalDefinition() {
       if (projectId) {
         console.log("Checking if project has details:", projectId);
         
-        // First check if the project has details
-        const hasDetails = await checkProjectHasDetails(projectId);
-        
-        if (hasDetails) {
-          console.log("Project has details, fetching complete details...");
+        try {
+          // REMOVE the has_details check - directly try to fetch complete details
+          console.log("Attempting to fetch complete details directly...");
           const result = await getProjectCompleteDetailsAction(projectId)
           console.log("Complete details result:", result);
           
-          if (result.success && result.data) {
-            console.log("Fetched saved details:", result.data)
+          if (result.success && result.data && result.data.goals && result.data.goals.length > 0) {
+            console.log("Found saved details:", result.data)
             setCompleteDetails(result.data)
             // Don't set isInitialized here - let the other useEffects handle it
           } else {
-            console.log("Failed to fetch saved details.")
+            console.log("No saved details found or empty goals array")
+            setCompleteDetails(null)
             setIsInitialized(true)
           }
-        } else {
-          console.log("Project does not have details, skipping fetch.")
+        } catch (error) {
+          console.error("Error fetching complete details:", error)
+          setCompleteDetails(null)
           setIsInitialized(true)
         }
       }
@@ -1362,7 +1362,7 @@ export default function GoalDefinition() {
               </Button>
               <Dialog open={isConfigureModalOpen} onOpenChange={setIsConfigureModalOpen}>
                 <DialogTrigger asChild>
-                  <Button onClick={() => setIsConfigureModalOpen(true)}>Proceed to Auto-Tag</Button>
+                  <Button onClick={() => setIsConfigureModalOpen(true)}>Step2 - Auto-Tag</Button>
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-[900px]">
                   <DialogHeader>

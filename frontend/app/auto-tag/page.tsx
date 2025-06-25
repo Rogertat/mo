@@ -32,6 +32,9 @@ import {
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
 
+import { useProgress } from "@/context/progress-context"
+
+
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
@@ -76,12 +79,17 @@ export default function AutoTagPage() {
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
   const router = useRouter()
 
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress()
+
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects()
       setAllProjects(fetchedProjects)
     }
     fetchProjects()
+    setCurrentMainStep("auto-tag")
+    setCurrentSubStep("configure")
   }, [])
 
   const filteredAndSortedProjects = useMemo(() => {
