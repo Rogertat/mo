@@ -775,7 +775,7 @@ export default function Dashboard() {
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              Welcome to Xeleria
+              Welcome to Xelera
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
