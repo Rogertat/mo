@@ -523,24 +523,20 @@ class MapGoalIndustryDB(SQLModel, table=True):
 
 # AutoTag Configuration Model
 class AutotagDB(SQLModel, table=True):
-    """AutoTag configuration for projects."""
-    
+    """Autotag configuration table"""
     __tablename__ = "autotag"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: Optional[int] = Field(default=None, foreign_key="projects.id")
-    ims: str = Field(max_length=255)
-    client_id: str = Field(max_length=255)
-    client_secret: str = Field(max_length=255)
-    scopes: str = Field(max_length=1000)
-    company_id: str = Field(max_length=255)
-    property_id: str = Field(max_length=255)
-    report_suite_dev: str = Field(max_length=255)
-    report_suite_staging: str = Field(max_length=255)
-    report_suite_prod: str = Field(max_length=255)
-    is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    updated_date: Optional[datetime] = Field(default=None)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    name: str = Field(default="Auto-Tag Configuration")
+    description: Optional[str] = None
+    config_json: Optional[str] = None  # JSON string with configuration details
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+    is_active: bool = True
+    property_id: Optional[str] = None
+    company_id: Optional[str] = None
+    extension_id: Optional[str] = None  # New field to store the extension ID
     
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")

@@ -26,6 +26,7 @@ EVENT_NAME = "event.name"
 PROPERTY_NAME = "property.name"
 EVAR_NAME = "evar.name"
 INDUSTRY_NAME = "industry.name"
+PROJECT_TITLE = "project.title"
 
 # SQLAdmin Authentication
 class AdminAuth(AuthenticationBackend):
@@ -466,29 +467,27 @@ class AutotagAdmin(ModelView, model=AutotagDB):
     icon = "fa-cog"
     column_list = [
         AutotagDB.id,
-        PROJECT_TITLE,
-        AutotagDB.ims,
-        AutotagDB.client_id,
-        AutotagDB.company_id,
+        AutotagDB.project_id,
+        AutotagDB.name,
         AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.extension_id,
         AutotagDB.is_active,
-        AutotagDB.created_date
+        AutotagDB.created_at
     ]
     column_searchable_list = [
-        PROJECT_TITLE, 
-        AutotagDB.ims,
-        AutotagDB.client_id,
-        AutotagDB.company_id
+        AutotagDB.name, 
+        AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.extension_id
     ]
     column_sortable_list = [
         AutotagDB.id,
-        PROJECT_TITLE,
-        AutotagDB.created_date
+        AutotagDB.project_id,
+        AutotagDB.created_at
     ]
     column_filters = [AutotagDB.is_active]
-    column_default_sort = ("created_date", True)
-    # Hide sensitive fields from list view (only use exclude, not both exclude and include)
-    column_details_exclude_list = [AutotagDB.client_secret]
+    column_default_sort = ("created_at", True)
 
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"
