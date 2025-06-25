@@ -32,8 +32,8 @@ export default function AutoTagProcessPage() {
   const [progress, setProgress] = useState(0)
   const [processSteps, setProcessSteps] = useState([
     { name: "Property Created", completed: false },
-    { name: "Data Element Created", completed: false },
     { name: "Extension Created", completed: false },
+    { name: "Data Element Created", completed: false },
     { name: "Rules Created", completed: false },
   ])
 
@@ -75,11 +75,26 @@ export default function AutoTagProcessPage() {
               if (autotagConfig) {
                 setAutotagId(autotagConfig.id)
                 setShowCTAs(true) // Show start button if no session data
-                setLogs([{
+                
+                // Add logs for existing configuration
+                const logs = [{
                   timestamp: new Date().toISOString(),
                   level: "info",
                   message: "Auto-Tag configuration loaded. Ready to start process."
-                }])
+                }]
+                
+                if (autotagConfig.property_id) {
+                  logs.push({
+                    timestamp: new Date().toISOString(),
+                    level: "info",
+                    message: `Found existing property ID: ${autotagConfig.property_id}`
+                  })
+                  
+                  // Store property ID in session storage for later use
+                  sessionStorage.setItem(`autotag_${projectId}_property_id`, autotagConfig.property_id)
+                }
+                
+                setLogs(logs)
               } else {
                 setProjectError("No Auto-Tag configuration found for this project. Please configure Auto-Tag first.")
               }
@@ -125,8 +140,8 @@ export default function AutoTagProcessPage() {
     setProgress(0)
     setProcessSteps([
       { name: "Property Created", completed: false },
-      { name: "Data Element Created", completed: false },
       { name: "Extension Created", completed: false },
+      { name: "Data Element Created", completed: false },
       { name: "Rules Created", completed: false },
     ])
 
@@ -138,6 +153,23 @@ export default function AutoTagProcessPage() {
     }])
 
     try {
+      // Get the property ID from session storage
+      const propertyId = sessionStorage.getItem(`autotag_${projectId}_property_id`)
+      const accessToken = sessionStorage.getItem(`autotag_${projectId}_access_token`)
+      const clientId = sessionStorage.getItem(`autotag_${projectId}_client_id`)
+      const orgId = sessionStorage.getItem(`autotag_${projectId}_org_id`)
+      
+      if (!propertyId || !accessToken || !clientId || !orgId) {
+        throw new Error("Missing required session data for Auto-Tag process")
+      }
+      
+      // Add log for property ID
+      setLogs(prev => [...prev, {
+        timestamp: new Date().toISOString(),
+        level: "info",
+        message: `Using property ID: ${propertyId}`
+      }])
+      
       // Start the autotag process
       await startAutotagProcess(id)
       
@@ -171,6 +203,21 @@ export default function AutoTagProcessPage() {
     }
   }
 
+  // Helper function to store extension ID in session storage
+  const storeExtensionId = (extensionId: string) => {
+    if (extensionId && projectId) {
+      sessionStorage.setItem(`autotag_${projectId}_extension_id`, extensionId)
+      console.log(`Stored extension ID in session: ${extensionId}`)
+      
+      // Add log entry
+      setLogs(prev => [...prev, {
+        timestamp: new Date().toISOString(),
+        level: "info",
+        message: `Extension ID stored: ${extensionId}`
+      }])
+    }
+  }
+
   const startStatusPolling = (id: number) => {
     // Clear any existing polling
     if (statusPollingRef.current) {
@@ -195,10 +242,15 @@ export default function AutoTagProcessPage() {
         // Update process steps
         setProcessSteps([
           { name: "Property Created", completed: status.steps.property_created },
-          { name: "Data Element Created", completed: status.steps.data_element_created },
           { name: "Extension Created", completed: status.steps.extension_created },
+          { name: "Data Element Created", completed: status.steps.data_element_created },
           { name: "Rules Created", completed: status.steps.rules_created },
         ])
+        
+        // Store extension ID in session storage if available
+        if (status.extension_id && !sessionStorage.getItem(`autotag_${projectId}_extension_id`)) {
+          storeExtensionId(status.extension_id)
+        }
         
         // Check if process is complete
         if (status.status === 'completed') {
@@ -213,9 +265,9 @@ export default function AutoTagProcessPage() {
             message: "🎉 Auto-Tag process completed successfully!"
           }])
           
-          // Clear session storage data as process is complete
+          // Don't clear session storage data for property_id and extension_id as they may be needed later
+          // Only clear temporary process data
           sessionStorage.removeItem(`autotag_${projectId}_config_id`)
-          sessionStorage.removeItem(`autotag_${projectId}_property_id`)
           sessionStorage.removeItem(`autotag_${projectId}_access_token`)
           sessionStorage.removeItem(`autotag_${projectId}_client_id`)
           sessionStorage.removeItem(`autotag_${projectId}_org_id`)
@@ -392,7 +444,7 @@ export default function AutoTagProcessPage() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Auto-Tag Process</h1>
           <p className="text-muted-foreground">
-                         {project?.project_name || project?.title || `Project ${projectId}`} • Monitor and manage your Auto-Tag configuration
+            {project?.name || `Project ${projectId}`} • Monitor and manage your Auto-Tag configuration
           </p>
         </div>
         <Button variant="outline" onClick={() => router.back()}>
