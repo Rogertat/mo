@@ -2001,78 +2001,8 @@ async def create_rule_dynamic(
             else:
                 logger.info(f"  {header_name}: {header_value}")
         
-        # Get headers from request (case insensitive)
-        headers = {k.lower(): v for k, v in request.headers.items()}
-        
-        # Check if headers are provided
-        if not authorization:
-            authorization = headers.get('authorization') or headers.get('bearer')
-            logger.info(f"Authorization from headers: {'Found' if authorization else 'Not found'}")
-            
-            if not authorization and bearer_token:
-                authorization = bearer_token
-                logger.info("Authorization found in Bearer-Token header")
-            
-            if not authorization:
-                # Try to get from body for flexibility
-                try:
-                    body = await request.json()
-                    if isinstance(body, dict) and 'bearer_token' in body:
-                        authorization = body['bearer_token']
-                        logger.info("Authorization found in request body")
-                except:
-                    pass
-                    
-            if not authorization:
-                raise HTTPException(
-                    status_code=400, 
-                    detail="Authorization header is required. Please provide a valid Bearer token."
-                )
-        
-        # Check for API key
-        if not x_api_key:
-            x_api_key = headers.get('x-api-key')
-            logger.info(f"API Key from headers: {'Found' if x_api_key else 'Not found'}")
-            
-            if not x_api_key:
-                # Try to get from body for flexibility
-                try:
-                    body = await request.json()
-                    if isinstance(body, dict) and 'api_key' in body:
-                        x_api_key = body['api_key']
-                        logger.info("API Key found in request body")
-                except:
-                    pass
-                    
-            if not x_api_key:
-                raise HTTPException(
-                    status_code=400, 
-                    detail="X-Api-Key header is required."
-                )
-                
-        # Check for IMS org ID
-        if not x_gw_ims_org_id:
-            x_gw_ims_org_id = headers.get('x-gw-ims-org-id')
-            logger.info(f"IMS Org ID from headers: {'Found' if x_gw_ims_org_id else 'Not found'}")
-            
-            if not x_gw_ims_org_id:
-                # Try to get from body for flexibility
-                try:
-                    body = await request.json()
-                    if isinstance(body, dict) and 'ims_org' in body:
-                        x_gw_ims_org_id = body['ims_org']
-                        logger.info("IMS Org ID found in request body")
-                except:
-                    pass
-                    
-            if not x_gw_ims_org_id:
-                raise HTTPException(
-                    status_code=400, 
-                    detail="X-Gw-Ims-Org-Id header is required."
-                )
-        
-        # Extract bearer token from Authorization header
-        bearer_token_val = authorization
+        # Use bearer_token directly from header
+        bearer_token_val = bearer_token
         if bearer_token_val and bearer_token_val.startswith("Bearer "):
             bearer_token_val = bearer_token_val[7:]
         
@@ -2306,34 +2236,3 @@ async def create_rule_fallback(
     except Exception as e:
         logger.error(f"Error creating rule: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
-
-@router.post("/properties/{property_id}/extensions/proxy")
-async def proxy_create_extension(
-    property_id: str,
-    request: Request,
-    authorization: str = Header(..., alias="Authorization"),
-    x_api_key: str = Header(..., alias="X-Api-Key"),
-    x_gw_ims_org_id: str = Header(..., alias="X-Gw-Ims-Org-Id")
-):
-    """
-    Proxy endpoint to create an extension for a property in Adobe Reactor.
-    Forwards headers and body to the Adobe API.
-    """
-    try:
-        payload = await request.json()
-        url = f"https://reactor.adobe.io/properties/{property_id}/extensions"
-        headers = {
-            "Accept": "application/vnd.api+json;revision=1",
-            "Content-Type": "application/vnd.api+json",
-            "Authorization": authorization,
-            "X-Api-Key": x_api_key,
-            "X-Gw-Ims-Org-Id": x_gw_ims_org_id
-        }
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            if resp.status_code in (200, 201):
-                return resp.json()
-            else:
-                raise HTTPException(status_code=resp.status_code, detail=resp.text)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
