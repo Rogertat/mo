@@ -1057,9 +1057,6 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(evar, 'type') and evar.type is not None:
                     evar_dict["type"] = evar.type
-
-                if hasattr(evar, 'datalayer_path') and evar.datalayer_path is not None:
-                    evar_dict["datalayer_path"] = evar.datalayer_path
             except Exception as e:
                 print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
@@ -1264,6 +1261,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
             evar_name = None
             evar_allocation = None
             evar_type = None
+            evar_datalayer_path = None
             if primary_dimension["evars"]["count"] > 0:
                 main_evar = primary_dimension["evars"]["data"][0]
                 evar_id = main_evar["id"]
@@ -1271,6 +1269,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 # Extract new evar columns
                 evar_allocation = main_evar.get("allocation", None)
                 evar_type = main_evar.get("type", None)
+                evar_datalayer_path = main_evar.get("datalayer_path", None)
 
             # Get main property if available
             property_id = None
@@ -1343,6 +1342,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 # NEW eVar details
                 evar_allocation=evar_allocation,
                 evar_type=evar_type,
+                evar_datalayer_path=evar_datalayer_path,
                 # Property details
                 property_id=property_id,
                 property_name=property_name
