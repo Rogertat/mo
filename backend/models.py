@@ -198,6 +198,7 @@ class EvarDB(SQLModel, table=True):
     KeyNotes: Optional[str] = Field(default=None, max_length=1000)
     allocation: Optional[str] = Field(default=None, max_length=255)
     type: Optional[str] = Field(default=None, max_length=255)
+    datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
     # Relationships
     dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="evar")
@@ -456,6 +457,7 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     evar_name: Optional[str] = Field(default=None, max_length=255)
     evar_allocation: Optional[str] = Field(default=None, max_length=255)
     evar_type: Optional[str] = Field(default=None, max_length=255)
+    evar_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
     # Property details with foreign key
     property_id: Optional[int] = Field(default=None, foreign_key="properties.id")
