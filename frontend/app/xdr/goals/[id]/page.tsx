@@ -228,29 +228,59 @@ export default function GoalDefinition() {
   }, [projectId])
 
   // New useEffect to fetch saved details on mount
+  // useEffect(() => {
+  //   const fetchCompleteDetails = async () => {
+  //     if (projectId) {
+  //       console.log("Checking if project has details:", projectId);
+        
+  //       // First check if the project has details
+  //       const hasDetails = await checkProjectHasDetails(projectId);
+        
+  //       if (hasDetails) {
+  //         console.log("Project has details, fetching complete details...");
+  //         const result = await getProjectCompleteDetailsAction(projectId)
+  //         console.log("Complete details result:", result);
+          
+  //         if (result.success && result.data) {
+  //           console.log("Fetched saved details:", result.data)
+  //           setCompleteDetails(result.data)
+  //           // Don't set isInitialized here - let the other useEffects handle it
+  //         } else {
+  //           console.log("Failed to fetch saved details.")
+  //           setIsInitialized(true)
+  //         }
+  //       } else {
+  //         console.log("Project does not have details, skipping fetch.")
+  //         setIsInitialized(true)
+  //       }
+  //     }
+  //   }
+  //   fetchCompleteDetails()
+  // }, [projectId])
+
   useEffect(() => {
     const fetchCompleteDetails = async () => {
       if (projectId) {
         console.log("Checking if project has details:", projectId);
         
-        // First check if the project has details
-        const hasDetails = await checkProjectHasDetails(projectId);
-        
-        if (hasDetails) {
-          console.log("Project has details, fetching complete details...");
+        try {
+          // REMOVE the has_details check - directly try to fetch complete details
+          console.log("Attempting to fetch complete details directly...");
           const result = await getProjectCompleteDetailsAction(projectId)
           console.log("Complete details result:", result);
           
-          if (result.success && result.data) {
-            console.log("Fetched saved details:", result.data)
+          if (result.success && result.data && result.data.goals && result.data.goals.length > 0) {
+            console.log("Found saved details:", result.data)
             setCompleteDetails(result.data)
             // Don't set isInitialized here - let the other useEffects handle it
           } else {
-            console.log("Failed to fetch saved details.")
+            console.log("No saved details found or empty goals array")
+            setCompleteDetails(null)
             setIsInitialized(true)
           }
-        } else {
-          console.log("Project does not have details, skipping fetch.")
+        } catch (error) {
+          console.error("Error fetching complete details:", error)
+          setCompleteDetails(null)
           setIsInitialized(true)
         }
       }
