@@ -124,8 +124,12 @@ export class ProjectsApi {
 
   // Delete project
   static async deleteProject(id: number): Promise<{ success: boolean; id: number }> {
-    await ApiClient.delete<{ success: boolean }>(`/projects/${id}`);
-    return { success: true, id };
+    try {
+      const response = await ApiClient.delete<{ success: boolean }>(`/projects/${id}`);
+      return { success: response.success, id };
+    } catch (error) {
+      return { success: false, id };
+    }
   }
 
   // Get project complete details
