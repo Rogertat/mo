@@ -1048,31 +1048,27 @@ export default function GoalDefinition() {
     if (previewKpisData.length === 0) {
       return true;
     }
-
-    // Check if any KPI has insufficient metrics or dimensions
+  
+    // Check if any KPI has insufficient metrics AND dimensions
     for (const kpiData of previewKpisData) {
       const relationships = kpiRelationships[kpiData.kpiId];
-
+      
       if (!relationships) {
         continue; // Skip if no relationships found
       }
-
+  
       // Get metrics and dimensions for this specific KPI
-      const kpiMetrics = relationships.metrics.filter(
-        (m) => m.kpi_id === kpiData.kpiId
-      );
-      const kpiDimensions = relationships.dimensions.filter(
-        (d) => d.kpi_id === kpiData.kpiId
-      );
-
-      // Check if this KPI has less than minimum required metrics or dimensions
-      // (We consider 1 as minimum, so if it has exactly 1, delete would be disabled)
-      if (kpiMetrics.length <= 1 || kpiDimensions.length <= 1) {
-        return true; // Disable download if any KPI has insufficient items
+      const kpiMetrics = relationships.metrics.filter(m => m.kpi_id === kpiData.kpiId);
+      const kpiDimensions = relationships.dimensions.filter(d => d.kpi_id === kpiData.kpiId);
+  
+      // Only disable download if a KPI has BOTH only 1 metric AND only 1 dimension
+      // This means no delete buttons would be functional for that KPI
+      if (kpiMetrics.length <= 1 && kpiDimensions.length <= 1) {
+        return true; // Disable download only if KPI has both insufficient metrics AND dimensions
       }
     }
-
-    return false; // Enable download if all KPIs have sufficient items
+  
+    return false; // Enable download if all KPIs have sufficient items for deletion
   }, [previewKpisData, kpiRelationships]);
 
   function getGoalColorByGoalId(goalId: number) {
@@ -1188,20 +1184,17 @@ export default function GoalDefinition() {
 
   const handleDeleteMetric = (metricId: number, kpiId: number) => {
     // Check if this is the last metric - if so, don't allow deletion
-    const currentMetrics =
-      kpiRelationships[kpiId]?.metrics.filter((m) => m.kpi_id === kpiId) || [];
+    const currentMetrics = kpiRelationships[kpiId]?.metrics.filter(m => m.kpi_id === kpiId) || [];
     if (currentMetrics.length <= 1) {
       return; // Prevent deletion of last metric
     }
-
-    setKpiRelationships((prev) => {
+    
+    setKpiRelationships(prev => {
       const updated = { ...prev };
       if (updated[kpiId]) {
         updated[kpiId] = {
           ...updated[kpiId],
-          metrics: updated[kpiId].metrics.filter(
-            (m) => m.metric_id !== metricId
-          ),
+          metrics: updated[kpiId].metrics.filter(m => m.metric_id !== metricId)
         };
       }
       return updated;
@@ -1242,26 +1235,23 @@ export default function GoalDefinition() {
 
   const handleDeleteDimension = (dimensionId: number, kpiId: number) => {
     // Check if this is the last dimension - if so, don't allow deletion
-    const currentDimensions =
-      kpiRelationships[kpiId]?.dimensions.filter((d) => d.kpi_id === kpiId) ||
-      [];
+    const currentDimensions = kpiRelationships[kpiId]?.dimensions.filter(d => d.kpi_id === kpiId) || [];
     if (currentDimensions.length <= 1) {
       return; // Prevent deletion of last dimension
     }
-
-    setKpiRelationships((prev) => {
+    
+    setKpiRelationships(prev => {
       const updated = { ...prev };
       if (updated[kpiId]) {
         updated[kpiId] = {
           ...updated[kpiId],
-          dimensions: updated[kpiId].dimensions.filter(
-            (d) => d.dimension_id !== dimensionId
-          ),
+          dimensions: updated[kpiId].dimensions.filter(d => d.dimension_id !== dimensionId)
         };
       }
       return updated;
     });
   };
+  
 
   const handleSaveEdit = (updatedList: any[]) => {
     if (!editingItem) return;
@@ -1681,11 +1671,7 @@ export default function GoalDefinition() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      disabled={
-                                        data.metrics.filter(
-                                          (m) => m.kpi_id === data.kpiId
-                                        ).length <= 1
-                                      }
+                                      disabled={data.metrics.filter(m => m.kpi_id === data.kpiId).length <= 1}
                                     >
                                       <Trash2 className="h-3 w-3 text-red-500" />
                                     </Button>
@@ -1814,11 +1800,8 @@ export default function GoalDefinition() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      disabled={
-                                        data.dimensions.filter(
-                                          (d) => d.kpi_id === data.kpiId
-                                        ).length <= 1
-                                      }
+                                            disabled={data.dimensions.filter(d => d.kpi_id === data.kpiId).length <= 1}
+
                                     >
                                       <Trash2 className="h-3 w-3 text-red-500" />
                                     </Button>
