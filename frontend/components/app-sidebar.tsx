@@ -43,6 +43,11 @@ const menuItems = [
   //   url: "/settings",
   //   icon: Settings,
   // },
+  {
+    title: "Settings",
+    url: "http://10.100.21.224:8013/admin/login",
+    icon: Settings,
+  },
 ]
 
 export function AppSidebar() {
@@ -59,7 +64,7 @@ export function AppSidebar() {
           </Button>
           <span className="font-bold text-2xl group-data-[state=collapsed]:hidden">
             <span className="text-secondary">Xelera</span>
-            <span className="text-primary">.ai</span>
+            {/* <span className="text-primary">.ai</span> */}
           </span>
         </div>
       </SidebarHeader>
@@ -74,7 +79,11 @@ export function AppSidebar() {
                     isActive={pathname === item.url}
                     className="data-[active=true]:text-primary"
                   >
-                    <Link href={item.url}>
+                    <Link 
+                      href={item.url}
+                      target={item.url.startsWith('http') ? '_blank' : undefined}
+                      rel={item.url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                    >
                       <item.icon />
                       <span>{item.title}</span>
                     </Link>

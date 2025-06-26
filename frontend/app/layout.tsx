@@ -30,7 +30,10 @@ export default function RootLayout({
 }
 
 export const metadata: Metadata = {
-  title: "Analytics Tag Manager",
-  description: "Web analytics and tag management platform",
-  generator: 'v0.dev'
+  title: "Xelera - Analytics Tag Manager",
+  description: "Xelera - Web analytics and tag management platform",
+  generator: 'v0.dev',
+  icons: {
+    icon: '/xerago-fav-icon.png',
+  },
 }
