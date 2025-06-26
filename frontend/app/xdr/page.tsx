@@ -180,7 +180,7 @@ export default function XDRPage() {
       </div>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Projects Created</CardTitle>
@@ -211,7 +211,7 @@ export default function XDRPage() {
             <p className="text-xs text-muted-foreground">+24 from last month</p>
           </CardContent>
         </Card>
-        <Card>
+        {/* <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">XDR Downloads</CardTitle>
             <Download className="h-7 w-7 text-[rgba(41,44,137,1)]" />
@@ -220,7 +220,7 @@ export default function XDRPage() {
             <div className="text-2xl font-bold">34</div>
             <p className="text-xs text-muted-foreground">+8 from last month</p>
           </CardContent>
-        </Card>
+        </Card> */}
       </div>
 
       {/* Projects List */}

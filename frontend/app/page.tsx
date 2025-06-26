@@ -43,6 +43,8 @@ import { useEffect, useState, useMemo } from "react"
 import { getProjects, getProjectById, type ProjectStage, type ProjectStatus, getDashboardCounts } from "@/app/actions"
 import { Input } from "@/components/ui/input"
 import Link from "next/link"
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ProjectsApi } from '@/lib/api/projects-api'
 
 interface Project {
   id: number
@@ -137,6 +139,11 @@ export default function Dashboard() {
     total_projects: 0,
     total_goals: 0,
   })
+
+  const [projectToDelete, setProjectToDelete] = useState(null);
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -238,6 +245,35 @@ export default function Dashboard() {
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+
+  const handleDeleteProject = (id:any) => {
+    setProjectToDelete(id);
+    setShowDeleteConfirmation(true);
+    // setActiveDropdown(null);
+};
+
+const handleCancelDelete = () => {
+  setShowDeleteConfirmation(false);
+  setProjectToDelete(null);
+};
+
+ // Delete project mutation
+ const deleteProjectMutation = useMutation({
+  mutationFn: ProjectsApi.deleteProject,
+  onSuccess: async () => {
+    const updatedProjects = await getProjects();
+    setProjects(updatedProjects);
+    queryClient.invalidateQueries({ queryKey: ['projects'] });
+  },
+});
+
+const handleConfirmDelete = () => {
+  if (projectToDelete) {
+      deleteProjectMutation.mutate(projectToDelete);
+      setShowDeleteConfirmation(false);
+      setProjectToDelete(null);
+  }
+};
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
@@ -479,12 +515,12 @@ export default function Dashboard() {
                         <Eye className="mr-2 h-4 w-4" />
                         View
                       </Button>
-                      <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
+                      {/* <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
                         <Button variant="ghost" size="sm">
                           <Play className="mr-2 h-4 w-4" />
                           Run
                         </Button>
-                      </Link>
+                      </Link> */}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
@@ -493,19 +529,19 @@ export default function Dashboard() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem>
+                          {/* <DropdownMenuItem>
                             <Edit className="mr-2 h-4 w-4" />
                             Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem>
+                          </DropdownMenuItem> */}
+                          <DropdownMenuItem onClick={() => handleDeleteProject(project.id)}>
                             <Trash2 className="mr-2 h-4 w-4" />
                             Delete
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem>
+                          {/* <DropdownMenuItem>
                             <Download className="mr-2 h-4 w-4" />
                             Download
-                          </DropdownMenuItem>
+                          </DropdownMenuItem> */}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -845,6 +881,32 @@ export default function Dashboard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirmation && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                    <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+                        <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Are you sure you want to delete this project? This action cannot be undone.
+                        </p>
+                        <div className="flex justify-end space-x-2">
+                            <button
+                                onClick={handleCancelDelete}
+                                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
+                            >
+                                Delete
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
     </div>
   )
 }
