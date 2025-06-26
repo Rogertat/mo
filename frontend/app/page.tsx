@@ -45,6 +45,7 @@ import { Input } from "@/components/ui/input"
 import Link from "next/link"
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ProjectsApi } from '@/lib/api/projects-api'
+import { ProjectPagination } from "@/components/project-pagination";
 
 interface Project {
   id: number
@@ -145,6 +146,10 @@ export default function Dashboard() {
 
   const queryClient = useQueryClient();
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects()
@@ -163,11 +168,15 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsWelcomeModalOpen(true)
-    }, 3000) // Open after 3 seconds
-    return () => clearTimeout(timer)
-  }, [])
+    // Only show welcome modal if not already shown in localStorage
+    const hasSeenWelcome = localStorage.getItem('xelera:welcome_shown');
+    if (!hasSeenWelcome) {
+      const timer = setTimeout(() => {
+        setIsWelcomeModalOpen(true);
+      }, 3000); // Open after 3 seconds
+      return () => clearTimeout(timer);
+    }
+  }, []);
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
@@ -195,8 +204,9 @@ export default function Dashboard() {
   }
 
   const handleGetStarted = () => {
-    setIsWelcomeModalOpen(false)
-    setShowTipsCard(true)
+    setIsWelcomeModalOpen(false);
+    setShowTipsCard(true);
+    localStorage.setItem('xelera:welcome_shown', 'true');
   }
 
   const filteredAndSortedProjects = useMemo(() => {
@@ -274,6 +284,22 @@ const handleConfirmDelete = () => {
       setProjectToDelete(null);
   }
 };
+
+  // Calculate paginated projects
+  const paginatedProjects = useMemo(() => {
+    const startIdx = (currentPage - 1) * pageSize;
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
+
+  // Calculate total pages
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+
+  // Reset to first page if filters/search change and current page is out of range
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredAndSortedProjects, totalPages]);
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
@@ -497,7 +523,7 @@ const handleConfirmDelete = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAndSortedProjects.map((project) => (
+              {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium">{project.name}</TableCell>
                   <TableCell>{project.industry}</TableCell>
@@ -551,6 +577,18 @@ const handleConfirmDelete = () => {
             </TableBody>
           </Table>
         </div>
+        {/* Pagination Controls */}
+        <ProjectPagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalCount={filteredAndSortedProjects.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1); // Reset to first page on page size change
+          }}
+        />
       </div>
 
       {/* Project Details Modal */}
@@ -760,16 +798,16 @@ const handleConfirmDelete = () => {
               <div className="flex justify-end space-x-2">
                 {selectedProject.stage === "XDR" && (
                   <>
-                    <Button variant="outline">
+                    {/* <Button variant="outline">
                       <Edit className="mr-2 h-4 w-4" />
                       Edit
-                    </Button>
-                    <Button variant="destructive">
+                    </Button> */}
+                    {/* <Button variant="destructive">
                       <Trash2 className="mr-2 h-4 w-4" />
                       Delete
-                    </Button>
+                    </Button> */}
                     <Link href="/auto-tag">
-                      <Button>Step2 - Auto-Tag</Button>
+                      <Button>Step 2 - Auto-Tag</Button>
                     </Link>
                   </>
                 )}
