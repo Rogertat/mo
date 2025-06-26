@@ -11,15 +11,50 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ProjectsApi, ReferenceDataApi } from "@/lib/api/projects-api"
 import { useEffect, useState } from "react"
 import { useToast } from "@/components/ui/use-toast"
-import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms } from "@/app/actions"
+import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms, getProjects} from "@/app/actions"
 
 // Form validation schema based on backend requirements
+// const formSchema = z.object({
+//   projectName: z.string()
+//     .min(3, "Project name must be at least 3 characters")
+//     .max(100, "Project name must be less than 100 characters")
+//     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
+//     .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces"),
+//   platform: z.string().min(1, "Please select a platform"),
+//   domainUrl: z.string()
+//     .min(1, "Domain URL is required")
+//     .regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/, "Please enter a valid domain URL (eg., www.example.com)")
+//     .refine(val => !val.includes('://'), "Do not include http:// or https://"),
+//   analyticsTool: z.string().min(1, "Please select an analytics tool"),
+//   description: z.string()
+//     .max(200, "Description must be less than 200 characters")
+//     .optional(),
+//   industry: z.string().min(1, "Please select an industry"),
+//   industryId: z.number().optional(),
+//   environment: z.string().min(1, "Please select an environment"),
+// })
 const formSchema = z.object({
   projectName: z.string()
     .min(3, "Project name must be at least 3 characters")
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-    .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces"),
+    .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces")
+    .refine(async (name) => {
+      if (!name || name.trim() === '') return false;
+      
+      try {
+        const existingProjects = await getProjects();
+        const nameExists = existingProjects.some(
+          project => project.name.toLowerCase().trim() === name.toLowerCase().trim()
+        );
+        return !nameExists; // Return true if name doesn't exist (valid), false if exists (invalid)
+      } catch (error) {
+        console.error('Error validating project name:', error);
+        return false;
+      }
+    }, {
+      message: "A project with this name already exists. Please choose a different name.",
+    }),
   platform: z.string().min(1, "Please select a platform"),
   domainUrl: z.string()
     .min(1, "Domain URL is required")
