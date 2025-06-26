@@ -412,9 +412,9 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 
                 # Update timestamps
                 if hasattr(existing_config, "updated_at"):
-                    existing_config.updated_at = datetime.now()
+                    existing_config.updated_at = datetime.utcnow()
                 elif hasattr(existing_config, "updated_date"):
-                    existing_config.updated_date = datetime.now()
+                    existing_config.updated_date = datetime.utcnow()
                 
                 db.add(existing_config)
                 db.commit()
@@ -529,7 +529,7 @@ def create_autotag_with_property_update(
             # Update existing configuration with new property_id
             for field, value in autotag_data.dict(exclude_unset=True).items():
                 setattr(existing_autotag, field, value)
-            existing_autotag.updated_date = datetime.utcnow()
+            existing_autotag.updated_at = datetime.utcnow()
             
             db.add(existing_autotag)
             db.commit()
@@ -578,7 +578,7 @@ def get_autotag_configs(
             statement = statement.where(AutotagDB.is_active == is_active)
         
         # Apply pagination and ordering
-        statement = statement.order_by(desc(AutotagDB.created_date)).offset(skip).limit(limit)
+        statement = statement.order_by(desc(AutotagDB.created_at)).offset(skip).limit(limit)
         
         autotag_configs = db.exec(statement).all()
         return autotag_configs
@@ -617,9 +617,9 @@ def update_autotag_config(
         for field, value in update_data.items():
             setattr(autotag, field, value)
         
-        # Update the updated_date
+        # Update the updated_at
         from datetime import datetime
-        autotag.updated_date = datetime.utcnow()
+        autotag.updated_at = datetime.utcnow()
         
         db.add(autotag)
         db.commit()
@@ -670,7 +670,7 @@ def get_autotag_configs_by_project(
         if is_active is not None:
             statement = statement.where(AutotagDB.is_active == is_active)
         
-        statement = statement.order_by(desc(AutotagDB.created_date))
+        statement = statement.order_by(desc(AutotagDB.created_at))
         
         autotag_configs = db.exec(statement).all()
         return autotag_configs 
@@ -694,9 +694,9 @@ def update_autotag_status(
         
         autotag.is_active = is_active
         
-        # Update the updated_date
+        # Update the updated_at
         from datetime import datetime
-        autotag.updated_date = datetime.utcnow()
+        autotag.updated_at = datetime.utcnow()
         
         db.add(autotag)
         db.commit()
@@ -1526,21 +1526,160 @@ async def create_extensions_background(
 
 @router.get("/extensions/progress/{task_id}", response_model=ExtensionProgressUpdate)
 async def get_extension_progress(task_id: str):
-    """Get progress of background extension creation"""
-    
+    """Get the progress of a background extension creation task"""
     if task_id not in background_tasks_progress:
         raise HTTPException(status_code=404, detail="Task not found")
     
     progress_data = background_tasks_progress[task_id]
-    
-    return ExtensionProgressUpdate(
-        task_id=task_id,
-        current_step=progress_data["current_step"],
-        total_steps=progress_data["total_steps"],
-        current_extension=progress_data["current_extension"],
-        status=progress_data["status"],
-        analytics_extension_id=progress_data["analytics_extension_id"],
-        plugins_extension_id=progress_data["plugins_extension_id"],
-        datalayer_extension_id=progress_data["datalayer_extension_id"],
-        error_message=progress_data["error_message"]
-    )
+    return ExtensionProgressUpdate(**progress_data)
+
+@router.post("/migrate/add-columns", response_model=Dict)
+async def run_autotag_migration(db: Session = Depends(get_db)):
+    """Run the autotag table migration to add missing columns"""
+    try:
+        logger.info("Starting autotag table migration...")
+        
+        # Import required modules
+        from sqlalchemy import text
+        import json
+        
+        migration_results = []
+        
+        # Check and add missing columns
+        columns_to_add = [
+            {
+                "name": "name",
+                "sql": "ALTER TABLE autotag ADD COLUMN name VARCHAR(255) NOT NULL DEFAULT 'Auto-Tag Configuration'",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'name'"
+            },
+            {
+                "name": "description", 
+                "sql": "ALTER TABLE autotag ADD COLUMN description TEXT",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'description'"
+            },
+            {
+                "name": "created_at",
+                "sql": "ALTER TABLE autotag ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'created_at'"
+            },
+            {
+                "name": "updated_at",
+                "sql": "ALTER TABLE autotag ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'updated_at'"
+            },
+            {
+                "name": "extension_id",
+                "sql": "ALTER TABLE autotag ADD COLUMN extension_id VARCHAR(255)",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'extension_id'"
+            }
+        ]
+        
+        for column in columns_to_add:
+            try:
+                # Check if column exists
+                result = db.execute(text(column["check"]))
+                exists = result.fetchone() is not None
+                
+                if not exists:
+                    logger.info(f"Adding column '{column['name']}' to autotag table")
+                    db.execute(text(column["sql"]))
+                    migration_results.append({
+                        "column": column["name"],
+                        "action": "added",
+                        "success": True
+                    })
+                else:
+                    logger.info(f"Column '{column['name']}' already exists")
+                    migration_results.append({
+                        "column": column["name"],
+                        "action": "skipped (already exists)",
+                        "success": True
+                    })
+            except Exception as e:
+                logger.error(f"Error adding column '{column['name']}': {str(e)}")
+                migration_results.append({
+                    "column": column["name"],
+                    "action": "failed",
+                    "success": False,
+                    "error": str(e)
+                })
+        
+        # Update existing records with default names if name column was added
+        try:
+            name_added = any(r["column"] == "name" and r["action"] == "added" for r in migration_results)
+            if name_added:
+                logger.info("Updating existing records with default names")
+                update_result = db.execute(text("""
+                    UPDATE autotag 
+                    SET name = CONCAT('Auto-Tag Configuration for Project ', project_id) 
+                    WHERE name = 'Auto-Tag Configuration'
+                """))
+                migration_results.append({
+                    "column": "name_updates",
+                    "action": f"updated {update_result.rowcount} existing records",
+                    "success": True
+                })
+        except Exception as e:
+            logger.error(f"Error updating existing record names: {str(e)}")
+            migration_results.append({
+                "column": "name_updates",
+                "action": "failed",
+                "success": False,
+                "error": str(e)
+            })
+        
+        # Migrate data from old columns to new columns
+        try:
+            # Check if old columns exist and copy data
+            old_created_result = db.execute(text("SHOW COLUMNS FROM autotag LIKE 'created_date'"))
+            if old_created_result.fetchone():
+                logger.info("Migrating data from created_date to created_at")
+                db.execute(text("UPDATE autotag SET created_at = created_date WHERE created_at IS NULL"))
+                migration_results.append({
+                    "column": "created_date_migration",
+                    "action": "data migrated to created_at",
+                    "success": True
+                })
+            
+            old_updated_result = db.execute(text("SHOW COLUMNS FROM autotag LIKE 'updated_date'"))
+            if old_updated_result.fetchone():
+                logger.info("Migrating data from updated_date to updated_at")
+                db.execute(text("UPDATE autotag SET updated_at = updated_date WHERE updated_at IS NULL"))
+                migration_results.append({
+                    "column": "updated_date_migration", 
+                    "action": "data migrated to updated_at",
+                    "success": True
+                })
+        except Exception as e:
+            logger.error(f"Error migrating timestamp data: {str(e)}")
+            migration_results.append({
+                "column": "timestamp_migration",
+                "action": "failed",
+                "success": False,
+                "error": str(e)
+            })
+        
+        # Commit all changes
+        db.commit()
+        
+        successful_operations = sum(1 for r in migration_results if r["success"])
+        total_operations = len(migration_results)
+        
+        logger.info(f"Migration completed: {successful_operations}/{total_operations} operations successful")
+        
+        return {
+            "message": "Autotag table migration completed",
+            "success": successful_operations == total_operations,
+            "operations_completed": successful_operations,
+            "total_operations": total_operations,
+            "details": migration_results,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Migration failed: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Migration failed: {str(e)}"
+        )
