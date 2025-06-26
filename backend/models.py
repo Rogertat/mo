@@ -534,7 +534,19 @@ class AutotagDB(SQLModel, table=True):
     description: Optional[str] = Field(default=None)
     is_active: bool = Field(default=True)
     
+    # Adobe Authentication fields
+    ims: Optional[str] = Field(default=None, max_length=255)
+    client_id: Optional[str] = Field(default=None, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=255)
+    scopes: Optional[str] = Field(default=None, max_length=1000)
+    
+    # Report Suite configuration
+    report_suite_dev: Optional[str] = Field(default=None, max_length=255)
+    report_suite_staging: Optional[str] = Field(default=None, max_length=255)
+    report_suite_prod: Optional[str] = Field(default=None, max_length=255)
+    
     # Extension IDs
+    extension_id: Optional[str] = Field(default=None)
     analytics_extension_id: Optional[str] = Field(default=None)
     plugins_extension_id: Optional[str] = Field(default=None)
     datalayer_extension_id: Optional[str] = Field(default=None)
@@ -546,7 +558,6 @@ class AutotagDB(SQLModel, table=True):
     # Session data
     report_suites: Optional[str] = Field(default=None)  # JSON string
     bearer_token: Optional[str] = Field(default=None)
-    client_id: Optional[str] = Field(default=None)
     org_id: Optional[str] = Field(default=None)
     
     # Process tracking

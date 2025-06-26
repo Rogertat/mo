@@ -1798,18 +1798,21 @@ async def adobe_aep_health():
     return {
         "service": "Adobe AEP Integration API",
         "status": "healthy",
-        "version": "2.0.0",
+        "version": "3.0.0",
         "features": [
             "Property Management",
             "Extension Management", 
             "Rule Management",
+            "Data Element Management",
             "OAuth Token Management with Dynamic Parameters",
             "Client-Side Parameter Support",
             "Automated Workflows",
             "Batch Processing",
             "Retry Logic",
             "Enhanced Logging",
-            "Autotag Configuration Integration"
+            "Autotag Configuration Integration",
+            "Template-based Creation",
+            "Bulk Operations"
         ],
         "main_endpoints": {
             "dynamic_auth": "/api/adobe/auth/token/dynamic",
@@ -1820,6 +1823,8 @@ async def adobe_aep_health():
             "properties": "/api/adobe/properties",
             "extensions": "/api/adobe/properties/{property_id}/extensions",
             "extension_templates": "/api/adobe/extensions/templates",
+            "data_elements": "/api/adobe/properties/{property_id}/data-elements",
+            "data_element_templates": "/api/adobe/data-elements/templates",
             "rules": "/api/adobe/properties/{property_id}/rules",
             "rules_dynamic": "/api/adobe/properties/{property_id}/rules/dynamic",
             "rules_simple": "/api/adobe/properties/{property_id}/rules/simple",
@@ -1847,16 +1852,40 @@ async def adobe_aep_health():
             "POST /api/adobe/properties/{property_id}/extensions/batch - Create multiple extensions",
             "POST /api/adobe/properties/{property_id}/extensions/all - Create default extensions"
         ],
+        "data_element_management": [
+            "GET /api/adobe/data-elements/templates - Get all data element templates",
+            "GET /api/adobe/data-elements/templates/category/{category} - Get templates by category",
+            "GET /api/adobe/data-elements/templates/extension/{extension_type} - Get templates by extension type",
+            "GET /api/adobe/properties/{property_id}/data-elements - Get property data elements",
+            "POST /api/adobe/properties/{property_id}/data-elements - Create single data element (autotag)",
+            "POST /api/adobe/properties/{property_id}/data-elements/adobe-format - Create data element (Adobe format)",
+            "POST /api/adobe/properties/{property_id}/data-elements/dynamic - Create data element (dynamic credentials)",
+            "POST /api/adobe/properties/{property_id}/data-elements/batch - Create multiple data elements (autotag)",
+            "POST /api/adobe/properties/{property_id}/data-elements/batch-dynamic - Create multiple data elements (dynamic)",
+            "POST /api/adobe/properties/{property_id}/data-elements/from-template/{template_key} - Create from template"
+        ],
         "rule_management": [
             "POST /api/adobe/properties/{property_id}/rules - Create rule with autotag config",
             "POST /api/adobe/properties/{property_id}/rules/dynamic - Create rule with dynamic credentials",
             "POST /api/adobe/properties/{property_id}/rules/simple - Create rule with credentials in body",
             "POST /api/adobe/properties/{property_id}/rules/fallback - Super flexible rule creation (JSON, form, headers)"
         ],
+        "templates_and_utilities": [
+            "GET /api/adobe/data-elements/templates - Available data element templates",
+            "GET /api/adobe/extensions/templates - Available extension templates",
+            "Categories: datalayer, page_info, analytics",
+            "Extension Types: adobe_client_data_layer, core, common_analytics_plugins"
+        ],
+        "bulk_operations": [
+            "POST /api/adobe/properties/{property_id}/data-elements/batch - Bulk data element creation",
+            "POST /api/adobe/properties/{property_id}/data-elements/batch-dynamic - Bulk data element creation (dynamic)",
+            "POST /api/adobe/properties/{property_id}/extensions/batch - Bulk extension creation",
+            "Support for 6+ data elements in single request"
+        ],
         "logging": [
             "GET /api/adobe/logs/recent - Get recent system logs"
         ],
-        "message": "Adobe AEP API Integration with comprehensive property and extension management using autotag configurations"
+        "message": "Adobe AEP API Integration with comprehensive property, extension, data element, and rule management using autotag configurations and dynamic credentials. Full support for bulk operations and template-based creation."
     } 
 
 class AdobeAuthRequest(BaseModel):
@@ -2236,3 +2265,1006 @@ async def create_rule_fallback(
     except Exception as e:
         logger.error(f"Error creating rule: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+# =============================================================================
+# DATA ELEMENT MODELS AND SERVICES
+# =============================================================================
+
+# Data Element Models
+class DataElementAttributes(BaseModel):
+    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID for the data element")
+    name: str = Field(..., description="Name of the data element")
+    settings: str = Field(..., description="JSON string containing data element settings")
+    enabled: bool = Field(default=True, description="Whether the data element is enabled")
+    clean_text: bool = Field(default=False, description="Whether to clean text")
+    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
+    default_value: Optional[str] = Field(None, description="Default value for the data element")
+    storage_duration: Optional[str] = Field(None, description="Storage duration")
+
+class DataElementRelationshipExtension(BaseModel):
+    id: str = Field(..., description="Extension ID")
+    type: str = Field(default="extensions", description="Type should be extensions")
+
+class DataElementRelationships(BaseModel):
+    extension: Dict[str, DataElementRelationshipExtension] = Field(..., description="Extension relationship")
+
+class DataElementRequest(BaseModel):
+    attributes: DataElementAttributes
+    relationships: DataElementRelationships
+    type: str = Field(default="data_elements", description="Type should be data_elements")
+
+class DataElementData(BaseModel):
+    data: DataElementRequest
+
+# Simplified Data Element Request Models
+class SimpleDataElementRequest(BaseModel):
+    name: str = Field(..., description="Name of the data element")
+    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
+    settings: str = Field(..., description="JSON string containing settings")
+    extension_id: str = Field(..., description="Extension ID to link to")
+    enabled: bool = Field(default=True, description="Whether the data element is enabled")
+    clean_text: bool = Field(default=False, description="Whether to clean text")
+    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
+    default_value: Optional[str] = Field(None, description="Default value")
+    storage_duration: Optional[str] = Field(None, description="Storage duration")
+
+# Dynamic Data Element Request with Credentials
+class DynamicDataElementRequest(BaseModel):
+    # Adobe credentials
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    
+    # Data element details
+    name: str = Field(..., description="Name of the data element")
+    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
+    settings: str = Field(..., description="JSON string containing settings")
+    extension_id: str = Field(..., description="Extension ID to link to")
+    enabled: bool = Field(default=True, description="Whether the data element is enabled")
+    clean_text: bool = Field(default=False, description="Whether to clean text")
+    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
+    default_value: Optional[str] = Field(None, description="Default value")
+    storage_duration: Optional[str] = Field(None, description="Storage duration")
+    
+    @validator('bearer_token')
+    def validate_bearer_token(cls, v):
+        if not v.strip():
+            raise ValueError('Bearer token cannot be empty')
+        return v.replace('Bearer ', '').strip()
+    
+    @validator('ims_org')
+    def validate_ims_org(cls, v):
+        if not v.strip():
+            raise ValueError('IMS Organization ID cannot be empty')
+        return v.strip()
+
+# Bulk Data Element Creation Models
+class BulkDataElementItem(BaseModel):
+    name: str = Field(..., description="Name of the data element")
+    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
+    settings: str = Field(..., description="JSON string containing settings")
+    extension_id: str = Field(..., description="Extension ID to link to")
+    enabled: bool = Field(default=True, description="Whether the data element is enabled")
+    clean_text: bool = Field(default=False, description="Whether to clean text")
+    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
+    default_value: Optional[str] = Field(None, description="Default value")
+    storage_duration: Optional[str] = Field(None, description="Storage duration")
+
+class BulkDataElementRequest(BaseModel):
+    data_elements: List[BulkDataElementItem] = Field(..., description="List of data elements to create")
+    autotag_config_id: int = Field(..., description="Autotag configuration ID to use")
+
+class BulkDataElementDynamicRequest(BaseModel):
+    # Adobe credentials
+    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
+    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    
+    # Data elements list
+    data_elements: List[BulkDataElementItem] = Field(..., description="List of data elements to create")
+    
+    @validator('bearer_token')
+    def validate_bearer_token(cls, v):
+        if not v.strip():
+            raise ValueError('Bearer token cannot be empty')
+        return v.replace('Bearer ', '').strip()
+
+# Data Element Creation Result Models
+class DataElementCreationResult(BaseModel):
+    data_element_name: str
+    data_element_id: Optional[str] = None
+    extension_id: str
+    success: bool
+    error_message: Optional[str] = None
+
+class BulkDataElementResponse(BaseModel):
+    property_id: str
+    total_requested: int
+    successful: int
+    failed: int
+    results: List[DataElementCreationResult]
+    success: bool
+
+# Predefined Data Element Templates
+class DataElementTemplate(BaseModel):
+    name: str
+    delegate_descriptor_id: str
+    settings: str
+    description: str
+    extension_type: str  # Which extension this belongs to
+    category: str  # e.g., "datalayer", "page_info", "analytics"
+
+class AdobeDataElementService:
+    # Comprehensive data element templates based on your cURL examples
+    DATA_ELEMENT_TEMPLATES = {
+        # Adobe Client Data Layer Templates
+        "datalayer_computed_state": DataElementTemplate(
+            name="Data Layer - Computed State",
+            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            settings='{"path":"form.name"}',
+            description="Adobe Client Data Layer computed state data element",
+            extension_type="adobe_client_data_layer",
+            category="datalayer"
+        ),
+        "datalayer_form_name": DataElementTemplate(
+            name="Form Name",
+            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            settings='{"path":"form.name"}',
+            description="Form name from data layer",
+            extension_type="adobe_client_data_layer",
+            category="datalayer"
+        ),
+        "datalayer_page_name": DataElementTemplate(
+            name="Page Name",
+            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            settings='{"path":"page.name"}',
+            description="Page name from data layer",
+            extension_type="adobe_client_data_layer",
+            category="datalayer"
+        ),
+        "datalayer_user_id": DataElementTemplate(
+            name="User ID",
+            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            settings='{"path":"user.id"}',
+            description="User ID from data layer",
+            extension_type="adobe_client_data_layer",
+            category="datalayer"
+        ),
+        
+        # Core Extension Templates (Page Info)
+        "page_info_url": DataElementTemplate(
+            name="Page Info - URL",
+            delegate_descriptor_id="core::dataElements::page-info",
+            settings='{"attribute":"url"}',
+            description="Current page URL",
+            extension_type="core",
+            category="page_info"
+        ),
+        "page_info_hostname": DataElementTemplate(
+            name="Page Info - Hostname",
+            delegate_descriptor_id="core::dataElements::page-info",
+            settings='{"attribute":"hostname"}',
+            description="Current page hostname",
+            extension_type="core",
+            category="page_info"
+        ),
+        "page_info_pathname": DataElementTemplate(
+            name="Page Info - Pathname",
+            delegate_descriptor_id="core::dataElements::page-info",
+            settings='{"attribute":"pathname"}',
+            description="Current page pathname",
+            extension_type="core",
+            category="page_info"
+        ),
+        "page_info_protocol": DataElementTemplate(
+            name="Page Info - Protocol",
+            delegate_descriptor_id="core::dataElements::page-info",
+            settings='{"attribute":"protocol"}',
+            description="Current page protocol",
+            extension_type="core",
+            category="page_info"
+        ),
+        "page_info_title": DataElementTemplate(
+            name="Page Info - Title",
+            delegate_descriptor_id="core::dataElements::page-info",
+            settings='{"attribute":"title"}',
+            description="Current page title",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # Query String Parameter
+        "query_param": DataElementTemplate(
+            name="Query Parameter",
+            delegate_descriptor_id="core::dataElements::query-string-parameter",
+            settings='{"name":"utm_source","caseInsensitive":true}',
+            description="Query string parameter value",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # Cookie
+        "cookie": DataElementTemplate(
+            name="Cookie",
+            delegate_descriptor_id="core::dataElements::cookie",
+            settings='{"name":"sessionId"}',
+            description="Cookie value",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # Local Storage
+        "local_storage": DataElementTemplate(
+            name="Local Storage",
+            delegate_descriptor_id="core::dataElements::local-storage",
+            settings='{"name":"userPreferences"}',
+            description="Local storage value",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # Session Storage
+        "session_storage": DataElementTemplate(
+            name="Session Storage",
+            delegate_descriptor_id="core::dataElements::session-storage",
+            settings='{"name":"sessionData"}',
+            description="Session storage value",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # JavaScript Variable
+        "javascript_variable": DataElementTemplate(
+            name="JavaScript Variable",
+            delegate_descriptor_id="core::dataElements::javascript-variable",
+            settings='{"path":"window.dataLayer"}',
+            description="JavaScript variable value",
+            extension_type="core",
+            category="page_info"
+        ),
+        
+        # Custom Code
+        "custom_code": DataElementTemplate(
+            name="Custom Code",
+            delegate_descriptor_id="core::dataElements::custom-code",
+            settings='{"source":"return document.title;","language":"javascript"}',
+            description="Custom JavaScript code",
+            extension_type="core",
+            category="page_info"
+        )
+    }
+    
+    @staticmethod
+    def get_data_element_templates() -> Dict[str, DataElementTemplate]:
+        """Get all available data element templates"""
+        return AdobeDataElementService.DATA_ELEMENT_TEMPLATES
+    
+    @staticmethod
+    def get_templates_by_category(category: str) -> Dict[str, DataElementTemplate]:
+        """Get templates filtered by category"""
+        return {
+            key: template for key, template in AdobeDataElementService.DATA_ELEMENT_TEMPLATES.items()
+            if template.category == category
+        }
+    
+    @staticmethod
+    def get_templates_by_extension_type(extension_type: str) -> Dict[str, DataElementTemplate]:
+        """Get templates filtered by extension type"""
+        return {
+            key: template for key, template in AdobeDataElementService.DATA_ELEMENT_TEMPLATES.items()
+            if template.extension_type == extension_type
+        }
+    
+    @staticmethod
+    async def create_data_element(
+        property_id: str,
+        data_element_request: SimpleDataElementRequest,
+        autotag_config: AutotagDB
+    ) -> DataElementCreationResult:
+        """Create a single data element for a property using autotag configuration"""
+        logger.info(f"🔧 Creating data element: {data_element_request.name} for property: {property_id}")
+        
+        try:
+            access_token = await AdobeAuthService.get_access_token(autotag_config)
+            
+            # Build the data element payload
+            data_element_data = {
+                "data": {
+                    "type": "data_elements",
+                    "attributes": {
+                        "delegate_descriptor_id": data_element_request.delegate_descriptor_id,
+                        "name": data_element_request.name,
+                        "settings": data_element_request.settings,
+                        "enabled": data_element_request.enabled,
+                        "clean_text": data_element_request.clean_text,
+                        "force_lowercase": data_element_request.force_lowercase
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": data_element_request.extension_id,
+                                "type": "extensions"
+                            }
+                        }
+                    }
+                }
+            }
+            
+            # Add optional attributes if provided
+            if data_element_request.default_value is not None:
+                data_element_data["data"]["attributes"]["default_value"] = data_element_request.default_value
+            
+            if data_element_request.storage_duration is not None:
+                data_element_data["data"]["attributes"]["storage_duration"] = data_element_request.storage_duration
+            
+            headers = {
+                "Accept": "application/vnd.api+json;revision=1",
+                "Content-Type": "application/vnd.api+json",
+                "Authorization": f"Bearer {access_token}",
+                "X-Api-Key": autotag_config.client_id,
+                "X-Gw-Ims-Org-Id": autotag_config.ims
+            }
+            
+            url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
+            
+            logger.info(f"📋 Data Element Details:")
+            logger.info(f"   - Name: {data_element_request.name}")
+            logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
+            logger.info(f"   - Extension ID: {data_element_request.extension_id}")
+            logger.info(f"   - Settings: {data_element_request.settings}")
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    url,
+                    json=data_element_data,
+                    headers=headers
+                )
+                
+                if response.status_code in [200, 201]:
+                    response_data = response.json()
+                    data_element_id = response_data.get("data", {}).get("id")
+                    data_element_name = response_data.get("data", {}).get("attributes", {}).get("name")
+                    created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
+                    
+                    # ✅ LOG CREATION FOR DATA ELEMENTS
+                    AdobeDataElementService._log_data_element_creation(
+                        data_element_request.name, data_element_id, data_element_request.delegate_descriptor_id,
+                        created_at, property_id, data_element_request.extension_id, data_element_request.settings
+                    )
+                    
+                    return DataElementCreationResult(
+                        data_element_name=data_element_request.name,
+                        data_element_id=data_element_id,
+                        extension_id=data_element_request.extension_id,
+                        success=True
+                    )
+                else:
+                    logger.error(f"❌ Data element creation failed - Status: {response.status_code}, Response: {response.text}")
+                    return DataElementCreationResult(
+                        data_element_name=data_element_request.name,
+                        extension_id=data_element_request.extension_id,
+                        success=False,
+                        error_message=f"Data element creation failed: {response.status_code} - {response.text}"
+                    )
+                    
+        except Exception as e:
+            logger.error(f"❌ Data element creation exception: {str(e)}")
+            return DataElementCreationResult(
+                data_element_name=data_element_request.name,
+                extension_id=data_element_request.extension_id,
+                success=False,
+                error_message=f"Exception occurred: {str(e)}"
+            )
+    
+    @staticmethod
+    async def create_data_element_dynamic(
+        property_id: str,
+        data_element_request: DynamicDataElementRequest
+    ) -> DataElementCreationResult:
+        """Create a single data element for a property using dynamic credentials"""
+        logger.info(f"🔧 Creating data element (dynamic): {data_element_request.name} for property: {property_id}")
+        
+        try:
+            # Build the data element payload
+            data_element_data = {
+                "data": {
+                    "type": "data_elements",
+                    "attributes": {
+                        "delegate_descriptor_id": data_element_request.delegate_descriptor_id,
+                        "name": data_element_request.name,
+                        "settings": data_element_request.settings,
+                        "enabled": data_element_request.enabled,
+                        "clean_text": data_element_request.clean_text,
+                        "force_lowercase": data_element_request.force_lowercase
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": data_element_request.extension_id,
+                                "type": "extensions"
+                            }
+                        }
+                    }
+                }
+            }
+            
+            # Add optional attributes if provided
+            if data_element_request.default_value is not None:
+                data_element_data["data"]["attributes"]["default_value"] = data_element_request.default_value
+            
+            if data_element_request.storage_duration is not None:
+                data_element_data["data"]["attributes"]["storage_duration"] = data_element_request.storage_duration
+            
+            headers = {
+                "Accept": "application/vnd.api+json;revision=1",
+                "Content-Type": "application/vnd.api+json",
+                "Authorization": f"Bearer {data_element_request.bearer_token}",
+                "X-Api-Key": data_element_request.api_key,
+                "X-Gw-Ims-Org-Id": data_element_request.ims_org
+            }
+            
+            url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
+            
+            logger.info(f"📋 Data Element Details (Dynamic):")
+            logger.info(f"   - Name: {data_element_request.name}")
+            logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
+            logger.info(f"   - Extension ID: {data_element_request.extension_id}")
+            logger.info(f"   - Settings: {data_element_request.settings}")
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    url,
+                    json=data_element_data,
+                    headers=headers
+                )
+                
+                if response.status_code in [200, 201]:
+                    response_data = response.json()
+                    data_element_id = response_data.get("data", {}).get("id")
+                    data_element_name = response_data.get("data", {}).get("attributes", {}).get("name")
+                    created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
+                    
+                    # ✅ LOG CREATION FOR DATA ELEMENTS (Dynamic)
+                    AdobeDataElementService._log_data_element_creation(
+                        data_element_request.name, data_element_id, data_element_request.delegate_descriptor_id,
+                        created_at, property_id, data_element_request.extension_id, data_element_request.settings
+                    )
+                    
+                    return DataElementCreationResult(
+                        data_element_name=data_element_request.name,
+                        data_element_id=data_element_id,
+                        extension_id=data_element_request.extension_id,
+                        success=True
+                    )
+                else:
+                    logger.error(f"❌ Data element creation failed - Status: {response.status_code}, Response: {response.text}")
+                    return DataElementCreationResult(
+                        data_element_name=data_element_request.name,
+                        extension_id=data_element_request.extension_id,
+                        success=False,
+                        error_message=f"Data element creation failed: {response.status_code} - {response.text}"
+                    )
+                    
+        except Exception as e:
+            logger.error(f"❌ Data element creation exception: {str(e)}")
+            return DataElementCreationResult(
+                data_element_name=data_element_request.name,
+                extension_id=data_element_request.extension_id,
+                success=False,
+                error_message=f"Exception occurred: {str(e)}"
+            )
+    
+    @staticmethod
+    async def create_data_elements_batch(
+        property_id: str,
+        data_elements: List[BulkDataElementItem],
+        autotag_config: AutotagDB
+    ) -> List[DataElementCreationResult]:
+        """Create multiple data elements for a property sequentially"""
+        logger.info("=" * 80)
+        logger.info("🚀 STARTING BATCH DATA ELEMENT CREATION")
+        logger.info("=" * 80)
+        logger.info(f"🏠 Property ID: {property_id}")
+        logger.info(f"🔧 Data elements to create: {len(data_elements)}")
+        logger.info("=" * 80)
+        
+        results = []
+        
+        for i, data_element_item in enumerate(data_elements, 1):
+            logger.info(f"🔄 Creating data element {i}/{len(data_elements)}: {data_element_item.name}")
+            
+            # Convert to SimpleDataElementRequest
+            simple_request = SimpleDataElementRequest(
+                name=data_element_item.name,
+                delegate_descriptor_id=data_element_item.delegate_descriptor_id,
+                settings=data_element_item.settings,
+                extension_id=data_element_item.extension_id,
+                enabled=data_element_item.enabled,
+                clean_text=data_element_item.clean_text,
+                force_lowercase=data_element_item.force_lowercase,
+                default_value=data_element_item.default_value,
+                storage_duration=data_element_item.storage_duration
+            )
+            
+            result = await AdobeDataElementService.create_data_element(property_id, simple_request, autotag_config)
+            results.append(result)
+            
+            if result.success:
+                logger.info(f"✅ Data element {i} created successfully: {result.data_element_id}")
+            else:
+                logger.error(f"❌ Data element {i} failed: {result.error_message}")
+            
+            # Add a small delay between requests to avoid rate limiting
+            await asyncio.sleep(0.5)
+        
+        # Summary log
+        successful = [r for r in results if r.success]
+        failed = [r for r in results if not r.success]
+        
+        logger.info("=" * 80)
+        logger.info("📊 BATCH DATA ELEMENT CREATION SUMMARY")
+        logger.info("=" * 80)
+        logger.info(f"✅ Successful: {len(successful)}")
+        logger.info(f"❌ Failed: {len(failed)}")
+        logger.info(f"📈 Success Rate: {(len(successful)/len(data_elements)*100):.1f}%")
+        
+        if successful:
+            logger.info("✅ Successfully created data elements:")
+            for result in successful:
+                logger.info(f"   - {result.data_element_name} ({result.data_element_id})")
+        
+        if failed:
+            logger.error("❌ Failed data elements:")
+            for result in failed:
+                logger.error(f"   - {result.data_element_name}: {result.error_message}")
+        
+        logger.info("=" * 80)
+        
+        return results
+    
+    @staticmethod
+    async def create_data_elements_batch_dynamic(
+        property_id: str,
+        data_elements: List[BulkDataElementItem],
+        bearer_token: str,
+        api_key: str,
+        ims_org: str
+    ) -> List[DataElementCreationResult]:
+        """Create multiple data elements for a property using dynamic credentials"""
+        logger.info("=" * 80)
+        logger.info("🚀 STARTING BATCH DATA ELEMENT CREATION (DYNAMIC)")
+        logger.info("=" * 80)
+        logger.info(f"🏠 Property ID: {property_id}")
+        logger.info(f"🔧 Data elements to create: {len(data_elements)}")
+        logger.info(f"🔑 API Key: {api_key}")
+        logger.info(f"🏛️ IMS Org: {ims_org}")
+        logger.info("=" * 80)
+        
+        results = []
+        
+        for i, data_element_item in enumerate(data_elements, 1):
+            logger.info(f"🔄 Creating data element {i}/{len(data_elements)}: {data_element_item.name}")
+            
+            # Convert to DynamicDataElementRequest
+            dynamic_request = DynamicDataElementRequest(
+                bearer_token=bearer_token,
+                api_key=api_key,
+                ims_org=ims_org,
+                name=data_element_item.name,
+                delegate_descriptor_id=data_element_item.delegate_descriptor_id,
+                settings=data_element_item.settings,
+                extension_id=data_element_item.extension_id,
+                enabled=data_element_item.enabled,
+                clean_text=data_element_item.clean_text,
+                force_lowercase=data_element_item.force_lowercase,
+                default_value=data_element_item.default_value,
+                storage_duration=data_element_item.storage_duration
+            )
+            
+            result = await AdobeDataElementService.create_data_element_dynamic(property_id, dynamic_request)
+            results.append(result)
+            
+            if result.success:
+                logger.info(f"✅ Data element {i} created successfully: {result.data_element_id}")
+            else:
+                logger.error(f"❌ Data element {i} failed: {result.error_message}")
+            
+            # Add a small delay between requests to avoid rate limiting
+            await asyncio.sleep(0.5)
+        
+        # Summary log
+        successful = [r for r in results if r.success]
+        failed = [r for r in results if not r.success]
+        
+        logger.info("=" * 80)
+        logger.info("📊 BATCH DATA ELEMENT CREATION SUMMARY (DYNAMIC)")
+        logger.info("=" * 80)
+        logger.info(f"✅ Successful: {len(successful)}")
+        logger.info(f"❌ Failed: {len(failed)}")
+        logger.info(f"📈 Success Rate: {(len(successful)/len(data_elements)*100):.1f}%")
+        
+        if successful:
+            logger.info("✅ Successfully created data elements:")
+            for result in successful:
+                logger.info(f"   - {result.data_element_name} ({result.data_element_id})")
+        
+        if failed:
+            logger.error("❌ Failed data elements:")
+            for result in failed:
+                logger.error(f"   - {result.data_element_name}: {result.error_message}")
+        
+        logger.info("=" * 80)
+        
+        return results
+    
+    @staticmethod
+    def _log_data_element_creation(
+        data_element_name: str, data_element_id: str, delegate_descriptor_id: str,
+        created_at: str, property_id: str, extension_id: str, settings: str
+    ):
+        """Log data element creation details"""
+        logger.info("=" * 80)
+        logger.info("🔧 CREATE NEW DATA ELEMENT - LOG CREATION SUCCESS")
+        logger.info("=" * 80)
+        logger.info(f"✅ Data Element ID: {data_element_id}")
+        logger.info(f"📝 Data Element Name: {data_element_name}")
+        logger.info(f"🔧 Delegate Descriptor: {delegate_descriptor_id}")
+        logger.info(f"⚙️ Settings: {settings}")
+        logger.info(f"🔗 Extension ID: {extension_id}")
+        logger.info(f"⏰ Created At: {created_at}")
+        logger.info(f"🏠 Property ID: {property_id}")
+        logger.info("=" * 80)
+    
+    @staticmethod
+    async def get_property_data_elements(property_id: str, autotag_config: AutotagDB) -> Dict[str, Any]:
+        """Get all data elements for a property"""
+        try:
+            access_token = await AdobeAuthService.get_access_token(autotag_config)
+            
+            headers = {
+                "Accept": "application/vnd.api+json;revision=1",
+                "Authorization": f"Bearer {access_token}",
+                "X-Api-Key": autotag_config.client_id,
+                "X-Gw-Ims-Org-Id": autotag_config.ims
+            }
+            
+            url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.get(url, headers=headers)
+                
+                if response.status_code == 200:
+                    return response.json()
+                else:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"Failed to retrieve data elements: {response.text}"
+                    )
+                    
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+# =============================================================================
+# DATA ELEMENT API ENDPOINTS
+# =============================================================================
+
+# Data Element Templates Endpoint
+@router.get("/data-elements/templates", response_model=dict)
+async def get_available_data_element_templates():
+    """🔧 Get all available data element templates"""
+    try:
+        templates = AdobeDataElementService.get_data_element_templates()
+        
+        template_info = {}
+        for key, template in templates.items():
+            template_info[key] = {
+                "name": template.name,
+                "delegate_descriptor_id": template.delegate_descriptor_id,
+                "settings": template.settings,
+                "description": template.description,
+                "extension_type": template.extension_type,
+                "category": template.category
+            }
+        
+        # Group by categories
+        categories = {}
+        for key, template in templates.items():
+            category = template.category
+            if category not in categories:
+                categories[category] = []
+            categories[category].append(key)
+        
+        return {
+            "available_templates": template_info,
+            "total_count": len(templates),
+            "template_keys": list(templates.keys()),
+            "categories": categories,
+            "extension_types": list(set(template.extension_type for template in templates.values()))
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/data-elements/templates/category/{category}", response_model=dict)
+async def get_data_element_templates_by_category(category: str):
+    """🔧 Get data element templates filtered by category"""
+    try:
+        templates = AdobeDataElementService.get_templates_by_category(category)
+        
+        if not templates:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No templates found for category: {category}"
+            )
+        
+        template_info = {}
+        for key, template in templates.items():
+            template_info[key] = {
+                "name": template.name,
+                "delegate_descriptor_id": template.delegate_descriptor_id,
+                "settings": template.settings,
+                "description": template.description,
+                "extension_type": template.extension_type,
+                "category": template.category
+            }
+        
+        return {
+            "category": category,
+            "templates": template_info,
+            "count": len(templates)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/data-elements/templates/extension/{extension_type}", response_model=dict)
+async def get_data_element_templates_by_extension(extension_type: str):
+    """🔧 Get data element templates filtered by extension type"""
+    try:
+        templates = AdobeDataElementService.get_templates_by_extension_type(extension_type)
+        
+        if not templates:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No templates found for extension type: {extension_type}"
+            )
+        
+        template_info = {}
+        for key, template in templates.items():
+            template_info[key] = {
+                "name": template.name,
+                "delegate_descriptor_id": template.delegate_descriptor_id,
+                "settings": template.settings,
+                "description": template.description,
+                "extension_type": template.extension_type,
+                "category": template.category
+            }
+        
+        return {
+            "extension_type": extension_type,
+            "templates": template_info,
+            "count": len(templates)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Single Data Element Creation Endpoints
+@router.post("/properties/{property_id}/data-elements", response_model=DataElementCreationResult)
+async def create_data_element_endpoint(
+    property_id: str, 
+    request: SimpleDataElementRequest, 
+    autotag_config_id: int = Query(...), 
+    db: Session = Depends(get_db)
+):
+    """🔧 Create a single data element for a property using autotag configuration"""
+    try:
+        autotag_config = get_autotag_config(autotag_config_id, db)
+        result = await AdobeDataElementService.create_data_element(property_id, request, autotag_config)
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=400,
+                detail=result.error_message
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/properties/{property_id}/data-elements/adobe-format", response_model=DataElementCreationResult)
+async def create_data_element_adobe_format(
+    property_id: str, 
+    request: DataElementData, 
+    autotag_config_id: int = Query(...), 
+    db: Session = Depends(get_db)
+):
+    """🔧 Create a single data element using Adobe API format"""
+    try:
+        autotag_config = get_autotag_config(autotag_config_id, db)
+        
+        # Extract extension ID from the relationships
+        extension_id = request.data.relationships.extension["data"].id
+        
+        # Convert Adobe format to SimpleDataElementRequest
+        simple_request = SimpleDataElementRequest(
+            name=request.data.attributes.name,
+            delegate_descriptor_id=request.data.attributes.delegate_descriptor_id,
+            settings=request.data.attributes.settings,
+            extension_id=extension_id,
+            enabled=request.data.attributes.enabled,
+            clean_text=request.data.attributes.clean_text,
+            force_lowercase=request.data.attributes.force_lowercase,
+            default_value=request.data.attributes.default_value,
+            storage_duration=request.data.attributes.storage_duration
+        )
+        
+        result = await AdobeDataElementService.create_data_element(property_id, simple_request, autotag_config)
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=400,
+                detail=result.error_message
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/properties/{property_id}/data-elements/dynamic", response_model=DataElementCreationResult)
+async def create_data_element_dynamic_endpoint(
+    property_id: str, 
+    request: DynamicDataElementRequest
+):
+    """🔧 Create a single data element using dynamic credentials"""
+    try:
+        result = await AdobeDataElementService.create_data_element_dynamic(property_id, request)
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=400,
+                detail=result.error_message
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Bulk Data Element Creation Endpoints
+@router.post("/properties/{property_id}/data-elements/batch", response_model=BulkDataElementResponse)
+async def create_data_elements_batch_endpoint(
+    property_id: str, 
+    request: BulkDataElementRequest, 
+    db: Session = Depends(get_db)
+):
+    """🔧 Create multiple data elements for a property using autotag configuration"""
+    try:
+        autotag_config = get_autotag_config(request.autotag_config_id, db)
+        results = await AdobeDataElementService.create_data_elements_batch(
+            property_id, request.data_elements, autotag_config
+        )
+        
+        successful = [r for r in results if r.success]
+        failed = [r for r in results if not r.success]
+        
+        return BulkDataElementResponse(
+            property_id=property_id,
+            total_requested=len(request.data_elements),
+            successful=len(successful),
+            failed=len(failed),
+            results=results,
+            success=len(failed) == 0
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/properties/{property_id}/data-elements/batch-dynamic", response_model=BulkDataElementResponse)
+async def create_data_elements_batch_dynamic_endpoint(
+    property_id: str, 
+    request: BulkDataElementDynamicRequest
+):
+    """🔧 Create multiple data elements for a property using dynamic credentials"""
+    try:
+        results = await AdobeDataElementService.create_data_elements_batch_dynamic(
+            property_id, request.data_elements, request.bearer_token, request.api_key, request.ims_org
+        )
+        
+        successful = [r for r in results if r.success]
+        failed = [r for r in results if not r.success]
+        
+        return BulkDataElementResponse(
+            property_id=property_id,
+            total_requested=len(request.data_elements),
+            successful=len(successful),
+            failed=len(failed),
+            results=results,
+            success=len(failed) == 0
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Data Element Retrieval Endpoints
+@router.get("/properties/{property_id}/data-elements", response_model=dict)
+async def get_property_data_elements_endpoint(
+    property_id: str, 
+    autotag_config_id: int = Query(...), 
+    db: Session = Depends(get_db)
+):
+    """🔧 Get all data elements for a property"""
+    try:
+        autotag_config = get_autotag_config(autotag_config_id, db)
+        return await AdobeDataElementService.get_property_data_elements(property_id, autotag_config)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Utility endpoint for creating data elements from templates
+@router.post("/properties/{property_id}/data-elements/from-template/{template_key}", response_model=DataElementCreationResult)
+async def create_data_element_from_template(
+    property_id: str,
+    template_key: str,
+    extension_id: str = Query(..., description="Extension ID to link the data element to"),
+    custom_name: Optional[str] = Query(None, description="Custom name for the data element"),
+    custom_settings: Optional[str] = Query(None, description="Custom settings JSON string"),
+    autotag_config_id: int = Query(...),
+    db: Session = Depends(get_db)
+):
+    """🔧 Create a data element from a predefined template"""
+    try:
+        autotag_config = get_autotag_config(autotag_config_id, db)
+        templates = AdobeDataElementService.get_data_element_templates()
+        
+        if template_key not in templates:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Template '{template_key}' not found. Available templates: {list(templates.keys())}"
+            )
+        
+        template = templates[template_key]
+        
+        # Create request from template
+        request = SimpleDataElementRequest(
+            name=custom_name or template.name,
+            delegate_descriptor_id=template.delegate_descriptor_id,
+            settings=custom_settings or template.settings,
+            extension_id=extension_id,
+            enabled=True,
+            clean_text=False,
+            force_lowercase=False
+        )
+        
+        result = await AdobeDataElementService.create_data_element(property_id, request, autotag_config)
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=400,
+                detail=result.error_message
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# =============================================================================
+# UPDATED HEALTH CHECK WITH DATA ELEMENT SUPPORT
+# =============================================================================

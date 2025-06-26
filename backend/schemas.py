@@ -564,6 +564,12 @@ class AutotagBase(BaseModel):
     report_suite_staging: str = Field(..., min_length=1, max_length=255)
     report_suite_prod: str = Field(..., min_length=1, max_length=255)
     is_active: Optional[bool] = True
+    name: Optional[str] = Field(default="Auto-Tag Configuration")
+    description: Optional[str] = None
+    extension_id: Optional[str] = None
+    analytics_extension_id: Optional[str] = None
+    plugins_extension_id: Optional[str] = None
+    datalayer_extension_id: Optional[str] = None
 
 class AutotagCreate(AutotagBase):
     pass
@@ -580,11 +586,17 @@ class AutotagUpdate(BaseModel):
     report_suite_staging: Optional[str] = Field(None, min_length=1, max_length=255)
     report_suite_prod: Optional[str] = Field(None, min_length=1, max_length=255)
     is_active: Optional[bool] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    extension_id: Optional[str] = None
+    analytics_extension_id: Optional[str] = None
+    plugins_extension_id: Optional[str] = None
+    datalayer_extension_id: Optional[str] = None
 
 class Autotag(AutotagBase):
     id: int
-    created_date: Optional[datetime] = None
-    updated_date: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
     
     class Config:
         from_attributes = True

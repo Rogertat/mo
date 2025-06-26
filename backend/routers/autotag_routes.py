@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
-from sqlmodel import Session, select, desc
+from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict
 from database import get_db
 from models import AutotagDB, ProjectDB
@@ -9,6 +9,8 @@ import logging
 from pydantic import BaseModel
 from datetime import datetime
 import json
+import asyncio
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +50,89 @@ class ReportSuites(BaseModel):
 class AutotagProcess(BaseModel):
     property_id: str
     report_suites: ReportSuites
-
-class ExtensionUpdate(BaseModel):
     analytics_extension_id: Optional[str]
     plugins_extension_id: Optional[str]
     datalayer_extension_id: Optional[str]
+
+# New comprehensive extension creation request
+class ComprehensiveExtensionRequest(BaseModel):
+    property_id: str
+    access_token: str
+    client_id: str
+    organization_id: str
+    company_id: str
+    report_suite_dev: str
+    report_suite_staging: str
+    report_suite_prod: str
+    autotag_id: Optional[int] = None
+
+# Extension response model
+class ExtensionResult(BaseModel):
+    extension_type: str
+    extension_id: Optional[str] = None
+    success: bool
+    error_message: Optional[str] = None
+    response_data: Optional[Dict] = None
+
+class ComprehensiveExtensionResponse(BaseModel):
+    property_id: str
+    autotag_id: Optional[int] = None
+    total_extensions: int
+    successful_extensions: int
+    failed_extensions: int
+    results: List[ExtensionResult]
+    session_data_stored: bool
+    database_updated: bool
+
+# Add these new models for background processing
+class BackgroundExtensionRequest(BaseModel):
+    property_id: str
+    access_token: str
+    client_id: str
+    organization_id: str
+    company_id: str
+    report_suite_dev: str
+    report_suite_staging: str
+    report_suite_prod: str
+    autotag_id: Optional[int] = None
+
+class BackgroundExtensionResponse(BaseModel):
+    task_id: str
+    message: str
+    autotag_id: Optional[int] = None
+
+class ExtensionProgressUpdate(BaseModel):
+    task_id: str
+    current_step: int
+    total_steps: int
+    current_extension: str
+    status: str
+    analytics_extension_id: Optional[str] = None
+    plugins_extension_id: Optional[str] = None
+    datalayer_extension_id: Optional[str] = None
+    error_message: Optional[str] = None
+
+# Global dictionary to store background task progress
+background_tasks_progress: Dict[str, Dict] = {}
+
+# Extension configuration dictionary
+EXTENSION_CONFIGS = {
+    "adobe_analytics": {
+        "name": "Adobe Analytics Extension",
+        "package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
+        "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config"
+    },
+    "common_analytics_plugins": {
+        "name": "Common Analytics Plugins Extension", 
+        "package_id": "EP88bc9a95368c457498f7139d263446ba",
+        "delegate_descriptor_id": "common-analytics-plugins::extensionConfiguration::config"
+    },
+    "adobe_client_data_layer": {
+        "name": "Adobe Client Data Layer Extension",
+        "package_id": "EP6e4c031a8b7640d7ac3fab013fa28b17", 
+        "delegate_descriptor_id": "adobe-client-data-layer::extensionConfiguration::config"
+    }
+}
 
 @router.post("/oauth", response_model=Dict)
 async def adobe_oauth_proxy(oauth_data: OAuthRequest):
@@ -104,7 +184,7 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
         headers = {
             'Accept': 'application/vnd.api+json;revision=1',
             'Content-Type': 'application/vnd.api+json',
-            'Authorization': f'Bearer {property_data.access_token}',
+            'Authorization': property_data.access_token,
             'X-Api-Key': property_data.client_id,
             'X-Gw-Ims-Org-Id': property_data.organization_id
         }
@@ -155,7 +235,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
         headers = {
             'Accept': 'application/vnd.api+json;revision=1',
             'Content-Type': 'application/vnd.api+json',
-            'Authorization': f'Bearer {extension_data.access_token}',
+            'Authorization': extension_data.access_token,
             'X-Api-Key': extension_data.client_id,
             'X-Gw-Ims-Org-Id': extension_data.organization_id
         }
@@ -812,7 +892,7 @@ async def start_autotag_process(
 @router.patch("/autotag/{autotag_id}")
 async def update_extension_ids(
     autotag_id: int,
-    extension_data: ExtensionUpdate,
+    extension_data: AutotagProcess,
     db: Session = Depends(get_db)
 ):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
@@ -1009,3 +1089,458 @@ def get_autotag_by_project(
     except Exception as e:
         logger.error(f"Error retrieving autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag configuration: {str(e)}")
+
+@router.post("/extensions/create-all", response_model=ComprehensiveExtensionResponse)
+async def create_all_extensions_comprehensive(
+    extension_data: ComprehensiveExtensionRequest, 
+    db: Session = Depends(get_db)
+):
+    """
+    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer) 
+    with comprehensive logging and database storage
+    """
+    logger.info("=" * 80)
+    logger.info("🚀 STARTING COMPREHENSIVE EXTENSION CREATION PROCESS")
+    logger.info("=" * 80)
+    logger.info(f"Property ID: {extension_data.property_id}")
+    logger.info(f"Company ID: {extension_data.company_id}")
+    logger.info(f"Organization ID: {extension_data.organization_id}")
+    logger.info(f"Client ID: {extension_data.client_id}")
+    logger.info(f"Autotag ID: {extension_data.autotag_id}")
+    
+    results: List[ExtensionResult] = []
+    successful_extensions = 0
+    
+    # Prepare report suites
+    report_suites = {
+        "production": extension_data.report_suite_prod,
+        "development": extension_data.report_suite_dev,
+        "staging": extension_data.report_suite_staging
+    }
+    
+    logger.info(f"📊 Report Suites: {report_suites}")
+    
+    # Extension creation tasks
+    extension_tasks = [
+        ("adobe_analytics", report_suites),
+        ("common_analytics_plugins", None),
+        ("adobe_client_data_layer", None)
+    ]
+    
+    # Create extensions sequentially with detailed logging
+    for i, (extension_type, suites) in enumerate(extension_tasks, 1):
+        logger.info(f"\n🔧 STEP {i}/3: Creating {extension_type}")
+        logger.info("-" * 60)
+        
+        try:
+            result = await create_single_extension(
+                extension_data.property_id,
+                extension_type,
+                extension_data.access_token,
+                extension_data.client_id,
+                extension_data.organization_id,
+                suites
+            )
+            
+            if result["success"]:
+                successful_extensions += 1
+                logger.info(f"✅ SUCCESS: {extension_type}")
+                logger.info(f"🆔 Extension ID: {result['extension_id']}")
+                
+                results.append(ExtensionResult(
+                    extension_type=extension_type,
+                    extension_id=result["extension_id"],
+                    success=True,
+                    response_data=result.get("response_data")
+                ))
+            else:
+                logger.error(f"❌ FAILED: {extension_type}")
+                logger.error(f"💥 Error: {result.get('error_message')}")
+                
+                results.append(ExtensionResult(
+                    extension_type=extension_type,
+                    success=False,
+                    error_message=result.get("error_message")
+                ))
+                
+        except Exception as e:
+            logger.error(f"💥 EXCEPTION during {extension_type}: {str(e)}")
+            results.append(ExtensionResult(
+                extension_type=extension_type,
+                success=False,
+                error_message=str(e)
+            ))
+    
+    # Update database if autotag_id provided
+    database_updated = False
+    if extension_data.autotag_id:
+        try:
+            autotag = db.get(AutotagDB, extension_data.autotag_id)
+            if autotag:
+                # Update extension IDs
+                for result in results:
+                    if result.success and result.extension_id:
+                        if result.extension_type == "adobe_analytics":
+                            autotag.analytics_extension_id = result.extension_id
+                        elif result.extension_type == "common_analytics_plugins":
+                            autotag.plugins_extension_id = result.extension_id
+                        elif result.extension_type == "adobe_client_data_layer":
+                            autotag.datalayer_extension_id = result.extension_id
+                
+                autotag.updated_at = datetime.utcnow()
+                db.commit()
+                database_updated = True
+                logger.info(f"💾 Database updated for autotag ID: {extension_data.autotag_id}")
+            else:
+                logger.warning(f"⚠️ Autotag not found with ID: {extension_data.autotag_id}")
+        except Exception as e:
+            logger.error(f"❌ Database update failed: {str(e)}")
+    
+    # Prepare response
+    response = ComprehensiveExtensionResponse(
+        property_id=extension_data.property_id,
+        autotag_id=extension_data.autotag_id,
+        total_extensions=3,
+        successful_extensions=successful_extensions,
+        failed_extensions=3 - successful_extensions,
+        results=results,
+        session_data_stored=True,  # Session storage handled by frontend
+        database_updated=database_updated
+    )
+    
+    logger.info("\n" + "=" * 80)
+    logger.info("🏁 COMPREHENSIVE EXTENSION CREATION COMPLETED")
+    logger.info("=" * 80)
+    logger.info(f"📊 SUMMARY:")
+    logger.info(f"  - Total Extensions: {response.total_extensions}")
+    logger.info(f"  - Successful: {response.successful_extensions}")
+    logger.info(f"  - Failed: {response.failed_extensions}")
+    logger.info(f"  - Database Updated: {response.database_updated}")
+    logger.info("=" * 80)
+    
+    return response
+
+# Cleanup background tasks (run every hour)
+@router.on_event("startup")
+async def cleanup_old_tasks():
+    """Clean up old background tasks to prevent memory leaks"""
+    def cleanup():
+        current_time = datetime.now()
+        tasks_to_remove = []
+        
+        for task_id, data in background_tasks_progress.items():
+            if "start_time" in data:
+                start_time = datetime.fromisoformat(data["start_time"])
+                if (current_time - start_time).total_seconds() > 3600:  # 1 hour
+                    tasks_to_remove.append(task_id)
+        
+        for task_id in tasks_to_remove:
+            del background_tasks_progress[task_id]
+            logger.info(f"🧹 Cleaned up old task: {task_id}")
+    
+    # Schedule cleanup every hour
+    import threading
+    def schedule_cleanup():
+        cleanup()
+        threading.Timer(3600, schedule_cleanup).start()
+    
+    schedule_cleanup()
+
+async def create_single_extension(
+    property_id: str,
+    extension_type: str,
+    access_token: str,
+    client_id: str,
+    organization_id: str,
+    report_suites: Optional[dict] = None
+) -> dict:
+    """Create a single Adobe Launch extension"""
+    
+    config = EXTENSION_CONFIGS.get(extension_type)
+    if not config:
+        raise ValueError(f"Unknown extension type: {extension_type}")
+    
+    logger.info(f"🔧 Creating {config['name']} extension...")
+    
+    # Prepare settings based on extension type
+    if extension_type == "adobe_analytics" and report_suites:
+        settings = {
+            "libraryCode": {
+                "type": "managed",
+                "accounts": {
+                    "production": [report_suites.get("production", "")],
+                    "development": [report_suites.get("development", "")], 
+                    "staging": [report_suites.get("staging", "")]
+                },
+                "useActivityMap": True,
+                "scopeTrackerGlobally": False
+            },
+            "trackerProperties": {
+                "currencyCode": "USD",
+                "trackInlineStats": True,
+                "trackDownloadLinks": True,
+                "trackExternalLinks": True,
+                "linkDownloadFileTypes": [
+                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", 
+                    "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", 
+                    "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", 
+                    "avi", "wmv", "mp3", "wav", "m4v"
+                ]
+            },
+            "orgId": organization_id.split('@')[0] if '@' in organization_id else organization_id
+        }
+    elif extension_type == "common_analytics_plugins":
+        settings = {
+            "ns": {
+                "id": "ns",
+                "obj": "window", 
+                "desc": "The Numbers Suite is a series of plugins that allow for...",
+                "name": "Numbers Suite",
+                "display": True,
+                "doclink": "//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html",
+                "version": "1.0",
+                "depricated": True
+            },
+            "pt": {
+                "id": "pt",
+                "obj": "tracker",
+                "desc": "Executes a function on a list of Adobe Analytics variables.",
+                "name": "pt", 
+                "display": True,
+                "doclink": "//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html",
+                "version": "3.0",
+                "depricated": False
+            }
+        }
+    elif extension_type == "adobe_client_data_layer":
+        settings = {
+            "dataLayerName": "adobeDataLayer",
+            "injectLibrary": True
+        }
+    else:
+        settings = {}
+
+    # Prepare request payload
+    payload = {
+        "data": {
+            "type": "extensions",
+            "attributes": {
+                "delegate_descriptor_id": config["delegate_descriptor_id"],
+                "settings": json.dumps(settings)
+            },
+            "relationships": {
+                "extension_package": {
+                    "data": {
+                        "id": config["package_id"],
+                        "type": "extension_packages"
+                    }
+                }
+            }
+        }
+    }
+
+    headers = {
+        'Accept': 'application/vnd.api+json;revision=1',
+        'Content-Type': 'application/vnd.api+json',
+        'Authorization': access_token,
+        'X-Api-Key': client_id,
+        'X-Gw-Ims-Org-Id': organization_id
+    }
+
+    url = f"https://reactor.adobe.io/properties/{property_id}/extensions"
+    
+    logger.info(f"📡 Making API call to: {url}")
+    logger.info(f"🎛️ Extension Type: {extension_type}")
+    logger.info(f"📦 Package ID: {config['package_id']}")
+    
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(url, json=payload, headers=headers)
+        
+        logger.info(f"📊 Response Status: {response.status_code}")
+        
+        if response.status_code == 201:
+            response_data = response.json()
+            extension_id = response_data["data"]["id"]
+            logger.info(f"✅ SUCCESS: {extension_type}")
+            logger.info(f"🆔 Extension ID: {extension_id}")
+            return {
+                "success": True,
+                "extension_id": extension_id,
+                "response_data": response_data
+            }
+        else:
+            error_data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {"error": response.text}
+            logger.error(f"❌ FAILED: {extension_type}")
+            logger.error(f"💥 Error: {error_data}")
+            return {
+                "success": False,
+                "error_message": str(error_data),
+                "status_code": response.status_code
+            }
+
+async def process_extensions_background(
+    task_id: str,
+    request_data: BackgroundExtensionRequest,
+    db: Session
+):
+    """Process extension creation in background with progress tracking"""
+    
+    logger.info(f"🚀 Starting background extension processing for task: {task_id}")
+    
+    # Initialize progress tracking
+    background_tasks_progress[task_id] = {
+        "current_step": 0,
+        "total_steps": 3,
+        "current_extension": "Initializing...",
+        "status": "creating",
+        "analytics_extension_id": None,
+        "plugins_extension_id": None,
+        "datalayer_extension_id": None,
+        "error_message": None,
+        "start_time": datetime.now().isoformat()
+    }
+    
+    try:
+        report_suites = {
+            "production": request_data.report_suite_prod,
+            "development": request_data.report_suite_dev,
+            "staging": request_data.report_suite_staging
+        }
+        
+        # Create all extensions in parallel using asyncio.gather
+        extensions_to_create = [
+            ("adobe_analytics", request_data, report_suites),
+            ("common_analytics_plugins", request_data, None),
+            ("adobe_client_data_layer", request_data, None)
+        ]
+        
+        results = {}
+        successful_count = 0
+        
+        # Process extensions sequentially for better progress tracking
+        for i, (ext_type, req_data, suites) in enumerate(extensions_to_create, 1):
+            # Update progress
+            background_tasks_progress[task_id].update({
+                "current_step": i,
+                "current_extension": EXTENSION_CONFIGS[ext_type]["name"]
+            })
+            
+            try:
+                result = await create_single_extension(
+                    req_data.property_id,
+                    ext_type,
+                    req_data.access_token,
+                    req_data.client_id,
+                    req_data.organization_id,
+                    suites
+                )
+                
+                results[ext_type] = result
+                
+                if result["success"]:
+                    successful_count += 1
+                    # Store extension ID in progress
+                    field_map = {
+                        "adobe_analytics": "analytics_extension_id",
+                        "common_analytics_plugins": "plugins_extension_id", 
+                        "adobe_client_data_layer": "datalayer_extension_id"
+                    }
+                    background_tasks_progress[task_id][field_map[ext_type]] = result["extension_id"]
+                    
+            except Exception as e:
+                logger.error(f"❌ Error creating {ext_type}: {str(e)}")
+                results[ext_type] = {
+                    "success": False,
+                    "error_message": str(e)
+                }
+        
+        # Update database if autotag_id provided
+        if request_data.autotag_id:
+            try:
+                autotag = db.get(AutotagDB, request_data.autotag_id)
+                if autotag:
+                    autotag.analytics_extension_id = background_tasks_progress[task_id]["analytics_extension_id"]
+                    autotag.plugins_extension_id = background_tasks_progress[task_id]["plugins_extension_id"]
+                    autotag.datalayer_extension_id = background_tasks_progress[task_id]["datalayer_extension_id"]
+                    autotag.updated_at = datetime.utcnow()
+                    db.commit()
+                    logger.info(f"💾 Database updated for autotag ID: {request_data.autotag_id}")
+            except Exception as e:
+                logger.error(f"❌ Error updating database: {str(e)}")
+        
+        # Determine final status
+        if successful_count == 3:
+            final_status = "completed"
+        elif successful_count > 0:
+            final_status = "partial_success"
+        else:
+            final_status = "failed"
+        
+        # Update final progress
+        background_tasks_progress[task_id].update({
+            "status": final_status,
+            "end_time": datetime.now().isoformat()
+        })
+        
+        logger.info(f"🏁 Background processing completed for task: {task_id}")
+        logger.info(f"📊 Status: {final_status}, Successful: {successful_count}/3")
+        
+    except Exception as e:
+        logger.error(f"💥 Background processing failed for task: {task_id}")
+        logger.error(f"❌ Error: {str(e)}")
+        
+        background_tasks_progress[task_id].update({
+            "status": "failed",
+            "error_message": str(e),
+            "end_time": datetime.now().isoformat()
+        })
+
+@router.post("/extensions/create-background", response_model=BackgroundExtensionResponse)
+async def create_extensions_background(
+    extension_data: BackgroundExtensionRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """Start background extension creation process"""
+    
+    # Generate unique task ID
+    task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
+    
+    logger.info(f"🚀 Starting background extension creation")
+    logger.info(f"📋 Task ID: {task_id}")
+    logger.info(f"🏠 Property ID: {extension_data.property_id}")
+    
+    # Add background task
+    background_tasks.add_task(
+        process_extensions_background,
+        task_id,
+        extension_data,
+        db
+    )
+    
+    return BackgroundExtensionResponse(
+        task_id=task_id,
+        message="Extension creation started in background",
+        autotag_id=extension_data.autotag_id
+    )
+
+@router.get("/extensions/progress/{task_id}", response_model=ExtensionProgressUpdate)
+async def get_extension_progress(task_id: str):
+    """Get progress of background extension creation"""
+    
+    if task_id not in background_tasks_progress:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    progress_data = background_tasks_progress[task_id]
+    
+    return ExtensionProgressUpdate(
+        task_id=task_id,
+        current_step=progress_data["current_step"],
+        total_steps=progress_data["total_steps"],
+        current_extension=progress_data["current_extension"],
+        status=progress_data["status"],
+        analytics_extension_id=progress_data["analytics_extension_id"],
+        plugins_extension_id=progress_data["plugins_extension_id"],
+        datalayer_extension_id=progress_data["datalayer_extension_id"],
+        error_message=progress_data["error_message"]
+    )
