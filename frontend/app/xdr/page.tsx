@@ -31,6 +31,7 @@ import {
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
 import { useProgress } from "@/context/progress-context"
+import { ProjectPagination } from "@/components/project-pagination"
 
 
 // Removed the hardcoded 'projects' array as it will be fetched dynamically
@@ -80,6 +81,10 @@ export default function XDRPage() {
     total_goals_mapped: 0,
     total_kpis_mapped: 0,
   });
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
@@ -146,6 +151,22 @@ export default function XDRPage() {
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+
+  // Calculate paginated projects
+  const paginatedProjects = useMemo(() => {
+    const startIdx = (currentPage - 1) * pageSize;
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
+
+  // Calculate total pages
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+
+  // Reset to first page if filters/search change and current page is out of range
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredAndSortedProjects, totalPages]);
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
@@ -360,7 +381,7 @@ export default function XDRPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAndSortedProjects.map((project) => (
+              {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium">{project.name}</TableCell>
                   <TableCell>{project.analyticsTool}</TableCell>
@@ -386,6 +407,18 @@ export default function XDRPage() {
             </TableBody>
           </Table>
         </div>
+        {/* Pagination Controls */}
+        <ProjectPagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalCount={filteredAndSortedProjects.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1); // Reset to first page on page size change
+          }}
+        />
       </div>
     </div>
   )

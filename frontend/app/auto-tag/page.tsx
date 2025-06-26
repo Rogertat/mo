@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 import { useProgress } from "@/context/progress-context"
+import { ProjectPagination } from "@/components/project-pagination"
 
 
 const getStatusColor = (status: ProjectStatus) => {
@@ -81,6 +82,9 @@ export default function AutoTagPage() {
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -131,6 +135,22 @@ export default function AutoTagPage() {
 
     return currentProjects
   }, [allProjects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+
+  // Calculate paginated projects
+  const paginatedProjects = useMemo(() => {
+    const startIdx = (currentPage - 1) * pageSize;
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
+
+  // Calculate total pages
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+
+  // Reset to first page if filters/search change and current page is out of range
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredAndSortedProjects, totalPages]);
 
   // Extract unique values for filter options
   const uniqueIndustries = useMemo(() => [...new Set(allProjects.map((p) => p.industry))], [allProjects])
@@ -368,7 +388,7 @@ export default function AutoTagPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAndSortedProjects.map((project) => (
+              {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium">{project.name}</TableCell>
                   <TableCell>{project.analyticsTool}</TableCell>
@@ -395,6 +415,18 @@ export default function AutoTagPage() {
             </TableBody>
           </Table>
         </div>
+        {/* Pagination Controls */}
+        <ProjectPagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalCount={filteredAndSortedProjects.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1); // Reset to first page on page size change
+          }}
+        />
       </div>
 
       {/* Configure Auto-Tag Modal */}
