@@ -1986,9 +1986,9 @@ async def create_rule_dynamic(
     request: Request,
     property_id: str,
     rule_data: RuleData,
-    authorization: Optional[str] = Header(None),
-    x_api_key: Optional[str] = Header(None),
-    x_gw_ims_org_id: Optional[str] = Header(None)
+    bearer_token: str = Header(..., alias="Bearer-Token"),
+    x_api_key: str = Header(..., alias="X-Api-Key"),
+    x_gw_ims_org_id: str = Header(..., alias="X-Gw-Ims-Org-Id")
 ):
     """Create a new rule for a property using dynamic credentials from headers"""
     try:
@@ -1996,7 +1996,7 @@ async def create_rule_dynamic(
         logger.info("Received headers:")
         for header_name, header_value in request.headers.items():
             # Mask sensitive values
-            if header_name.lower() in ['authorization', 'x-api-key']:
+            if header_name.lower() in ['authorization', 'x-api-key', 'bearer-token']:
                 logger.info(f"  {header_name}: {'*' * 10}")
             else:
                 logger.info(f"  {header_name}: {header_value}")
@@ -2008,6 +2008,10 @@ async def create_rule_dynamic(
         if not authorization:
             authorization = headers.get('authorization') or headers.get('bearer')
             logger.info(f"Authorization from headers: {'Found' if authorization else 'Not found'}")
+            
+            if not authorization and bearer_token:
+                authorization = bearer_token
+                logger.info("Authorization found in Bearer-Token header")
             
             if not authorization:
                 # Try to get from body for flexibility
@@ -2068,9 +2072,9 @@ async def create_rule_dynamic(
                 )
         
         # Extract bearer token from Authorization header
-        bearer_token = authorization
-        if bearer_token and bearer_token.startswith("Bearer "):
-            bearer_token = bearer_token[7:]
+        bearer_token_val = authorization
+        if bearer_token_val and bearer_token_val.startswith("Bearer "):
+            bearer_token_val = bearer_token_val[7:]
         
         rule_name = rule_data.data.attributes.name
         enabled = rule_data.data.attributes.enabled
@@ -2083,7 +2087,7 @@ async def create_rule_dynamic(
             property_id=property_id,
             rule_name=rule_name,
             enabled=enabled,
-            bearer_token=bearer_token,
+            bearer_token=bearer_token_val,
             api_key=x_api_key,
             ims_org=x_gw_ims_org_id
         )
@@ -2302,3 +2306,34 @@ async def create_rule_fallback(
     except Exception as e:
         logger.error(f"Error creating rule: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+@router.post("/properties/{property_id}/extensions/proxy")
+async def proxy_create_extension(
+    property_id: str,
+    request: Request,
+    authorization: str = Header(..., alias="Authorization"),
+    x_api_key: str = Header(..., alias="X-Api-Key"),
+    x_gw_ims_org_id: str = Header(..., alias="X-Gw-Ims-Org-Id")
+):
+    """
+    Proxy endpoint to create an extension for a property in Adobe Reactor.
+    Forwards headers and body to the Adobe API.
+    """
+    try:
+        payload = await request.json()
+        url = f"https://reactor.adobe.io/properties/{property_id}/extensions"
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": authorization,
+            "X-Api-Key": x_api_key,
+            "X-Gw-Ims-Org-Id": x_gw_ims_org_id
+        }
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code in (200, 201):
+                return resp.json()
+            else:
+                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
