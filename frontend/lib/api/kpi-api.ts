@@ -48,6 +48,8 @@ export interface Event {
   datalayer_event_name: string;
   datalayer_path: string[];
   unique_event_recording: string;
+  event_scope: string;
+  event_trigger_type: string;
 }
 
 export interface EVar {

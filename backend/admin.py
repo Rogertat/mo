@@ -247,16 +247,19 @@ class EventAdmin(ModelView, model=EventDB):
     icon = "fa-plus"
     column_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
-        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type,EventDB.visibility, EventDB.tech_spec_trigger, EventDB.unique_event_recording
+        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type, EventDB.visibility, 
+        EventDB.tech_spec_trigger, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
     ]
-    column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type]
-    column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type]
-    column_filters = [EventDB.is_active, EventDB.Status, EventDB.Platforms, EventDB.Type]
+    column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_filters = [EventDB.is_active, EventDB.Status, EventDB.Platforms, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
     column_details_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
         EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Platforms,
         EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
-        EventDB.KeyNotes, EventDB.Type
+        EventDB.KeyNotes, EventDB.Type, EventDB.visibility, EventDB.tech_spec_trigger,
+        EventDB.tech_spec_metric, EventDB.tech_spec_dimension, EventDB.datalayer_trigger,
+        EventDB.datalayer_event_name, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
     ]
     form_excluded_columns = [
         "metric_event_mappings",

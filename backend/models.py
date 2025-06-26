@@ -256,6 +256,8 @@ class EventDB(SQLModel, table=True):
     datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
     datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     unique_event_recording: Optional[str] = Field(default=None, max_length=255)
+    event_scope: Optional[str] = Field(default=None, max_length=255)
+    event_trigger_type: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
@@ -451,6 +453,8 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event_datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     event_unique_event_recording: Optional[str] = Field(default=None, max_length=255)
+    event_scope: Optional[str] = Field(default=None, max_length=255)
+    event_trigger_type: Optional[str] = Field(default=None, max_length=255)
     
     # eVar details with foreign key
     evar_id: Optional[int] = Field(default=None, foreign_key="evars.id")
