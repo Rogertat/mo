@@ -223,9 +223,16 @@ export function AutoTagConfigureForm({
           status: 'pending',
           progress: 0,
           is_active: true,
+          // Adobe Authentication fields
+          ims: organizationId, // IMS Organization ID
           client_id: storedClientId || clientId,
           client_secret: storedClientSecret || clientSecret,
           scopes: storedScope || scope,
+          // Report Suite fields
+          report_suite_dev: reportSuiteName1,
+          report_suite_staging: reportSuiteName2,
+          report_suite_prod: reportSuiteName3,
+          // Legacy report_suites field (keeping for backward compatibility)
           report_suites: JSON.stringify({
             development: reportSuiteName1,
             staging: reportSuiteName2,
@@ -248,6 +255,12 @@ export function AutoTagConfigureForm({
       sessionStorage.setItem('autotag_report_suite_prod', reportSuiteName3);
       sessionStorage.setItem('autotag_project_id', projectId.toString());
       sessionStorage.setItem('autotag_config_id', result.id.toString());
+      
+      // Store authentication data with correct keys for extension creation
+      sessionStorage.setItem('autotag_access_token', storedToken);
+      sessionStorage.setItem('autotag_client_id', storedClientId || clientId);
+      sessionStorage.setItem('autotag_organization_id', organizationId);
+      sessionStorage.setItem('autotag_company_id', companyId);
 
       toast({
         title: "Success",
