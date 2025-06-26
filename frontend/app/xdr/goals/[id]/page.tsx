@@ -1377,7 +1377,7 @@ export default function GoalDefinition() {
               <Button variant="outline" onClick={() => setCurrentStep(1)}>
                 Back to Define Goals
               </Button>
-              <Button variant="outline" onClick={handleDownload} disabled={isDownloading}>
+              <Button variant="outline" onClick={handleDownload} disabled={isDownloading || previewKpisData.length === 0}>
                 {isDownloading ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
