@@ -156,11 +156,29 @@ export async function getAutotagProcessStatus(autotagId: number): Promise<Autota
  */
 export async function startAutotagProcess(autotagId: number): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process/start`, {
+    // Get required data from session storage
+    const propertyId = sessionStorage.getItem('autotag_property_id');
+    const reportSuiteDev = sessionStorage.getItem('autotag_report_suite_dev');
+    const reportSuiteStaging = sessionStorage.getItem('autotag_report_suite_staging');
+    const reportSuiteProd = sessionStorage.getItem('autotag_report_suite_prod');
+
+    if (!propertyId) {
+      throw new Error('Property ID not found in session storage');
+    }
+
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
+      body: JSON.stringify({
+        property_id: propertyId,
+        report_suites: {
+          development: reportSuiteDev || '',
+          staging: reportSuiteStaging || '',
+          production: reportSuiteProd || ''
+        }
+      }),
     });
 
     if (!response.ok) {
@@ -181,33 +199,26 @@ export async function startAutotagProcess(autotagId: number): Promise<any> {
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
     const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`);
-    
+
     if (!response.ok) {
-      if (response.status === 404) {
-        // If not found, return null instead of throwing
-        return null;
-      }
       const errorData = await response.json();
-      throw new Error(`Error fetching autotag configuration: ${errorData.detail || response.statusText}`);
+      throw new Error(errorData.detail || 'Failed to get autotag configuration');
+    }
+
+    const configs = await response.json();
+    
+    // Return the active configuration if it exists
+    if (Array.isArray(configs)) {
+      const activeConfig = configs.find(config => config.is_active);
+      if (activeConfig) {
+        return activeConfig;
+      }
     }
     
-    const data = await response.json();
-    
-    // Handle potential schema mismatches by ensuring we have a consistent structure
-    return {
-      id: data.id,
-      project_id: data.project_id,
-      property_id: data.property_id,
-      company_id: data.company_id,
-      extension_id: data.extension_id,
-      name: data.name || `Auto-Tag Configuration for Project ${data.project_id}`,
-      description: data.description || '',
-      is_active: data.is_active !== undefined ? data.is_active : true,
-      // Handle both created_at and created_date
-      created_at: data.created_at || data.created_date || new Date().toISOString()
-    };
+    // If no active configuration found, return the first one
+    return Array.isArray(configs) ? configs[0] : configs;
   } catch (error) {
-    console.error('Error in getAutotagByProject:', error);
+    console.error('Error getting autotag configuration:', error);
     throw error;
   }
 }

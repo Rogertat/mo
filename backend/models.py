@@ -477,8 +477,6 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
     property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
 
-    # Add this to models.py
-
 # Project Complete details
 class ProjectCompleteDetailsDB(SQLModel, table=True):
     __tablename__ = "project_complete_details"
@@ -530,16 +528,35 @@ class AutotagDB(SQLModel, table=True):
     
     id: Optional[int] = Field(default=None, primary_key=True)
     project_id: int = Field(foreign_key="projects.id", index=True)
-    name: str = Field(default="Auto-Tag Configuration")
-    description: Optional[str] = None
-    config_json: Optional[str] = None  # JSON string with configuration details
-    created_at: datetime = Field(default_factory=datetime.now)
-    updated_at: datetime = Field(default_factory=datetime.now)
-    is_active: bool = True
-    property_id: Optional[str] = None
-    company_id: Optional[str] = None
-    extension_id: Optional[str] = None  # New field to store the extension ID
+    property_id: Optional[str] = Field(default=None)
+    company_id: Optional[str] = Field(default=None)
+    name: str
+    description: Optional[str] = Field(default=None)
+    is_active: bool = Field(default=True)
     
+    # Extension IDs
+    analytics_extension_id: Optional[str] = Field(default=None)
+    plugins_extension_id: Optional[str] = Field(default=None)
+    datalayer_extension_id: Optional[str] = Field(default=None)
+    
+    # Process status
+    status: str = Field(default="pending")  # pending, running, completed, failed
+    progress: int = Field(default=0)
+    
+    # Session data
+    report_suites: Optional[str] = Field(default=None)  # JSON string
+    bearer_token: Optional[str] = Field(default=None)
+    client_id: Optional[str] = Field(default=None)
+    org_id: Optional[str] = Field(default=None)
+    
+    # Process tracking
+    data_elements_created: bool = Field(default=False)
+    rules_created: bool = Field(default=False)
+    logs: Optional[str] = Field(default=None)  # JSON string for log entries
+    
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
     
@@ -547,7 +564,7 @@ class AutotagDB(SQLModel, table=True):
         from_attributes = True
     
     def __repr__(self) -> str:
-        return f"<AutotagDB(id={self.id}, project_id={self.project_id}, ims='{self.ims}', active={self.is_active})>"
-
+        return f"<AutotagDB(id={self.id}, project_id={self.project_id}, name='{self.name}')>"
+    
     def __str__(self):
-        return f"Autotag Config for Project {self.project_id} - {self.ims}"
+        return f"Autotag Config {self.id} for Project {self.project_id}"

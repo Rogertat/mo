@@ -471,23 +471,57 @@ class AutotagAdmin(ModelView, model=AutotagDB):
         AutotagDB.name,
         AutotagDB.property_id,
         AutotagDB.company_id,
-        AutotagDB.extension_id,
-        AutotagDB.is_active,
-        AutotagDB.created_at
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
     ]
     column_searchable_list = [
-        AutotagDB.name, 
+        AutotagDB.name,
         AutotagDB.property_id,
-        AutotagDB.company_id,
-        AutotagDB.extension_id
+        AutotagDB.company_id
     ]
     column_sortable_list = [
         AutotagDB.id,
         AutotagDB.project_id,
-        AutotagDB.created_at
+        AutotagDB.name,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
     ]
-    column_filters = [AutotagDB.is_active]
-    column_default_sort = ("created_at", True)
+    column_default_sort = ('created_at', True)
+    
+    form_columns = [
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.description,
+        AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.report_suites,
+        AutotagDB.data_elements_created,
+        AutotagDB.rules_created,
+        AutotagDB.logs
+    ]
+
+    can_create = True
+    can_edit = True
+    can_delete = True
+    can_view_details = True
+    can_export = True
+
+    def after_model_change(self, form, model, is_created):
+        """Called after model is created/updated."""
+        model.updated_at = datetime.utcnow()
+        self.session.commit()
 
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"

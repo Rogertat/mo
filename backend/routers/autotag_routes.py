@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from sqlmodel import Session, select, desc
 from typing import List, Optional, Dict
 from database import get_db
@@ -39,6 +39,20 @@ class ExtensionCreateRequest(BaseModel):
     report_suite_dev: str
     report_suite_staging: str
     report_suite_prod: str
+
+class ReportSuites(BaseModel):
+    development: str
+    staging: str
+    production: str
+
+class AutotagProcess(BaseModel):
+    property_id: str
+    report_suites: ReportSuites
+
+class ExtensionUpdate(BaseModel):
+    analytics_extension_id: Optional[str]
+    plugins_extension_id: Optional[str]
+    datalayer_extension_id: Optional[str]
 
 @router.post("/oauth", response_model=Dict)
 async def adobe_oauth_proxy(oauth_data: OAuthRequest):
@@ -220,7 +234,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                             logger.info(f"Storing extension ID {extension_id} in the database")
                             
                             # Update the extension_id field in the database
-                            autotag_config.extension_id = extension_id
+                            autotag_config.analytics_extension_id = extension_id
                             db.add(autotag_config)
                             db.commit()
                             logger.info(f"✅ Successfully stored extension ID in database")
@@ -257,6 +271,13 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
         if not project_id:
             raise HTTPException(status_code=400, detail="Project ID is required")
         
+        # Validate property ID
+        property_id = autotag_data.get("property_id")
+        if not property_id:
+            raise HTTPException(status_code=400, detail="Property ID is required")
+            
+        logger.info(f"Creating autotag configuration with property ID: {property_id}")
+        
         # Ensure name field always has a value
         if "name" not in autotag_data or autotag_data["name"] is None:
             autotag_data["name"] = f"Auto-Tag Configuration for Project {project_id}"
@@ -276,16 +297,10 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
             )
         ).first()
         
-        # Get database table structure
-        result = db.execute("DESCRIBE autotag")
-        columns = {column[0]: column[1] for column in result.fetchall()}
-        logger.info(f"Autotag table columns: {columns}")
-        
         if existing_config:
             # Update existing configuration
             logger.info(f"Updating existing autotag configuration for project {project_id}")
             
-            # Check if we have new columns in the database
             try:
                 # Update with new schema fields if they exist in the model
                 if hasattr(existing_config, "name"):
@@ -293,11 +308,11 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 if hasattr(existing_config, "description"):
                     existing_config.description = autotag_data.get("description")
                 if hasattr(existing_config, "property_id"):
-                    existing_config.property_id = autotag_data.get("property_id")
+                    existing_config.property_id = property_id
                 if hasattr(existing_config, "company_id"):
                     existing_config.company_id = autotag_data.get("company_id")
-                if hasattr(existing_config, "extension_id"):
-                    existing_config.extension_id = autotag_data.get("extension_id")
+                if hasattr(existing_config, "analytics_extension_id"):
+                    existing_config.analytics_extension_id = autotag_data.get("analytics_extension_id")
                 
                 # Try to update old fields if they exist in the model
                 if hasattr(existing_config, "ims"):
@@ -325,15 +340,18 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 db.commit()
                 db.refresh(existing_config)
                 
+                logger.info(f"✅ Updated autotag configuration with property ID: {property_id}")
+                
                 # Create a response with all available fields
                 response_data = {
                     "id": existing_config.id,
                     "project_id": existing_config.project_id,
+                    "property_id": existing_config.property_id,  # Ensure property_id is in response
                     "message": "Autotag configuration updated successfully"
                 }
                 
                 # Add fields that exist
-                for field in ["property_id", "company_id", "extension_id", "name", "description", 
+                for field in ["company_id", "analytics_extension_id", "name", "description", 
                              "ims", "client_id", "report_suite_dev", "report_suite_staging", "report_suite_prod"]:
                     if hasattr(existing_config, field):
                         response_data[field] = getattr(existing_config, field)
@@ -347,96 +365,50 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
             # Create new configuration
             logger.info(f"Creating new autotag configuration for project {project_id}")
             
-            # Try direct SQL approach for maximum flexibility
             try:
-                # Build a dynamic SQL insert statement based on available columns and data
-                column_names = []
-                column_values = []
-                params = {}
+                # Create new autotag configuration
+                new_config = AutotagDB(
+                    project_id=project_id,
+                    property_id=property_id,
+                    name=autotag_data.get("name", f"Auto-Tag Configuration for Project {project_id}"),
+                    description=autotag_data.get("description"),
+                    company_id=autotag_data.get("company_id"),
+                    ims=autotag_data.get("ims"),
+                    client_id=autotag_data.get("client_id"),
+                    client_secret=autotag_data.get("client_secret"),
+                    scopes=autotag_data.get("scopes"),
+                    report_suite_dev=autotag_data.get("report_suite_dev"),
+                    report_suite_staging=autotag_data.get("report_suite_staging"),
+                    report_suite_prod=autotag_data.get("report_suite_prod"),
+                    is_active=True
+                )
                 
-                # Map all possible fields from the request to database columns
-                field_mappings = {
-                    "project_id": "project_id",
-                    "name": "name",
-                    "description": "description",
-                    "property_id": "property_id",
-                    "company_id": "company_id",
-                    "extension_id": "extension_id",
-                    "ims": "ims",
-                    "client_id": "client_id",
-                    "client_secret": "client_secret",
-                    "scopes": "scopes",
-                    "report_suite_dev": "report_suite_dev",
-                    "report_suite_staging": "report_suite_staging",
-                    "report_suite_prod": "report_suite_prod"
-                }
-                
-                # Add fields that exist in both the request and the database
-                for req_field, db_col in field_mappings.items():
-                    if db_col in columns and req_field in autotag_data and autotag_data[req_field] is not None:
-                        column_names.append(db_col)
-                        column_values.append(f":{db_col}")
-                        params[db_col] = autotag_data[req_field]
-                
-                # Ensure name is always included with a default value
-                if "name" in columns and "name" not in column_names:
-                    column_names.append("name")
-                    column_values.append(":name")
-                    params["name"] = f"Auto-Tag Configuration for Project {project_id}"
-                
-                # Add is_active
-                if "is_active" in columns:
-                    column_names.append("is_active")
-                    column_values.append(":is_active")
-                    params["is_active"] = True
-                
-                # Add timestamps
-                if "created_at" in columns:
-                    column_names.append("created_at")
-                    column_values.append(":created_at")
-                    params["created_at"] = datetime.now()
-                elif "created_date" in columns:
-                    column_names.append("created_date")
-                    column_values.append(":created_date")
-                    params["created_date"] = datetime.now()
-                
-                if "updated_at" in columns:
-                    column_names.append("updated_at")
-                    column_values.append(":updated_at")
-                    params["updated_at"] = datetime.now()
-                elif "updated_date" in columns:
-                    column_names.append("updated_date")
-                    column_values.append(":updated_date")
-                    params["updated_date"] = datetime.now()
-                
-                # Execute the dynamic SQL
-                sql = f"INSERT INTO autotag ({', '.join(column_names)}) VALUES ({', '.join(column_values)})"
-                logger.info(f"Executing SQL: {sql} with params: {params}")
-                
-                result = db.execute(sql, params)
+                db.add(new_config)
                 db.commit()
+                db.refresh(new_config)
                 
-                # Get the ID of the inserted record
-                inserted_id = result.lastrowid
+                logger.info(f"✅ Created new autotag configuration with property ID: {property_id}")
                 
-                # Create response with all the data we have
+                # Create response with all the data
                 response_data = {
-                    "id": inserted_id,
+                    "id": new_config.id,
                     "project_id": project_id,
+                    "property_id": property_id,  # Ensure property_id is in response
                     "message": "Autotag configuration created successfully"
                 }
                 
-                # Add all other fields from the request that were stored
-                for field in field_mappings.values():
-                    if field in params:
-                        response_data[field] = params[field]
+                # Add all other fields from the config
+                for field in ["company_id", "analytics_extension_id", "name", "description", 
+                            "ims", "client_id", "report_suite_dev", "report_suite_staging", "report_suite_prod"]:
+                    if hasattr(new_config, field):
+                        response_data[field] = getattr(new_config, field)
                 
                 return response_data
                 
-            except Exception as sql_error:
-                logger.error(f"Error creating autotag config with SQL: {str(sql_error)}")
+            except Exception as create_error:
+                logger.error(f"Error creating autotag config: {str(create_error)}")
                 db.rollback()
-                raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(sql_error)}")
+                raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(create_error)}")
     
     except HTTPException:
         raise
@@ -764,10 +736,10 @@ def get_autotag_process_status(
         extension_id = None
         if steps_completed["extension_created"]:
             # Use the actual extension_id from the database if available
-            if autotag.extension_id:
-                extension_id = autotag.extension_id
+            if autotag.analytics_extension_id:
+                extension_id = autotag.analytics_extension_id
             else:
-                extension_id = f"EX{autotag.property_id.replace('PR', '')}"
+                extension_id = f"EX{autotag.property_id.replace('PR', '')}" if autotag.property_id else None
         
         # Generate some mock logs
         logs = [
@@ -807,38 +779,89 @@ def get_autotag_process_status(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag process status: {str(e)}")
 
-@router.post("/{autotag_id}/process/start", response_model=Dict)
-def start_autotag_process(
+@router.post("/{autotag_id}/process")
+async def start_autotag_process(
     autotag_id: int,
+    process_data: AutotagProcess,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
-    """Start the auto-tag process for a specific configuration"""
+    # Get the autotag configuration
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    # Store the process data in the database
+    autotag.property_id = process_data.property_id
+    autotag.report_suites = json.dumps({
+        "development": process_data.report_suites.development,
+        "staging": process_data.report_suites.staging,
+        "production": process_data.report_suites.production
+    })
+    autotag.status = "running"
+    autotag.progress = 0
+    autotag.updated_at = datetime.utcnow()
+    
     try:
-        autotag = db.get(AutotagDB, autotag_id)
-        if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
-        
-        # Ensure property ID is set
-        if not autotag.property_id:
-            raise HTTPException(status_code=400, detail="Property ID is missing in autotag configuration")
-        
-        # In a real implementation, you would start a background task or job
-        # For now, we'll just return a success message
-        
-        return {
-            "autotag_id": autotag_id,
-            "project_id": autotag.project_id,
-            "message": "Auto-tag process started successfully",
-            "status": "in_progress",
-            "property_id": autotag.property_id,
-            "company_id": autotag.company_id,
-            "job_id": f"autotag-job-{autotag_id}-{int(datetime.utcnow().timestamp())}"
-        }
-        
-    except HTTPException:
-        raise
+        db.commit()
+        return {"status": "started", "message": "Autotag process started successfully"}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error starting autotag process: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.patch("/autotag/{autotag_id}")
+async def update_extension_ids(
+    autotag_id: int,
+    extension_data: ExtensionUpdate,
+    db: Session = Depends(get_db)
+):
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    # Update extension IDs
+    if extension_data.analytics_extension_id:
+        autotag.analytics_extension_id = extension_data.analytics_extension_id
+    if extension_data.plugins_extension_id:
+        autotag.plugins_extension_id = extension_data.plugins_extension_id
+    if extension_data.datalayer_extension_id:
+        autotag.datalayer_extension_id = extension_data.datalayer_extension_id
+
+    autotag.updated_at = datetime.utcnow()
+    
+    try:
+        db.commit()
+        return {"status": "updated", "message": "Extension IDs updated successfully"}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/autotag/{autotag_id}/status")
+async def get_process_status(autotag_id: int, db: Session = Depends(get_db)):
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    return {
+        "status": autotag.status,
+        "progress": autotag.progress,
+        "steps": {
+            "property_created": autotag.property_id is not None,
+            "extension_created": all([
+                autotag.analytics_extension_id,
+                autotag.plugins_extension_id,
+                autotag.datalayer_extension_id
+            ]),
+            "data_element_created": autotag.data_elements_created,
+            "rules_created": autotag.rules_created
+        },
+        "extension_ids": {
+            "analytics": autotag.analytics_extension_id,
+            "plugins": autotag.plugins_extension_id,
+            "datalayer": autotag.datalayer_extension_id
+        },
+        "logs": json.loads(autotag.logs) if autotag.logs else []
+    }
 
 @router.get("/verify/{project_id}", response_model=Dict)
 def verify_autotag_config(

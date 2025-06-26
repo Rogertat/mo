@@ -30,6 +30,16 @@ interface AutoTagConfigureFormProps {
   onClose: () => void;
 }
 
+interface AutotagFormData {
+  name: string;
+  description?: string;
+  property_id?: string;
+  company_id?: string;
+  report_suite_dev?: string;
+  report_suite_staging?: string;
+  report_suite_prod?: string;
+}
+
 const getStageColor = (stage: string) => {
   switch (stage) {
     case "Complete":
@@ -158,88 +168,26 @@ export function AutoTagConfigureForm({
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    
-    if (isSubmitting) {
-      console.log("Form is already submitting, ignoring duplicate submission");
-      return;
-    }
-    
     setIsSubmitting(true);
-    
     try {
-      // Validate required fields
-      if (!clientId || !clientSecret || !scope || !organizationId || !companyId || !propertyName || !domain || !reportSuiteName1 || !reportSuiteName2 || !reportSuiteName3) {
-        throw new Error("All fields are required");
-      }
-      
-      // First, verify if there are any existing configurations and clean up duplicates
-      try {
-        console.log("Checking for existing configurations...");
-        const verifyResponse = await fetch(`/api/autotag/verify/${projectId}`);
-        if (verifyResponse.ok) {
-          const verifyData = await verifyResponse.json();
-          console.log("Verification response:", verifyData);
-          
-          if (verifyData.message.includes("duplicate")) {
-            console.log("Duplicates were found and cleaned up");
-            toast({
-              title: "Info",
-              description: "Duplicate configurations were found and cleaned up",
-              variant: "default",
-            });
-          }
-        }
-      } catch (verifyError) {
-        console.warn("Verification check failed:", verifyError);
-        // Continue with the process even if verification fails
-      }
-      
-      // Store credentials in localStorage for future use
-      localStorage.setItem('adobe_client_id', clientId);
-      localStorage.setItem('adobe_client_secret', clientSecret);
-      localStorage.setItem('adobe_scope', scope);
-      
       // Get stored values for API calls
-      const storedClientId = localStorage.getItem('adobe_client_id') || clientId;
-      const storedClientSecret = localStorage.getItem('adobe_client_secret') || clientSecret;
-      const storedScope = localStorage.getItem('adobe_scope') || scope;
-      
-      // Step 1: Get Adobe access token
-      console.log("Getting Adobe access token...");
-      
-      // Use our proxy endpoint instead of calling Adobe API directly
-      const tokenResponse = await fetch(`/api/autotag/oauth`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          client_id: storedClientId,
-          client_secret: storedClientSecret,
-          scope: storedScope
-        }),
-      });
-      
-      if (!tokenResponse.ok) {
-        const errorData = await tokenResponse.json();
-        throw new Error(`Adobe authentication failed: ${errorData.error || errorData.detail || tokenResponse.statusText}`);
+      const storedClientId = sessionStorage.getItem('autotag_step1_clientId') || clientId;
+      const storedClientSecret = sessionStorage.getItem('autotag_step1_clientSecret') || clientSecret;
+      const storedScope = sessionStorage.getItem('autotag_step1_scope') || scope;
+      const storedToken = sessionStorage.getItem('autotag_step1_token') || token;
+
+      if (!storedToken) {
+        throw new Error('Missing authentication token. Please complete step 1 first.');
       }
-      
-      const tokenData = await tokenResponse.json();
-      const accessToken = tokenData.access_token;
-      
-      console.log("✅ Adobe access token acquired");
-      
-      // Step 2: Create property
-      console.log("Creating Adobe Launch property...");
-      
-      const propertyResponse = await fetch(`/api/autotag/property`, {
+
+      // Create property first
+      const propertyResponse = await fetch('/api/autotag/property', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          access_token: accessToken,
+          access_token: storedToken,
           client_id: storedClientId,
           organization_id: organizationId,
           company_id: companyId,
@@ -247,109 +195,71 @@ export function AutoTagConfigureForm({
           domains: [domain]
         }),
       });
-      
+
       if (!propertyResponse.ok) {
         const errorData = await propertyResponse.json();
         throw new Error(`Property creation failed: ${errorData.detail || propertyResponse.statusText}`);
       }
-      
-      const propertyData = await propertyResponse.json();
-      const propertyId = propertyData.property_id;
-      
-      console.log("✅ Adobe Launch property created:", propertyId);
-      
-      // Save configuration to database
-      let autotagData = null;
-      try {
-        const configData = {
-          project_id: projectId,
-          company_id: companyId,
-          property_id: propertyId,
-          report_suite_dev: reportSuiteName1,
-          report_suite_staging: reportSuiteName2,
-          report_suite_prod: reportSuiteName3,
-          // Add name and description fields
-          name: `Auto-Tag Configuration for Project ${projectId}`,
-          description: `Auto-Tag configuration for ${propertyName} with report suites: ${reportSuiteName1}, ${reportSuiteName2}, ${reportSuiteName3}`,
-          // Add original fields to ensure backward compatibility
-          ims: "ims-na1.adobelogin.com",
-          client_id: storedClientId,
-          client_secret: storedClientSecret,
-          scopes: storedScope
-        };
-        
-        console.log("Saving autotag configuration to database with data:", configData);
-        
-        const response = await fetch(`/api/autotag`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(configData),
-        });
 
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(`Error creating/updating autotag configuration: ${errorData.detail || response.statusText}`);
-        }
-        
-        autotagData = await response.json();
-        
-        console.log("✅ Autotag configuration saved successfully:", autotagData);
-        
-        if (!autotagData || !autotagData.id) {
-          throw new Error("Autotag configuration was not saved properly - missing ID");
-        }
-        
-        // Verify the configuration was saved properly
-        try {
-          const verificationResponse = await fetch(`/api/autotag/verify/${projectId}`);
-          if (verificationResponse.ok) {
-            const verification = await verificationResponse.json();
-            console.log("🔍 Database verification:", verification);
-            
-            if (verification.property_ids.includes(propertyId)) {
-              console.log("✅ Property ID confirmed in database:", propertyId);
-            } else {
-              console.warn("⚠️ Property ID not found in database verification");
-            }
-          }
-        } catch (verifyError) {
-          console.warn("Database verification failed:", verifyError);
-        }
-        
-      } catch (dbError) {
-        console.error("❌ Database save error:", dbError);
-        toast({
-          title: "Warning", 
-          description: "Property created but failed to save configuration to database. Please check your database connection.",
-          variant: "destructive",
-        });
-        // Still proceed with navigation but with session storage data
-        // Create a temporary ID for session storage
-        autotagData = { id: `temp_${Date.now()}` };
+      const propertyData = await propertyResponse.json();
+      const propertyId = propertyData.data?.id || propertyData.property?.data?.id || propertyData.property_id;
+
+      if (!propertyId) {
+        throw new Error('Failed to extract property ID from response');
       }
+
+      // Now create the autotag configuration
+      const response = await fetch('/api/autotag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          project_id: projectId,
+          name: propertyName,
+          description: `Auto-Tag configuration for ${propertyName}`,
+          property_id: propertyId,
+          company_id: companyId,
+          status: 'pending',
+          progress: 0,
+          is_active: true,
+          client_id: storedClientId || clientId,
+          client_secret: storedClientSecret || clientSecret,
+          scopes: storedScope || scope,
+          report_suites: JSON.stringify({
+            development: reportSuiteName1,
+            staging: reportSuiteName2,
+            production: reportSuiteName3
+          })
+        }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(`Error creating/updating autotag configuration: ${error.detail}`);
+      }
+
+      const result = await response.json();
       
-      // Store autotag session data for the process page
-      sessionStorage.setItem(`autotag_${projectId}_config_id`, autotagData?.id || `temp_${Date.now()}`);
-      sessionStorage.setItem(`autotag_${projectId}_property_id`, propertyId);
-      sessionStorage.setItem(`autotag_${projectId}_access_token`, accessToken);
-      sessionStorage.setItem(`autotag_${projectId}_client_id`, storedClientId);
-      sessionStorage.setItem(`autotag_${projectId}_org_id`, organizationId);
-      
+      // Store necessary data in session storage
+      sessionStorage.setItem('autotag_property_id', propertyId);
+      sessionStorage.setItem('autotag_report_suite_dev', reportSuiteName1);
+      sessionStorage.setItem('autotag_report_suite_staging', reportSuiteName2);
+      sessionStorage.setItem('autotag_report_suite_prod', reportSuiteName3);
+      sessionStorage.setItem('autotag_project_id', projectId.toString());
+      sessionStorage.setItem('autotag_config_id', result.id.toString());
+
       toast({
         title: "Success",
-        description: "Property created and configuration saved successfully",
-        variant: "default",
+        description: "Auto-tag configuration saved successfully",
       });
-      
-      // Navigate to the process page to start autotag process
+
       router.push(`/auto-tag/process/${projectId}`);
     } catch (error) {
-      console.error("Error submitting form:", error);
+      console.error('❌ Database save error:', error);
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        description: error instanceof Error ? error.message : "Failed to save configuration",
         variant: "destructive",
       });
     } finally {
