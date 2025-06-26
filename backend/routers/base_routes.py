@@ -1086,90 +1086,18 @@ def get_properties(
         } for prop in properties]
     }
     
-@router.get("/api/industries", response_model=Dict, tags=["Metadata"])
-def get_industries(
-    is_active: Optional[bool] = None,
-    skip: int = 0,
-    limit: int = 100,
-    db: Session = Depends(get_db)
-):
-    """Get all industries from database with optional filtering"""
-    statement = select(Industry)  # Use Industry, not IndustryDB
-    
-    if is_active is not None:
-        statement = statement.where(Industry.is_active == is_active)
-    
-    # Get total count first
-    total_industries = db.exec(statement).all()
-    total_count = len(total_industries)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
-    industries = db.exec(statement).all()
-    
-    # Format response to match your existing pattern
-    industries_data = []
-    for industry in industries:
-        industries_data.append({
-            "id": industry.id,
-            "name": industry.name
-        })
-    
-    return {"data": industries_data}
-
-@router.post("/api/industries", response_model=Dict, status_code=201, tags=["Metadata"])
-def create_industry(
-    industry_data: Dict,
-    db: Session = Depends(get_db)
-):
-    """Create a new industry in database"""
-    try:
-        # Extract name from the request
-        industry_name = industry_data.get("name")
-        if not industry_name:
-            raise HTTPException(status_code=400, detail="Industry name is required")
-        
-        # Check if industry already exists
-        statement = select(Industry).where(Industry.name.ilike(f"%{industry_name}%"))
-        existing_industry = db.exec(statement).first()
-        
-        if existing_industry:
-            raise HTTPException(status_code=400, detail="Industry already exists")
-        
-        # Create new industry
-        new_industry = Industry(  # Use Industry, not IndustryDB
-            name=industry_name,
-            is_active=True
-        )
-        
-        db.add(new_industry)
-        db.commit()
-        db.refresh(new_industry)
-        
-        return {
-            "id": new_industry.id,
-            "name": new_industry.name
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error creating industry: {str(e)}"
-        )
-
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
 def get_dashboard_counts(db: Session = Depends(get_db)):
-    # Total Projects
-    total_projects = len(db.exec(select(ProjectDB)).all())
+    # Total Active Projects
+    active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+    total_projects = len(db.exec(active_projects_statement).all())
     # Total Goals
     total_goals = len(db.exec(select(GoalDB)).all())
-    # Total Websites (count of non-null, non-empty project_domain_url)
+    # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
     websites_statement = select(ProjectDB).where(
         ProjectDB.project_domain_url.isnot(None),
-        ProjectDB.project_domain_url != ""
+        ProjectDB.project_domain_url != "",
+        ProjectDB.is_active == True
     )
     total_websites = len(db.exec(websites_statement).all())
     return {
