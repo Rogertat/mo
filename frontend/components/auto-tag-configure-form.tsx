@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Save, ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
@@ -55,6 +56,21 @@ const getStageColor = (stage: string) => {
   }
 };
 
+// Function to generate property name using new naming convention
+const generatePropertyName = (domain: string, platform: string): string => {
+  // Remove protocol if present
+  let cleanDomain = domain.replace(/^https?:\/\//, '');
+  
+  // Remove www. prefix
+  cleanDomain = cleanDomain.replace(/^www\./, '');
+  
+  // Clean the domain (remove any trailing slashes or paths)
+  cleanDomain = cleanDomain.split('/')[0];
+  
+  // Use the new naming convention: staticvalue|domain_name without www.|platform
+  return `01|${cleanDomain}|${platform}`;
+};
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -76,7 +92,7 @@ export function AutoTagConfigureForm({
   const [propertyName, setPropertyName] = useState("");
   const [organizationId, setOrganizationId] = useState("71A2F92C57DB73627F000101@AdobeOrg");
   const [companyId, setCompanyId] = useState("COb1810b6d6b6e44b396ec27f59817a292");
-  const [domain, setDomain] = useState("demo.xerago.com");
+  const [domain, setDomain] = useState("");
   const [reportSuiteName1, setReportSuiteName1] = useState("");
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
@@ -88,6 +104,14 @@ export function AutoTagConfigureForm({
         const fetchedProject = await getProjectById(projectId);
         if (fetchedProject) {
           setProject(fetchedProject);
+          // Initialize domain with project's domain from API
+          setDomain(fetchedProject.domain || "");
+          
+          // Auto-generate property name using the new naming convention
+          if (fetchedProject.domain && fetchedProject.platform) {
+            const generatedPropertyName = generatePropertyName(fetchedProject.domain, fetchedProject.platform);
+            setPropertyName(generatedPropertyName);
+          }
         } else {
           setError("Project not found.");
         }
@@ -288,6 +312,44 @@ export function AutoTagConfigureForm({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Project Summary */}
+          {project && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Project Summary</CardTitle>
+                <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                  <div>
+                    <p className="text-sm text-muted-foreground">Project Name</p>
+                    <p className="font-medium">{project.name}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Website Domain</p>
+                    <p className="font-medium">{project.domain || "Not specified"}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
+                    <p className="font-medium">{project.analyticsTool}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Platform</p>
+                    <p className="font-medium">{project.platform}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-muted-foreground">Industry</p>
+                    <p className="font-medium">{project.industry || "N/A"}</p>
+                  </div>
+                </div>
+                <div className="mt-4">
+                  <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
+                  <span className="ml-2 text-sm text-muted-foreground">Created: {project.createdDate}</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Step 1: Adobe Analytics Credentials */}
           {step === 1 && (
             <Card>
@@ -377,11 +439,15 @@ export function AutoTagConfigureForm({
                   <Input
                     id="propertyName"
                     name="propertyName"
-                    placeholder="Enter property name (e.g., 07|Xelera|Web|Service)"
+                    placeholder="Auto-generated property name"
                     value={propertyName}
                     onChange={(e) => setPropertyName(e.target.value)}
                     required
+                    className="bg-gray-50"
                   />
+                  <p className="text-sm text-muted-foreground">
+                    Property name is auto-generated using the format: 01|domain|platform from your project data.
+                  </p>
                 </div>
                 
                 <div className="space-y-2">
@@ -393,7 +459,13 @@ export function AutoTagConfigureForm({
                     value={domain}
                     onChange={(e) => setDomain(e.target.value)}
                     required
+                    disabled={true}
                   />
+                  {project?.domain && (
+                    <p className="text-sm text-muted-foreground">
+                      Domain pre-filled from project: {project.domain}
+                    </p>
+                  )}
                 </div>
                 
                 <div className="space-y-2">
