@@ -1299,7 +1299,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 is_kpi_active=kpi.is_active,
                 # Project details
                 project_id=project_id,
-                project_title=project.title,
+                project_title=project.title or f"Project {project_id}",
                 project_owner=project.owner,
                 project_type=project.project_type,
                 project_industry=project.project_industry,
@@ -1949,7 +1949,7 @@ def create_or_update_project_complete_details(
                 project_title=project.title or f"Project {project_id}",
                 project_data=project_data,
                 project_details=None,
-                is_active=status.is_active
+                is_active=True
             )
             db.add(new_details)
         
