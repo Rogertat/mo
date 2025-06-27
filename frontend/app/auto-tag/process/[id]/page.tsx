@@ -8,8 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
-import { startAutotagProcessWithExtensions, pollExtensionCreationProgress, getAutotagProcessStatus, getAutotagByProject } from "@/lib/api/autotag-api"
-import { API_CONFIG } from "@/lib/api-config"
 
 interface Log {
   timestamp: string;
@@ -35,79 +33,6 @@ export default function AutoTagProcessPage() {
   const [logs, setLogs] = useState<Log[]>([])
   const [error, setError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
-  const [isPolling, setIsPolling] = useState(false)
-  const [connectionStatus, setConnectionStatus] = useState<'checking' | 'connected' | 'disconnected'>('checking')
-  const [retryCount, setRetryCount] = useState(0)
-  const [pollingInterval, setPollingInterval] = useState<NodeJS.Timeout | null>(null)
-
-  const maxRetries = 3
-  const pollingIntervalMs = 5000 // Increased from 2 seconds to 5 seconds
-
-  // Test backend connectivity
-  const testBackendConnection = async (): Promise<boolean> => {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); // Increased timeout
-      
-      // Test the root backend server endpoint first
-      const baseUrl = API_CONFIG.BASE_URL.replace('/api', '');
-      console.log('🔍 Testing backend connection to:', `${baseUrl}/`);
-      
-      let response = await fetch(`${baseUrl}/`, {
-        method: 'GET',
-        signal: controller.signal,
-        mode: 'cors',
-        headers: {
-          'Accept': 'application/json',
-        }
-      });
-      
-      clearTimeout(timeoutId);
-      
-      console.log('🌐 Backend response status:', response.status, response.statusText);
-      
-      if (response.ok) {
-        console.log('✅ Backend root endpoint is accessible');
-        
-        // Also test a specific autotag endpoint to ensure the API routes are working
-        try {
-          const apiResponse = await fetch(`${API_CONFIG.BASE_URL}/autotag/stats/summary`, {
-            method: 'GET',
-            signal: AbortSignal.timeout(5000),
-            mode: 'cors',
-            headers: {
-              'Accept': 'application/json',
-            }
-          });
-          console.log('🔧 Autotag API test response:', apiResponse.status);
-          
-          if (apiResponse.ok) {
-            console.log('✅ Autotag API is accessible');
-          } else {
-            console.warn('⚠️ Autotag API returned non-ok status:', apiResponse.status);
-          }
-        } catch (apiError) {
-          console.warn('⚠️ Autotag API test failed (non-critical):', apiError);
-        }
-        
-        return true;
-      } else {
-        console.error('❌ Backend returned non-ok status:', response.status, response.statusText);
-        return false;
-      }
-      
-    } catch (error) {
-      console.error('💥 Backend connectivity test failed:', error);
-      if (error instanceof Error) {
-        console.error('💥 Error details:', {
-          name: error.name,
-          message: error.message,
-          stack: error.stack
-        });
-      }
-      return false;
-    }
-  };
 
   // Add log entry with timestamp
   const addLog = (level: string, message: string) => {
@@ -125,221 +50,75 @@ export default function AutoTagProcessPage() {
     }]);
   };
 
-  // Stop polling
-  const stopPolling = () => {
-    if (pollingInterval) {
-      clearInterval(pollingInterval);
-      setPollingInterval(null);
-    }
-    setIsPolling(false);
-  };
-
-  // Start polling with retry logic
-  const startPolling = async (autotagConfigId: number) => {
-    // Stop any existing polling
-    stopPolling();
-    
-    setIsPolling(true);
-    addLog('INFO', `🔄 Starting status polling (interval: ${pollingIntervalMs}ms)`);
-
-    const interval = setInterval(async () => {
-      try {
-        const status = await getAutotagProcessStatus(autotagConfigId);
-        setStatus(status);
-        setRetryCount(0); // Reset retry count on successful request
-        
-        // Merge backend logs with frontend logs
-        if (status.logs && status.logs.length > 0) {
-          setLogs(prev => {
-            const newLogs = status.logs.filter(newLog => 
-              !prev.some(existingLog => 
-                existingLog.timestamp === newLog.timestamp && 
-                existingLog.message === newLog.message
-              )
-            );
-            return [...prev, ...newLogs];
-          });
-        }
-
-        if (status.status === 'completed') {
-          addLog('SUCCESS', '🎉 Auto-Tag process completed successfully!');
-          stopPolling();
-        } else if (status.status === 'failed') {
-          addLog('ERROR', '❌ Auto-Tag process failed');
-          stopPolling();
-        }
-      } catch (error) {
-        console.error('Error fetching status:', error);
-        setRetryCount(prevCount => {
-          const newCount = prevCount + 1;
-          
-          if (newCount >= maxRetries) {
-            addLog('ERROR', `❌ Failed to fetch status after ${maxRetries} retries. Stopping polling.`);
-            setError(`Connection lost. Failed to fetch status after ${maxRetries} retries.`);
-            stopPolling();
-            return newCount;
-          } else {
-            addLog('ERROR', `⚠️ Failed to fetch status (attempt ${newCount}/${maxRetries}). Retrying...`);
-            return newCount;
-          }
-        });
-      }
-    }, pollingIntervalMs);
-
-    setPollingInterval(interval);
-  };
-
-  // Start polling for background task progress
-  const startBackgroundTaskPolling = async (taskId: string, autotagConfigId: number) => {
-    // Stop any existing polling
-    stopPolling();
-    
-    setIsPolling(true);
-    addLog('INFO', `🔄 Starting background task polling for task: ${taskId}`);
-
-    const interval = setInterval(async () => {
-      try {
-        const progress = await pollExtensionCreationProgress(taskId);
-        setRetryCount(0); // Reset retry count on successful request
-        
-        // Log progress updates
-        addLog('INFO', `📊 Progress: Step ${progress.current_step}/${progress.total_steps} - ${progress.current_extension}`);
-        
-        // Update progress bar based on current step
-        const progressPercent = Math.round((progress.current_step / progress.total_steps) * 100);
-        
-        // Create a status object that matches our expected interface
-        const simulatedStatus = {
-          status: progress.status as 'pending' | 'running' | 'completed' | 'failed' | 'in_progress',
-          progress: progressPercent,
-          steps: {
-            property_created: true, // Property should already be created
-            extension_created: progress.status === 'completed',
-            data_element_created: false, // Not implemented yet
-            rules_created: false // Not implemented yet
-          },
-          logs: [] // Extensions don't have detailed logs like the old system
-        };
-        
-        setStatus(simulatedStatus);
-
-        // Log extension IDs as they become available
-        if (progress.analytics_extension_id) {
-          addLog('SUCCESS', `✅ Adobe Analytics Extension created: ${progress.analytics_extension_id}`);
-        }
-        if (progress.plugins_extension_id) {
-          addLog('SUCCESS', `✅ Common Analytics Plugins Extension created: ${progress.plugins_extension_id}`);
-        }
-        if (progress.datalayer_extension_id) {
-          addLog('SUCCESS', `✅ Adobe Client Data Layer Extension created: ${progress.datalayer_extension_id}`);
-        }
-
-        if (progress.status === 'completed') {
-          addLog('SUCCESS', '🎉 All extensions created successfully!');
-          addLog('INFO', '📋 Extension IDs have been stored in the database');
-          stopPolling();
-        } else if (progress.status === 'failed') {
-          addLog('ERROR', `❌ Extension creation failed: ${progress.error_message || 'Unknown error'}`);
-          stopPolling();
-        } else if (progress.status === 'partial_success') {
-          addLog('SUCCESS', '⚠️ Some extensions created successfully, others failed');
-          stopPolling();
-        }
-      } catch (error) {
-        console.error('Error fetching background task progress:', error);
-        setRetryCount(prevCount => {
-          const newCount = prevCount + 1;
-          
-          if (newCount >= maxRetries) {
-            addLog('ERROR', `❌ Failed to fetch background task progress after ${maxRetries} retries. Stopping polling.`);
-            setError(`Connection lost. Failed to fetch background task progress after ${maxRetries} retries.`);
-            stopPolling();
-            return newCount;
-          } else {
-            addLog('ERROR', `⚠️ Failed to fetch background task progress (attempt ${newCount}/${maxRetries}). Retrying...`);
-            return newCount;
-          }
-        });
-      }
-    }, pollingIntervalMs);
-
-    setPollingInterval(interval);
-  };
-
   // Initialize the process
   useEffect(() => {
     const initializeProcess = async () => {
       try {
         setIsStarting(true);
         setError(null);
-        setRetryCount(0);
         
-        // Test backend connectivity first
-        addLog('INFO', '🔍 Testing backend connectivity...');
-        addLog('INFO', `🌐 API_CONFIG.BASE_URL: ${API_CONFIG.BASE_URL}`);
-        addLog('INFO', `🌐 Testing connection to: ${API_CONFIG.BASE_URL.replace('/api', '')}/`);
-        setConnectionStatus('checking');
+        addLog('INFO', '🔍 Initializing Auto-Tag process with session data only...');
+        addLog('INFO', '📋 No API calls will be made - using session storage data');
         
-        const isConnected = await testBackendConnection();
-        
-        if (!isConnected) {
-          setConnectionStatus('disconnected');
-          setError('Cannot connect to backend server. Please ensure the backend is running on ' + API_CONFIG.BASE_URL.replace('/api', ''));
-          addLog('ERROR', '❌ Backend server is not responding');
-          addLog('INFO', `💡 Expected backend URL: ${API_CONFIG.BASE_URL.replace('/api', '')}`);
-          addLog('INFO', '💡 Please verify the backend server is running and try refreshing the page');
-          return;
-        }
-
-        setConnectionStatus('connected');
-        addLog('SUCCESS', '✅ Backend connection established');
-        addLog('SUCCESS', `✅ API base URL: ${API_CONFIG.BASE_URL}`);
-
-        // Get the autotag configuration ID from session storage
-        const autotagConfigId = sessionStorage.getItem('autotag_config_id');
-        if (!autotagConfigId) {
-          throw new Error('Autotag configuration ID not found in session storage');
-        }
-
-        addLog('INFO', `📋 Using autotag configuration ID: ${autotagConfigId}`);
-
         // Get session data
-        const propertyId = sessionStorage.getItem('autotag_property_id');
-        const reportSuiteDev = sessionStorage.getItem('autotag_report_suite_dev');
-        const reportSuiteStaging = sessionStorage.getItem('autotag_report_suite_staging');
-        const reportSuiteProd = sessionStorage.getItem('autotag_report_suite_prod');
-
-        if (!propertyId || !reportSuiteDev || !reportSuiteStaging || !reportSuiteProd) {
-          const missingFields = [];
-          if (!propertyId) missingFields.push('property_id');
-          if (!reportSuiteDev) missingFields.push('report_suite_dev');
-          if (!reportSuiteStaging) missingFields.push('report_suite_staging');
-          if (!reportSuiteProd) missingFields.push('report_suite_prod');
-          
-          throw new Error(`Missing required configuration data: ${missingFields.join(', ')}`);
+        const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
+        if (!sessionDataStr) {
+          throw new Error('No autotag session data found. Please complete the configuration first.');
         }
 
-        addLog('INFO', '📊 Session configuration validated');
-        addLog('INFO', `🏠 Property ID: ${propertyId}`);
-        addLog('INFO', `📈 Report Suites: Dev(${reportSuiteDev}), Staging(${reportSuiteStaging}), Prod(${reportSuiteProd})`);
+        const sessionData = JSON.parse(sessionDataStr);
+        addLog('SUCCESS', '✅ Session data loaded successfully');
+        addLog('INFO', `📊 Project: ${sessionData.project_name} (ID: ${sessionData.project_id})`);
+        addLog('INFO', `🏠 Property: ${sessionData.property_name}`);
+        addLog('INFO', `🏢 Company ID: ${sessionData.company_id}`);
+        addLog('INFO', `📈 Report Suites: Dev(${sessionData.report_suite_dev}), Staging(${sessionData.report_suite_staging}), Prod(${sessionData.report_suite_prod})`);
 
-        // Start the background extension creation process
-        addLog('INFO', '🚀 Starting background extension creation...');
-        const backgroundTask = await startAutotagProcessWithExtensions(Number(autotagConfigId));
-        addLog('SUCCESS', `✅ Background extension creation started with task ID: ${backgroundTask.task_id}`);
+        // Simulate process steps with mock data
+        addLog('INFO', '🚀 Starting simulated Auto-Tag process...');
         
-        // Start polling for extension creation progress instead of old autotag status
-        await startBackgroundTaskPolling(backgroundTask.task_id, Number(autotagConfigId));
+        // Simulate property creation (already "done" since we have session data)
+        addLog('SUCCESS', '✅ Property configuration ready');
+        
+        // Simulate extension creation process
+        addLog('INFO', '🔧 Simulating extension creation...');
+        await new Promise(resolve => setTimeout(resolve, 2000)); // Simulate 2 second delay
+        addLog('SUCCESS', '✅ Adobe Analytics Extension created (simulated)');
+        addLog('SUCCESS', '✅ Common Analytics Plugins Extension created (simulated)');
+        addLog('SUCCESS', '✅ Adobe Client Data Layer Extension created (simulated)');
+        
+        // Simulate data elements creation
+        addLog('INFO', '📊 Simulating data elements creation...');
+        await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate 1.5 second delay
+        addLog('SUCCESS', '✅ Data elements created (simulated)');
+        
+        // Simulate rules creation
+        addLog('INFO', '📋 Simulating rules creation...');
+        await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate 1 second delay
+        addLog('SUCCESS', '✅ Rules created (simulated)');
+        
+        // Mark process as completed
+        addLog('SUCCESS', '🎉 Auto-Tag process completed successfully (simulated)');
+        addLog('INFO', '📝 All configuration data stored in session storage');
+        addLog('INFO', '💡 No actual API calls were made to Adobe or database');
+        
+        // Set completed status
+        setStatus({
+          status: 'completed',
+          progress: 100,
+          steps: {
+            property_created: true,
+            extension_created: true,
+            data_element_created: true,
+            rules_created: true
+          },
+          logs: []
+        });
 
       } catch (error) {
         console.error('Error initializing process:', error);
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         setError(errorMessage);
         addLog('ERROR', `❌ Failed to initialize Auto-Tag process: ${errorMessage}`);
-        
-        if (errorMessage.includes('fetch')) {
-          addLog('INFO', '💡 This might be a network issue. Please check your connection and try again.');
-        }
       } finally {
         setIsStarting(false);
       }
@@ -352,33 +131,48 @@ export default function AutoTagProcessPage() {
 
     // Cleanup function
     return () => {
-      stopPolling();
+      // stopPolling();
     };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Manual retry function
   const handleRetry = () => {
     setError(null);
-    setRetryCount(0);
     window.location.reload(); // Simple reload for now
   };
 
+  // Get session data for display
+  const getSessionData = () => {
+    try {
+      const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
+      return sessionDataStr ? JSON.parse(sessionDataStr) : null;
+    } catch (error) {
+      console.error('Error parsing session data:', error);
+      return null;
+    }
+  };
+
+  const sessionData = getSessionData();
+
   return (
     <div className="container mx-auto p-6 space-y-6">
-      {/* Connection Status Banner */}
-      {connectionStatus !== 'connected' && (
-        <Alert className={connectionStatus === 'checking' ? 'border-blue-200 bg-blue-50' : 'border-red-200 bg-red-50'}>
+      {/* Session Data Status Banner */}
+      <Alert className="border-blue-200 bg-blue-50">
+        <AlertDescription className="flex items-center justify-between">
+          <span className="text-blue-800">
+            📋 Session-Only Mode: All data stored in browser session. No API calls made.
+          </span>
+        </AlertDescription>
+      </Alert>
+
+      {/* Error Display */}
+      {error && (
+        <Alert className="border-red-200 bg-red-50">
           <AlertDescription className="flex items-center justify-between">
-            <span className={connectionStatus === 'checking' ? 'text-blue-800' : 'text-red-800'}>
-              {connectionStatus === 'checking' 
-                ? '🔍 Checking backend connectivity...' 
-                : '❌ Backend server disconnected. Please ensure the server is running.'}
-            </span>
-            {connectionStatus === 'disconnected' && (
-              <Button onClick={handleRetry} size="sm" variant="outline">
-                Retry Connection
-              </Button>
-            )}
+            <span className="text-red-800">{error}</span>
+            <Button onClick={handleRetry} size="sm" variant="outline">
+              Retry
+            </Button>
           </AlertDescription>
         </Alert>
       )}
@@ -387,15 +181,11 @@ export default function AutoTagProcessPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            Auto-Tag Process Status
-            <Badge variant={
-              connectionStatus === 'connected' ? 'default' : 
-              connectionStatus === 'checking' ? 'secondary' : 'destructive'
-            }>
-              {connectionStatus === 'connected' ? 'Connected' : 
-               connectionStatus === 'checking' ? 'Connecting' : 'Disconnected'}
+            Auto-Tag Process Status (Session Mode)
+            <Badge variant="default">
+              Session Only
             </Badge>
-            {isPolling && <Badge variant="outline">Polling</Badge>}
+            {isStarting && <Badge variant="outline">Processing</Badge>}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -404,10 +194,10 @@ export default function AutoTagProcessPage() {
               <span className="font-medium">Project ID:</span> {id}
             </div>
             <div>
-              <span className="font-medium">Polling Interval:</span> {pollingIntervalMs}ms
+              <span className="font-medium">Mode:</span> Session Storage Only
             </div>
             <div>
-              <span className="font-medium">Retry Count:</span> {retryCount}/{maxRetries}
+              <span className="font-medium">Status:</span> {status?.status || 'pending'}
             </div>
           </div>
         </CardContent>
@@ -444,108 +234,108 @@ export default function AutoTagProcessPage() {
           </CardContent>
         </Card>
 
-        {/* Process Status Section */}
+        {/* Session Data Section */}
         <Card>
           <CardHeader>
-            <CardTitle>Process Status</CardTitle>
+            <CardTitle className="flex items-center justify-between">
+              Session Configuration Data
+              <Badge variant="outline">Session Only</Badge>
+            </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-6">
-            <div>
-              <div className="flex justify-between mb-2">
-                <span className="text-sm font-medium">Overall Progress</span>
-                <span className="text-sm font-medium">{status?.progress || 0}%</span>
-              </div>
-              <Progress value={status?.progress || 0} className="h-2" />
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span>Property Created</span>
-                <span className={cn(
-                  "px-2 py-1 rounded text-xs font-semibold",
-                  status?.steps.property_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-                )}>
-                  {status?.steps.property_created ? "Completed" : "Pending"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span>Extensions Created</span>
-                <span className={cn(
-                  "px-2 py-1 rounded text-xs font-semibold",
-                  status?.steps.extension_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-                )}>
-                  {status?.steps.extension_created ? "Completed" : "Pending"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span>Data Elements Created</span>
-                <span className={cn(
-                  "px-2 py-1 rounded text-xs font-semibold",
-                  status?.steps.data_element_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-                )}>
-                  {status?.steps.data_element_created ? "Completed" : "Pending"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span>Rules Created</span>
-                <span className={cn(
-                  "px-2 py-1 rounded text-xs font-semibold",
-                  status?.steps.rules_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-                )}>
-                  {status?.steps.rules_created ? "Completed" : "Pending"}
-                </span>
-              </div>
-            </div>
-
-            {/* Control Buttons */}
-            <div className="flex gap-2">
-              {isPolling ? (
-                <Button onClick={stopPolling} variant="outline" size="sm">
-                  Stop Polling
-                </Button>
+          <CardContent>
+            <div className="bg-gray-50 rounded-lg p-4 font-mono text-sm h-[500px] overflow-y-auto">
+              {sessionData ? (
+                <div className="space-y-2">
+                  <div><span className="font-semibold text-blue-600">Project:</span> {sessionData.project_name} (ID: {sessionData.project_id})</div>
+                  <div><span className="font-semibold text-blue-600">Property:</span> {sessionData.property_name}</div>
+                  <div><span className="font-semibold text-blue-600">Company ID:</span> {sessionData.company_id}</div>
+                  <div><span className="font-semibold text-blue-600">Organization ID:</span> {sessionData.organization_id}</div>
+                  <div><span className="font-semibold text-blue-600">Domain:</span> {sessionData.domain}</div>
+                  <div><span className="font-semibold text-blue-600">Client ID:</span> {sessionData.client_id}</div>
+                  <div><span className="font-semibold text-blue-600">Report Suites:</span></div>
+                  <div className="ml-4">
+                    <div>• Dev: {sessionData.report_suite_dev}</div>
+                    <div>• Staging: {sessionData.report_suite_staging}</div>
+                    <div>• Prod: {sessionData.report_suite_prod}</div>
+                  </div>
+                  <div><span className="font-semibold text-blue-600">Created:</span> {new Date(sessionData.created_at).toLocaleString()}</div>
+                  <div><span className="font-semibold text-blue-600">Status:</span> {sessionData.status}</div>
+                  <div><span className="font-semibold text-blue-600">Progress:</span> {sessionData.progress}%</div>
+                </div>
               ) : (
-                <Button 
-                  onClick={() => {
-                    const autotagConfigId = sessionStorage.getItem('autotag_config_id');
-                    if (autotagConfigId) {
-                      startPolling(Number(autotagConfigId));
-                    }
-                  }} 
-                  variant="outline" 
-                  size="sm"
-                  disabled={connectionStatus !== 'connected'}
-                >
-                  Start Polling
-                </Button>
+                <div className="text-gray-500 italic">No session data found</div>
               )}
-              <Button onClick={handleRetry} variant="outline" size="sm">
-                Refresh
-              </Button>
             </div>
-
-            {/* Error Display */}
-            {error && (
-              <Alert className="border-red-200 bg-red-50">
-                <AlertDescription className="text-red-800">
-                  {error}
-                </AlertDescription>
-              </Alert>
-            )}
-
-            {/* Loading States */}
-            {isStarting && (
-              <Alert className="border-blue-200 bg-blue-50">
-                <AlertDescription className="text-blue-800">
-                  🚀 Initializing process...
-                </AlertDescription>
-              </Alert>
-            )}
           </CardContent>
         </Card>
       </div>
+
+      {/* Process Status Section */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Process Status (Simulated)</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div>
+            <div className="flex justify-between mb-2">
+              <span className="text-sm font-medium">Overall Progress</span>
+              <span className="text-sm font-medium">{status?.progress || 0}%</span>
+            </div>
+            <Progress value={status?.progress || 0} className="h-2" />
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span>Property Configuration</span>
+              <span className={cn(
+                "px-2 py-1 rounded text-xs font-semibold",
+                status?.steps.property_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
+              )}>
+                {status?.steps.property_created ? "Completed" : "Pending"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span>Extensions Creation</span>
+              <span className={cn(
+                "px-2 py-1 rounded text-xs font-semibold",
+                status?.steps.extension_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
+              )}>
+                {status?.steps.extension_created ? "Completed" : "Pending"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span>Data Elements Creation</span>
+              <span className={cn(
+                "px-2 py-1 rounded text-xs font-semibold",
+                status?.steps.data_element_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
+              )}>
+                {status?.steps.data_element_created ? "Completed" : "Pending"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span>Rules Creation</span>
+              <span className={cn(
+                "px-2 py-1 rounded text-xs font-semibold",
+                status?.steps.rules_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
+              )}>
+                {status?.steps.rules_created ? "Completed" : "Pending"}
+              </span>
+            </div>
+          </div>
+
+          {/* Loading States */}
+          {isStarting && (
+            <Alert className="border-blue-200 bg-blue-50">
+              <AlertDescription className="text-blue-800">
+                🚀 Initializing simulated process...
+              </AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
     </div>
   )
 }
