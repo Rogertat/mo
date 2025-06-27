@@ -441,6 +441,8 @@ class EventDetailsCreate(BaseModel):
     event_id: int
     event_name: str
     event_details: Optional[Dict[str, Any]] = None
+    event_scope: Optional[str] = None
+    event_trigger_type: Optional[str] = None
 
 class PropertyDetailsCreate(BaseModel):
     property_id: int
@@ -451,6 +453,7 @@ class EvarDetailsCreate(BaseModel):
     evar_id: int
     evar_name: str
     evar_details: Optional[Dict[str, Any]] = None
+    data_layer_path: Optional[List[str]] = None
 
 class DimensionDetailsCreate(BaseModel):
     dimension_id: int
@@ -482,51 +485,55 @@ class GoalDetailsCreate(BaseModel):
 
 class ProjectCompleteDetailsCreate(BaseModel):
     project_title: str
+    project_platform: Optional[str] = None
+    project_domain: Optional[str] = None
     goals: List[GoalDetailsCreate] = Field(..., min_items=1, description="List of goals (at least one required)")
     project_details: Optional[Dict[str, Any]] = None
     
     class Config:
         schema_extra = {
             "example": {
-                "project_title": "Aircraft Traffic Analytics",
+                "project_title": "Test Implementation",
+                "project_platform": "web",
+                "project_domain": "www.testing15.com",
                 "goals": [
                     {
-                        "goal_id": 1,
-                        "goal_name": "Maximize Conversion Rate",
+                        "goal_id": 6,
+                        "goal_name": "Maximize the percentage of visitors who complete desired actions",
                         "kpi_categories": [
                             {
-                                "kpi_category_id": 1,
+                                "kpi_category_id": 2,
                                 "kpi_category_name": "Conversion",
                                 "kpis": [
                                     {
-                                        "kpi_id": 1,
-                                        "kpi_name": "Checkout Conversion",
+                                        "kpi_id": 9,
+                                        "kpi_name": "Conversion Rate",
                                         "metrics": [
                                             {
-                                                "metric_id": 1,
+                                                "metric_id": 10,
                                                 "metric_name": "Form Loaded",
                                                 "events": [
                                                     {
                                                         "event_id": 1,
-                                                        "event_name": "event40"
+                                                        "event_name": "event40",
+                                                        "event_details": None,
+                                                        "event_scope": "Global",
+                                                        "event_trigger_type": "Pageload"
                                                     }
                                                 ]
                                             }
                                         ],
                                         "dimensions": [
                                             {
-                                                "dimension_id": 1,
+                                                "dimension_id": 6,
                                                 "dimension_name": "Form Name",
+                                                "dimension_details": None,
                                                 "evars": [
                                                     {
                                                         "evar_id": 1,
-                                                        "evar_name": "eVar41"
-                                                    }
-                                                ],
-                                                "properties": [
-                                                    {
-                                                        "property_id": 1,
-                                                        "property_name": "prop49"
+                                                        "evar_name": "eVar41",
+                                                        "evar_details": None,
+                                                        "data_layer_path": ["form.name"]
                                                     }
                                                 ]
                                             }
@@ -543,6 +550,8 @@ class ProjectCompleteDetailsCreate(BaseModel):
 # Add missing response models that are referenced in mapping_routes.py
 class ProjectCompleteDetailsBase(BaseModel):
     project_title: str
+    project_platform: Optional[str] = None
+    project_domain: Optional[str] = None
     project_details: Optional[Dict[str, Any]] = None
 
 class ProjectCompleteDetailsResponse(BaseModel):
@@ -552,6 +561,8 @@ class ProjectCompleteDetailsResponse(BaseModel):
 class ProjectCompleteDetailsGetResponse(BaseModel):
     project_id: int
     project_title: str
+    project_platform: Optional[str] = None
+    project_domain: Optional[str] = None
     details: Optional[Dict[str, Any]] = None
     created_date: Optional[datetime] = None
     updated_date: Optional[datetime] = None
