@@ -146,116 +146,153 @@ export async function createAutotagConfig(data: {
 }
 
 /**
- * Get the status of an autotag process
- * @param autotagId Autotag configuration ID
- * @returns Promise with process status
+ * Get session data for autotag configuration
+ * @returns Session data object or null if not found
  */
-export async function getAutotagProcessStatus(autotagId: number): Promise<AutotagProcessStatus> {
+export function getAutotagSessionData(): any {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Failed to get autotag process status';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    return await response.json();
+    const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
+    return sessionDataStr ? JSON.parse(sessionDataStr) : null;
   } catch (error) {
-    console.error('Error getting autotag process status:', error);
-    throw error;
+    console.error('Error parsing session data:', error);
+    return null;
   }
 }
 
 /**
- * Start the autotag process
- * @param autotagId Autotag configuration ID
+ * Clear all autotag session data
+ */
+export function clearAutotagSessionData(): void {
+  const keys = [
+    'autotag_complete_session_data',
+    'autotag_step1_clientId',
+    'autotag_step1_clientSecret',
+    'autotag_step1_scope',
+    'autotag_step1_token',
+    'autotag_property_id',
+    'autotag_report_suite_dev',
+    'autotag_report_suite_staging',
+    'autotag_report_suite_prod',
+    'autotag_project_id',
+    'autotag_config_id',
+    'autotag_access_token',
+    'autotag_client_id',
+    'autotag_organization_id',
+    'autotag_company_id'
+  ];
+  
+  keys.forEach(key => sessionStorage.removeItem(key));
+  console.log('✅ All autotag session data cleared');
+}
+
+/**
+ * Get the status of an autotag process (session-only mode)
+ * @param autotagId Autotag configuration ID (not used in session mode)
+ * @returns Promise with process status
+ */
+export async function getAutotagProcessStatus(autotagId: number): Promise<AutotagProcessStatus> {
+  // In session-only mode, return mock status
+  const sessionData = getAutotagSessionData();
+  
+  if (!sessionData) {
+    throw new Error('No autotag session data found');
+  }
+
+  // Return mock completed status
+  return {
+    autotag_id: autotagId,
+    project_id: sessionData.project_id,
+    status: 'completed',
+    progress: 100,
+    steps: {
+      property_created: true,
+      extension_created: true,
+      data_element_created: true,
+      rules_created: true
+    },
+    logs: [
+      {
+        timestamp: new Date().toLocaleTimeString(),
+        level: 'SUCCESS',
+        message: 'Auto-Tag process completed (session mode)'
+      }
+    ],
+    property_id: sessionData.property_id,
+    company_id: sessionData.company_id,
+    extension_id: 'mock_extension_id'
+  };
+}
+
+/**
+ * Start the autotag process (session-only mode)
+ * @param autotagId Autotag configuration ID (not used in session mode)
  * @returns Promise with start response
  */
 export async function startAutotagProcess(autotagId: number): Promise<any> {
-  try {
-    console.log('🚀 Starting autotag process for ID:', autotagId);
-    
-    // Get required data from session storage
-    const propertyId = sessionStorage.getItem('autotag_property_id');
-    const reportSuiteDev = sessionStorage.getItem('autotag_report_suite_dev');
-    const reportSuiteStaging = sessionStorage.getItem('autotag_report_suite_staging');
-    const reportSuiteProd = sessionStorage.getItem('autotag_report_suite_prod');
-
-    console.log('📊 Session data:', {
-      autotagId,
-      propertyId,
-      reportSuiteDev,
-      reportSuiteStaging,
-      reportSuiteProd
-    });
-
-    if (!propertyId) {
-      throw new Error('Property ID not found in session storage');
-    }
-
-    const requestData = {
-      property_id: propertyId,
-      report_suites: {
-        development: reportSuiteDev || '',
-        staging: reportSuiteStaging || '',
-        production: reportSuiteProd || ''
-      }
-    };
-
-    console.log('📡 Making API request to:', `${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`);
-    console.log('📋 Request data:', requestData);
-
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestData),
-    });
-
-    console.log('📡 Response status:', response.status, response.statusText);
-    
-    if (!response.ok) {
-      let errorMessage = 'Failed to start autotag process';
-      try {
-        const errorData = await response.json();
-        console.log('❌ Error response data:', errorData);
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        console.log('❌ Failed to parse error response as JSON');
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    const result = await response.json();
-    console.log('✅ Success response:', result);
-    return result;
-  } catch (error) {
-    console.error('Error starting autotag process:', error);
-    
-    // Handle error serialization to prevent [object Object] issues
-    if (error instanceof Error) {
-      throw error;
-    } else if (typeof error === 'object' && error !== null) {
-      const errorObj = error as any;
-      const errorMessage = errorObj.detail || errorObj.message || errorObj.error || JSON.stringify(error);
-      throw new Error(`Autotag process error: ${errorMessage}`);
-    } else {
-      throw new Error(`Autotag process error: ${String(error)}`);
-    }
+  console.log('🚀 Starting autotag process (session mode) for ID:', autotagId);
+  
+  const sessionData = getAutotagSessionData();
+  if (!sessionData) {
+    throw new Error('No autotag session data found. Please complete configuration first.');
   }
+
+  // Return mock response
+  return {
+    message: 'Auto-Tag process started (session mode)',
+    autotag_id: autotagId,
+    status: 'started',
+    session_data: sessionData
+  };
+}
+
+/**
+ * Start the autotag process with extensions (session-only mode)
+ * @param autotagId Autotag configuration ID (not used in session mode)
+ * @returns Promise with start response
+ */
+export async function startAutotagProcessWithExtensions(autotagId: number): Promise<any> {
+  console.log('🚀 Starting autotag process with extensions (session mode) for ID:', autotagId);
+  
+  const sessionData = getAutotagSessionData();
+  if (!sessionData) {
+    throw new Error('No autotag session data found. Please complete configuration first.');
+  }
+
+  // Return mock response with task ID
+  return {
+    task_id: `mock_task_${Date.now()}`,
+    message: 'Background extension creation started (session mode)',
+    autotag_id: autotagId,
+    status: 'started',
+    session_data: sessionData
+  };
+}
+
+/**
+ * Poll extension creation progress (session-only mode)
+ * @param taskId Task ID (not used in session mode)
+ * @returns Promise with progress data
+ */
+export async function pollExtensionCreationProgress(taskId: string): Promise<any> {
+  console.log('📊 Polling extension creation progress (session mode) for task:', taskId);
+  
+  const sessionData = getAutotagSessionData();
+  if (!sessionData) {
+    throw new Error('No autotag session data found');
+  }
+
+  // Return mock completed progress
+  return {
+    task_id: taskId,
+    current_step: 3,
+    total_steps: 3,
+    current_extension: 'All Extensions',
+    status: 'completed',
+    analytics_extension_id: 'mock_analytics_ext_123',
+    plugins_extension_id: 'mock_plugins_ext_456',
+    datalayer_extension_id: 'mock_datalayer_ext_789',
+    error_message: null
+  };
 }
 
 /**
@@ -290,140 +327,6 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
     return Array.isArray(configs) ? configs[0] : configs;
   } catch (error) {
     console.error('Error getting autotag configuration:', error);
-    throw error;
-  }
-}
-
-/**
- * Start the autotag process with background extension creation
- * @param autotagId Autotag configuration ID
- * @returns Promise with background task response
- */
-export async function startAutotagProcessWithExtensions(autotagId: number): Promise<any> {
-  try {
-    console.log('🚀 Starting background autotag process for ID:', autotagId);
-    
-    // Get required data from session storage
-    const propertyId = sessionStorage.getItem('autotag_property_id');
-    const reportSuiteDev = sessionStorage.getItem('autotag_report_suite_dev');
-    const reportSuiteStaging = sessionStorage.getItem('autotag_report_suite_staging');
-    const reportSuiteProd = sessionStorage.getItem('autotag_report_suite_prod');
-    const accessToken = sessionStorage.getItem('autotag_access_token');
-    const clientId = sessionStorage.getItem('autotag_client_id');
-    const organizationId = sessionStorage.getItem('autotag_organization_id');
-    const companyId = sessionStorage.getItem('autotag_company_id');
-
-    console.log('📊 Session data:', {
-      autotagId,
-      propertyId,
-      reportSuiteDev,
-      reportSuiteStaging,
-      reportSuiteProd,
-      accessToken: accessToken ? 'Present' : 'Missing',
-      clientId,
-      organizationId,
-      companyId
-    });
-
-    if (!propertyId || !accessToken || !clientId || !organizationId || !companyId) {
-      const missingFields = [];
-      if (!propertyId) missingFields.push('property_id');
-      if (!accessToken) missingFields.push('access_token');
-      if (!clientId) missingFields.push('client_id');
-      if (!organizationId) missingFields.push('organization_id');
-      if (!companyId) missingFields.push('company_id');
-      
-      throw new Error(`Missing required session data: ${missingFields.join(', ')}`);
-    }
-
-    const requestData = {
-      property_id: propertyId,
-      access_token: accessToken,
-      client_id: clientId,
-      organization_id: organizationId,
-      company_id: companyId,
-      report_suite_dev: reportSuiteDev || '',
-      report_suite_staging: reportSuiteStaging || '',
-      report_suite_prod: reportSuiteProd || '',
-      autotag_id: autotagId
-    };
-
-    console.log('📡 Making API request to:', `${API_CONFIG.BASE_URL}/autotag/extensions/create-background`);
-    console.log('📋 Request data:', {
-      ...requestData,
-      access_token: 'REDACTED'
-    });
-
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/extensions/create-background`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(requestData),
-    });
-
-    console.log('📡 Response status:', response.status, response.statusText);
-    
-    if (!response.ok) {
-      let errorMessage = 'Failed to start background extension creation';
-      try {
-        const errorData = await response.json();
-        console.log('❌ Error response data:', errorData);
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        console.log('❌ Failed to parse error response as JSON');
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    const result = await response.json();
-    console.log('✅ Background task started:', result);
-    return result;
-  } catch (error) {
-    console.error('Error starting background extension creation:', error);
-    
-    // Handle error serialization to prevent [object Object] issues
-    if (error instanceof Error) {
-      throw error;
-    } else if (typeof error === 'object' && error !== null) {
-      const errorObj = error as any;
-      const errorMessage = errorObj.detail || errorObj.message || errorObj.error || JSON.stringify(error);
-      throw new Error(`Background extension creation error: ${errorMessage}`);
-    } else {
-      throw new Error(`Background extension creation error: ${String(error)}`);
-    }
-  }
-}
-
-/**
- * Poll extension creation progress
- * @param taskId Background task ID
- * @returns Promise with progress data
- */
-export async function pollExtensionCreationProgress(taskId: string): Promise<any> {
-  try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/extensions/progress/${taskId}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Failed to get extension creation progress';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error('Error polling extension creation progress:', error);
     throw error;
   }
 }
