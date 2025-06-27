@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
@@ -15,6 +15,9 @@ from schemas import (
     EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+import json
+import os
+import traceback
 
 
 router = APIRouter()
@@ -1259,3 +1262,71 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         "total_projects": total_projects,
         "total_goals": total_goals
     }
+
+@router.post("/api/config/save", 
+             response_model=Dict[str, Any],
+             responses={
+                 200: {"description": "Config saved successfully"},
+                 500: {"description": "Error saving config"}
+             })
+async def save_config_file(request: Request):
+    """
+    Save project details and autotag form data to config_example.py
+    """
+    try:
+        # Get the request data
+        data = await request.json()
+        
+        # Extract project details and autotag form data
+        project_details = data.get("project_details", {})
+        autotag_form = data.get("autotag_form", {})
+        
+        # Log the received data for debugging
+        print(f"Received project details: {json.dumps(project_details, indent=2)}")
+        print(f"Received autotag form: {json.dumps(autotag_form, indent=2)}")
+        
+        # Ensure the project_details has the required structure
+        if not isinstance(project_details, dict):
+            print(f"Warning: project_details is not a dictionary: {type(project_details)}")
+            project_details = {}
+        
+        # Ensure goals is a list
+        if "goals" not in project_details or not isinstance(project_details.get("goals"), list):
+            print(f"Warning: goals is missing or not a list: {project_details.get('goals')}")
+            project_details["goals"] = []
+            
+        # Generate the config file content
+        config_content = f"""# Configuration example for testing the FastAPI service
+# Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+# Sample Project Complete Details JSON Structure (from frontend)
+SAMPLE_XDR_CONFIG = {json.dumps(project_details, indent=4, default=str)}
+
+# Sample Autotag Form Fields (from frontend autotag configuration)
+SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
+"""
+        
+        # Write to the config file
+        config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
+        print(f"Writing to config file at: {config_path}")
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write(config_content)
+        
+        print("Config file updated successfully")
+        
+        return {
+            "status": "success",
+            "message": "Config file updated successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except Exception as e:
+        # Log the error
+        print(f"Error saving config: {str(e)}")
+        traceback_str = traceback.format_exc()
+        print(f"Traceback: {traceback_str}")
+        
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to save config file: {str(e)}"
+        )

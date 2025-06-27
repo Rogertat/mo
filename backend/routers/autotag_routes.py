@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Body
 from sqlmodel import Session, select, desc, text
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 from database import get_db
 from models import AutotagDB, ProjectDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag
@@ -11,6 +11,8 @@ from datetime import datetime
 import json
 import asyncio
 import time
+import os
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -1682,4 +1684,137 @@ async def run_autotag_migration(db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=500, 
             detail=f"Migration failed: {str(e)}"
+        )
+
+@router.post("/update-config", response_model=Dict[str, Any])
+def update_config_file(
+    request: Dict[str, Any] = Body(..., 
+        example={
+            "credentials": {
+                "client_secret": "your_client_secret_here",
+                "api_key": "your_api_key_here",
+                "ims_org": "your_ims_org_here",
+                "technical_account_id": "your_technical_account_id_here",
+                "ims": "ims-na1.adobelogin.com",
+                "scopes": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+                "company_id": "your_company_id_here"
+            },
+            "xdr_config": {
+                "goals": [],
+                "project_title": "Project",
+                "project_details": None,
+                "project_domain": "example.com",
+                "project_platform": "web"
+            }
+        }
+    ),
+    db: Session = Depends(get_db)
+):
+    """
+    Update the config_example.py file with new credentials and XDR configuration
+    """
+    try:
+        credentials = request.get("credentials", {})
+        xdr_config = request.get("xdr_config", {})
+        
+        # Validate required fields
+        if not credentials:
+            raise HTTPException(status_code=400, detail="Credentials data is required")
+        
+        if not xdr_config:
+            raise HTTPException(status_code=400, detail="XDR config data is required")
+        
+        # Read the current config file
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        
+        if not os.path.exists(config_file_path):
+            raise HTTPException(status_code=404, detail="config_example.py file not found")
+        
+        # Create backup of the original file
+        backup_path = config_file_path + ".backup"
+        try:
+            with open(config_file_path, 'r', encoding='utf-8') as original:
+                with open(backup_path, 'w', encoding='utf-8') as backup:
+                    backup.write(original.read())
+        except Exception as e:
+            logger.warning(f"Could not create backup file: {str(e)}")
+        
+        with open(config_file_path, 'r', encoding='utf-8') as file:
+            content = file.read()
+        
+        # Update SAMPLE_CREDENTIALS
+        credentials_str = json.dumps(credentials, indent=4)
+        credentials_pattern = r'SAMPLE_CREDENTIALS\s*=\s*\{[^}]*\}'
+        credentials_replacement = f'SAMPLE_CREDENTIALS = {credentials_str}'
+        
+        if re.search(credentials_pattern, content, re.DOTALL):
+            content = re.sub(credentials_pattern, credentials_replacement, content, flags=re.DOTALL)
+        else:
+            # If pattern not found, add it before the last line
+            lines = content.split('\n')
+            lines.insert(-1, f'\nSAMPLE_CREDENTIALS = {credentials_str}')
+            content = '\n'.join(lines)
+        
+        # Update SAMPLE_XDR_CONFIG
+        xdr_config_str = json.dumps(xdr_config, indent=4)
+        xdr_config_pattern = r'SAMPLE_XDR_CONFIG\s*=\s*\{[^}]*\}'
+        xdr_config_replacement = f'SAMPLE_XDR_CONFIG = {xdr_config_str}'
+        
+        if re.search(xdr_config_pattern, content, re.DOTALL):
+            content = re.sub(xdr_config_pattern, xdr_config_replacement, content, flags=re.DOTALL)
+        else:
+            # If pattern not found, add it before SAMPLE_CREDENTIALS
+            lines = content.split('\n')
+            # Find the line with SAMPLE_CREDENTIALS and insert before it
+            cred_index = -1
+            for i, line in enumerate(lines):
+                if 'SAMPLE_CREDENTIALS' in line:
+                    cred_index = i
+                    break
+            
+            if cred_index >= 0:
+                lines.insert(cred_index, f'SAMPLE_XDR_CONFIG = {xdr_config_str}')
+            else:
+                # If SAMPLE_CREDENTIALS not found, add at the end
+                lines.append(f'\nSAMPLE_XDR_CONFIG = {xdr_config_str}')
+            
+            content = '\n'.join(lines)
+        
+        # Write the updated content back to the file
+        with open(config_file_path, 'w', encoding='utf-8') as file:
+            file.write(content)
+        
+        # Verify the file was written correctly
+        try:
+            with open(config_file_path, 'r', encoding='utf-8') as file:
+                verification_content = file.read()
+                if 'SAMPLE_CREDENTIALS' not in verification_content or 'SAMPLE_XDR_CONFIG' not in verification_content:
+                    raise Exception("File verification failed - required constants not found")
+        except Exception as e:
+            # Restore from backup if verification fails
+            if os.path.exists(backup_path):
+                with open(backup_path, 'r', encoding='utf-8') as backup:
+                    with open(config_file_path, 'w', encoding='utf-8') as original:
+                        original.write(backup.read())
+            raise HTTPException(status_code=500, detail=f"File verification failed: {str(e)}")
+        
+        return {
+            "success": True,
+            "message": "Configuration file updated successfully",
+            "credentials_updated": True,
+            "xdr_config_updated": True,
+            "timestamp": datetime.utcnow().isoformat(),
+            "file_path": config_file_path,
+            "backup_created": os.path.exists(backup_path),
+            "goals_count": len(xdr_config.get("goals", [])),
+            "project_title": xdr_config.get("project_title", "Unknown")
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating config file: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Error updating config file: {str(e)}"
         )
