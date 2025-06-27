@@ -26,6 +26,7 @@ EVENT_NAME = "event.name"
 PROPERTY_NAME = "property.name"
 EVAR_NAME = "evar.name"
 INDUSTRY_NAME = "industry.name"
+PROJECT_TITLE = "project.title"
 
 # SQLAdmin Authentication
 class AdminAuth(AuthenticationBackend):
@@ -246,16 +247,19 @@ class EventAdmin(ModelView, model=EventDB):
     icon = "fa-plus"
     column_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
-        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type,EventDB.visibility, EventDB.tech_spec_trigger, EventDB.unique_event_recording
+        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type, EventDB.visibility, 
+        EventDB.tech_spec_trigger, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
     ]
-    column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type]
-    column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type]
-    column_filters = [EventDB.is_active, EventDB.Status, EventDB.Platforms, EventDB.Type]
+    column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_filters = [EventDB.is_active, EventDB.Status, EventDB.Platforms, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
     column_details_list = [
         EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
         EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Platforms,
         EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
-        EventDB.KeyNotes, EventDB.Type
+        EventDB.KeyNotes, EventDB.Type, EventDB.visibility, EventDB.tech_spec_trigger,
+        EventDB.tech_spec_metric, EventDB.tech_spec_dimension, EventDB.datalayer_trigger,
+        EventDB.datalayer_event_name, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
     ]
     form_excluded_columns = [
         "metric_event_mappings",
@@ -466,29 +470,61 @@ class AutotagAdmin(ModelView, model=AutotagDB):
     icon = "fa-cog"
     column_list = [
         AutotagDB.id,
-        PROJECT_TITLE,
-        AutotagDB.ims,
-        AutotagDB.client_id,
-        AutotagDB.company_id,
+        AutotagDB.project_id,
+        AutotagDB.name,
         AutotagDB.property_id,
-        AutotagDB.is_active,
-        AutotagDB.created_date
+        AutotagDB.company_id,
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
     ]
     column_searchable_list = [
-        PROJECT_TITLE, 
-        AutotagDB.ims,
-        AutotagDB.client_id,
+        AutotagDB.name,
+        AutotagDB.property_id,
         AutotagDB.company_id
     ]
     column_sortable_list = [
         AutotagDB.id,
-        PROJECT_TITLE,
-        AutotagDB.created_date
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
     ]
-    column_filters = [AutotagDB.is_active]
-    column_default_sort = ("created_date", True)
-    # Hide sensitive fields from list view (only use exclude, not both exclude and include)
-    column_details_exclude_list = [AutotagDB.client_secret]
+    column_default_sort = ('created_at', True)
+    
+    form_columns = [
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.description,
+        AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.report_suites,
+        AutotagDB.data_elements_created,
+        AutotagDB.rules_created,
+        AutotagDB.logs
+    ]
+
+    can_create = True
+    can_edit = True
+    can_delete = True
+    can_view_details = True
+    can_export = True
+
+    def after_model_change(self, form, model, is_created):
+        """Called after model is created/updated."""
+        model.updated_at = datetime.utcnow()
+        self.session.commit()
 
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
     name = "KPI Structured Details"

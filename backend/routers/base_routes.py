@@ -778,7 +778,30 @@ def get_events(
     
     return {
         "count": total_count,
-        "data": [{"id": event.id, "name": event.name, "is_active": event.is_active} for event in events]
+        "data": [{
+            "id": event.id, 
+            "name": event.name, 
+            "is_active": event.is_active,
+            "Context": event.Context,
+            "Adobe_Analytics_Name": event.Adobe_Analytics_Name,
+            "Status": event.Status,
+            "Platforms": event.Platforms,
+            "Description": event.Description,
+            "WhereWhenToSet": event.WhereWhenToSet,
+            "SetExample": event.SetExample,
+            "KeyNotes": event.KeyNotes,
+            "Type": event.Type,
+            "visibility": event.visibility,
+            "tech_spec_trigger": event.tech_spec_trigger,
+            "tech_spec_metric": event.tech_spec_metric,
+            "tech_spec_dimension": event.tech_spec_dimension,
+            "datalayer_trigger": event.datalayer_trigger,
+            "datalayer_event_name": event.datalayer_event_name,
+            "datalayer_path": event.datalayer_path,
+            "unique_event_recording": event.unique_event_recording,
+            "event_scope": event.event_scope,
+            "event_trigger_type": event.event_trigger_type
+        } for event in events]
     }
 
 @router.get("/api/events/{event_id}", response_model=Dict, tags=["Events"])
@@ -788,22 +811,91 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     if event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     
-    return {"id": event.id, "name": event.name, "is_active": event.is_active}
+    return {
+        "id": event.id, 
+        "name": event.name, 
+        "is_active": event.is_active,
+        "Context": event.Context,
+        "Adobe_Analytics_Name": event.Adobe_Analytics_Name,
+        "Status": event.Status,
+        "Platforms": event.Platforms,
+        "Description": event.Description,
+        "WhereWhenToSet": event.WhereWhenToSet,
+        "SetExample": event.SetExample,
+        "KeyNotes": event.KeyNotes,
+        "Type": event.Type,
+        "visibility": event.visibility,
+        "tech_spec_trigger": event.tech_spec_trigger,
+        "tech_spec_metric": event.tech_spec_metric,
+        "tech_spec_dimension": event.tech_spec_dimension,
+        "datalayer_trigger": event.datalayer_trigger,
+        "datalayer_event_name": event.datalayer_event_name,
+        "datalayer_path": event.datalayer_path,
+        "unique_event_recording": event.unique_event_recording,
+        "event_scope": event.event_scope,
+        "event_trigger_type": event.event_trigger_type
+    }
 
 @router.post("/api/events", response_model=Dict, status_code=201, tags=["Events"])
 def create_event(event: EventCreate, db: Session = Depends(get_db)):
     """Create a new event"""
-    statement = select(EventDB).where(EventDB.name == event.name)
-    existing_event = db.exec(statement).first()
-    if existing_event:
-        raise HTTPException(status_code=400, detail="Event with this name already exists")
+    if event.name:
+        statement = select(EventDB).where(EventDB.name == event.name)
+        existing_event = db.exec(statement).first()
+        if existing_event:
+            raise HTTPException(status_code=400, detail="Event with this name already exists")
     
-    db_event = EventDB(name=event.name, is_active=event.is_active)
+    db_event = EventDB(
+        name=event.name,
+        is_active=event.is_active,
+        Context=event.Context,
+        Adobe_Analytics_Name=event.Adobe_Analytics_Name,
+        Status=event.Status,
+        Platforms=event.Platforms,
+        Description=event.Description,
+        WhereWhenToSet=event.WhereWhenToSet,
+        SetExample=event.SetExample,
+        KeyNotes=event.KeyNotes,
+        Type=event.Type,
+        visibility=event.visibility,
+        tech_spec_trigger=event.tech_spec_trigger,
+        tech_spec_metric=event.tech_spec_metric,
+        tech_spec_dimension=event.tech_spec_dimension,
+        datalayer_trigger=event.datalayer_trigger,
+        datalayer_event_name=event.datalayer_event_name,
+        datalayer_path=event.datalayer_path,
+        unique_event_recording=event.unique_event_recording,
+        event_scope=event.event_scope,
+        event_trigger_type=event.event_trigger_type
+    )
     db.add(db_event)
     db.commit()
     db.refresh(db_event)
     
-    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+    return {
+        "id": db_event.id, 
+        "name": db_event.name, 
+        "is_active": db_event.is_active,
+        "Context": db_event.Context,
+        "Adobe_Analytics_Name": db_event.Adobe_Analytics_Name,
+        "Status": db_event.Status,
+        "Platforms": db_event.Platforms,
+        "Description": db_event.Description,
+        "WhereWhenToSet": db_event.WhereWhenToSet,
+        "SetExample": db_event.SetExample,
+        "KeyNotes": db_event.KeyNotes,
+        "Type": db_event.Type,
+        "visibility": db_event.visibility,
+        "tech_spec_trigger": db_event.tech_spec_trigger,
+        "tech_spec_metric": db_event.tech_spec_metric,
+        "tech_spec_dimension": db_event.tech_spec_dimension,
+        "datalayer_trigger": db_event.datalayer_trigger,
+        "datalayer_event_name": db_event.datalayer_event_name,
+        "datalayer_path": db_event.datalayer_path,
+        "unique_event_recording": db_event.unique_event_recording,
+        "event_scope": db_event.event_scope,
+        "event_trigger_type": db_event.event_trigger_type
+    }
 
 @router.put("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
@@ -812,6 +904,7 @@ def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends
     if db_event is None:
         raise HTTPException(status_code=404, detail="Event not found")
     
+    # Update fields if provided
     if event_update.name is not None and event_update.name != db_event.name:
         statement = select(EventDB).where(EventDB.name == event_update.name)
         existing_event = db.exec(statement).first()
@@ -821,12 +914,73 @@ def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends
     
     if event_update.is_active is not None:
         db_event.is_active = event_update.is_active
+    if event_update.Context is not None:
+        db_event.Context = event_update.Context
+    if event_update.Adobe_Analytics_Name is not None:
+        db_event.Adobe_Analytics_Name = event_update.Adobe_Analytics_Name
+    if event_update.Status is not None:
+        db_event.Status = event_update.Status
+    if event_update.Platforms is not None:
+        db_event.Platforms = event_update.Platforms
+    if event_update.Description is not None:
+        db_event.Description = event_update.Description
+    if event_update.WhereWhenToSet is not None:
+        db_event.WhereWhenToSet = event_update.WhereWhenToSet
+    if event_update.SetExample is not None:
+        db_event.SetExample = event_update.SetExample
+    if event_update.KeyNotes is not None:
+        db_event.KeyNotes = event_update.KeyNotes
+    if event_update.Type is not None:
+        db_event.Type = event_update.Type
+    if event_update.visibility is not None:
+        db_event.visibility = event_update.visibility
+    if event_update.tech_spec_trigger is not None:
+        db_event.tech_spec_trigger = event_update.tech_spec_trigger
+    if event_update.tech_spec_metric is not None:
+        db_event.tech_spec_metric = event_update.tech_spec_metric
+    if event_update.tech_spec_dimension is not None:
+        db_event.tech_spec_dimension = event_update.tech_spec_dimension
+    if event_update.datalayer_trigger is not None:
+        db_event.datalayer_trigger = event_update.datalayer_trigger
+    if event_update.datalayer_event_name is not None:
+        db_event.datalayer_event_name = event_update.datalayer_event_name
+    if event_update.datalayer_path is not None:
+        db_event.datalayer_path = event_update.datalayer_path
+    if event_update.unique_event_recording is not None:
+        db_event.unique_event_recording = event_update.unique_event_recording
+    if event_update.event_scope is not None:
+        db_event.event_scope = event_update.event_scope
+    if event_update.event_trigger_type is not None:
+        db_event.event_trigger_type = event_update.event_trigger_type
     
     db.add(db_event)
     db.commit()
     db.refresh(db_event)
     
-    return {"id": db_event.id, "name": db_event.name, "is_active": db_event.is_active}
+    return {
+        "id": db_event.id, 
+        "name": db_event.name, 
+        "is_active": db_event.is_active,
+        "Context": db_event.Context,
+        "Adobe_Analytics_Name": db_event.Adobe_Analytics_Name,
+        "Status": db_event.Status,
+        "Platforms": db_event.Platforms,
+        "Description": db_event.Description,
+        "WhereWhenToSet": db_event.WhereWhenToSet,
+        "SetExample": db_event.SetExample,
+        "KeyNotes": db_event.KeyNotes,
+        "Type": db_event.Type,
+        "visibility": db_event.visibility,
+        "tech_spec_trigger": db_event.tech_spec_trigger,
+        "tech_spec_metric": db_event.tech_spec_metric,
+        "tech_spec_dimension": db_event.tech_spec_dimension,
+        "datalayer_trigger": db_event.datalayer_trigger,
+        "datalayer_event_name": db_event.datalayer_event_name,
+        "datalayer_path": db_event.datalayer_path,
+        "unique_event_recording": db_event.unique_event_recording,
+        "event_scope": db_event.event_scope,
+        "event_trigger_type": db_event.event_trigger_type
+    }
 
 @router.delete("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def delete_event(event_id: int, db: Session = Depends(get_db)):
@@ -1086,90 +1240,18 @@ def get_properties(
         } for prop in properties]
     }
     
-@router.get("/api/industries", response_model=Dict, tags=["Metadata"])
-def get_industries(
-    is_active: Optional[bool] = None,
-    skip: int = 0,
-    limit: int = 100,
-    db: Session = Depends(get_db)
-):
-    """Get all industries from database with optional filtering"""
-    statement = select(Industry)  # Use Industry, not IndustryDB
-    
-    if is_active is not None:
-        statement = statement.where(Industry.is_active == is_active)
-    
-    # Get total count first
-    total_industries = db.exec(statement).all()
-    total_count = len(total_industries)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(Industry.name)
-    industries = db.exec(statement).all()
-    
-    # Format response to match your existing pattern
-    industries_data = []
-    for industry in industries:
-        industries_data.append({
-            "id": industry.id,
-            "name": industry.name
-        })
-    
-    return {"data": industries_data}
-
-@router.post("/api/industries", response_model=Dict, status_code=201, tags=["Metadata"])
-def create_industry(
-    industry_data: Dict,
-    db: Session = Depends(get_db)
-):
-    """Create a new industry in database"""
-    try:
-        # Extract name from the request
-        industry_name = industry_data.get("name")
-        if not industry_name:
-            raise HTTPException(status_code=400, detail="Industry name is required")
-        
-        # Check if industry already exists
-        statement = select(Industry).where(Industry.name.ilike(f"%{industry_name}%"))
-        existing_industry = db.exec(statement).first()
-        
-        if existing_industry:
-            raise HTTPException(status_code=400, detail="Industry already exists")
-        
-        # Create new industry
-        new_industry = Industry(  # Use Industry, not IndustryDB
-            name=industry_name,
-            is_active=True
-        )
-        
-        db.add(new_industry)
-        db.commit()
-        db.refresh(new_industry)
-        
-        return {
-            "id": new_industry.id,
-            "name": new_industry.name
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error creating industry: {str(e)}"
-        )
-
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
 def get_dashboard_counts(db: Session = Depends(get_db)):
-    # Total Projects
-    total_projects = len(db.exec(select(ProjectDB)).all())
+    # Total Active Projects
+    active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+    total_projects = len(db.exec(active_projects_statement).all())
     # Total Goals
     total_goals = len(db.exec(select(GoalDB)).all())
-    # Total Websites (count of non-null, non-empty project_domain_url)
+    # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
     websites_statement = select(ProjectDB).where(
         ProjectDB.project_domain_url.isnot(None),
-        ProjectDB.project_domain_url != ""
+        ProjectDB.project_domain_url != "",
+        ProjectDB.is_active == True
     )
     total_websites = len(db.exec(websites_statement).all())
     return {

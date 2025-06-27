@@ -2,17 +2,11 @@ import type React from "react"
 import type { Metadata } from "next"
 import { Inter } from "next/font/google"
 import "./globals.css"
-import { SidebarProvider } from "@/components/ui/sidebar"
-import { AppSidebar } from "@/components/app-sidebar"
 import { Toaster } from "@/components/ui/toaster"
+import { QueryProvider } from "@/components/query-provider"
+import { LayoutWrapper } from "@/components/layout-wrapper"
 
 const inter = Inter({ subsets: ["latin"] })
-
-export const metadata: Metadata = {
-  title: "Analytics Tag Manager",
-  description: "Web analytics and tag management platform",
-    generator: 'v0.dev'
-}
 
 export default function RootLayout({
   children,
@@ -22,12 +16,22 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
-        <SidebarProvider>
-          <AppSidebar />
-          <main className="flex-1">{children}</main>
-        </SidebarProvider>
-        <Toaster />
+        <QueryProvider>
+          <LayoutWrapper>
+            {children}
+          </LayoutWrapper>
+          <Toaster />
+        </QueryProvider>
       </body>
     </html>
   )
+}
+
+export const metadata: Metadata = {
+  title: "Xelera - Analytics Tag Manager",
+  description: "Xelera - Web analytics and tag management platform",
+  generator: 'v0.dev',
+  icons: {
+    icon: '/xerago-fav-icon.png',
+  },
 }

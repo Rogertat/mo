@@ -43,6 +43,9 @@ import { useEffect, useState, useMemo } from "react"
 import { getProjects, getProjectById, type ProjectStage, type ProjectStatus, getDashboardCounts } from "@/app/actions"
 import { Input } from "@/components/ui/input"
 import Link from "next/link"
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ProjectsApi } from '@/lib/api/projects-api'
+import { ProjectPagination } from "@/components/project-pagination";
 
 interface Project {
   id: number
@@ -138,6 +141,15 @@ export default function Dashboard() {
     total_goals: 0,
   })
 
+  const [projectToDelete, setProjectToDelete] = useState(null);
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+
+  const queryClient = useQueryClient();
+
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects()
@@ -156,11 +168,15 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsWelcomeModalOpen(true)
-    }, 3000) // Open after 3 seconds
-    return () => clearTimeout(timer)
-  }, [])
+    // Only show welcome modal if not already shown in localStorage
+    const hasSeenWelcome = localStorage.getItem('xelera:welcome_shown');
+    if (!hasSeenWelcome) {
+      const timer = setTimeout(() => {
+        setIsWelcomeModalOpen(true);
+      }, 3000); // Open after 3 seconds
+      return () => clearTimeout(timer);
+    }
+  }, []);
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
@@ -188,8 +204,9 @@ export default function Dashboard() {
   }
 
   const handleGetStarted = () => {
-    setIsWelcomeModalOpen(false)
-    setShowTipsCard(true)
+    setIsWelcomeModalOpen(false);
+    setShowTipsCard(true);
+    localStorage.setItem('xelera:welcome_shown', 'true');
   }
 
   const filteredAndSortedProjects = useMemo(() => {
@@ -238,6 +255,51 @@ export default function Dashboard() {
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+
+  const handleDeleteProject = (id:any) => {
+    setProjectToDelete(id);
+    setShowDeleteConfirmation(true);
+    // setActiveDropdown(null);
+};
+
+const handleCancelDelete = () => {
+  setShowDeleteConfirmation(false);
+  setProjectToDelete(null);
+};
+
+ // Delete project mutation
+ const deleteProjectMutation = useMutation({
+  mutationFn: ProjectsApi.deleteProject,
+  onSuccess: async () => {
+    const updatedProjects = await getProjects();
+    setProjects(updatedProjects);
+    queryClient.invalidateQueries({ queryKey: ['projects'] });
+  },
+});
+
+const handleConfirmDelete = () => {
+  if (projectToDelete) {
+      deleteProjectMutation.mutate(projectToDelete);
+      setShowDeleteConfirmation(false);
+      setProjectToDelete(null);
+  }
+};
+
+  // Calculate paginated projects
+  const paginatedProjects = useMemo(() => {
+    const startIdx = (currentPage - 1) * pageSize;
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
+
+  // Calculate total pages
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+
+  // Reset to first page if filters/search change and current page is out of range
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredAndSortedProjects, totalPages]);
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
@@ -461,7 +523,7 @@ export default function Dashboard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAndSortedProjects.map((project) => (
+              {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium">{project.name}</TableCell>
                   <TableCell>{project.industry}</TableCell>
@@ -479,12 +541,12 @@ export default function Dashboard() {
                         <Eye className="mr-2 h-4 w-4" />
                         View
                       </Button>
-                      <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
+                      {/* <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
                         <Button variant="ghost" size="sm">
                           <Play className="mr-2 h-4 w-4" />
                           Run
                         </Button>
-                      </Link>
+                      </Link> */}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
@@ -493,19 +555,19 @@ export default function Dashboard() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem>
+                          {/* <DropdownMenuItem>
                             <Edit className="mr-2 h-4 w-4" />
                             Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem>
+                          </DropdownMenuItem> */}
+                          <DropdownMenuItem onClick={() => handleDeleteProject(project.id)}>
                             <Trash2 className="mr-2 h-4 w-4" />
                             Delete
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem>
+                          {/* <DropdownMenuItem>
                             <Download className="mr-2 h-4 w-4" />
                             Download
-                          </DropdownMenuItem>
+                          </DropdownMenuItem> */}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -515,6 +577,18 @@ export default function Dashboard() {
             </TableBody>
           </Table>
         </div>
+        {/* Pagination Controls */}
+        <ProjectPagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalCount={filteredAndSortedProjects.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1); // Reset to first page on page size change
+          }}
+        />
       </div>
 
       {/* Project Details Modal */}
@@ -724,16 +798,16 @@ export default function Dashboard() {
               <div className="flex justify-end space-x-2">
                 {selectedProject.stage === "XDR" && (
                   <>
-                    <Button variant="outline">
+                    {/* <Button variant="outline">
                       <Edit className="mr-2 h-4 w-4" />
                       Edit
-                    </Button>
-                    <Button variant="destructive">
+                    </Button> */}
+                    {/* <Button variant="destructive">
                       <Trash2 className="mr-2 h-4 w-4" />
                       Delete
-                    </Button>
+                    </Button> */}
                     <Link href="/auto-tag">
-                      <Button>Proceed to Auto-Tag</Button>
+                      <Button>Step 2 - Auto-Tag</Button>
                     </Link>
                   </>
                 )}
@@ -770,21 +844,107 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
 
-      {/* Welcome Modal */}
+     {/* Welcome Modal */}
       <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between">Welcome to Xeleria.ai</DialogTitle>
-            <DialogDescription>
-              Start streamlining your analytics and tag management workflows. Xeleria.ai helps you manage XDRs,
-              Auto-Tags, and validations — all from one dashboard.
+            <DialogTitle className="flex items-center justify-between text-xl font-semibold">
+              Welcome to Xelera
+            </DialogTitle>
+            <DialogDescription className="text-base text-muted-foreground mb-6">
+              Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
             </DialogDescription>
           </DialogHeader>
+          
+          <div className="space-y-6 py-4">
+            {/* Step 1: XDR */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
+                  <CheckCircle className="w-5 h-5 text-green-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 1: XDR</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Define your Goals and KPIs, then download the XDR spec file.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Once done, proceed to Step 2.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 2: Auto-Tag */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+                  <Tag className="w-5 h-5 text-blue-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 2: Auto-Tag</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Configure and generate tags automatically. Integrate them into your website using the provided code.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Once done, proceed to Step 3.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 3: Run Xrapper */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
+                  <Target className="w-5 h-5 text-purple-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 3: Run Xrapper</h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Validate your implementation with automated tag checks.
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Monitor real-time results, fix any issues, and finalize your setup.
+                </p>
+              </div>
+            </div>
+          </div>
+
           <DialogFooter>
-            <Button onClick={handleGetStarted}>Get Started</Button>
+            <Button onClick={handleGetStarted}>
+              Get Started
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirmation && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                    <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+                        <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Are you sure you want to delete this project? This action cannot be undone.
+                        </p>
+                        <div className="flex justify-end space-x-2">
+                            <button
+                                onClick={handleCancelDelete}
+                                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={handleConfirmDelete}
+                                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
+                            >
+                                Delete
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
     </div>
   )
 }

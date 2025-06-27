@@ -1,0 +1,101 @@
+"use client"
+
+import { cn } from "@/lib/utils"
+import { useProgress } from "@/context/progress-context"
+import React, { useState } from "react"
+import { ChevronUp, ChevronDown } from "lucide-react"
+
+const mainStepsConfig = [
+  {
+    key: "xdr",
+    name: "Step 1 - XDR",
+    subSteps: [
+      { key: "define-goals", name: "Define Goals" },
+      { key: "preview", name: "Preview" },
+    ],
+  },
+  {
+    key: "auto-tag",
+    name: "Step 2 - Auto-Tag",
+    subSteps: [
+      { key: "configure", name: "Configure" },
+      { key: "paste-code", name: "Get code" },
+    ],
+  },
+  {
+    key: "xrapper",
+    name: "Step 3 - Xrapper",
+    subSteps: [{ key: "run-xrapper", name: "Validate" }],
+  },
+] as const
+
+export function GlobalStatusBar() {
+  const { currentMainStep, currentSubStep } = useProgress()
+  const [isCollapsed, setIsCollapsed] = useState(false)
+
+  const currentMainStepIndex = mainStepsConfig.findIndex((step) => step.key === currentMainStep)
+
+  return (
+    <div className="w-full bg-background border-b border-gray-200 py-4 px-8 shadow-sm">
+      <div className="flex items-center justify-between max-w-7xl mx-auto">
+        {isCollapsed ? (
+          <div className="flex items-center justify-between w-full">
+            <span className="text-lg font-semibold text-gray-700">Your Progress</span>
+            <button
+              onClick={() => setIsCollapsed(false)}
+              className="p-1 rounded-full hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary"
+              aria-label="Expand status bar"
+            >
+              <ChevronDown className="h-5 w-5 text-gray-600" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-center flex-1 space-x-4">
+              {mainStepsConfig.map((mainStep, mainIndex) => (
+                <React.Fragment key={mainStep.key}>
+                  <div className="flex items-center gap-4">
+                    <span className="text-sm font-semibold whitespace-nowrap text-gray-700">
+                      {mainStep.name}
+                    </span>
+                    {mainStep.subSteps.map((subStep, subIndex) => {
+                      const isActiveSubStep = currentMainStep === mainStep.key && currentSubStep === subStep.key
+                      const isCompletedSubStep =
+                        currentMainStepIndex > mainIndex ||
+                        (currentMainStepIndex === mainIndex &&
+                          subIndex < mainStepsConfig[mainIndex].subSteps.findIndex((s) => s.key === currentSubStep))
+
+                      return (
+                        <div
+                          key={subStep.key}
+                          className={cn(
+                            "flex items-center px-4 py-2 rounded-full text-sm whitespace-nowrap",
+                            isActiveSubStep || isCompletedSubStep
+                              ? "bg-green-600 text-white"
+                              : "bg-gray-200 text-gray-700",
+                          )}
+                        >
+                          {subStep.name}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {mainIndex < mainStepsConfig.length - 1 && (
+                    <span className="text-gray-400 text-xl font-bold mx-2">→</span>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+            <button
+              onClick={() => setIsCollapsed(true)}
+              className="p-1 rounded-full hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary ml-4"
+              aria-label="Collapse status bar"
+            >
+              <ChevronUp className="h-5 w-5 text-gray-600" />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

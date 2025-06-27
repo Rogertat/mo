@@ -15,13 +15,29 @@ import { Label } from "@/components/ui/label";
 import { Save, ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
-import { autotagApi } from "@/lib/api/adobe-api";
+import { autotagApi } from "@/lib/api/autotag-api";
 import { API_CONFIG } from "../lib/api-config";
-import { AdobeAuthRequest } from "../lib/api/adobe-auth-api";
+
+// Interface for Adobe IMS OAuth response
+interface AdobeOAuthResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
 
 interface AutoTagConfigureFormProps {
   projectId: number;
   onClose: () => void;
+}
+
+interface AutotagFormData {
+  name: string;
+  description?: string;
+  property_id?: string;
+  company_id?: string;
+  report_suite_dev?: string;
+  report_suite_staging?: string;
+  report_suite_prod?: string;
 }
 
 const getStageColor = (stage: string) => {
@@ -52,16 +68,15 @@ export function AutoTagConfigureForm({
   const [token, setToken] = useState<string | null>(null);
 
   // Form states for credentials (Step 1)
-  const [ims, setIms] = useState("ims-na1.adobelogin.com"); // Default value
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
-  const [scope, setScope] = useState("AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles"); // Default value
+  const [clientId, setClientId] = useState("e6658088e43947e1a735fb03d55a22bc");
+  const [clientSecret, setClientSecret] = useState("p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB");
+  const [scope, setScope] = useState("AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles");
 
   // Form states for tag configuration (Step 2)
   const [propertyName, setPropertyName] = useState("");
-  const [organizationId, setOrganizationId] = useState("");
-  const [companyId, setCompanyId] = useState("");
-  const [domain, setDomain] = useState("demo.xerago.com"); // Default value
+  const [organizationId, setOrganizationId] = useState("71A2F92C57DB73627F000101@AdobeOrg");
+  const [companyId, setCompanyId] = useState("COb1810b6d6b6e44b396ec27f59817a292");
+  const [domain, setDomain] = useState("demo.xerago.com");
   const [reportSuiteName1, setReportSuiteName1] = useState("");
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
@@ -73,27 +88,6 @@ export function AutoTagConfigureForm({
         const fetchedProject = await getProjectById(projectId);
         if (fetchedProject) {
           setProject(fetchedProject);
-          // Initialize form fields with existing data
-          setIms(
-            fetchedProject.analyticsToolCredentials?.ims ||
-              "ims-na1.adobelogin.com"
-          );
-          setClientId(fetchedProject.analyticsToolCredentials?.clientId || "");
-          setClientSecret(
-            fetchedProject.analyticsToolCredentials?.clientSecret || ""
-          );
-          setScope(fetchedProject.analyticsToolCredentials?.scope || "");
-          setOrganizationId(
-            fetchedProject.analyticsToolCredentials?.organizationId || ""
-          );
-          setCompanyId(
-            fetchedProject.analyticsToolCredentials?.companyId || ""
-          );
-
-          setPropertyName(fetchedProject.tagConfig?.propertyName || "");
-          setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 || "");
-          setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 || "");
-          setReportSuiteName3(fetchedProject.tagConfig?.reportSuiteName3 || "");
         } else {
           setError("Project not found.");
         }
@@ -114,31 +108,38 @@ export function AutoTagConfigureForm({
     if (step === 1) {
       setIsSubmitting(true);
       try {
-        // Generate Adobe authentication token
-        const authRequest: AdobeAuthRequest = {
-          ims: ims.startsWith("https://") ? ims : `https://${ims}`,
-          api_key: clientId,
-          client_secret: clientSecret,
-          scopes: scope,
-        };
-        const authResponse = await autotagApi.generateAdobeToken(authRequest);
+        // OAuth call through backend proxy to avoid CORS issues
+        const oauthResponse = await fetch(`${API_CONFIG.BASE_URL}/autotag/oauth`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            client_id: clientId,
+            client_secret: clientSecret,
+            scope: scope
+          }),
+        });
         
-        // Log the response structure for debugging
-        console.log("Adobe auth response:", authResponse);
+        if (!oauthResponse.ok) {
+          const errorData = await oauthResponse.json();
+          console.error("OAuth error response:", errorData);
+          throw new Error(errorData.detail || `OAuth failed: ${oauthResponse.status} ${oauthResponse.statusText}`);
+        }
         
-        // Extract the token from the response
-        // The response structure might vary between API versions, so handle both possibilities
-        const accessToken = authResponse.access_token;
+        const authData: AdobeOAuthResponse = await oauthResponse.json();
+        console.log("OAuth successful:", authData);
+        
+        const accessToken = authData.access_token;
         
         if (!accessToken) {
-          throw new Error("Failed to retrieve access token from response");
+          throw new Error("Failed to retrieve access token from OAuth response");
         }
         
         // Store the token for later use
         setToken(accessToken);
         
         // Store step 1 form data in session storage
-        sessionStorage.setItem('autotag_step1_ims', ims);
         sessionStorage.setItem('autotag_step1_clientId', clientId);
         sessionStorage.setItem('autotag_step1_clientSecret', clientSecret);
         sessionStorage.setItem('autotag_step1_scope', scope);
@@ -168,103 +169,110 @@ export function AutoTagConfigureForm({
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
-    
     try {
-      // Get step 1 data from session storage
-      const storedIms = sessionStorage.getItem('autotag_step1_ims') || '';
-      const storedClientId = sessionStorage.getItem('autotag_step1_clientId') || '';
-      const storedClientSecret = sessionStorage.getItem('autotag_step1_clientSecret') || '';
-      const storedScope = sessionStorage.getItem('autotag_step1_scope') || '';
-      const accessToken = sessionStorage.getItem('autotag_step1_token') || '';
-      
-      if (!accessToken) {
-        throw new Error("Authentication token not found. Please complete step 1 again.");
+      // Get stored values for API calls
+      const storedClientId = sessionStorage.getItem('autotag_step1_clientId') || clientId;
+      const storedClientSecret = sessionStorage.getItem('autotag_step1_clientSecret') || clientSecret;
+      const storedScope = sessionStorage.getItem('autotag_step1_scope') || scope;
+      const storedToken = sessionStorage.getItem('autotag_step1_token') || token;
+
+      if (!storedToken) {
+        throw new Error('Missing authentication token. Please complete step 1 first.');
       }
-      
-      console.log("Form submission with token:", accessToken);
-      
-      // Create property directly using the Adobe API - Use the correct endpoint URL
-      const propertyResponse = await fetch(`${API_CONFIG.BASE_URL}/adobe/companies/${companyId}/properties`, {
+
+      // Create property first
+      const propertyResponse = await fetch('/api/autotag/property', {
         method: 'POST',
         headers: {
-          'Accept': 'application/vnd.api+json;revision=1',
-          'Content-Type': 'application/vnd.api+json',
-          'Authorization': `Bearer ${accessToken}`,
-          'X-Api-Key': storedClientId,
-          'X-Gw-Ims-Org-Id': organizationId
+          'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          data: {
-            attributes: {
-              name: propertyName || `${Date.now().toString().slice(-3)}|Xerago|Web|Service`,
-              domains: [domain],
-              platform: "web"
-            },
-            type: "properties"
-          }
-        })
+          access_token: storedToken,
+          client_id: storedClientId,
+          organization_id: organizationId,
+          company_id: companyId,
+          property_name: propertyName,
+          domains: [domain]
+        }),
       });
-      
+
       if (!propertyResponse.ok) {
-        const errorText = await propertyResponse.text();
-        console.error("Property creation error response:", errorText);
-        let errorMessage;
-        try {
-          // Try to parse as JSON if possible
-          const errorData = JSON.parse(errorText);
-          errorMessage = errorData.detail || errorData.message || propertyResponse.statusText;
-        } catch (e) {
-          // If not JSON, use the raw text
-          errorMessage = errorText || propertyResponse.statusText;
-        }
-        throw new Error(`Failed to create property: ${errorMessage}`);
+        const errorData = await propertyResponse.json();
+        throw new Error(`Property creation failed: ${errorData.detail || propertyResponse.statusText}`);
       }
-      
+
       const propertyData = await propertyResponse.json();
-      console.log("Property created successfully:", propertyData);
-      
-      const propertyId = propertyData.data?.id;
-      
+      const propertyId = propertyData.data?.id || propertyData.property?.data?.id || propertyData.property_id;
+
       if (!propertyId) {
-        throw new Error("Property ID not found in response");
+        throw new Error('Failed to extract property ID from response');
       }
-      
-      // Now save the configuration to the database using the autotagApi
-      const autotagData = await autotagApi.createAutotagConfig({
-        project_id: projectId,
-        ims: storedIms,
-        client_id: storedClientId,
-        client_secret: storedClientSecret,
-        scopes: storedScope,
-        company_id: companyId,
-        property_id: propertyId,
-        report_suite_dev: reportSuiteName1,
-        report_suite_staging: reportSuiteName2,
-        report_suite_prod: reportSuiteName3,
-        is_active: true
+
+      // Now create the autotag configuration
+      const response = await fetch('/api/autotag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          project_id: projectId,
+          name: propertyName,
+          description: `Auto-Tag configuration for ${propertyName}`,
+          property_id: propertyId,
+          company_id: companyId,
+          status: 'pending',
+          progress: 0,
+          is_active: true,
+          // Adobe Authentication fields
+          ims: organizationId, // IMS Organization ID
+          client_id: storedClientId || clientId,
+          client_secret: storedClientSecret || clientSecret,
+          scopes: storedScope || scope,
+          // Report Suite fields
+          report_suite_dev: reportSuiteName1,
+          report_suite_staging: reportSuiteName2,
+          report_suite_prod: reportSuiteName3,
+          // Legacy report_suites field (keeping for backward compatibility)
+          report_suites: JSON.stringify({
+            development: reportSuiteName1,
+            staging: reportSuiteName2,
+            production: reportSuiteName3
+          })
+        }),
       });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(`Error creating/updating autotag configuration: ${error.detail}`);
+      }
+
+      const result = await response.json();
       
-      console.log("Autotag configuration saved:", autotagData);
+      // Store necessary data in session storage
+      sessionStorage.setItem('autotag_property_id', propertyId);
+      sessionStorage.setItem('autotag_report_suite_dev', reportSuiteName1);
+      sessionStorage.setItem('autotag_report_suite_staging', reportSuiteName2);
+      sessionStorage.setItem('autotag_report_suite_prod', reportSuiteName3);
+      sessionStorage.setItem('autotag_project_id', projectId.toString());
+      sessionStorage.setItem('autotag_config_id', result.id.toString());
       
+      // Store authentication data with correct keys for extension creation
+      sessionStorage.setItem('autotag_access_token', storedToken);
+      sessionStorage.setItem('autotag_client_id', storedClientId || clientId);
+      sessionStorage.setItem('autotag_organization_id', organizationId);
+      sessionStorage.setItem('autotag_company_id', companyId);
+
       toast({
         title: "Success",
-        description: "Adobe authentication and configuration saved successfully",
-        variant: "default",
+        description: "Auto-tag configuration saved successfully",
       });
-      
-      // Store the property ID and token in localStorage for the process page
-      localStorage.setItem(`autotag_${projectId}_property_id`, propertyId);
-      localStorage.setItem(`autotag_${projectId}_access_token`, accessToken);
-      localStorage.setItem(`autotag_${projectId}_client_id`, storedClientId);
-      localStorage.setItem(`autotag_${projectId}_org_id`, organizationId);
-      
-      // Navigate to the process page
+
       router.push(`/auto-tag/process/${projectId}`);
     } catch (error) {
-      console.error("Error submitting form:", error);
+      console.error('❌ Database save error:', error);
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        description: error instanceof Error ? error.message : "Failed to save configuration",
         variant: "destructive",
       });
     } finally {
@@ -280,27 +288,16 @@ export function AutoTagConfigureForm({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Step 1: Analytics Tool Credentials */}
+          {/* Step 1: Adobe Analytics Credentials */}
           {step === 1 && (
             <Card>
               <CardHeader>
                 <CardTitle>Adobe Analytics Credentials</CardTitle>
                 <CardDescription>
-                  Enter your Adobe Analytics API credentials to connect with your account.
+                  Enter your Adobe Analytics API credentials to authenticate with Adobe IMS.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="ims">IMS</Label>
-                  <Input
-                    id="ims"
-                    name="ims"
-                    value={ims}
-                    onChange={(e) => setIms(e.target.value)}
-                    disabled
-                  />
-                </div>
-                
                 <div className="space-y-2">
                   <Label htmlFor="clientId">Client ID</Label>
                   <Input
@@ -380,7 +377,7 @@ export function AutoTagConfigureForm({
                   <Input
                     id="propertyName"
                     name="propertyName"
-                    placeholder="Enter your Adobe Launch property name"
+                    placeholder="Enter property name (e.g., 07|Xelera|Web|Service)"
                     value={propertyName}
                     onChange={(e) => setPropertyName(e.target.value)}
                     required
@@ -450,51 +447,46 @@ export function AutoTagConfigureForm({
               </Button>
             )}
             
-            <div className="ml-auto flex space-x-2">
-              <Button 
-                type="button" 
-                variant="outline" 
-                onClick={onClose}
-              >
-                Cancel
-              </Button>
-              
-              {step < 2 ? (
+            <div className="ml-auto">
+              {step === 1 ? (
                 <Button 
                   type="button" 
                   onClick={handleNextStep}
                   disabled={isSubmitting}
                 >
-                  {isSubmitting ? (
-                    <div className="flex items-center">
-                      <div className="animate-spin mr-2 h-4 w-4 border-2 border-b-0 border-white rounded-full"></div>
-                      Authenticating...
-                    </div>
-                  ) : (
-                    <>
-                      Next
-                      <ArrowRight className="ml-2 h-4 w-4" />
-                    </>
-                  )}
+                  {isSubmitting ? "Authenticating..." : "Next"}
+                  <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
               ) : (
-                <Button 
-                  type="submit"
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? (
-                    <div className="flex items-center">
-                      <div className="animate-spin mr-2 h-4 w-4 border-2 border-b-0 border-white rounded-full"></div>
-                      Saving...
-                    </div>
-                  ) : (
-                    <>
-                      Save Configuration
-                      <Save className="ml-2 h-4 w-4" />
-                    </>
-                  )}
+                <Button type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? "Creating Property..." : "Create Property & Save"}
+                  <Save className="w-4 h-4 ml-2" />
                 </Button>
               )}
+            </div>
+          </div>
+
+          {/* Progress indicator */}
+          <div className="flex items-center justify-center mt-8">
+            <div className="flex items-center space-x-4">
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
+                step >= 1 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
+              }`}>
+                1
+              </div>
+              <div className={`w-16 h-1 ${step > 1 ? 'bg-blue-600' : 'bg-gray-200'}`}></div>
+              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
+                step >= 2 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
+              }`}>
+                2
+              </div>
+            </div>
+          </div>
+          
+          <div className="flex items-center justify-center mt-2">
+            <div className="flex space-x-4 text-sm text-gray-600">
+              <span className={step >= 1 ? 'text-blue-600 font-medium' : ''}>Credentials</span>
+              <span className={step >= 2 ? 'text-blue-600 font-medium' : ''}>Configuration</span>
             </div>
           </div>
         </form>

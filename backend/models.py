@@ -198,6 +198,7 @@ class EvarDB(SQLModel, table=True):
     KeyNotes: Optional[str] = Field(default=None, max_length=1000)
     allocation: Optional[str] = Field(default=None, max_length=255)
     type: Optional[str] = Field(default=None, max_length=255)
+    datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
     # Relationships
     dimension_evar_mappings: List["MapDimensionEvarDB"] = Relationship(back_populates="evar")
@@ -255,6 +256,8 @@ class EventDB(SQLModel, table=True):
     datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
     datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     unique_event_recording: Optional[str] = Field(default=None, max_length=255)
+    event_scope: Optional[str] = Field(default=None, max_length=255)
+    event_trigger_type: Optional[str] = Field(default=None, max_length=255)
     
     # Relationships
     metric_event_mappings: List["MapMetricEventDB"] = Relationship(back_populates="event")
@@ -450,12 +453,15 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event_datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
     event_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     event_unique_event_recording: Optional[str] = Field(default=None, max_length=255)
+    event_scope: Optional[str] = Field(default=None, max_length=255)
+    event_trigger_type: Optional[str] = Field(default=None, max_length=255)
     
     # eVar details with foreign key
     evar_id: Optional[int] = Field(default=None, foreign_key="evars.id")
     evar_name: Optional[str] = Field(default=None, max_length=255)
     evar_allocation: Optional[str] = Field(default=None, max_length=255)
     evar_type: Optional[str] = Field(default=None, max_length=255)
+    evar_datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
     # Property details with foreign key
     property_id: Optional[int] = Field(default=None, foreign_key="properties.id")
@@ -474,8 +480,6 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     event: Optional["EventDB"] = Relationship(back_populates="kpi_structured_details")
     evar: Optional["EvarDB"] = Relationship(back_populates="kpi_structured_details")
     property: Optional["PropertyDB"] = Relationship(back_populates="kpi_structured_details")
-
-    # Add this to models.py
 
 # Project Complete details
 class ProjectCompleteDetailsDB(SQLModel, table=True):
@@ -523,25 +527,51 @@ class MapGoalIndustryDB(SQLModel, table=True):
 
 # AutoTag Configuration Model
 class AutotagDB(SQLModel, table=True):
-    """AutoTag configuration for projects."""
-    
+    """Autotag configuration table"""
     __tablename__ = "autotag"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: Optional[int] = Field(default=None, foreign_key="projects.id")
-    ims: str = Field(max_length=255)
-    client_id: str = Field(max_length=255)
-    client_secret: str = Field(max_length=255)
-    scopes: str = Field(max_length=1000)
-    company_id: str = Field(max_length=255)
-    property_id: str = Field(max_length=255)
-    report_suite_dev: str = Field(max_length=255)
-    report_suite_staging: str = Field(max_length=255)
-    report_suite_prod: str = Field(max_length=255)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    property_id: Optional[str] = Field(default=None)
+    company_id: Optional[str] = Field(default=None)
+    name: str
+    description: Optional[str] = Field(default=None)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    updated_date: Optional[datetime] = Field(default=None)
     
+    # Adobe Authentication fields
+    ims: Optional[str] = Field(default=None, max_length=255)
+    client_id: Optional[str] = Field(default=None, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=255)
+    scopes: Optional[str] = Field(default=None, max_length=1000)
+    
+    # Report Suite configuration
+    report_suite_dev: Optional[str] = Field(default=None, max_length=255)
+    report_suite_staging: Optional[str] = Field(default=None, max_length=255)
+    report_suite_prod: Optional[str] = Field(default=None, max_length=255)
+    
+    # Extension IDs
+    extension_id: Optional[str] = Field(default=None)
+    analytics_extension_id: Optional[str] = Field(default=None)
+    plugins_extension_id: Optional[str] = Field(default=None)
+    datalayer_extension_id: Optional[str] = Field(default=None)
+    
+    # Process status
+    status: str = Field(default="pending")  # pending, running, completed, failed
+    progress: int = Field(default=0)
+    
+    # Session data
+    report_suites: Optional[str] = Field(default=None)  # JSON string
+    bearer_token: Optional[str] = Field(default=None)
+    org_id: Optional[str] = Field(default=None)
+    
+    # Process tracking
+    data_elements_created: bool = Field(default=False)
+    rules_created: bool = Field(default=False)
+    logs: Optional[str] = Field(default=None)  # JSON string for log entries
+    
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
     
@@ -549,7 +579,7 @@ class AutotagDB(SQLModel, table=True):
         from_attributes = True
     
     def __repr__(self) -> str:
-        return f"<AutotagDB(id={self.id}, project_id={self.project_id}, ims='{self.ims}', active={self.is_active})>"
-
+        return f"<AutotagDB(id={self.id}, project_id={self.project_id}, name='{self.name}')>"
+    
     def __str__(self):
-        return f"Autotag Config for Project {self.project_id} - {self.ims}"
+        return f"Autotag Config {self.id} for Project {self.project_id}"

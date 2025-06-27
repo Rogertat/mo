@@ -1,36 +1,563 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlmodel import Session, select, desc
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict
 from database import get_db
 from models import AutotagDB, ProjectDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag
+import httpx
+import logging
+from pydantic import BaseModel
+from datetime import datetime
+import json
+import asyncio
+import time
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
-@router.post("/", response_model=Autotag)
-def create_autotag_config(
+# OAuth request model
+class OAuthRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    scope: str
+
+# Property creation request model
+class PropertyCreateRequest(BaseModel):
+    company_id: str
+    property_name: str
+    domains: List[str]
+    access_token: str
+    client_id: str
+    organization_id: str
+
+# Extension creation request model
+class ExtensionCreateRequest(BaseModel):
+    property_id: str
+    access_token: str
+    client_id: str
+    organization_id: str
+    company_id: str
+    report_suite_dev: str
+    report_suite_staging: str
+    report_suite_prod: str
+
+class ReportSuites(BaseModel):
+    development: str
+    staging: str
+    production: str
+
+class AutotagProcess(BaseModel):
+    property_id: str
+    report_suites: ReportSuites
+    analytics_extension_id: Optional[str]
+    plugins_extension_id: Optional[str]
+    datalayer_extension_id: Optional[str]
+
+# New comprehensive extension creation request
+class ComprehensiveExtensionRequest(BaseModel):
+    property_id: str
+    access_token: str
+    client_id: str
+    organization_id: str
+    company_id: str
+    report_suite_dev: str
+    report_suite_staging: str
+    report_suite_prod: str
+    autotag_id: Optional[int] = None
+
+# Extension response model
+class ExtensionResult(BaseModel):
+    extension_type: str
+    extension_id: Optional[str] = None
+    success: bool
+    error_message: Optional[str] = None
+    response_data: Optional[Dict] = None
+
+class ComprehensiveExtensionResponse(BaseModel):
+    property_id: str
+    autotag_id: Optional[int] = None
+    total_extensions: int
+    successful_extensions: int
+    failed_extensions: int
+    results: List[ExtensionResult]
+    session_data_stored: bool
+    database_updated: bool
+
+# Add these new models for background processing
+class BackgroundExtensionRequest(BaseModel):
+    property_id: str
+    access_token: str
+    client_id: str
+    organization_id: str
+    company_id: str
+    report_suite_dev: str
+    report_suite_staging: str
+    report_suite_prod: str
+    autotag_id: Optional[int] = None
+
+class BackgroundExtensionResponse(BaseModel):
+    task_id: str
+    message: str
+    autotag_id: Optional[int] = None
+
+class ExtensionProgressUpdate(BaseModel):
+    task_id: str
+    current_step: int
+    total_steps: int
+    current_extension: str
+    status: str
+    analytics_extension_id: Optional[str] = None
+    plugins_extension_id: Optional[str] = None
+    datalayer_extension_id: Optional[str] = None
+    error_message: Optional[str] = None
+
+# Global dictionary to store background task progress
+background_tasks_progress: Dict[str, Dict] = {}
+
+# Extension configuration dictionary
+EXTENSION_CONFIGS = {
+    "adobe_analytics": {
+        "name": "Adobe Analytics Extension",
+        "package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
+        "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config"
+    },
+    "common_analytics_plugins": {
+        "name": "Common Analytics Plugins Extension", 
+        "package_id": "EP88bc9a95368c457498f7139d263446ba",
+        "delegate_descriptor_id": "common-analytics-plugins::extensionConfiguration::config"
+    },
+    "adobe_client_data_layer": {
+        "name": "Adobe Client Data Layer Extension",
+        "package_id": "EP6e4c031a8b7640d7ac3fab013fa28b17", 
+        "delegate_descriptor_id": "adobe-client-data-layer::extensionConfiguration::config"
+    }
+}
+
+@router.post("/oauth", response_model=Dict)
+async def adobe_oauth_proxy(oauth_data: OAuthRequest):
+    """Proxy for Adobe IMS OAuth authentication to avoid CORS issues"""
+    try:
+        # Adobe IMS OAuth URL
+        oauth_url = f"https://ims-na1.adobelogin.com/ims/token/v2?grant_type=client_credentials&client_id={oauth_data.client_id}&client_secret={oauth_data.client_secret}&scope={oauth_data.scope}"
+        
+        headers = {
+            'Cookie': 'ftrset=890; relay=96afdeb5-422f-4d5b-8a4e-6a9d6c0fac90'
+        }
+        
+        logger.info(f"Making OAuth request to Adobe IMS for client_id: {oauth_data.client_id}")
+        
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(oauth_url, headers=headers)
+            
+            if response.status_code == 200:
+                oauth_response = response.json()
+                logger.info("✅ Adobe OAuth successful")
+                return {
+                    "access_token": oauth_response.get("access_token"),
+                    "token_type": oauth_response.get("token_type", "Bearer"),
+                    "expires_in": oauth_response.get("expires_in"),
+                    "message": "OAuth authentication successful"
+                }
+            else:
+                error_text = response.text
+                logger.error(f"❌ Adobe OAuth failed: {response.status_code} {error_text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Adobe OAuth failed: {error_text}"
+                )
+                
+    except httpx.TimeoutException:
+        logger.error("❌ Adobe OAuth request timed out")
+        raise HTTPException(status_code=408, detail="OAuth request timed out")
+    except Exception as e:
+        logger.error(f"❌ Error during Adobe OAuth: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"OAuth error: {str(e)}")
+
+@router.post("/property", response_model=Dict)
+async def adobe_property_proxy(property_data: PropertyCreateRequest):
+    """Proxy for Adobe property creation to avoid CORS issues"""
+    try:
+        # Adobe Reactor API URL
+        property_url = f"https://reactor.adobe.io/companies/{property_data.company_id}/properties"
+        
+        headers = {
+            'Accept': 'application/vnd.api+json;revision=1',
+            'Content-Type': 'application/vnd.api+json',
+            'Authorization': property_data.access_token,
+            'X-Api-Key': property_data.client_id,
+            'X-Gw-Ims-Org-Id': property_data.organization_id
+        }
+        
+        payload = {
+            "data": {
+                "attributes": {
+                    "name": property_data.property_name,
+                    "domains": property_data.domains,
+                    "platform": "web"
+                },
+                "type": "properties"
+            }
+        }
+        
+        logger.info(f"Creating property '{property_data.property_name}' for company {property_data.company_id}")
+        
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(property_url, headers=headers, json=payload)
+            
+            if response.status_code in [200, 201]:
+                property_response = response.json()
+                property_id = property_response.get("data", {}).get("id")
+                logger.info(f"✅ Property created successfully: {property_id}")
+                return property_response
+            else:
+                error_text = response.text
+                logger.error(f"❌ Adobe property creation failed: {response.status_code} {error_text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Property creation failed: {error_text}"
+                )
+                
+    except httpx.TimeoutException:
+        logger.error("❌ Adobe property creation request timed out")
+        raise HTTPException(status_code=408, detail="Property creation request timed out")
+    except Exception as e:
+        logger.error(f"❌ Error during Adobe property creation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Property creation error: {str(e)}")
+
+@router.post("/extension", response_model=Dict)
+async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Session = Depends(get_db)):
+    """Proxy for Adobe extension creation to avoid CORS issues"""
+    try:
+        # Adobe Reactor API URL for extensions
+        extension_url = f"https://reactor.adobe.io/properties/{extension_data.property_id}/extensions"
+        
+        headers = {
+            'Accept': 'application/vnd.api+json;revision=1',
+            'Content-Type': 'application/vnd.api+json',
+            'Authorization': extension_data.access_token,
+            'X-Api-Key': extension_data.client_id,
+            'X-Gw-Ims-Org-Id': extension_data.organization_id
+        }
+        
+        # Create settings with report suites
+        settings = {
+            "libraryCode": {
+                "type": "managed",
+                "company": "xerago1",
+                "accounts": {
+                    "production": [extension_data.report_suite_prod],
+                    "development": [extension_data.report_suite_dev],
+                    "staging": [extension_data.report_suite_staging]
+                },
+                "useActivityMap": True,
+                "scopeTrackerGlobally": False
+            },
+            "trackerProperties": {
+                "currencyCode": "USD",
+                "trackInlineStats": True,
+                "trackDownloadLinks": True,
+                "trackExternalLinks": True,
+                "linkDownloadFileTypes": [
+                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", 
+                    "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", 
+                    "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"
+                ]
+            },
+            "orgId": extension_data.organization_id
+        }
+        
+        payload = {
+            "data": {
+                "type": "extensions",
+                "attributes": {
+                    "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
+                    "revision": False,
+                    "settings": json.dumps(settings)
+                },
+                "relationships": {
+                    "extension_package": {
+                        "data": {
+                            "id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
+                            "type": "extension_packages"
+                        }
+                    }
+                }
+            }
+        }
+        
+        logger.info(f"Creating extension for property {extension_data.property_id}")
+        
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(extension_url, headers=headers, json=payload)
+            
+            if response.status_code in [200, 201]:
+                extension_response = response.json()
+                extension_id = extension_response.get("data", {}).get("id")
+                logger.info(f"✅ Extension created successfully: {extension_id}")
+                
+                # Find and update the autotag configuration with this property ID
+                if extension_id:
+                    try:
+                        # Find autotag config with this property ID
+                        autotag_config = db.exec(
+                            select(AutotagDB).where(
+                                AutotagDB.property_id == extension_data.property_id,
+                                AutotagDB.is_active == True
+                            )
+                        ).first()
+                        
+                        if autotag_config:
+                            # Store the extension ID in a new column or in an existing JSON field
+                            # For now, we'll just log it since we don't have an extension_id column
+                            logger.info(f"Found autotag config for property {extension_data.property_id}: {autotag_config.id}")
+                            logger.info(f"Storing extension ID {extension_id} in the database")
+                            
+                            # Update the extension_id field in the database
+                            autotag_config.analytics_extension_id = extension_id
+                            db.add(autotag_config)
+                            db.commit()
+                            logger.info(f"✅ Successfully stored extension ID in database")
+                    except Exception as db_error:
+                        logger.error(f"Error updating autotag config with extension ID: {str(db_error)}")
+                
+                return {
+                    "success": True,
+                    "extension_id": extension_id,
+                    "property_id": extension_data.property_id,
+                    "data": extension_response
+                }
+            else:
+                error_text = response.text
+                logger.error(f"❌ Adobe extension creation failed: {response.status_code} {error_text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Extension creation failed: {error_text}"
+                )
+                
+    except httpx.TimeoutException:
+        logger.error("❌ Adobe extension creation request timed out")
+        raise HTTPException(status_code=408, detail="Extension creation request timed out")
+    except Exception as e:
+        logger.error(f"❌ Error during Adobe extension creation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Extension creation error: {str(e)}")
+
+@router.post("/", response_model=Dict)
+async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db)):
+    """Create a new autotag configuration for a project"""
+    try:
+        # Check if project exists
+        project_id = autotag_data.get("project_id")
+        if not project_id:
+            raise HTTPException(status_code=400, detail="Project ID is required")
+        
+        # Validate property ID
+        property_id = autotag_data.get("property_id")
+        if not property_id:
+            raise HTTPException(status_code=400, detail="Property ID is required")
+            
+        logger.info(f"Creating autotag configuration with property ID: {property_id}")
+        
+        # Ensure name field always has a value
+        if "name" not in autotag_data or autotag_data["name"] is None:
+            autotag_data["name"] = f"Auto-Tag Configuration for Project {project_id}"
+        
+        # Log the incoming data
+        logger.info(f"Creating autotag configuration with data: {autotag_data}")
+        
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Check if autotag config already exists for this project
+        existing_config = db.exec(
+            select(AutotagDB).where(
+                AutotagDB.project_id == project_id,
+                AutotagDB.is_active == True
+            )
+        ).first()
+        
+        if existing_config:
+            # Update existing configuration
+            logger.info(f"Updating existing autotag configuration for project {project_id}")
+            
+            try:
+                # Update with new schema fields if they exist in the model
+                if hasattr(existing_config, "name"):
+                    existing_config.name = autotag_data.get("name", f"Auto-Tag Configuration for Project {project_id}")
+                if hasattr(existing_config, "description"):
+                    existing_config.description = autotag_data.get("description")
+                if hasattr(existing_config, "property_id"):
+                    existing_config.property_id = property_id
+                if hasattr(existing_config, "company_id"):
+                    existing_config.company_id = autotag_data.get("company_id")
+                if hasattr(existing_config, "analytics_extension_id"):
+                    existing_config.analytics_extension_id = autotag_data.get("analytics_extension_id")
+                
+                # Try to update old fields if they exist in the model
+                if hasattr(existing_config, "ims"):
+                    existing_config.ims = autotag_data.get("ims", "")
+                if hasattr(existing_config, "client_id"):
+                    existing_config.client_id = autotag_data.get("client_id", "")
+                if hasattr(existing_config, "client_secret"):
+                    existing_config.client_secret = autotag_data.get("client_secret", "")
+                if hasattr(existing_config, "scopes"):
+                    existing_config.scopes = autotag_data.get("scopes", "")
+                if hasattr(existing_config, "report_suite_dev"):
+                    existing_config.report_suite_dev = autotag_data.get("report_suite_dev", "")
+                if hasattr(existing_config, "report_suite_staging"):
+                    existing_config.report_suite_staging = autotag_data.get("report_suite_staging", "")
+                if hasattr(existing_config, "report_suite_prod"):
+                    existing_config.report_suite_prod = autotag_data.get("report_suite_prod", "")
+                
+                # Update timestamps
+                if hasattr(existing_config, "updated_at"):
+                    existing_config.updated_at = datetime.utcnow()
+                elif hasattr(existing_config, "updated_date"):
+                    existing_config.updated_date = datetime.utcnow()
+                
+                db.add(existing_config)
+                db.commit()
+                db.refresh(existing_config)
+                
+                logger.info(f"✅ Updated autotag configuration with property ID: {property_id}")
+                
+                # Create a response with all available fields
+                response_data = {
+                    "id": existing_config.id,
+                    "project_id": existing_config.project_id,
+                    "property_id": existing_config.property_id,  # Ensure property_id is in response
+                    "message": "Autotag configuration updated successfully"
+                }
+                
+                # Add fields that exist
+                for field in ["company_id", "analytics_extension_id", "name", "description", 
+                             "ims", "client_id", "report_suite_dev", "report_suite_staging", "report_suite_prod"]:
+                    if hasattr(existing_config, field):
+                        response_data[field] = getattr(existing_config, field)
+                
+                return response_data
+            except Exception as update_error:
+                logger.error(f"Error updating autotag config: {str(update_error)}")
+                db.rollback()
+                raise HTTPException(status_code=500, detail=f"Error updating autotag configuration: {str(update_error)}")
+        else:
+            # Create new configuration
+            logger.info(f"Creating new autotag configuration for project {project_id}")
+            
+            try:
+                # Create new autotag configuration
+                new_config = AutotagDB(
+                    project_id=project_id,
+                    property_id=property_id,
+                    name=autotag_data.get("name", f"Auto-Tag Configuration for Project {project_id}"),
+                    description=autotag_data.get("description"),
+                    company_id=autotag_data.get("company_id"),
+                    ims=autotag_data.get("ims"),
+                    client_id=autotag_data.get("client_id"),
+                    client_secret=autotag_data.get("client_secret"),
+                    scopes=autotag_data.get("scopes"),
+                    report_suite_dev=autotag_data.get("report_suite_dev"),
+                    report_suite_staging=autotag_data.get("report_suite_staging"),
+                    report_suite_prod=autotag_data.get("report_suite_prod"),
+                    is_active=True
+                )
+                
+                db.add(new_config)
+                db.commit()
+                db.refresh(new_config)
+                
+                logger.info(f"✅ Created new autotag configuration with property ID: {property_id}")
+                
+                # Create response with all the data
+                response_data = {
+                    "id": new_config.id,
+                    "project_id": project_id,
+                    "property_id": property_id,  # Ensure property_id is in response
+                    "message": "Autotag configuration created successfully"
+                }
+                
+                # Add all other fields from the config
+                for field in ["company_id", "analytics_extension_id", "name", "description", 
+                            "ims", "client_id", "report_suite_dev", "report_suite_staging", "report_suite_prod"]:
+                    if hasattr(new_config, field):
+                        response_data[field] = getattr(new_config, field)
+                
+                return response_data
+                
+            except Exception as create_error:
+                logger.error(f"Error creating autotag config: {str(create_error)}")
+                db.rollback()
+                raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(create_error)}")
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in create_autotag_config: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(e)}")
+
+@router.post("/create-with-property", response_model=Autotag)
+def create_autotag_with_property_update(
     autotag_data: AutotagCreate,
     db: Session = Depends(get_db)
 ):
-    """Create a new autotag configuration"""
+    """Create autotag configuration and ensure property_id is properly saved"""
     try:
-        # Check if project exists if project_id is provided
+        logger.info(f"Creating autotag configuration with property update")
+        logger.info(f"Project ID: {autotag_data.project_id}")
+        logger.info(f"Property ID: {autotag_data.property_id}")
+        logger.info(f"Company ID: {autotag_data.company_id}")
+        
+        # Check if project exists
         if autotag_data.project_id:
             project = db.get(ProjectDB, autotag_data.project_id)
             if not project:
+                logger.error(f"Project {autotag_data.project_id} not found")
                 raise HTTPException(status_code=404, detail="Project not found")
+            logger.info(f"Project found: {project.project_name or 'Unnamed Project'}")
         
-        # Create autotag configuration
-        db_autotag = AutotagDB(**autotag_data.dict())
-        db.add(db_autotag)
-        db.commit()
-        db.refresh(db_autotag)
+        # Check if autotag config already exists for this project
+        existing_autotag = db.exec(
+            select(AutotagDB).where(
+                AutotagDB.project_id == autotag_data.project_id,
+                AutotagDB.is_active == True
+            )
+        ).first()
         
-        return db_autotag
+        if existing_autotag:
+            logger.info(f"Updating existing autotag configuration: {existing_autotag.id}")
+            # Update existing configuration with new property_id
+            for field, value in autotag_data.dict(exclude_unset=True).items():
+                setattr(existing_autotag, field, value)
+            existing_autotag.updated_at = datetime.utcnow()
+            
+            db.add(existing_autotag)
+            db.commit()
+            db.refresh(existing_autotag)
+            
+            logger.info(f"✅ Autotag configuration updated with ID: {existing_autotag.id}")
+            logger.info(f"✅ Property ID updated: {existing_autotag.property_id}")
+            
+            return existing_autotag
+        else:
+            logger.info("Creating new autotag configuration")
+            # Create new autotag configuration
+            db_autotag = AutotagDB(**autotag_data.dict())
+            db.add(db_autotag)
+            db.commit()
+            db.refresh(db_autotag)
+            
+            logger.info(f"✅ New autotag configuration created with ID: {db_autotag.id}")
+            logger.info(f"✅ Property ID saved: {db_autotag.property_id}")
+            
+            return db_autotag
         
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error creating autotag configuration: {str(e)}")
+        logger.error(f"❌ Error creating/updating autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating/updating autotag configuration: {str(e)}")
 
 @router.get("/", response_model=List[Autotag])
 def get_autotag_configs(
@@ -51,7 +578,7 @@ def get_autotag_configs(
             statement = statement.where(AutotagDB.is_active == is_active)
         
         # Apply pagination and ordering
-        statement = statement.order_by(desc(AutotagDB.created_date)).offset(skip).limit(limit)
+        statement = statement.order_by(desc(AutotagDB.created_at)).offset(skip).limit(limit)
         
         autotag_configs = db.exec(statement).all()
         return autotag_configs
@@ -90,9 +617,9 @@ def update_autotag_config(
         for field, value in update_data.items():
             setattr(autotag, field, value)
         
-        # Update the updated_date
+        # Update the updated_at
         from datetime import datetime
-        autotag.updated_date = datetime.utcnow()
+        autotag.updated_at = datetime.utcnow()
         
         db.add(autotag)
         db.commit()
@@ -143,10 +670,10 @@ def get_autotag_configs_by_project(
         if is_active is not None:
             statement = statement.where(AutotagDB.is_active == is_active)
         
-        statement = statement.order_by(desc(AutotagDB.created_date))
+        statement = statement.order_by(desc(AutotagDB.created_at))
         
         autotag_configs = db.exec(statement).all()
-        return autotag_configs
+        return autotag_configs 
         
     except HTTPException:
         raise
@@ -167,9 +694,9 @@ def update_autotag_status(
         
         autotag.is_active = is_active
         
-        # Update the updated_date
+        # Update the updated_at
         from datetime import datetime
-        autotag.updated_date = datetime.utcnow()
+        autotag.updated_at = datetime.utcnow()
         
         db.add(autotag)
         db.commit()
@@ -279,10 +806,20 @@ def get_autotag_process_status(
         # Determine which steps are completed based on the progress
         steps_completed = {
             "property_created": progress >= 25,
-            "data_element_created": progress >= 50,
-            "extension_created": progress >= 75,
+            "extension_created": progress >= 50,
+            "data_element_created": progress >= 75,
             "rules_created": progress >= 100
         }
+        
+        # Mock extension ID - in a real implementation, this would be retrieved from the database
+        # For this example, we'll generate a mock extension ID when the extension is created
+        extension_id = None
+        if steps_completed["extension_created"]:
+            # Use the actual extension_id from the database if available
+            if autotag.analytics_extension_id:
+                extension_id = autotag.analytics_extension_id
+            else:
+                extension_id = f"EX{autotag.property_id.replace('PR', '')}" if autotag.property_id else None
         
         # Generate some mock logs
         logs = [
@@ -295,11 +832,11 @@ def get_autotag_process_status(
         if steps_completed["property_created"]:
             logs.append({"timestamp": "10:55:02", "level": "SUCCESS", "message": f"Created property {autotag.property_id}"})
         
-        if steps_completed["data_element_created"]:
-            logs.append({"timestamp": "10:55:15", "level": "SUCCESS", "message": "Created data elements for tracking"})
-        
         if steps_completed["extension_created"]:
-            logs.append({"timestamp": "10:55:30", "level": "SUCCESS", "message": "Installed and configured extensions"})
+            logs.append({"timestamp": "10:55:15", "level": "SUCCESS", "message": f"Created extensions for property {autotag.property_id} with ID {extension_id}"})
+        
+        if steps_completed["data_element_created"]:
+            logs.append({"timestamp": "10:55:30", "level": "SUCCESS", "message": "Created data elements for tracking"})
         
         if steps_completed["rules_created"]:
             logs.append({"timestamp": "10:55:45", "level": "SUCCESS", "message": "Created rules for event tracking"})
@@ -313,7 +850,8 @@ def get_autotag_process_status(
             "steps": steps_completed,
             "logs": logs,
             "property_id": autotag.property_id,
-            "company_id": autotag.company_id
+            "company_id": autotag.company_id,
+            "extension_id": extension_id
         }
         
     except HTTPException:
@@ -321,29 +859,827 @@ def get_autotag_process_status(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag process status: {str(e)}")
 
-@router.post("/{autotag_id}/process/start", response_model=Dict)
-def start_autotag_process(
+@router.post("/{autotag_id}/process")
+async def start_autotag_process(
     autotag_id: int,
+    process_data: AutotagProcess,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
-    """Start the auto-tag process for a specific configuration"""
+    # Get the autotag configuration
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    # Store the process data in the database
+    autotag.property_id = process_data.property_id
+    autotag.report_suites = json.dumps({
+        "development": process_data.report_suites.development,
+        "staging": process_data.report_suites.staging,
+        "production": process_data.report_suites.production
+    })
+    autotag.status = "running"
+    autotag.progress = 0
+    autotag.updated_at = datetime.utcnow()
+    
     try:
-        autotag = db.get(AutotagDB, autotag_id)
-        if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        db.commit()
+        return {"status": "started", "message": "Autotag process started successfully"}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.patch("/autotag/{autotag_id}")
+async def update_extension_ids(
+    autotag_id: int,
+    extension_data: AutotagProcess,
+    db: Session = Depends(get_db)
+):
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    # Update extension IDs
+    if extension_data.analytics_extension_id:
+        autotag.analytics_extension_id = extension_data.analytics_extension_id
+    if extension_data.plugins_extension_id:
+        autotag.plugins_extension_id = extension_data.plugins_extension_id
+    if extension_data.datalayer_extension_id:
+        autotag.datalayer_extension_id = extension_data.datalayer_extension_id
+
+    autotag.updated_at = datetime.utcnow()
+    
+    try:
+        db.commit()
+        return {"status": "updated", "message": "Extension IDs updated successfully"}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/autotag/{autotag_id}/status")
+async def get_process_status(autotag_id: int, db: Session = Depends(get_db)):
+    autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
+    if not autotag:
+        raise HTTPException(status_code=404, detail="Autotag configuration not found")
+
+    return {
+        "status": autotag.status,
+        "progress": autotag.progress,
+        "steps": {
+            "property_created": autotag.property_id is not None,
+            "extension_created": all([
+                autotag.analytics_extension_id,
+                autotag.plugins_extension_id,
+                autotag.datalayer_extension_id
+            ]),
+            "data_element_created": autotag.data_elements_created,
+            "rules_created": autotag.rules_created
+        },
+        "extension_ids": {
+            "analytics": autotag.analytics_extension_id,
+            "plugins": autotag.plugins_extension_id,
+            "datalayer": autotag.datalayer_extension_id
+        },
+        "logs": json.loads(autotag.logs) if autotag.logs else []
+    }
+
+@router.get("/verify/{project_id}", response_model=Dict)
+def verify_autotag_config(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """Verify autotag configuration for a project and clean up duplicates"""
+    try:
+        # Check if project exists
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
         
-        # In a real implementation, you would start a background task or job
-        # For now, we'll just return a success message
+        # Get all autotag configurations for this project
+        autotag_configs = db.exec(
+            select(AutotagDB).where(
+                AutotagDB.project_id == project_id
+            )
+        ).all()
+        
+        if not autotag_configs:
+            return {
+                "success": False,
+                "message": "No autotag configuration found for this project",
+                "property_ids": []
+            }
+        
+        # Check for duplicates and clean up if needed
+        if len(autotag_configs) > 1:
+            logger.warning(f"Found {len(autotag_configs)} autotag configurations for project {project_id}. Cleaning up duplicates.")
+            
+            # Keep the most recent one active and deactivate others
+            sorted_configs = sorted(autotag_configs, key=lambda x: x.created_at if hasattr(x, 'created_at') else x.created_date, reverse=True)
+            
+            # Keep track of property IDs
+            property_ids = []
+            
+            for i, config in enumerate(sorted_configs):
+                if i == 0:
+                    # Keep the most recent one active
+                    if not config.is_active:
+                        config.is_active = True
+                        db.add(config)
+                    
+                    if hasattr(config, 'property_id') and config.property_id:
+                        property_ids.append(config.property_id)
+                else:
+                    # Deactivate older duplicates
+                    if config.is_active:
+                        config.is_active = False
+                        db.add(config)
+                    
+                    # Collect property IDs from inactive configs too
+                    if hasattr(config, 'property_id') and config.property_id:
+                        property_ids.append(config.property_id)
+            
+            db.commit()
+            
+            return {
+                "success": True,
+                "message": f"Found and cleaned up {len(autotag_configs) - 1} duplicate configurations",
+                "active_config_id": sorted_configs[0].id,
+                "property_ids": property_ids
+            }
+        
+        # No duplicates, just return the property ID
+        property_ids = [config.property_id for config in autotag_configs if hasattr(config, 'property_id') and config.property_id]
         
         return {
-            "autotag_id": autotag_id,
-            "project_id": autotag.project_id,
-            "message": "Auto-tag process started successfully",
-            "status": "in_progress",
-            "job_id": f"autotag-job-{autotag_id}-{int(datetime.utcnow().timestamp())}"
+            "success": True,
+            "message": "Autotag configuration verified",
+            "active_config_id": autotag_configs[0].id if autotag_configs[0].is_active else None,
+            "property_ids": property_ids
         }
         
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error starting autotag process: {str(e)}")
+        logger.error(f"Error verifying autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error verifying autotag configuration: {str(e)}")
+
+@router.get("/table-info", response_model=Dict)
+def get_autotag_table_info(db: Session = Depends(get_db)):
+    """Get information about the autotag table structure"""
+    try:
+        # Use raw SQL to get table information
+        result = db.execute("DESCRIBE autotag")
+        columns = result.fetchall()
+        
+        # Format column information
+        column_info = []
+        for column in columns:
+            column_info.append({
+                "name": column[0],
+                "type": column[1],
+                "null": column[2],
+                "key": column[3],
+                "default": column[4],
+                "extra": column[5]
+            })
+        
+        return {
+            "success": True,
+            "table": "autotag",
+            "columns": column_info
+        }
+    except Exception as e:
+        logger.error(f"Error getting autotag table info: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting table info: {str(e)}")
+
+@router.get("/by-project/{project_id}", response_model=Dict)
+def get_autotag_by_project(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """Get autotag configuration for a specific project"""
+    try:
+        # Check if project exists
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Get autotag configuration for this project
+        autotag = db.exec(
+            select(AutotagDB).where(
+                AutotagDB.project_id == project_id,
+                AutotagDB.is_active == True
+            )
+        ).first()
+        
+        if not autotag:
+            raise HTTPException(status_code=404, detail=f"No active autotag configuration found for project {project_id}")
+        
+        # Create a dictionary with all available attributes
+        result = {}
+        for column in autotag.__table__.columns:
+            column_name = column.name
+            if hasattr(autotag, column_name):
+                result[column_name] = getattr(autotag, column_name)
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving autotag configuration: {str(e)}")
+
+@router.post("/extensions/create-all", response_model=ComprehensiveExtensionResponse)
+async def create_all_extensions_comprehensive(
+    extension_data: ComprehensiveExtensionRequest, 
+    db: Session = Depends(get_db)
+):
+    """
+    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer) 
+    with comprehensive logging and database storage
+    """
+    logger.info("=" * 80)
+    logger.info("🚀 STARTING COMPREHENSIVE EXTENSION CREATION PROCESS")
+    logger.info("=" * 80)
+    logger.info(f"Property ID: {extension_data.property_id}")
+    logger.info(f"Company ID: {extension_data.company_id}")
+    logger.info(f"Organization ID: {extension_data.organization_id}")
+    logger.info(f"Client ID: {extension_data.client_id}")
+    logger.info(f"Autotag ID: {extension_data.autotag_id}")
+    
+    results: List[ExtensionResult] = []
+    successful_extensions = 0
+    
+    # Prepare report suites
+    report_suites = {
+        "production": extension_data.report_suite_prod,
+        "development": extension_data.report_suite_dev,
+        "staging": extension_data.report_suite_staging
+    }
+    
+    logger.info(f"📊 Report Suites: {report_suites}")
+    
+    # Extension creation tasks
+    extension_tasks = [
+        ("adobe_analytics", report_suites),
+        ("common_analytics_plugins", None),
+        ("adobe_client_data_layer", None)
+    ]
+    
+    # Create extensions sequentially with detailed logging
+    for i, (extension_type, suites) in enumerate(extension_tasks, 1):
+        logger.info(f"\n🔧 STEP {i}/3: Creating {extension_type}")
+        logger.info("-" * 60)
+        
+        try:
+            result = await create_single_extension(
+                extension_data.property_id,
+                extension_type,
+                extension_data.access_token,
+                extension_data.client_id,
+                extension_data.organization_id,
+                suites
+            )
+            
+            if result["success"]:
+                successful_extensions += 1
+                logger.info(f"✅ SUCCESS: {extension_type}")
+                logger.info(f"🆔 Extension ID: {result['extension_id']}")
+                
+                results.append(ExtensionResult(
+                    extension_type=extension_type,
+                    extension_id=result["extension_id"],
+                    success=True,
+                    response_data=result.get("response_data")
+                ))
+            else:
+                logger.error(f"❌ FAILED: {extension_type}")
+                logger.error(f"💥 Error: {result.get('error_message')}")
+                
+                results.append(ExtensionResult(
+                    extension_type=extension_type,
+                    success=False,
+                    error_message=result.get("error_message")
+                ))
+                
+        except Exception as e:
+            logger.error(f"💥 EXCEPTION during {extension_type}: {str(e)}")
+            results.append(ExtensionResult(
+                extension_type=extension_type,
+                success=False,
+                error_message=str(e)
+            ))
+    
+    # Update database if autotag_id provided
+    database_updated = False
+    if extension_data.autotag_id:
+        try:
+            autotag = db.get(AutotagDB, extension_data.autotag_id)
+            if autotag:
+                # Update extension IDs
+                for result in results:
+                    if result.success and result.extension_id:
+                        if result.extension_type == "adobe_analytics":
+                            autotag.analytics_extension_id = result.extension_id
+                        elif result.extension_type == "common_analytics_plugins":
+                            autotag.plugins_extension_id = result.extension_id
+                        elif result.extension_type == "adobe_client_data_layer":
+                            autotag.datalayer_extension_id = result.extension_id
+                
+                autotag.updated_at = datetime.utcnow()
+                db.commit()
+                database_updated = True
+                logger.info(f"💾 Database updated for autotag ID: {extension_data.autotag_id}")
+            else:
+                logger.warning(f"⚠️ Autotag not found with ID: {extension_data.autotag_id}")
+        except Exception as e:
+            logger.error(f"❌ Database update failed: {str(e)}")
+    
+    # Prepare response
+    response = ComprehensiveExtensionResponse(
+        property_id=extension_data.property_id,
+        autotag_id=extension_data.autotag_id,
+        total_extensions=3,
+        successful_extensions=successful_extensions,
+        failed_extensions=3 - successful_extensions,
+        results=results,
+        session_data_stored=True,  # Session storage handled by frontend
+        database_updated=database_updated
+    )
+    
+    logger.info("\n" + "=" * 80)
+    logger.info("🏁 COMPREHENSIVE EXTENSION CREATION COMPLETED")
+    logger.info("=" * 80)
+    logger.info(f"📊 SUMMARY:")
+    logger.info(f"  - Total Extensions: {response.total_extensions}")
+    logger.info(f"  - Successful: {response.successful_extensions}")
+    logger.info(f"  - Failed: {response.failed_extensions}")
+    logger.info(f"  - Database Updated: {response.database_updated}")
+    logger.info("=" * 80)
+    
+    return response
+
+# Cleanup background tasks (run every hour)
+@router.on_event("startup")
+async def cleanup_old_tasks():
+    """Clean up old background tasks to prevent memory leaks"""
+    def cleanup():
+        current_time = datetime.now()
+        tasks_to_remove = []
+        
+        for task_id, data in background_tasks_progress.items():
+            if "start_time" in data:
+                start_time = datetime.fromisoformat(data["start_time"])
+                if (current_time - start_time).total_seconds() > 3600:  # 1 hour
+                    tasks_to_remove.append(task_id)
+        
+        for task_id in tasks_to_remove:
+            del background_tasks_progress[task_id]
+            logger.info(f"🧹 Cleaned up old task: {task_id}")
+    
+    # Schedule cleanup every hour
+    import threading
+    def schedule_cleanup():
+        cleanup()
+        threading.Timer(3600, schedule_cleanup).start()
+    
+    schedule_cleanup()
+
+async def create_single_extension(
+    property_id: str,
+    extension_type: str,
+    access_token: str,
+    client_id: str,
+    organization_id: str,
+    report_suites: Optional[dict] = None
+) -> dict:
+    """Create a single Adobe Launch extension"""
+    
+    config = EXTENSION_CONFIGS.get(extension_type)
+    if not config:
+        raise ValueError(f"Unknown extension type: {extension_type}")
+    
+    logger.info(f"🔧 Creating {config['name']} extension...")
+    
+    # Prepare settings based on extension type
+    if extension_type == "adobe_analytics" and report_suites:
+        settings = {
+            "libraryCode": {
+                "type": "managed",
+                "accounts": {
+                    "production": [report_suites.get("production", "")],
+                    "development": [report_suites.get("development", "")], 
+                    "staging": [report_suites.get("staging", "")]
+                },
+                "useActivityMap": True,
+                "scopeTrackerGlobally": False
+            },
+            "trackerProperties": {
+                "currencyCode": "USD",
+                "trackInlineStats": True,
+                "trackDownloadLinks": True,
+                "trackExternalLinks": True,
+                "linkDownloadFileTypes": [
+                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", 
+                    "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", 
+                    "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", 
+                    "avi", "wmv", "mp3", "wav", "m4v"
+                ]
+            },
+            "orgId": organization_id.split('@')[0] if '@' in organization_id else organization_id
+        }
+    elif extension_type == "common_analytics_plugins":
+        settings = {
+            "ns": {
+                "id": "ns",
+                "obj": "window", 
+                "desc": "The Numbers Suite is a series of plugins that allow for...",
+                "name": "Numbers Suite",
+                "display": True,
+                "doclink": "//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html",
+                "version": "1.0",
+                "depricated": True
+            },
+            "pt": {
+                "id": "pt",
+                "obj": "tracker",
+                "desc": "Executes a function on a list of Adobe Analytics variables.",
+                "name": "pt", 
+                "display": True,
+                "doclink": "//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html",
+                "version": "3.0",
+                "depricated": False
+            }
+        }
+    elif extension_type == "adobe_client_data_layer":
+        settings = {
+            "dataLayerName": "adobeDataLayer",
+            "injectLibrary": True
+        }
+    else:
+        settings = {}
+
+    # Prepare request payload
+    payload = {
+        "data": {
+            "type": "extensions",
+            "attributes": {
+                "delegate_descriptor_id": config["delegate_descriptor_id"],
+                "settings": json.dumps(settings)
+            },
+            "relationships": {
+                "extension_package": {
+                    "data": {
+                        "id": config["package_id"],
+                        "type": "extension_packages"
+                    }
+                }
+            }
+        }
+    }
+
+    headers = {
+        'Accept': 'application/vnd.api+json;revision=1',
+        'Content-Type': 'application/vnd.api+json',
+        'Authorization': access_token,
+        'X-Api-Key': client_id,
+        'X-Gw-Ims-Org-Id': organization_id
+    }
+
+    url = f"https://reactor.adobe.io/properties/{property_id}/extensions"
+    
+    logger.info(f"📡 Making API call to: {url}")
+    logger.info(f"🎛️ Extension Type: {extension_type}")
+    logger.info(f"📦 Package ID: {config['package_id']}")
+    
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(url, json=payload, headers=headers)
+        
+        logger.info(f"📊 Response Status: {response.status_code}")
+        
+        if response.status_code == 201:
+            response_data = response.json()
+            extension_id = response_data["data"]["id"]
+            logger.info(f"✅ SUCCESS: {extension_type}")
+            logger.info(f"🆔 Extension ID: {extension_id}")
+            return {
+                "success": True,
+                "extension_id": extension_id,
+                "response_data": response_data
+            }
+        else:
+            error_data = response.json() if response.headers.get('content-type', '').startswith('application/json') else {"error": response.text}
+            logger.error(f"❌ FAILED: {extension_type}")
+            logger.error(f"💥 Error: {error_data}")
+            return {
+                "success": False,
+                "error_message": str(error_data),
+                "status_code": response.status_code
+            }
+
+async def process_extensions_background(
+    task_id: str,
+    request_data: BackgroundExtensionRequest,
+    db: Session
+):
+    """Process extension creation in background with progress tracking"""
+    
+    logger.info(f"🚀 Starting background extension processing for task: {task_id}")
+    
+    # Initialize progress tracking
+    background_tasks_progress[task_id] = {
+        "current_step": 0,
+        "total_steps": 3,
+        "current_extension": "Initializing...",
+        "status": "creating",
+        "analytics_extension_id": None,
+        "plugins_extension_id": None,
+        "datalayer_extension_id": None,
+        "error_message": None,
+        "start_time": datetime.now().isoformat()
+    }
+    
+    try:
+        report_suites = {
+            "production": request_data.report_suite_prod,
+            "development": request_data.report_suite_dev,
+            "staging": request_data.report_suite_staging
+        }
+        
+        # Create all extensions in parallel using asyncio.gather
+        extensions_to_create = [
+            ("adobe_analytics", request_data, report_suites),
+            ("common_analytics_plugins", request_data, None),
+            ("adobe_client_data_layer", request_data, None)
+        ]
+        
+        results = {}
+        successful_count = 0
+        
+        # Process extensions sequentially for better progress tracking
+        for i, (ext_type, req_data, suites) in enumerate(extensions_to_create, 1):
+            # Update progress
+            background_tasks_progress[task_id].update({
+                "current_step": i,
+                "current_extension": EXTENSION_CONFIGS[ext_type]["name"]
+            })
+            
+            try:
+                result = await create_single_extension(
+                    req_data.property_id,
+                    ext_type,
+                    req_data.access_token,
+                    req_data.client_id,
+                    req_data.organization_id,
+                    suites
+                )
+                
+                results[ext_type] = result
+                
+                if result["success"]:
+                    successful_count += 1
+                    # Store extension ID in progress
+                    field_map = {
+                        "adobe_analytics": "analytics_extension_id",
+                        "common_analytics_plugins": "plugins_extension_id", 
+                        "adobe_client_data_layer": "datalayer_extension_id"
+                    }
+                    background_tasks_progress[task_id][field_map[ext_type]] = result["extension_id"]
+                    
+            except Exception as e:
+                logger.error(f"❌ Error creating {ext_type}: {str(e)}")
+                results[ext_type] = {
+                    "success": False,
+                    "error_message": str(e)
+                }
+        
+        # Update database if autotag_id provided
+        if request_data.autotag_id:
+            try:
+                autotag = db.get(AutotagDB, request_data.autotag_id)
+                if autotag:
+                    autotag.analytics_extension_id = background_tasks_progress[task_id]["analytics_extension_id"]
+                    autotag.plugins_extension_id = background_tasks_progress[task_id]["plugins_extension_id"]
+                    autotag.datalayer_extension_id = background_tasks_progress[task_id]["datalayer_extension_id"]
+                    autotag.updated_at = datetime.utcnow()
+                    db.commit()
+                    logger.info(f"💾 Database updated for autotag ID: {request_data.autotag_id}")
+            except Exception as e:
+                logger.error(f"❌ Error updating database: {str(e)}")
+        
+        # Determine final status
+        if successful_count == 3:
+            final_status = "completed"
+        elif successful_count > 0:
+            final_status = "partial_success"
+        else:
+            final_status = "failed"
+        
+        # Update final progress
+        background_tasks_progress[task_id].update({
+            "status": final_status,
+            "end_time": datetime.now().isoformat()
+        })
+        
+        logger.info(f"🏁 Background processing completed for task: {task_id}")
+        logger.info(f"📊 Status: {final_status}, Successful: {successful_count}/3")
+        
+    except Exception as e:
+        logger.error(f"💥 Background processing failed for task: {task_id}")
+        logger.error(f"❌ Error: {str(e)}")
+        
+        background_tasks_progress[task_id].update({
+            "status": "failed",
+            "error_message": str(e),
+            "end_time": datetime.now().isoformat()
+        })
+
+@router.post("/extensions/create-background", response_model=BackgroundExtensionResponse)
+async def create_extensions_background(
+    extension_data: BackgroundExtensionRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
+    """Start background extension creation process"""
+    
+    # Generate unique task ID
+    task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
+    
+    logger.info(f"🚀 Starting background extension creation")
+    logger.info(f"📋 Task ID: {task_id}")
+    logger.info(f"🏠 Property ID: {extension_data.property_id}")
+    
+    # Add background task
+    background_tasks.add_task(
+        process_extensions_background,
+        task_id,
+        extension_data,
+        db
+    )
+    
+    return BackgroundExtensionResponse(
+        task_id=task_id,
+        message="Extension creation started in background",
+        autotag_id=extension_data.autotag_id
+    )
+
+@router.get("/extensions/progress/{task_id}", response_model=ExtensionProgressUpdate)
+async def get_extension_progress(task_id: str):
+    """Get the progress of a background extension creation task"""
+    if task_id not in background_tasks_progress:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    progress_data = background_tasks_progress[task_id]
+    return ExtensionProgressUpdate(**progress_data)
+
+@router.post("/migrate/add-columns", response_model=Dict)
+async def run_autotag_migration(db: Session = Depends(get_db)):
+    """Run the autotag table migration to add missing columns"""
+    try:
+        logger.info("Starting autotag table migration...")
+        
+        # Import required modules
+        from sqlalchemy import text
+        import json
+        
+        migration_results = []
+        
+        # Check and add missing columns
+        columns_to_add = [
+            {
+                "name": "name",
+                "sql": "ALTER TABLE autotag ADD COLUMN name VARCHAR(255) NOT NULL DEFAULT 'Auto-Tag Configuration'",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'name'"
+            },
+            {
+                "name": "description", 
+                "sql": "ALTER TABLE autotag ADD COLUMN description TEXT",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'description'"
+            },
+            {
+                "name": "created_at",
+                "sql": "ALTER TABLE autotag ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'created_at'"
+            },
+            {
+                "name": "updated_at",
+                "sql": "ALTER TABLE autotag ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'updated_at'"
+            },
+            {
+                "name": "extension_id",
+                "sql": "ALTER TABLE autotag ADD COLUMN extension_id VARCHAR(255)",
+                "check": "SHOW COLUMNS FROM autotag LIKE 'extension_id'"
+            }
+        ]
+        
+        for column in columns_to_add:
+            try:
+                # Check if column exists
+                result = db.execute(text(column["check"]))
+                exists = result.fetchone() is not None
+                
+                if not exists:
+                    logger.info(f"Adding column '{column['name']}' to autotag table")
+                    db.execute(text(column["sql"]))
+                    migration_results.append({
+                        "column": column["name"],
+                        "action": "added",
+                        "success": True
+                    })
+                else:
+                    logger.info(f"Column '{column['name']}' already exists")
+                    migration_results.append({
+                        "column": column["name"],
+                        "action": "skipped (already exists)",
+                        "success": True
+                    })
+            except Exception as e:
+                logger.error(f"Error adding column '{column['name']}': {str(e)}")
+                migration_results.append({
+                    "column": column["name"],
+                    "action": "failed",
+                    "success": False,
+                    "error": str(e)
+                })
+        
+        # Update existing records with default names if name column was added
+        try:
+            name_added = any(r["column"] == "name" and r["action"] == "added" for r in migration_results)
+            if name_added:
+                logger.info("Updating existing records with default names")
+                update_result = db.execute(text("""
+                    UPDATE autotag 
+                    SET name = CONCAT('Auto-Tag Configuration for Project ', project_id) 
+                    WHERE name = 'Auto-Tag Configuration'
+                """))
+                migration_results.append({
+                    "column": "name_updates",
+                    "action": f"updated {update_result.rowcount} existing records",
+                    "success": True
+                })
+        except Exception as e:
+            logger.error(f"Error updating existing record names: {str(e)}")
+            migration_results.append({
+                "column": "name_updates",
+                "action": "failed",
+                "success": False,
+                "error": str(e)
+            })
+        
+        # Migrate data from old columns to new columns
+        try:
+            # Check if old columns exist and copy data
+            old_created_result = db.execute(text("SHOW COLUMNS FROM autotag LIKE 'created_date'"))
+            if old_created_result.fetchone():
+                logger.info("Migrating data from created_date to created_at")
+                db.execute(text("UPDATE autotag SET created_at = created_date WHERE created_at IS NULL"))
+                migration_results.append({
+                    "column": "created_date_migration",
+                    "action": "data migrated to created_at",
+                    "success": True
+                })
+            
+            old_updated_result = db.execute(text("SHOW COLUMNS FROM autotag LIKE 'updated_date'"))
+            if old_updated_result.fetchone():
+                logger.info("Migrating data from updated_date to updated_at")
+                db.execute(text("UPDATE autotag SET updated_at = updated_date WHERE updated_at IS NULL"))
+                migration_results.append({
+                    "column": "updated_date_migration", 
+                    "action": "data migrated to updated_at",
+                    "success": True
+                })
+        except Exception as e:
+            logger.error(f"Error migrating timestamp data: {str(e)}")
+            migration_results.append({
+                "column": "timestamp_migration",
+                "action": "failed",
+                "success": False,
+                "error": str(e)
+            })
+        
+        # Commit all changes
+        db.commit()
+        
+        successful_operations = sum(1 for r in migration_results if r["success"])
+        total_operations = len(migration_results)
+        
+        logger.info(f"Migration completed: {successful_operations}/{total_operations} operations successful")
+        
+        return {
+            "message": "Autotag table migration completed",
+            "success": successful_operations == total_operations,
+            "operations_completed": successful_operations,
+            "total_operations": total_operations,
+            "details": migration_results,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Migration failed: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Migration failed: {str(e)}"
+        )

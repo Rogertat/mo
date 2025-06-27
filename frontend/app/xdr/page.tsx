@@ -30,6 +30,9 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
+import { useProgress } from "@/context/progress-context"
+import { ProjectPagination } from "@/components/project-pagination"
+
 
 // Removed the hardcoded 'projects' array as it will be fetched dynamically
 
@@ -79,6 +82,12 @@ export default function XDRPage() {
     total_kpis_mapped: 0,
   });
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress()
+
   useEffect(() => {
     const fetchData = async () => {
       const [fetchedProjects, fetchedCounts] = await Promise.all([
@@ -87,6 +96,8 @@ export default function XDRPage() {
       ]);
       setProjects(fetchedProjects);
       setDashboardCounts(fetchedCounts);
+      setCurrentMainStep("xdr")
+      setCurrentSubStep("define-goals")
 
       // Console log the dashboard counts here
       console.log("XDR Dashboard Counts API response:", fetchedCounts);
@@ -141,6 +152,22 @@ export default function XDRPage() {
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
   const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
 
+  // Calculate paginated projects
+  const paginatedProjects = useMemo(() => {
+    const startIdx = (currentPage - 1) * pageSize;
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
+
+  // Calculate total pages
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+
+  // Reset to first page if filters/search change and current page is out of range
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(1);
+    }
+  }, [filteredAndSortedProjects, totalPages]);
+
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
     // Manually refetch projects since we're not using server actions
@@ -174,7 +201,7 @@ export default function XDRPage() {
       </div>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Projects Created</CardTitle>
@@ -205,7 +232,7 @@ export default function XDRPage() {
             <p className="text-xs text-muted-foreground">+24 from last month</p>
           </CardContent>
         </Card>
-        <Card>
+        {/* <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">XDR Downloads</CardTitle>
             <Download className="h-7 w-7 text-[rgba(41,44,137,1)]" />
@@ -214,7 +241,7 @@ export default function XDRPage() {
             <div className="text-2xl font-bold">34</div>
             <p className="text-xs text-muted-foreground">+8 from last month</p>
           </CardContent>
-        </Card>
+        </Card> */}
       </div>
 
       {/* Projects List */}
@@ -354,7 +381,7 @@ export default function XDRPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAndSortedProjects.map((project) => (
+              {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium">{project.name}</TableCell>
                   <TableCell>{project.analyticsTool}</TableCell>
@@ -380,6 +407,18 @@ export default function XDRPage() {
             </TableBody>
           </Table>
         </div>
+        {/* Pagination Controls */}
+        <ProjectPagination
+          currentPage={currentPage}
+          totalPages={totalPages}
+          totalCount={filteredAndSortedProjects.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1); // Reset to first page on page size change
+          }}
+        />
       </div>
     </div>
   )
