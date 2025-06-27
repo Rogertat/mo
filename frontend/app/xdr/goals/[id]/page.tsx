@@ -811,6 +811,54 @@ export default function GoalDefinition() {
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
+        // Store project complete details in session storage for autotag process
+        try {
+          console.log('Storing project complete details in session storage:', payload);
+          
+          // Store in multiple locations to ensure it's available
+          // 1. Primary location
+          sessionStorage.setItem('project_complete_details', JSON.stringify(payload));
+          
+          // 2. Alternative location with timestamp
+          sessionStorage.setItem('xdr_goals_data', JSON.stringify({ 
+            goals: payload.goals,
+            project_title: payload.project_title,
+            project_domain: payload.project_domain,
+            project_platform: payload.project_platform,
+            timestamp: new Date().toISOString()
+          }));
+          
+          // 3. Another backup with project ID in key name
+          sessionStorage.setItem(`project_${projectId}_goals`, JSON.stringify(payload));
+          
+          // 4. Store in localStorage as well for persistence
+          try {
+            localStorage.setItem('xdr_project_complete_details', JSON.stringify(payload));
+          } catch (localStorageError) {
+            console.error('Error storing in localStorage:', localStorageError);
+          }
+          
+          // Log the stored data to verify
+          const storedData = sessionStorage.getItem('project_complete_details');
+          console.log('Verification - stored project complete details:', storedData ? JSON.parse(storedData) : 'Not found');
+          
+          // Verify the data is properly stored
+          const verifyData = sessionStorage.getItem('project_complete_details');
+          if (verifyData) {
+            const parsedData = JSON.parse(verifyData);
+            console.log('Verification successful - goals count:', parsedData.goals?.length || 0);
+            if (parsedData.goals?.length !== payload.goals.length) {
+              console.warn('Warning: Stored goals count does not match original payload');
+            }
+          } else {
+            console.error('Verification failed - could not retrieve stored data');
+          }
+          
+          console.log('Project complete details stored successfully in multiple locations');
+        } catch (storageError) {
+          console.error('Error storing project complete details in session storage:', storageError);
+        }
+        
         toast({
           title: "✅ Goals Saved Successfully!",
           description:
