@@ -143,12 +143,16 @@ interface DimensionDisplayData {
 interface EventDetailsCreate {
   event_id: number;
   event_name: string;
-  datalayer_path?: string[]; // Add this field
+  event_details?: any;
+  event_scope?: string;
+  event_trigger_type?: string;
+  datalayer_path?: string[];
 }
 interface EvarDetailsCreate {
   evar_id: number;
   evar_name: string;
-  datalayer_path?: string[]; // Add this field
+  evar_details?: any;
+  data_layer_path?: string[];
 }
 interface PropertyDetailsCreate {
   property_id: number;
@@ -183,6 +187,8 @@ interface GoalDetailsCreate {
 }
 interface ProjectCompleteDetailsCreate {
   project_title: string;
+  project_platform?: string;
+  project_domain?: string;
   goals: GoalDetailsCreate[];
 }
 
@@ -431,6 +437,26 @@ export default function GoalDefinition() {
                     events: m.events.map((e) => ({
                       id: e.event_id,
                       name: e.event_name,
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      platforms: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      key_notes: "",
+                      type: "",
+                      visibility: "",
+                      tech_spec_trigger: "",
+                      tech_spec_metric: "",
+                      tech_spec_dimension: "",
+                      datalayer_trigger: "",
+                      datalayer_event_name: "",
+                      datalayer_path: [],
+                      unique_event_recording: "",
+                      event_scope: e.event_scope || "",
+                      event_trigger_type: e.event_trigger_type || "",
                     })) as Event[],
                   }));
 
@@ -443,11 +469,33 @@ export default function GoalDefinition() {
                     evars: d.evars.map((ev) => ({
                       id: ev.evar_id,
                       name: ev.evar_name,
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      expiration: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      key_notes: "",
+                      allocation: "",
+                      type: "",
+                      platforms: "",
+                      datalayer_path: ev.data_layer_path || [],
                     })) as EVar[],
                     properties: d.properties.map((p) => ({
                       id: p.property_id,
                       name: p.property_name,
-                    })) as Property[],
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      platforms: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      path: "",
+                    })),
                   }));
 
                   initialRelationships[kpi.kpi_id] = {
@@ -592,7 +640,15 @@ export default function GoalDefinition() {
           // Store the relationships by KPI ID for easy access
           const relationshipsByKpi: Record<number, KpiRelationshipData> = {};
           newKpiIds.forEach((kpiId) => {
-            relationshipsByKpi[kpiId] = relationships;
+            // Filter metrics and dimensions for this specific KPI
+            const kpiMetrics = relationships.metrics.filter(m => m.kpi_id === kpiId);
+            const kpiDimensions = relationships.dimensions.filter(d => d.kpi_id === kpiId);
+            
+            relationshipsByKpi[kpiId] = {
+              kpis: relationships.kpis,
+              metrics: kpiMetrics,
+              dimensions: kpiDimensions,
+            };
           });
 
           console.log("Storing relationships by KPI:", relationshipsByKpi);
@@ -674,33 +730,38 @@ export default function GoalDefinition() {
             const kpi = kpis.find((k) => k.kpi_id === kpiId);
             const relationships = kpiRelationships[kpiId];
 
+            // Get metrics for this KPI from relationships
             const metrics: MetricDetailsCreate[] =
               relationships?.metrics
                 .filter((m) => m.kpi_id === kpiId)
                 .map((m) => ({
                   metric_id: m.metric_id,
                   metric_name: m.metric_name,
-                  events: m.events.map((e) => ({
-                    event_id: e.id,
-                    event_name: e.name,
-                    datalayer_path: e.datalayer_path || [], // Added datalayer_path
-                  })),
+                  events: (m.events || []).map((e) => ({
+                    event_id: e.id || 0,
+                    event_name: e.name || "",
+                    event_details: null,
+                    event_scope: e.event_scope || null,
+                    event_trigger_type: e.event_trigger_type || null,
+                  })) as EventDetailsCreate[],
                 })) || [];
 
+            // Get dimensions for this KPI from relationships
             const dimensions: DimensionDetailsCreate[] =
               relationships?.dimensions
                 .filter((d) => d.kpi_id === kpiId)
                 .map((d) => ({
                   dimension_id: d.dimension_id,
                   dimension_name: d.dimension_name,
-                  evars: d.evars.map((ev) => ({
-                    evar_id: ev.id,
-                    evar_name: ev.name,
-                    datalayer_path: ev.datalayer_path || [], // Added datalayer_path
-                  })),
-                  properties: d.properties.map((p) => ({
-                    property_id: p.id,
-                    property_name: p.name,
+                  evars: (d.evars || []).map((ev) => ({
+                    evar_id: ev.id || 0,
+                    evar_name: ev.name || "",
+                    evar_details: null,
+                    data_layer_path: ev.datalayer_path || [],
+                  })) as EvarDetailsCreate[],
+                  properties: (d.properties || []).map((p) => ({
+                    property_id: p.id || 0,
+                    property_name: p.name || "",
                   })),
                 })) || [];
 
@@ -729,10 +790,23 @@ export default function GoalDefinition() {
 
     const payload: ProjectCompleteDetailsCreate = {
       project_title: project.name,
+      project_platform: project.platform,
+      project_domain: project.domain,
       goals: goalDetails,
     };
 
     console.log("Saving payload:", JSON.stringify(payload, null, 2));
+    console.log("KPI Relationships for debugging:", JSON.stringify(kpiRelationships, null, 2));
+    
+    // Add debugging for events data
+    console.log("=== EVENTS DEBUG ===");
+    Object.entries(kpiRelationships).forEach(([kpiId, relationship]) => {
+      console.log(`KPI ${kpiId} metrics:`, relationship.metrics);
+      relationship.metrics.forEach(metric => {
+        console.log(`Metric ${metric.metric_id} events:`, metric.events);
+      });
+    });
+    console.log("=== END EVENTS DEBUG ===");
 
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
@@ -891,6 +965,10 @@ export default function GoalDefinition() {
   const previewKpisData = useMemo(() => {
     if (currentStep !== 2) return [];
 
+    console.log("=== PREVIEW KPIS DATA DEBUG ===");
+    console.log("Selected KPIs:", selectedKpis);
+    console.log("KPI Relationships:", kpiRelationships);
+
     const newPreviewData: PreviewKpiData[] = [];
     selectedKpis.forEach((kpiId) => {
       const kpi = kpis.find((k) => k.kpi_id === kpiId);
@@ -907,14 +985,21 @@ export default function GoalDefinition() {
       if (!goal) return;
 
       const relationships = kpiRelationships[kpiId];
-      if (!relationships) return;
+      if (!relationships) {
+        console.log(`No relationships found for KPI ${kpiId}`);
+        return;
+      }
 
+      // Filter metrics and dimensions specifically for this KPI
       const kpiMetrics = relationships.metrics.filter(
         (m) => m.kpi_id === kpiId
       );
       const kpiDimensions = relationships.dimensions.filter(
         (d) => d.kpi_id === kpiId
       );
+
+      console.log(`KPI ${kpiId} metrics:`, kpiMetrics);
+      console.log(`KPI ${kpiId} dimensions:`, kpiDimensions);
 
       newPreviewData.push({
         goalId: goal.id,
@@ -926,6 +1011,9 @@ export default function GoalDefinition() {
         dimensions: kpiDimensions,
       });
     });
+
+    console.log("Final preview data:", newPreviewData);
+    console.log("=== END PREVIEW KPIS DATA DEBUG ===");
     return newPreviewData;
   }, [currentStep, selectedKpis, kpis, kpiCategories, goals, kpiRelationships]);
 
@@ -1636,9 +1724,9 @@ export default function GoalDefinition() {
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Metrics:</h4>
                         {data.metrics.length > 0 ? (
-                          data.metrics.map((metric) => (
+                          data.metrics.map((metric, index) => (
                             <div
-                              key={metric.metric_id}
+                              key={`${data.kpiId}-metric-${metric.metric_id}-${index}`}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
                             >
                               <div>
@@ -1765,9 +1853,9 @@ export default function GoalDefinition() {
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Dimensions:</h4>
                         {data.dimensions.length > 0 ? (
-                          data.dimensions.map((dimension) => (
+                          data.dimensions.map((dimension, index) => (
                             <div
-                              key={dimension.dimension_id}
+                              key={`${data.kpiId}-dimension-${dimension.dimension_id}-${index}`}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
                             >
                               <div>
