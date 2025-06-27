@@ -158,10 +158,14 @@ export default function AutoTagConfigurePage() {
           <CardDescription>Overview of the selected project.</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div>
               <p className="text-sm text-muted-foreground">Project Name</p>
               <p className="font-medium">{project.name}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Website Domain</p>
+              <p className="font-medium">{project.domain || "Not specified"}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Analytics Tool</p>
