@@ -1943,11 +1943,13 @@ def create_or_update_project_complete_details(
             
             db.add(existing_details)
         else:
-            # Create new record
+            # Create new record if doesn't exist
             new_details = ProjectCompleteDetailsDB(
                 project_id=project_id,
-                project_title=project_details.project_title,
-                project_data=project_data
+                project_title=project.title or f"Project {project_id}",
+                project_data=project_data,
+                project_details=None,
+                is_active=status.is_active
             )
             db.add(new_details)
         
@@ -2227,8 +2229,8 @@ def update_project_complete_details_status(
             new_details = ProjectCompleteDetailsDB(
                 project_id=project_id,
                 project_title=project.title or f"Project {project_id}",
-                project_data=None if not status.is_active else None,
-                project_details=None if not status.is_active else None,
+                project_data=None,
+                project_details=None,
                 is_active=status.is_active
             )
             db.add(new_details)
