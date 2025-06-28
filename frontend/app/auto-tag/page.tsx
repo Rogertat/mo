@@ -164,23 +164,42 @@ export default function AutoTagPage() {
       // Use the ProjectsApi method instead of direct fetch
       const { ProjectsApi } = await import('@/lib/api/projects-api');
       const projectCompleteDetails = await ProjectsApi.getProjectCompleteDetails(project.id);
-      
+      // Format date as 'Month DD, YYYY'
+      const formatDate = (dateStr: string) => {
+        const date = new Date(dateStr);
+        return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: '2-digit' });
+      };
+      // Build the structure exactly as required
+      const goals = (projectCompleteDetails.details && projectCompleteDetails.details.goals)
+        ? projectCompleteDetails.details.goals
+        : (projectCompleteDetails.goals || []);
+      const details = {
+        goals,
+        project_title: project.name,
+        project_domain: project.domain,
+        project_platform: project.platform,
+        project_details: null
+      };
+      const fullDetails = {
+        project_id: project.id,
+        project_title: project.name,
+        project_platform: project.platform,
+        project_domain: project.domain,
+        details,
+        created_date: formatDate(project.createdDate || ''),
+        updated_date: formatDate(project.createdDate || '')
+      };
       // Store the complete details in session storage
-      sessionStorage.setItem('project_complete_details', JSON.stringify(projectCompleteDetails));
-      
-      console.log('✅ Project complete details stored in session:', projectCompleteDetails);
-      
+      sessionStorage.setItem('project_complete_details', JSON.stringify(fullDetails));
+      console.log('✅ Project complete details stored in session:', fullDetails);
       // Set the selected project and open the modal
       setSelectedProjectForConfigure(project);
       setIsConfigureModalOpen(true);
-      
     } catch (error) {
       console.error('❌ Error fetching project complete details:', error);
-      
       // Still open the modal even if API call fails
       setSelectedProjectForConfigure(project);
       setIsConfigureModalOpen(true);
-      
       // You might want to show a toast notification here
       // toast({
       //   title: "Warning",
