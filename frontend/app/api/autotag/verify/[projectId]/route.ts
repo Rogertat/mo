@@ -6,9 +6,9 @@ export async function GET(
   { params }: { params: { projectId: string } }
 ) {
   try {
-    console.log(`Proxying GET request to /autotag/verify/${params.projectId}`);
+    console.log(`Proxying GET request to /api/autotag/verify/${params.projectId}`);
     
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/verify/${params.projectId}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/verify/${params.projectId}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',

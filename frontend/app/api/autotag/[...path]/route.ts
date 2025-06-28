@@ -9,9 +9,9 @@ export async function GET(request: NextRequest, { params }: { params: { path: st
     const searchParams = request.nextUrl.searchParams;
     const queryString = searchParams.toString() ? `?${searchParams.toString()}` : '';
 
-    console.log(`Proxying GET request to /api/autotag/${path}${queryString}`);
+    console.log(`🔄 [CATCH-ALL] Proxying GET request to /api/autotag/${path}${queryString}`);
 
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${path}${queryString}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/${path}${queryString}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -35,9 +35,9 @@ export async function POST(request: NextRequest, { params }: { params: { path: s
     const path = params.path.join('/');
     const body = await request.json();
 
-    console.log(`Proxying POST request to /api/autotag/${path}`);
+    console.log(`🔄 [CATCH-ALL] Proxying POST request to /api/autotag/${path}`);
 
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${path}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -62,9 +62,9 @@ export async function PUT(request: NextRequest, { params }: { params: { path: st
     const path = params.path.join('/');
     const body = await request.json();
 
-    console.log(`Proxying PUT request to /api/autotag/${path}`);
+    console.log(`🔄 [CATCH-ALL] Proxying PUT request to /api/autotag/${path}`);
 
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${path}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/${path}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -88,9 +88,9 @@ export async function DELETE(request: NextRequest, { params }: { params: { path:
   try {
     const path = params.path.join('/');
 
-    console.log(`Proxying DELETE request to /api/autotag/${path}`);
+    console.log(`🔄 [CATCH-ALL] Proxying DELETE request to /api/autotag/${path}`);
 
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${path}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/${path}`, {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',

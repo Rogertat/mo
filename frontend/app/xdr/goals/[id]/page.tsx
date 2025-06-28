@@ -243,6 +243,8 @@ export default function GoalDefinition() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
 
+  const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
+
   // Reset initialization when project changes
   useEffect(() => {
     console.log("Project changed, resetting initialization state");
@@ -738,6 +740,7 @@ export default function GoalDefinition() {
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
+        setIsGoalSaved(true); // ENABLE AUTO-TAG BUTTON ON SUCCESS
         toast({
           title: "✅ Goals Saved Successfully!",
           description:
@@ -1307,6 +1310,26 @@ export default function GoalDefinition() {
     updatedRelationships: Record<number, KpiRelationshipData>
   ) => {
     setKpiRelationships(updatedRelationships);
+  };
+
+  const handleOpenAutoTagModal = async () => {
+    if (!project) return;
+    try {
+      // Fetch project complete details and store in sessionStorage
+      const result = await getProjectCompleteDetailsAction(project.id);
+      if (result.success && result.data) {
+        sessionStorage.setItem('project_complete_details', JSON.stringify(result.data));
+        console.log('✅ Project complete details stored in session:', result.data);
+      } else {
+        sessionStorage.removeItem('project_complete_details');
+        console.warn('⚠️ No project complete details found, session cleared.');
+      }
+    } catch (error) {
+      sessionStorage.removeItem('project_complete_details');
+      console.error('❌ Error fetching project complete details:', error);
+    } finally {
+      setIsConfigureModalOpen(true);
+    }
   };
 
   if (loadingProject)
@@ -1973,7 +1996,7 @@ export default function GoalDefinition() {
                 onOpenChange={setIsConfigureModalOpen}
               >
                 <DialogTrigger asChild>
-                  <Button onClick={() => setIsConfigureModalOpen(true)}>
+                  <Button onClick={handleOpenAutoTagModal} disabled={!isGoalSaved}>
                     Step2 - Auto-Tag
                   </Button>
                 </DialogTrigger>
@@ -1987,12 +2010,14 @@ export default function GoalDefinition() {
                       project.
                     </DialogDescription>
                   </DialogHeader>
-                  {project && (
-                    <AutoTagConfigureForm
-                      projectId={project.id}
-                      onClose={() => setIsConfigureModalOpen(false)}
-                    />
-                  )}
+                  <div className="max-h-[60vh] overflow-y-auto">
+                    {project && (
+                      <AutoTagConfigureForm
+                        projectId={project.id}
+                        onClose={() => setIsConfigureModalOpen(false)}
+                      />
+                    )}
+                  </div>
                 </DialogContent>
               </Dialog>
             </>

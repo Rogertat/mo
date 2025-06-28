@@ -64,7 +64,7 @@ export interface ExtensionCreateRequest {
 export async function generateAdobeToken(authData: AdobeAuthRequest): Promise<AdobeAuthResponse> {
   try {
     console.log("Authenticating with Adobe using:", authData);
-    const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/auth`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/adobe/auth`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -109,7 +109,7 @@ export async function createAutotagConfig(data: {
       description: `Auto-Tag configuration created for property ${data.property_id}`
     };
     
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -300,7 +300,7 @@ export async function pollExtensionCreationProgress(taskId: string): Promise<any
  */
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`);
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/by-project/${projectId}`);
 
     if (!response.ok) {
       let errorMessage = 'Failed to get autotag configuration';
@@ -338,7 +338,7 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
  */
 export async function createExtension(extensionData: ExtensionCreateRequest): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/extension`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extension`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

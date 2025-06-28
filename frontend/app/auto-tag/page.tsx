@@ -159,9 +159,35 @@ export default function AutoTagPage() {
   const uniqueStages = useMemo(() => [...new Set(allProjects.map((p) => p.stage))], [allProjects])
   const uniqueStatuses = useMemo(() => [...new Set(allProjects.map((p) => p.status))], [allProjects])
 
-  const handleOpenConfigureModal = (project: Project) => {
-    setSelectedProjectForConfigure(project)
-    setIsConfigureModalOpen(true)
+  const handleOpenConfigureModal = async (project: Project) => {
+    try {
+      // Use the ProjectsApi method instead of direct fetch
+      const { ProjectsApi } = await import('@/lib/api/projects-api');
+      const projectCompleteDetails = await ProjectsApi.getProjectCompleteDetails(project.id);
+      
+      // Store the complete details in session storage
+      sessionStorage.setItem('project_complete_details', JSON.stringify(projectCompleteDetails));
+      
+      console.log('✅ Project complete details stored in session:', projectCompleteDetails);
+      
+      // Set the selected project and open the modal
+      setSelectedProjectForConfigure(project);
+      setIsConfigureModalOpen(true);
+      
+    } catch (error) {
+      console.error('❌ Error fetching project complete details:', error);
+      
+      // Still open the modal even if API call fails
+      setSelectedProjectForConfigure(project);
+      setIsConfigureModalOpen(true);
+      
+      // You might want to show a toast notification here
+      // toast({
+      //   title: "Warning",
+      //   description: "Failed to fetch project details. Some features may be limited.",
+      //   variant: "destructive",
+      // });
+    }
   }
 
   const handleCloseConfigureModal = () => {
