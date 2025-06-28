@@ -5,9 +5,9 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     
-    console.log('Proxying POST request to /autotag/create-with-property');
+    console.log(`Proxying POST request to /api/autotag/create-with-property`);
     
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/create-with-property`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/create-with-property`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -402,10 +402,20 @@ class AdobePropertyService:
     
     @staticmethod
     def generate_property_name(domain: str, platform: str = "web") -> str:
-        """Generate property name with format: 05|BrandName|Platform|Service"""
-        brand_name = AdobePropertyService._extract_brand_name(domain)
-        platform_formatted = platform.capitalize()
-        return f"05|{brand_name}|{platform_formatted}|Service"
+        """Generate property name with format: 01|domain|platform"""
+        import re
+        
+        # Remove protocol if present
+        clean_domain = re.sub(r'^https?://', '', domain)
+        
+        # Remove www. prefix
+        clean_domain = re.sub(r'^www\.', '', clean_domain)
+        
+        # Clean the domain (remove any trailing slashes or paths)
+        clean_domain = clean_domain.split('/')[0]
+        
+        # Use the new naming convention: staticvalue|domain_name without www.|platform
+        return f"01|{clean_domain}|{platform}"
     
     @staticmethod
     async def create_property(

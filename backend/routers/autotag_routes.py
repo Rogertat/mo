@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, B
 from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db
-from models import AutotagDB, ProjectDB
+from models import AutotagDB, ProjectDB, AutotagConfigureDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag
 import httpx
 import logging
@@ -1818,3 +1818,93 @@ def update_config_file(
             status_code=500, 
             detail=f"Error updating config file: {str(e)}"
         )
+
+@router.post("/configure", response_model=Dict)
+async def save_autotag_configuration(
+    config_data: Dict,
+    db: Session = Depends(get_db)
+):
+    """Save autotag configuration to the autotag_configure table"""
+    try:
+        project_id = config_data.get("project_id")
+        if not project_id:
+            raise HTTPException(status_code=400, detail="Project ID is required")
+        
+        # Check if project exists
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Prepare the data for storage
+        auto_tag_schema_details = config_data.get("auto_tag_schema_details", {})
+        auto_tag_project_details = config_data.get("auto_tag_project_details", {})
+        
+        # Convert to JSON strings
+        schema_details_json = json.dumps(auto_tag_schema_details) if auto_tag_schema_details else None
+        project_details_json = json.dumps(auto_tag_project_details) if auto_tag_project_details else None
+        
+        # Create new autotag configure record
+        new_config = AutotagConfigureDB(
+            project_id=project_id,
+            auto_tag_schema_details=schema_details_json,
+            auto_tag_project_details=project_details_json,
+            auto_tag_status="pending",
+            created_at=datetime.utcnow(),
+            updated_at=datetime.utcnow()
+        )
+        
+        db.add(new_config)
+        db.commit()
+        db.refresh(new_config)
+        
+        logger.info(f"✅ Autotag configuration saved with ID: {new_config.id}")
+        
+        return {
+            "id": new_config.id,
+            "project_id": new_config.project_id,
+            "auto_tag_status": new_config.auto_tag_status,
+            "created_at": new_config.created_at,
+            "message": "Autotag configuration saved successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"❌ Error saving autotag configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error saving autotag configuration: {str(e)}")
+
+@router.get("/configure/{project_id}", response_model=List[Dict])
+async def get_autotag_configurations(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """Get autotag configurations for a specific project"""
+    try:
+        configs = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).all()
+        
+        result = []
+        for config in configs:
+            result.append({
+                "id": config.id,
+                "project_id": config.project_id,
+                "auto_tag_schema_details": json.loads(config.auto_tag_schema_details) if config.auto_tag_schema_details else None,
+                "auto_tag_project_details": json.loads(config.auto_tag_project_details) if config.auto_tag_project_details else None,
+                "auto_tag_status": config.auto_tag_status,
+                "implementation_id": config.implementation_id,
+                "implementation_results": json.loads(config.implementation_results) if config.implementation_results else None,
+                "error_details": json.loads(config.error_details) if config.error_details else None,
+                "adobe_credentials": json.loads(config.adobe_credentials) if config.adobe_credentials else None,
+                "created_at": config.created_at,
+                "updated_at": config.updated_at
+            })
+        
+        return result
+        
+    except Exception as e:
+        logger.error(f"❌ Error retrieving autotag configurations: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")

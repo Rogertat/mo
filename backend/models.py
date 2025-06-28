@@ -72,6 +72,7 @@ class ProjectDB(SQLModel, table=True):
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
     autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
+    autotag_configures: List["AutotagConfigureDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
         back_populates="project",
@@ -583,3 +584,33 @@ class AutotagDB(SQLModel, table=True):
     
     def __str__(self):
         return f"Autotag Config {self.id} for Project {self.project_id}"
+
+# Add this new model after the existing AutotagDB model
+
+class AutotagConfigureDB(SQLModel, table=True):
+    """Autotag configure table for storing configuration details"""
+    __tablename__ = "autotag_configure"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    auto_tag_schema_details: Optional[str] = Field(default=None)  # JSON string
+    auto_tag_project_details: Optional[str] = Field(default=None)  # JSON string
+    auto_tag_status: str = Field(default="pending")  # pending, running, completed, failed
+    implementation_id: Optional[str] = Field(default=None)
+    implementation_results: Optional[str] = Field(default=None)  # JSON string
+    error_details: Optional[str] = Field(default=None)  # JSON string
+    adobe_credentials: Optional[str] = Field(default=None)  # JSON string
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+    # Relationship
+    project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configures")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AutotagConfigureDB(id={self.id}, project_id={self.project_id}, status='{self.auto_tag_status}')>"
+    
+    def __str__(self):
+        return f"Autotag Configure {self.id} for Project {self.project_id}"

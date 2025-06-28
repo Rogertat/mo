@@ -246,19 +246,19 @@ export default function AutoTagProcessPage() {
           addLog('INFO', '🔄 Attempting to fetch goals data from backend API...');
           const projectId = sessionData.project_id;
           if (projectId) {
-            const response = await fetch(`/api/projects/${projectId}/complete-details`);
-            if (response.ok) {
-              const apiProjectDetails = await response.json();
-              if (apiProjectDetails?.goals?.length > 0) {
-                addLog('INFO', `📊 Found goals data from API: ${apiProjectDetails.goals.length} goals`);
-                projectDetails = {
-                  goals: apiProjectDetails.goals,
-                  project_title: apiProjectDetails.project_title || sessionData.project_name || "Project",
-                  project_domain: apiProjectDetails.project_domain || sessionData.domain || "example.com",
-                  project_platform: apiProjectDetails.project_platform || "web"
-                };
-                goalsFound = true;
-              }
+            // Use the ProjectsApi method instead of direct fetch
+            const { ProjectsApi } = await import('@/lib/api/projects-api');
+            const apiProjectDetails = await ProjectsApi.getProjectCompleteDetails(projectId);
+            
+            if (apiProjectDetails?.goals?.length > 0) {
+              addLog('INFO', `📊 Found goals data from API: ${apiProjectDetails.goals.length} goals`);
+              projectDetails = {
+                goals: apiProjectDetails.goals,
+                project_title: apiProjectDetails.project_title || sessionData.project_name || "Project",
+                project_domain: apiProjectDetails.project_domain || sessionData.domain || "example.com",
+                project_platform: apiProjectDetails.project_platform || "web"
+              };
+              goalsFound = true;
             }
           }
         } catch (e) {

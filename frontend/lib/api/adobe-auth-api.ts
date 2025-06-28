@@ -61,7 +61,7 @@ export interface AdobePropertyResponse {
  */
 export async function getAdobeAuthToken(authData: AdobeAuthRequest): Promise<AdobeAuthResponse> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/adobe/auth/token/dynamic`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -113,7 +113,7 @@ export async function createAdobeProperty(
       headers['X-Gw-Ims-Org-Id'] = orgId;
     }
 
-    const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/companies/${companyId}/properties/dynamic`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/adobe/companies/${companyId}/properties/dynamic`, {
       method: 'POST',
       headers,
       body: JSON.stringify(propertyData),
@@ -139,7 +139,7 @@ export async function createAdobeProperty(
  */
 export async function saveAutotagConfig(projectId: number, configData: any) {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -3,9 +3,7 @@ import { API_CONFIG } from '@/lib/api-config';
 
 export async function GET(request: NextRequest) {
   try {
-    console.log('Proxying GET request to /autotag');
-    
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -15,9 +13,9 @@ export async function GET(request: NextRequest) {
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
-    console.error('Error proxying autotag GET request:', error);
+    console.error('Error proxying GET request:', error);
     return NextResponse.json(
-      { error: 'Failed to proxy autotag request' },
+      { error: 'Failed to proxy request' },
       { status: 500 }
     );
   }
@@ -26,10 +24,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    
-    console.log('Proxying POST request to /autotag');
-    
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag`, {
+
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -40,9 +36,9 @@ export async function POST(request: NextRequest) {
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
-    console.error('Error proxying autotag POST request:', error);
+    console.error('Error proxying POST request:', error);
     return NextResponse.json(
-      { error: 'Failed to proxy autotag request' },
+      { error: 'Failed to proxy request' },
       { status: 500 }
     );
   }
@@ -51,10 +47,8 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-    
-    console.log('Proxying PUT request to /autotag');
-    
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag`, {
+
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -65,9 +59,9 @@ export async function PUT(request: NextRequest) {
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });
   } catch (error) {
-    console.error('Error proxying autotag PUT request:', error);
+    console.error('Error proxying PUT request:', error);
     return NextResponse.json(
-      { error: 'Failed to proxy autotag request' },
+      { error: 'Failed to proxy request' },
       { status: 500 }
     );
   }
