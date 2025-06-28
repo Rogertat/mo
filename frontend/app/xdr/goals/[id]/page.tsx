@@ -144,12 +144,14 @@ interface DimensionDisplayData {
 interface EventDetailsCreate {
   event_id: number;
   event_name: string;
-  datalayer_path?: string[]; // Add this field
+  event_scope?: string;
+  event_trigger_type?: string;
+  datalayer_path?: string[];
 }
 interface EvarDetailsCreate {
   evar_id: number;
   evar_name: string;
-  datalayer_path?: string[]; // Add this field
+  data_layer_path?: string[];
 }
 interface PropertyDetailsCreate {
   property_id: number;
@@ -434,7 +436,27 @@ export default function GoalDefinition() {
                     events: m.events.map((e) => ({
                       id: e.event_id,
                       name: e.event_name,
-                    })) as Event[],
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      platforms: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      key_notes: "",
+                      type: "",
+                      visibility: "",
+                      tech_spec_trigger: "",
+                      tech_spec_metric: "",
+                      tech_spec_dimension: "",
+                      datalayer_trigger: "",
+                      datalayer_event_name: "",
+                      datalayer_path: e.datalayer_path || [],
+                      unique_event_recording: "",
+                      event_scope: e.event_scope || "Global",
+                      event_trigger_type: e.event_trigger_type || "Pageload",
+                    })),
                   }));
 
                   const dimensions: Dimension[] = kpi.dimensions.map((d) => ({
@@ -446,10 +468,31 @@ export default function GoalDefinition() {
                     evars: d.evars.map((ev) => ({
                       id: ev.evar_id,
                       name: ev.evar_name,
-                    })) as EVar[],
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      expiration: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      key_notes: "",
+                      allocation: "",
+                      type: "",
+                      datalayer_path: ev.data_layer_path || [],
+                    })),
                     properties: d.properties.map((p) => ({
                       id: p.property_id,
                       name: p.property_name,
+                      is_active: true,
+                      context: "",
+                      adobe_analytics_name: "",
+                      status: "",
+                      platforms: "",
+                      description: "",
+                      where_when_to_set: "",
+                      set_example: "",
+                      path: "",
                     })) as Property[],
                   }));
 
@@ -686,6 +729,8 @@ export default function GoalDefinition() {
                   events: m.events.map((e) => ({
                     event_id: e.id,
                     event_name: e.name,
+                    event_scope: e.event_scope || "Global",
+                    event_trigger_type: e.event_trigger_type || "Pageload",
                     datalayer_path: e.datalayer_path || [], // Added datalayer_path
                   })),
                 })) || [];
@@ -699,7 +744,7 @@ export default function GoalDefinition() {
                   evars: d.evars.map((ev) => ({
                     evar_id: ev.id,
                     evar_name: ev.name,
-                    datalayer_path: ev.datalayer_path || [], // Added datalayer_path
+                    data_layer_path: ev.datalayer_path || [], // Added datalayer_path
                   })),
                   properties: d.properties.map((p) => ({
                     property_id: p.id,
