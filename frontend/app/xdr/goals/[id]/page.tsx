@@ -90,6 +90,7 @@ import {
   TableRow,
   WidthType,
   TextRun,
+  AlignmentType,
 } from "docx";
 import {
   Popover,
@@ -1009,6 +1010,20 @@ export default function GoalDefinition() {
       // 3. Generate Adobe Analytics Tech Spec
       const techSpecBlob = await generateTechSpec(data, project.name);
       zip.file(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, techSpecBlob);
+
+      // 4. Generate Datalayer JSON file
+      const datalayerJsonData = generateDatalayerJson(data);
+      const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
+        type: "application/json",
+      });
+      zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
+
+      // 5. Generate Excel JSON file
+      const excelJsonData = generateExcelJson(data);
+      const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
+        type: "application/json",
+      });
+      zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
 
       const zipBlob = await zip.generateAsync({ type: "blob" });
       saveAs(zipBlob, `${baseFileName}_Export.zip`);
@@ -2117,18 +2132,25 @@ function EditItemModal({
   ) => void;
 }) {
   const [listData, setListData] = useState<any[] | null>(null);
+  const [originalData, setOriginalData] = useState<any[] | null>(null); 
+  const [pendingGlobalUpdates, setPendingGlobalUpdates] = useState<Record<number, KpiRelationshipData> | null>(null);
   const [showSwapMessage, setShowSwapMessage] = useState(false);
   const [swapMessage, setSwapMessage] = useState("");
   const [isAnimating, setIsAnimating] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   useEffect(() => {
     if (item) {
-      setListData(JSON.parse(JSON.stringify(item.allItems)));
+      const clonedData = JSON.parse(JSON.stringify(item.allItems));
+      setListData(clonedData);
+      setOriginalData(JSON.parse(JSON.stringify(item.allItems))); // Store original
+      setPendingGlobalUpdates(null); 
       setShowSwapMessage(false);
       setSwapMessage("");
       setIsAnimating(false);
     } else {
       setListData(null);
+      setOriginalData(null);
+      setPendingGlobalUpdates(null);
     }
   }, [item]);
 
@@ -2144,9 +2166,23 @@ function EditItemModal({
     }, 5000);
   };
 
+  const handleCancel = () => {
+    // Restore original data if user cancels
+    if (originalData) {
+      onSave(originalData);
+    }
+    setPendingGlobalUpdates(null);
+    onClose();
+  };
+
   const handleSave = () => {
     if (listData) {
       onSave(listData);
+
+       // Apply pending global updates only when saving
+       if (pendingGlobalUpdates) {
+        onGlobalUpdate(pendingGlobalUpdates);
+      }
       onClose();
     }
   };
@@ -2248,7 +2284,8 @@ function EditItemModal({
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
 
-    if (isAlreadyUsed && newValue !== previousValueInSlot) {
+    if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
+      const updatedRelationships = { ...allKpiRelationships };
       // First check if it's used within the same KPI
       const sameKpiMetric = listData.find(
         (metric) =>
@@ -2263,6 +2300,7 @@ function EditItemModal({
         showMessage(
           `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
         );
+        setPendingGlobalUpdates(updatedRelationships);
       } else {
         // Different KPI swap
         Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
@@ -2287,6 +2325,7 @@ function EditItemModal({
       }
     } else {
       setShowSwapMessage(false);
+      setPendingGlobalUpdates(null);
     }
 
     // Update current event
@@ -2323,6 +2362,18 @@ function EditItemModal({
       const updatedListData = listData.map((listItem) => {
         if (listItem.metric_id === itemToEdit.metric_id) {
           return { ...listItem, events: newEvents };
+        }
+        if (isSameKpiSwap && usedByMetric && listItem.metric_id === usedByMetric.metric_id) {
+          // Handle same-KPI swap locally
+          const previousItem = availableEvents.find((ae) => ae.id === previousValueInSlot);
+          return {
+            ...listItem,
+            events: listItem.events.map((e: any) =>
+              e.id === newValue
+                ? { ...e, id: previousItem?.id, name: previousItem?.name || "" }
+                : e
+            ),
+          };
         }
         return listItem;
       });
@@ -2599,7 +2650,8 @@ function EditItemModal({
       open={isOpen}
       modal={true}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        // if (!open) onClose();
+        if (!open) handleCancel();
       }}
     >
       <DialogContent
@@ -2745,7 +2797,7 @@ function EditItemModal({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleCancel}>
             Cancel
           </Button>
           <Button
@@ -3351,11 +3403,13 @@ const generateDatalayerDoc = async (
     new Paragraph({
       text: `Datalayer Documentation`,
       heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: projectName,
       heading: HeadingLevel.HEADING_1,
       spacing: { after: 200 },
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: "_".repeat(80),
@@ -3706,11 +3760,13 @@ const generateTechSpec = async (
     new Paragraph({
       text: `Adobe Analytics Tech Spec`,
       heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: projectName,
       heading: HeadingLevel.HEADING_1,
       spacing: { after: 200 },
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: "_".repeat(80),
@@ -3894,6 +3950,223 @@ const generateTechSpec = async (
   });
 
   return await Packer.toBlob(doc);
+};
+
+// Helper functions for JSON generation
+const generateDatalayerJson = (data: PreviewKpiData[]) => {
+  const datalayerEvents: any[] = [];
+  const processedEvents = new Set<string>();
+
+  // Helper function to convert metric name to camelCase event name
+  const toCamelCase = (str: string): string => {
+    if (!str || typeof str !== "string") return "customEvent";
+    return str
+      .toLowerCase()
+      .replace(/[^a-zA-Z0-9\s]/g, "")
+      .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+      .replace(/^\w/, (char) => char.toLowerCase());
+  };
+
+  // Helper function to detect context wrapper from dimensions
+  const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = ""): string => {
+    if (!dimensions || dimensions.length === 0) return "data";
+
+    const dimensionText = dimensions.map(d => d.dimension_name?.toLowerCase() || "").join(" ");
+    const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${kpiCategoryName?.toLowerCase() || ""}`;
+
+    if (allText.includes("form") || allText.includes("field") || allText.includes("submit") || 
+        allText.includes("application") || allText.includes("abandonment") || allText.includes("validation")) {
+      return "form";
+    }
+    if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
+        allText.includes("internal campaign")) {
+      return "campaign";
+    }
+    if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
+      return "search";
+    }
+    if (allText.includes("page") || allText.includes("content") || allText.includes("navigation")) {
+      return "page";
+    }
+    return "data";
+  };
+
+  // Helper function to build properties from dimensions
+  const buildProperties = (dimensions: any[]): Record<string, string> => {
+    const properties: Record<string, string> = {};
+    if (!dimensions || dimensions.length === 0) return properties;
+
+    dimensions.forEach((dimension) => {
+      if (dimension.dimension_name) {
+        const propertyKey = toCamelCase(dimension.dimension_name);
+        properties[propertyKey] = `<${dimension.dimension_name}>`;
+      }
+    });
+    return properties;
+  };
+
+  // Process each KPI data
+  data.forEach((kpiData) => {
+    if (!kpiData.metrics || kpiData.metrics.length === 0) return;
+
+    kpiData.metrics.forEach((metric) => {
+      if (!metric.metric_name) return;
+
+      const eventName = toCamelCase(metric.metric_name);
+      const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
+
+      if (processedEvents.has(eventKey)) return;
+      processedEvents.add(eventKey);
+
+      const contextWrapper = detectContextWrapper(
+        kpiData.dimensions || [], 
+        metric.metric_name, 
+        kpiData.kpiCategoryName
+      );
+      const properties = buildProperties(kpiData.dimensions || []);
+
+      const datalayerEvent: any = {
+        label: metric.metric_name,
+        event: eventName
+      };
+
+      // Add properties with appropriate context wrapper
+      if (Object.keys(properties).length > 0) {
+        if (contextWrapper === "form") {
+          datalayerEvent.form = properties;
+        } else if (contextWrapper === "campaign") {
+          datalayerEvent.CTA = properties;
+        } else if (contextWrapper === "search") {
+          datalayerEvent.search = properties;
+        } else if (contextWrapper === "page") {
+          datalayerEvent.pageInfo = properties;
+        } else {
+          Object.assign(datalayerEvent, properties);
+        }
+      }
+
+      datalayerEvents.push(datalayerEvent);
+    });
+  });
+
+  return datalayerEvents;
+};
+
+const generateExcelJson = (data: PreviewKpiData[]) => {
+  const excelData: any[] = [];
+  const processedItems = new Set<string>();
+
+  data.forEach((kpiData) => {
+    if (!kpiData.metrics || kpiData.metrics.length === 0) return;
+
+    kpiData.metrics.forEach((metric) => {
+      if (!metric.metric_name) return;
+
+      // Process each dimension for this metric
+      if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+        kpiData.dimensions.forEach((dimension) => {
+          if (!dimension.dimension_name) return;
+
+          const itemKey = `${kpiData.kpiId}-${metric.metric_id}-${dimension.dimension_id}`;
+          if (processedItems.has(itemKey)) return;
+          processedItems.add(itemKey);
+
+          // Generate event name in camelCase
+          const eventName = metric.metric_name
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, "")
+            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+            .replace(/^\w/, (char) => char.toLowerCase());
+
+          // Get eVar info
+          const firstEVar = dimension.evars && dimension.evars.length > 0 ? dimension.evars[0] : null;
+          const evarId = firstEVar ? firstEVar.id : "";
+          const evarName = `eVar${evarId}`;
+
+          // Get event info  
+          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const eventId = firstEvent ? firstEvent.id : "";
+          const eventCode = `event${eventId}`;
+
+          const excelRow = {
+            "Goal": kpiData.goalName || "",
+            "KPI Category": kpiData.kpiCategoryName || "",
+            "KPI": kpiData.kpiName || "",
+            "Metrics": metric.metric_name || "",
+            "Dimensions": dimension.dimension_name || "",
+            "Evar": evarName,
+            "Adobe Analytics Name": dimension.dimension_name || "",
+            "Allocation": "Most Recent (Last)",
+            "Expiration": "Visit", 
+            "Type": "Text String",
+            "Status": "Enabled",
+            "Event": eventCode,
+            "Name": metric.metric_name || "",
+            "Type.1": "Counter",
+            "Visibility": "Visible Everywhere",
+            "Unique Event Recording": "Always Record Event",
+            "Tech Spec Trigger": `On ${metric.metric_name}`,
+            "Tech Spec Metric": `s.events="${eventCode}"`,
+            "Tech Spec Dimension": `s.${evarName}`,
+            "Datalayer Trigger": metric.metric_name || "",
+            "Datalayer event name": eventName,
+            "Datalayer path": `${dimension.dimension_name?.toLowerCase().replace(/\s+/g, ".")}.${dimension.dimension_name?.toLowerCase().replace(/\s+/g, "")}`,
+            "Event Scope": "Multiple",
+            "Event Trigger Type": "Page Load"
+          };
+
+          excelData.push(excelRow);
+        });
+      } else {
+        // Handle metrics without dimensions
+        const itemKey = `${kpiData.kpiId}-${metric.metric_id}-no-dimension`;
+        if (!processedItems.has(itemKey)) {
+          processedItems.add(itemKey);
+
+          const eventName = metric.metric_name
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, "")
+            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+            .replace(/^\w/, (char) => char.toLowerCase());
+
+          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const eventId = firstEvent ? firstEvent.id : "";
+          const eventCode = `event${eventId}`;
+
+          const excelRow = {
+            "Goal": kpiData.goalName || "",
+            "KPI Category": kpiData.kpiCategoryName || "",
+            "KPI": kpiData.kpiName || "",
+            "Metrics": metric.metric_name || "",
+            "Dimensions": null,
+            "Evar": null,
+            "Adobe Analytics Name": null,
+            "Allocation": null,
+            "Expiration": null,
+            "Type": null,
+            "Status": null,
+            "Event": eventCode,
+            "Name": metric.metric_name || "",
+            "Type.1": "Counter",
+            "Visibility": "Visible Everywhere",
+            "Unique Event Recording": "Always Record Event",
+            "Tech Spec Trigger": `On ${metric.metric_name}`,
+            "Tech Spec Metric": `s.events="${eventCode}"`,
+            "Tech Spec Dimension": null,
+            "Datalayer Trigger": metric.metric_name || "",
+            "Datalayer event name": eventName,
+            "Datalayer path": null,
+            "Event Scope": "Multiple",
+            "Event Trigger Type": "Page Load"
+          };
+
+          excelData.push(excelRow);
+        }
+      }
+    });
+  });
+
+  return excelData;
 };
 
 function getExportFileName(projectName: string) {
