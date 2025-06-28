@@ -1318,8 +1318,29 @@ export default function GoalDefinition() {
       // Fetch project complete details and store in sessionStorage
       const result = await getProjectCompleteDetailsAction(project.id);
       if (result.success && result.data) {
-        sessionStorage.setItem('project_complete_details', JSON.stringify(result.data));
-        console.log('✅ Project complete details stored in session:', result.data);
+        // Format date as 'Month DD, YYYY'
+        const formatDate = (dateStr: string) => {
+          const date = new Date(dateStr);
+          return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: '2-digit' });
+        };
+        const details = {
+          goals: result.data.goals || [],
+          project_title: project.name,
+          project_domain: project.domain,
+          project_platform: project.platform,
+          project_details: null
+        };
+        const fullDetails = {
+          project_id: project.id,
+          project_title: project.name,
+          project_platform: project.platform,
+          project_domain: project.domain,
+          details,
+          created_date: formatDate(project.createdDate),
+          updated_date: formatDate(project.createdDate)
+        };
+        sessionStorage.setItem('project_complete_details', JSON.stringify(fullDetails));
+        console.log('✅ Project complete details stored in session:', fullDetails);
       } else {
         sessionStorage.removeItem('project_complete_details');
         console.warn('⚠️ No project complete details found, session cleared.');
