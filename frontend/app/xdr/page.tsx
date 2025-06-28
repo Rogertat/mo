@@ -189,12 +189,14 @@ export default function XDRPage() {
                 Create XDR
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px]">
-              <DialogHeader>
+            <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
+              <DialogHeader className="flex-shrink-0">
                 <DialogTitle>Create New Project</DialogTitle>
                 <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
               </DialogHeader>
-              <CreateProjectForm onSuccess={handleProjectCreated} />
+              <div className="flex-1 overflow-y-auto pr-2">
+                <CreateProjectForm onSuccess={handleProjectCreated} />
+              </div>
             </DialogContent>
           </Dialog>
         </div>
