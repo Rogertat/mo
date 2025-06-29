@@ -105,6 +105,54 @@ export default function XDRPage() {
     fetchData();
   }, []);
 
+  // ADD THIS NEW useEffect for auto-refresh
+useEffect(() => {
+  const handleVisibilityChange = () => {
+    if (!document.hidden) {
+      // Page became visible, refresh the data
+      fetchDashboardData();
+    }
+  };
+
+  const handleFocus = () => {
+    // Window regained focus, refresh the data
+    fetchDashboardData();
+  };
+
+
+  // Listen for project creation broadcasts
+  const channel = new BroadcastChannel('project-updates');
+  channel.onmessage = (event) => {
+    if (event.data.type === 'PROJECT_CREATED') {
+      fetchDashboardData();
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('focus', handleFocus);
+
+  return () => {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('focus', handleFocus);
+    channel.close();
+  };
+}, []);
+
+// ADD THIS function to refetch data
+const fetchDashboardData = async () => {
+  try {
+    const [fetchedProjects, fetchedCounts] = await Promise.all([
+      getProjects(),
+      getXdrDashboardCounts(),
+    ]);
+    setProjects(fetchedProjects);
+    setDashboardCounts(fetchedCounts);
+    console.log("Dashboard data refreshed:", fetchedCounts);
+  } catch (error) {
+    console.error('Failed to refresh dashboard data:', error);
+  }
+};
+
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...projects]
 
@@ -168,11 +216,22 @@ export default function XDRPage() {
     }
   }, [filteredAndSortedProjects, totalPages]);
 
+  // const handleProjectCreated = async () => {
+  //   setIsCreateModalOpen(false)
+  //   // Manually refetch projects since we're not using server actions
+  //   const updatedProjects = await getProjects()
+  //   setProjects(updatedProjects)
+  // }
+
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
-    // Manually refetch projects since we're not using server actions
-    const updatedProjects = await getProjects()
-    setProjects(updatedProjects)
+    // Refresh both projects and dashboard counts
+    await fetchDashboardData()
+    
+    // Broadcast to other tabs/windows
+    const channel = new BroadcastChannel('project-updates');
+    channel.postMessage({ type: 'PROJECT_CREATED' });
+    channel.close();
   }
 
   return (
@@ -189,14 +248,12 @@ export default function XDRPage() {
                 Create XDR
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
-              <DialogHeader className="flex-shrink-0">
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
                 <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
-              </DialogHeader>
-              <div className="flex-1 overflow-y-auto pr-2">
+              </DialogHeader>         
                 <CreateProjectForm onSuccess={handleProjectCreated} />
-              </div>
             </DialogContent>
           </Dialog>
         </div>
