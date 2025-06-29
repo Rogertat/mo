@@ -6,13 +6,108 @@ from models import AutotagDB, ProjectDB, AutotagConfigureDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag
 import httpx
 import logging
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 import json
 import asyncio
 import time
 import os
 import re
+import uuid
+
+# Import from autotag_main for implementation
+from autotag_main import ImplementationRequest, AdobeCredentials
+
+# Define dynamic implementation request model
+class DynamicImplementationRequest(BaseModel):
+    """Dynamic implementation request supporting various data structures"""
+    xdr_config: Dict[str, Any]
+    credentials: Dict[str, Any]
+    config_structure: Optional[str] = Field("auto", description="auto, nested, flat")
+    credentials_structure: Optional[str] = Field("auto", description="auto, standard, custom")
+
+# Simple data processor for dynamic structures
+class SimpleDataProcessor:
+    """Simplified data processor for dynamic structures"""
+    
+    @staticmethod
+    def normalize_xdr_config(raw_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Normalize XDR config from various structures"""
+        # Check if root level has valid goals
+        root_goals = raw_data.get('goals', [])
+        has_root_goals = root_goals and len(root_goals) > 0
+        
+        # Check if details has valid goals
+        details_goals = raw_data.get('details', {}).get('goals', []) if raw_data.get('details') else []
+        has_details_goals = details_goals and len(details_goals) > 0
+        
+        # Prioritize root level goals if they exist and are not empty
+        if has_root_goals:
+            # Use root level config, but preserve any additional metadata from details
+            config = raw_data.copy()
+            if raw_data.get('details'):
+                # Merge any additional fields from details that might be useful
+                details_data = raw_data['details']
+                for key, value in details_data.items():
+                    if key not in config:  # Don't overwrite root level data
+                        config[key] = value
+            return config
+        
+        # If no root goals but details has goals, use details
+        elif has_details_goals and 'details' in raw_data and isinstance(raw_data['details'], dict):
+            config = raw_data['details']
+            # Preserve top-level metadata
+            config.update({
+                'project_id': raw_data.get('project_id'),
+                'created_date': raw_data.get('created_date'),
+                'updated_date': raw_data.get('updated_date'),
+                'project_title': raw_data.get('project_title', config.get('project_title')),
+                'project_domain': raw_data.get('project_domain', config.get('project_domain')),
+                'project_platform': raw_data.get('project_platform', config.get('project_platform'))
+            })
+            return config
+        
+        # Handle flat structure (direct config) or no goals found
+        return raw_data
+    
+    @staticmethod
+    def normalize_credentials(raw_data: Dict[str, Any]) -> AdobeCredentials:
+        """Normalize credentials from various structures"""
+        # Handle standard Adobe credentials structure
+        if 'client_secret' in raw_data and 'api_key' in raw_data:
+            return AdobeCredentials(
+                client_secret=raw_data.get('client_secret', ''),
+                api_key=raw_data.get('api_key', ''),
+                ims_org=raw_data.get('ims_org', ''),
+                technical_account_id=raw_data.get('technical_account_id', ''),
+                ims=raw_data.get('ims', 'ims-na1.adobelogin.com'),
+                scopes=raw_data.get('scopes', 'AdobeID,openid,read_organizations'),
+                company_id=raw_data.get('company_id', '')
+            )
+        
+        # Handle custom structure - try to map common fields
+        return AdobeCredentials(
+            client_secret=raw_data.get('client_secret', raw_data.get('secret', '')),
+            api_key=raw_data.get('api_key', raw_data.get('client_id', '')),
+            ims_org=raw_data.get('ims_org', raw_data.get('organization_id', '')),
+            technical_account_id=raw_data.get('technical_account_id', raw_data.get('account_id', '')),
+            ims=raw_data.get('ims', 'ims-na1.adobelogin.com'),
+            scopes=raw_data.get('scopes', 'AdobeID,openid,read_organizations'),
+            company_id=raw_data.get('company_id', '')
+        )
+    
+    @staticmethod
+    def detect_structure_type(data: Dict[str, Any]) -> str:
+        """Detect the structure type of the data"""
+        if 'details' in data and isinstance(data['details'], dict):
+            return 'nested'
+        elif 'client_secret' in data and 'api_key' in data:
+            return 'standard'
+        else:
+            return 'flat'
+
+# Create a global instance of the data processor
+data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
@@ -1066,25 +1161,48 @@ def get_autotag_by_project(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
         
-        # Get autotag configuration for this project
-        autotag = db.exec(
-            select(AutotagDB).where(
-                AutotagDB.project_id == project_id,
-                AutotagDB.is_active == True
-            )
-        ).first()
+        # Get autotag configurations for this project using AutotagConfigureDB
+        autotag_configs = db.exec(
+            select(AutotagConfigureDB).where(
+                AutotagConfigureDB.project_id == project_id
+            ).order_by(desc(AutotagConfigureDB.created_at))
+        ).all()
         
-        if not autotag:
-            raise HTTPException(status_code=404, detail=f"No active autotag configuration found for project {project_id}")
+        if not autotag_configs:
+            raise HTTPException(status_code=404, detail=f"No autotag configuration found for project {project_id}")
         
-        # Create a dictionary with all available attributes
-        result = {}
-        for column in autotag.__table__.columns:
-            column_name = column.name
-            if hasattr(autotag, column_name):
-                result[column_name] = getattr(autotag, column_name)
+        # Convert configurations to dictionaries
+        configurations = []
+        for config in autotag_configs:
+            config_dict = {
+                "id": config.id,
+                "project_id": config.project_id,
+                "auto_tag_status": config.auto_tag_status,
+                "implementation_id": config.implementation_id,
+                "created_at": config.created_at.isoformat() if config.created_at else None,
+                "updated_at": config.updated_at.isoformat() if config.updated_at else None
+            }
+            
+            # Parse JSON fields if they exist
+            if config.auto_tag_schema_details:
+                try:
+                    config_dict["auto_tag_schema_details"] = json.loads(config.auto_tag_schema_details)
+                except json.JSONDecodeError:
+                    config_dict["auto_tag_schema_details"] = {}
+            
+            if config.auto_tag_project_details:
+                try:
+                    config_dict["auto_tag_project_details"] = json.loads(config.auto_tag_project_details)
+                except json.JSONDecodeError:
+                    config_dict["auto_tag_project_details"] = {}
+            
+            configurations.append(config_dict)
         
-        return result
+        return {
+            "project_id": project_id,
+            "configurations": configurations,
+            "total_configurations": len(configurations)
+        }
         
     except HTTPException:
         raise
@@ -1687,7 +1805,7 @@ async def run_autotag_migration(db: Session = Depends(get_db)):
         )
 
 @router.post("/update-config", response_model=Dict[str, Any])
-def update_config_file(
+async def update_config_file_endpoint(
     request: Dict[str, Any] = Body(..., 
         example={
             "credentials": {
@@ -1707,12 +1825,9 @@ def update_config_file(
                 "project_platform": "web"
             }
         }
-    ),
-    db: Session = Depends(get_db)
+    )
 ):
-    """
-    Update the config_example.py file with new credentials and XDR configuration
-    """
+    """Update config_example.py file with new credentials and XDR configuration"""
     try:
         credentials = request.get("credentials", {})
         xdr_config = request.get("xdr_config", {})
@@ -1819,14 +1934,382 @@ def update_config_file(
             detail=f"Error updating config file: {str(e)}"
         )
 
-@router.post("/configure", response_model=Dict)
-async def save_autotag_configuration(
-    config_data: Dict,
+@router.post("/update-config-direct", response_model=Dict[str, Any])
+async def update_config_file_direct(
+    request: Dict[str, Any] = Body(..., 
+        example={
+            "credentials": {
+                "client_secret": "your_client_secret_here",
+                "api_key": "your_api_key_here",
+                "ims_org": "your_ims_org_here",
+                "technical_account_id": "your_technical_account_id_here",
+                "ims": "ims-na1.adobelogin.com",
+                "scopes": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+                "company_id": "your_company_id_here"
+            },
+            "xdr_config": {
+                "goals": [],
+                "project_title": "Project",
+                "project_details": None,
+                "project_domain": "example.com",
+                "project_platform": "web"
+            }
+        }
+    )
+):
+    """Direct file writing approach for updating config_example.py"""
+    try:
+        credentials = request.get("credentials", {})
+        xdr_config = request.get("xdr_config", {})
+        
+        # Validate required fields
+        if not credentials:
+            raise HTTPException(status_code=400, detail="Credentials data is required")
+        
+        if not xdr_config:
+            raise HTTPException(status_code=400, detail="XDR config data is required")
+        
+        # Create the config file content
+        config_content = f"""# Configuration example for testing the FastAPI service
+# Generated on: {datetime.utcnow().isoformat()}
+
+# Sample Project Complete Details JSON Structure (from frontend)
+SAMPLE_XDR_CONFIG = {json.dumps(xdr_config, indent=4)}
+
+# Sample Autotag Form Fields (from frontend autotag configuration)
+SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
+"""
+        
+        # Get the path to the config file
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        
+        # Write the file
+        with open(config_file_path, 'w', encoding='utf-8') as file:
+            file.write(config_content)
+        
+        logger.info(f"✅ Config file updated directly: {config_file_path}")
+        
+        return {
+            "success": True,
+            "message": "Config file updated successfully via direct file writing",
+            "timestamp": datetime.utcnow().isoformat(),
+            "file_path": config_file_path,
+            "goals_count": len(xdr_config.get("goals", [])),
+            "project_title": xdr_config.get("project_title", "Unknown")
+        }
+        
+    except Exception as e:
+        logger.error(f"Error with direct file writing: {str(e)}")
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Error updating config file: {str(e)}"
+        )
+
+@router.get("/debug-goals/{project_id}", response_model=Dict[str, Any])
+async def debug_goals_endpoint(
+    project_id: int,
     db: Session = Depends(get_db)
 ):
-    """Save autotag configuration to the autotag_configure table"""
+    """Debug endpoint to get goals data for a project"""
     try:
-        project_id = config_data.get("project_id")
+        # Get project details
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Get complete project details if available
+        from models import ProjectCompleteDetailsDB
+        complete_details = db.exec(
+            select(ProjectCompleteDetailsDB)
+            .where(ProjectCompleteDetailsDB.project_id == project_id)
+        ).first()
+        
+        result = {
+            "project_id": project_id,
+            "project_title": project.title,
+            "project_domain": project.domain,
+            "project_platform": project.platform,
+            "has_complete_details": complete_details is not None
+        }
+        
+        if complete_details:
+            result["goals"] = complete_details.goals
+            result["goals_count"] = len(complete_details.goals) if complete_details.goals else 0
+        else:
+            result["goals"] = []
+            result["goals_count"] = 0
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error debugging goals: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error debugging goals: {str(e)}")
+
+@router.get("/property/{property_id}", response_model=Dict[str, Any])
+async def get_property_details(
+    property_id: str,
+    db: Session = Depends(get_db)
+):
+    """Get property details by ID"""
+    try:
+        # This would typically call Adobe's API to get property details
+        # For now, return a mock response
+        return {
+            "property_id": property_id,
+            "name": f"Property {property_id}",
+            "platform": "web",
+            "domains": ["example.com"],
+            "created_at": datetime.utcnow().isoformat(),
+            "status": "active"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting property details: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting property details: {str(e)}")
+
+@router.post("/oauth", response_model=Dict[str, Any])
+async def oauth_endpoint(
+    request: Dict[str, Any] = Body(..., 
+        example={
+            "client_id": "your_client_id",
+            "client_secret": "your_client_secret",
+            "scope": "AdobeID,openid,read_organizations"
+        }
+    )
+):
+    """OAuth endpoint for Adobe authentication"""
+    try:
+        client_id = request.get("client_id")
+        client_secret = request.get("client_secret")
+        scope = request.get("scope")
+        
+        if not all([client_id, client_secret, scope]):
+            raise HTTPException(status_code=400, detail="Missing required OAuth parameters")
+        
+        # This would typically call Adobe's OAuth endpoint
+        # For now, return a mock response
+        return {
+            "access_token": "mock_access_token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": scope,
+            "client_id": client_id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in OAuth: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error in OAuth: {str(e)}")
+
+@router.post("/create-with-property", response_model=Dict[str, Any])
+async def create_with_property_endpoint(
+    request: Dict[str, Any] = Body(..., 
+        example={
+            "project_id": 1,
+            "property_name": "Test Property",
+            "company_id": "CO123456789",
+            "domains": ["example.com"],
+            "platform": "web"
+        }
+    ),
+    db: Session = Depends(get_db)
+):
+    """Create autotag configuration with property creation"""
+    try:
+        project_id = request.get("project_id")
+        property_name = request.get("property_name")
+        company_id = request.get("company_id")
+        
+        if not all([project_id, property_name, company_id]):
+            raise HTTPException(status_code=400, detail="Missing required parameters")
+        
+        # Check if project exists
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Create autotag configuration
+        autotag_config = AutotagDB(
+            project_id=project_id,
+            name=property_name,
+            company_id=company_id,
+            property_id=f"PR{project_id}",  # Mock property ID
+            status="pending"
+        )
+        
+        db.add(autotag_config)
+        db.commit()
+        db.refresh(autotag_config)
+        
+        return {
+            "id": autotag_config.id,
+            "project_id": autotag_config.project_id,
+            "property_id": autotag_config.property_id,
+            "company_id": autotag_config.company_id,
+            "name": autotag_config.name,
+            "status": autotag_config.status,
+            "message": "Autotag configuration created successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error creating autotag with property: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error creating autotag with property: {str(e)}")
+
+@router.get("/verify/{project_id}", response_model=Dict[str, Any])
+async def verify_project_endpoint(
+    project_id: int,
+    db: Session = Depends(get_db)
+):
+    """Verify project configuration and readiness for autotag"""
+    try:
+        # Get project details
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+        
+        # Get autotag configurations
+        autotag_configs = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == project_id)
+        ).all()
+        
+        # Get complete project details
+        from models import ProjectCompleteDetailsDB
+        complete_details = db.exec(
+            select(ProjectCompleteDetailsDB)
+            .where(ProjectCompleteDetailsDB.project_id == project_id)
+        ).first()
+        
+        verification_result = {
+            "project_id": project_id,
+            "project_title": project.title,
+            "project_domain": project.domain,
+            "project_platform": project.platform,
+            "has_complete_details": complete_details is not None,
+            "autotag_configs_count": len(autotag_configs),
+            "ready_for_implementation": False,
+            "issues": []
+        }
+        
+        # Check if project is ready for autotag implementation
+        if not complete_details:
+            verification_result["issues"].append("No complete project details found")
+        else:
+            verification_result["ready_for_implementation"] = True
+        
+        if not autotag_configs:
+            verification_result["issues"].append("No autotag configurations found")
+        
+        return verification_result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error verifying project: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error verifying project: {str(e)}")
+
+async def execute_autotag_implementation_with_db_update(
+    implementation_id: str,
+    implementation_request: ImplementationRequest,
+    config_id: int,
+    db: Session
+):
+    """Execute auto-tag implementation and update database with results"""
+    try:
+        # Import the autotag service
+        from autotag_main import autotag_service, execute_implementation
+        
+        # Execute the implementation
+        await execute_implementation(implementation_id, implementation_request)
+        
+        # Get the updated progress
+        from autotag_main import implementations
+        progress = implementations[implementation_id]
+        
+        # Update database with results
+        config = db.get(AutotagConfigureDB, config_id)
+        if config:
+            config.auto_tag_status = progress.status
+            config.implementation_results = json.dumps(progress.results)
+            config.updated_at = datetime.utcnow()
+            
+            if progress.status == "error" and progress.current_step < len(progress.steps):
+                error_step = progress.steps[progress.current_step]
+                error_details = {
+                    "step": error_step.name,
+                    "error": error_step.error,
+                    "step_index": progress.current_step
+                }
+                config.error_details = json.dumps(error_details)
+            
+            db.add(config)
+            db.commit()
+            
+            logger.info(f"✅ Database updated with implementation results for config {config_id}")
+        
+    except Exception as e:
+        logger.error(f"❌ Error in background implementation execution: {str(e)}")
+        
+        # Update database with error
+        try:
+            config = db.get(AutotagConfigureDB, config_id)
+            if config:
+                config.auto_tag_status = "failed"
+                config.error_details = json.dumps({
+                    "error": str(e),
+                    "timestamp": datetime.utcnow().isoformat()
+                })
+                config.updated_at = datetime.utcnow()
+                
+                db.add(config)
+                db.commit()
+        except Exception as db_error:
+            logger.error(f"❌ Error updating database with error: {str(db_error)}")
+
+@router.post("/configure", response_model=Dict[str, Any])
+async def save_autotag_configuration(
+    request: Dict[str, Any] = Body(..., 
+        examples={
+            "default": {
+                "summary": "Autotag configuration request",
+                "value": {
+                    "project_id": 1,
+                    "auto_tag_schema_details": {
+                        "client_id": "your_client_id",
+                        "client_secret": "your_client_secret",
+                        "scope": "AdobeID,openid,read_organizations",
+                        "organization_id": "your_org_id",
+                        "company_id": "your_company_id",
+                        "report_suite_dev": "dev_suite",
+                        "report_suite_staging": "staging_suite",
+                        "report_suite_prod": "prod_suite",
+                        "property_name": "Test Property",
+                        "access_token": "your_access_token"
+                    },
+                    "auto_tag_project_details": {
+                        "project_title": "Test Project",
+                        "project_domain": "example.com",
+                        "project_platform": "web",
+                        "goals": []
+                    }
+                }
+            }
+        }
+    ),
+    db: Session = Depends(get_db)
+):
+    """Save autotag configuration to database"""
+    try:
+        project_id = request.get("project_id")
+        auto_tag_schema_details = request.get("auto_tag_schema_details", {})
+        auto_tag_project_details = request.get("auto_tag_project_details", {})
+        
         if not project_id:
             raise HTTPException(status_code=400, detail="Project ID is required")
         
@@ -1835,76 +2318,298 @@ async def save_autotag_configuration(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
         
-        # Prepare the data for storage
-        auto_tag_schema_details = config_data.get("auto_tag_schema_details", {})
-        auto_tag_project_details = config_data.get("auto_tag_project_details", {})
-        
-        # Convert to JSON strings
-        schema_details_json = json.dumps(auto_tag_schema_details) if auto_tag_schema_details else None
-        project_details_json = json.dumps(auto_tag_project_details) if auto_tag_project_details else None
-        
-        # Create new autotag configure record
-        new_config = AutotagConfigureDB(
+        # Create new autotag configuration
+        autotag_config = AutotagConfigureDB(
             project_id=project_id,
-            auto_tag_schema_details=schema_details_json,
-            auto_tag_project_details=project_details_json,
-            auto_tag_status="pending",
+            auto_tag_schema_details=json.dumps(auto_tag_schema_details),
+            auto_tag_project_details=json.dumps(auto_tag_project_details),
+            auto_tag_status="configured",
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow()
         )
         
-        db.add(new_config)
+        db.add(autotag_config)
         db.commit()
-        db.refresh(new_config)
+        db.refresh(autotag_config)
         
-        logger.info(f"✅ Autotag configuration saved with ID: {new_config.id}")
+        logger.info(f"✅ Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
         
         return {
-            "id": new_config.id,
-            "project_id": new_config.project_id,
-            "auto_tag_status": new_config.auto_tag_status,
-            "created_at": new_config.created_at,
-            "message": "Autotag configuration saved successfully"
+            "id": autotag_config.id,
+            "project_id": autotag_config.project_id,
+            "status": autotag_config.auto_tag_status,
+            "message": "Configuration saved successfully",
+            "created_at": autotag_config.created_at.isoformat(),
+            "updated_at": autotag_config.updated_at.isoformat()
         }
         
     except HTTPException:
         raise
     except Exception as e:
         db.rollback()
-        logger.error(f"❌ Error saving autotag configuration: {str(e)}")
+        logger.error(f"Error saving autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error saving autotag configuration: {str(e)}")
 
-@router.get("/configure/{project_id}", response_model=List[Dict])
-async def get_autotag_configurations(
-    project_id: int,
+@router.post("/trigger-implementation", response_model=Dict[str, Any])
+async def trigger_autotag_implementation(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    request: Dict[str, Any] = Body(..., 
+        examples={
+            "default": {
+                "summary": "Trigger implementation request",
+                "value": {
+                    "config_id": 1,
+                    "project_id": 1
+                }
+            }
+        }
+    )
+):
+    """Trigger autotag implementation for a configuration"""
+    try:
+        config_id = request.get("config_id")
+        project_id = request.get("project_id")
+        
+        if not config_id:
+            raise HTTPException(status_code=400, detail="Config ID is required")
+        
+        if not project_id:
+            raise HTTPException(status_code=400, detail="Project ID is required")
+        
+        # Get the autotag configuration
+        config = db.get(AutotagConfigureDB, config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {config_id} not found")
+        
+        # Parse the configuration data
+        try:
+            schema_details = json.loads(config.auto_tag_schema_details)
+            project_details = json.loads(config.auto_tag_project_details)
+        except json.JSONDecodeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+        
+        # Generate implementation ID
+        implementation_id = f"impl_{config_id}_{int(datetime.utcnow().timestamp())}"
+        
+        # Create implementation request
+        implementation_request = ImplementationRequest(
+            credentials=AdobeCredentials(
+                client_secret=schema_details.get("client_secret", ""),
+                api_key=schema_details.get("client_id", ""),
+                ims_org=schema_details.get("organization_id", ""),
+                technical_account_id=schema_details.get("company_id", ""),
+                ims="ims-na1.adobelogin.com",
+                scopes=schema_details.get("scope", "AdobeID,openid,read_organizations"),
+                company_id=schema_details.get("company_id", "")
+            ),
+            xdr_config=project_details
+        )
+        
+        # Update config status
+        config.auto_tag_status = "implementing"
+        config.implementation_id = implementation_id
+        config.updated_at = datetime.utcnow()
+        db.add(config)
+        db.commit()
+        
+        # Start implementation in background
+        background_tasks.add_task(
+            execute_autotag_implementation_with_db_update,
+            implementation_id,
+            implementation_request,
+            config_id,
+            db
+        )
+        
+        logger.info(f"✅ Autotag implementation triggered for config {config_id} with ID {implementation_id}")
+        
+        return {
+            "implementation_id": implementation_id,
+            "config_id": config_id,
+            "project_id": project_id,
+            "status": "started",
+            "message": "Implementation started successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error triggering autotag implementation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error triggering autotag implementation: {str(e)}")
+
+@router.get("/implementation-status/{implementation_id}", response_model=Dict[str, Any])
+async def get_implementation_status(
+    implementation_id: str,
     db: Session = Depends(get_db)
 ):
-    """Get autotag configurations for a specific project"""
+    """Get implementation status by implementation ID"""
     try:
-        configs = db.exec(
+        # Import the implementations from autotag_main
+        from autotag_main import implementations
+        
+        # Get the implementation progress
+        progress = implementations.get(implementation_id)
+        
+        if not progress:
+            raise HTTPException(status_code=404, detail=f"Implementation {implementation_id} not found")
+        
+        # Get the config from database
+        config = db.exec(
             select(AutotagConfigureDB)
-            .where(AutotagConfigureDB.project_id == project_id)
-            .order_by(desc(AutotagConfigureDB.created_at))
-        ).all()
+            .where(AutotagConfigureDB.implementation_id == implementation_id)
+        ).first()
         
-        result = []
-        for config in configs:
-            result.append({
-                "id": config.id,
-                "project_id": config.project_id,
-                "auto_tag_schema_details": json.loads(config.auto_tag_schema_details) if config.auto_tag_schema_details else None,
-                "auto_tag_project_details": json.loads(config.auto_tag_project_details) if config.auto_tag_project_details else None,
-                "auto_tag_status": config.auto_tag_status,
-                "implementation_id": config.implementation_id,
-                "implementation_results": json.loads(config.implementation_results) if config.implementation_results else None,
-                "error_details": json.loads(config.error_details) if config.error_details else None,
-                "adobe_credentials": json.loads(config.adobe_credentials) if config.adobe_credentials else None,
-                "created_at": config.created_at,
-                "updated_at": config.updated_at
-            })
+        response = {
+            "implementation_id": implementation_id,
+            "status": progress.status,
+            "current_step": progress.current_step,
+            "total_steps": len(progress.steps),
+            "steps": [
+                {
+                    "id": step.id,
+                    "name": step.name,
+                    "description": step.description,
+                    "status": step.status,
+                    "started_at": step.started_at,
+                    "completed_at": step.completed_at,
+                    "result": step.result,
+                    "error": step.error
+                }
+                for step in progress.steps
+            ],
+            "started_at": progress.started_at,
+            "completed_at": progress.completed_at,
+            "results": progress.results
+        }
         
-        return result
+        if config:
+            response["config_id"] = config.id
+            response["project_id"] = config.project_id
+            response["auto_tag_status"] = config.auto_tag_status
         
+        return response
+        
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"❌ Error retrieving autotag configurations: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")
+        logger.error(f"Error getting implementation status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting implementation status: {str(e)}")
+
+@router.post("/dynamic-implementations", response_model=Dict[str, Any])
+async def trigger_dynamic_autotag_implementation(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    request: DynamicImplementationRequest = Body(..., 
+        examples={
+            "default": {
+                "summary": "Dynamic implementation request",
+                "value": {
+                    "xdr_config": {
+                        "project_title": "Test Project",
+                        "project_domain": "example.com",
+                        "project_platform": "web",
+                        "goals": []
+                    },
+                    "credentials": {
+                        "client_secret": "your_client_secret",
+                        "api_key": "your_api_key",
+                        "ims_org": "your_org_id",
+                        "technical_account_id": "your_account_id",
+                        "company_id": "your_company_id"
+                    },
+                    "config_structure": "auto",
+                    "credentials_structure": "auto"
+                }
+            }
+        }
+    )
+):
+    """Trigger dynamic autotag implementation with flexible data structures"""
+    try:
+        # Log the incoming request for debugging
+        logger.info(f"Dynamic implementation request received")
+        logger.info(f"XDR config keys: {list(request.xdr_config.keys())}")
+        logger.info(f"Credentials keys: {list(request.credentials.keys())}")
+        
+        # Validate required fields
+        required_credential_fields = ['client_secret', 'api_key', 'ims_org', 'technical_account_id', 'company_id']
+        missing_credentials = [field for field in required_credential_fields if not request.credentials.get(field)]
+        
+        if missing_credentials:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Missing required credential fields: {missing_credentials}"
+            )
+        
+        # Validate XDR config
+        required_xdr_fields = ['project_title', 'project_domain', 'project_platform']
+        missing_xdr_fields = [field for field in required_xdr_fields if not request.xdr_config.get(field)]
+        
+        if missing_xdr_fields:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Missing required XDR config fields: {missing_xdr_fields}"
+            )
+        
+        # Normalize the dynamic data structures
+        normalized_xdr = data_processor.normalize_xdr_config(request.xdr_config)
+        normalized_credentials = data_processor.normalize_credentials(request.credentials)
+        
+        # Log normalized data
+        logger.info(f"Normalized XDR config: {normalized_xdr.get('project_title')} - {normalized_xdr.get('project_domain')}")
+        logger.info(f"Normalized credentials - Company ID: {normalized_credentials.company_id}")
+        logger.info(f"Normalized credentials - IMS Org: {normalized_credentials.ims_org}")
+        
+        # Create standard implementation request
+        standard_request = ImplementationRequest(
+            xdr_config=normalized_xdr,
+            credentials=normalized_credentials
+        )
+        
+        # Generate implementation ID
+        implementation_id = f"dynamic_impl_{int(datetime.utcnow().timestamp())}"
+        
+        # Start implementation in background using autotag_main
+        from autotag_main import execute_implementation, implementations, ImplementationProgress, ImplementationStep, StepStatus
+        
+        # Initialize implementation progress
+        steps = [
+            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS"),
+            ImplementationStep(id="property", name="Create Property", description="Create Adobe Launch property"),
+            ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
+            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
+            ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
+            ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
+        ]
+        
+        implementations[implementation_id] = ImplementationProgress(
+            implementation_id=implementation_id,
+            status=StepStatus.PENDING,
+            current_step=0,
+            total_steps=len(steps),
+            steps=steps,
+            started_at=datetime.utcnow()
+        )
+        
+        # Start implementation in background
+        background_tasks.add_task(execute_implementation, implementation_id, standard_request)
+        
+        logger.info(f"✅ Dynamic autotag implementation triggered with ID {implementation_id}")
+        
+        return {
+            "implementation_id": implementation_id,
+            "status": "started",
+            "message": "Dynamic implementation started successfully",
+            "normalized_config": True,
+            "config_structure": data_processor.detect_structure_type(request.xdr_config),
+            "credentials_structure": "standard",
+            "project_title": normalized_xdr.get('project_title'),
+            "project_domain": normalized_xdr.get('project_domain')
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error triggering dynamic autotag implementation: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error triggering dynamic autotag implementation: {str(e)}")

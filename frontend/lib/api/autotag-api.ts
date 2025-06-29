@@ -1,5 +1,4 @@
-import { API_CONFIG } from '../api-config';
-import { AdobeAuthRequest, AdobeAuthResponse } from './adobe-auth-api';
+import { API_CONFIG } from '@/lib/api-config';
 
 /**
  * Interface for autotag process status
@@ -57,92 +56,31 @@ export interface ExtensionCreateRequest {
 }
 
 /**
- * Generate Adobe authentication token
- * @param authData Authentication data
- * @returns Promise with authentication response
+ * Interface for implementation status
  */
-export async function generateAdobeToken(authData: AdobeAuthRequest): Promise<AdobeAuthResponse> {
-  try {
-    console.log("Authenticating with Adobe using:", authData);
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/adobe/auth`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(authData),
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Failed to authenticate with Adobe';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error('Error authenticating with Adobe:', error);
-    throw error;
-  }
+export interface ImplementationStatus {
+  implementation_id: string;
+  status: 'pending' | 'running' | 'completed' | 'error';
+  current_step: number;
+  total_steps: number;
+  steps: ImplementationStep[];
+  started_at: string;
+  completed_at?: string;
+  results?: any;
 }
 
 /**
- * Create a new autotag configuration
+ * Interface for implementation step
  */
-export async function createAutotagConfig(data: {
-  project_id: number;
-  company_id: string;
-  property_id: string;
-  report_suite_dev: string;
-  report_suite_staging: string;
-  report_suite_prod: string;
-}): Promise<any> {
-  try {
-    // Add name field to match the updated schema
-    const configData = {
-      ...data,
-      name: `Auto-Tag Configuration for Project ${data.project_id}`,
-      description: `Auto-Tag configuration created for property ${data.property_id}`
-    };
-    
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(configData),
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Error creating/updating autotag configuration';
-      try {
-        const errorData = await response.json();
-        errorMessage = `Error creating/updating autotag configuration: ${errorData.detail || errorData.message || response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `Error creating/updating autotag configuration: HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
-    }
-
-    return response.json();
-  } catch (error) {
-    console.error('Error in createAutotagConfig:', error);
-    
-    // Handle error serialization to prevent [object Object] issues
-    if (error instanceof Error) {
-      throw error;
-    } else if (typeof error === 'object' && error !== null) {
-      const errorObj = error as any;
-      const errorMessage = errorObj.detail || errorObj.message || errorObj.error || JSON.stringify(error);
-      throw new Error(`Autotag config error: ${errorMessage}`);
-    } else {
-      throw new Error(`Autotag config error: ${String(error)}`);
-    }
-  }
+export interface ImplementationStep {
+  id: string;
+  name: string;
+  description: string;
+  status: 'pending' | 'running' | 'completed' | 'error';
+  started_at?: string;
+  completed_at?: string;
+  result?: any;
+  error?: string;
 }
 
 /**
@@ -160,171 +98,106 @@ export function getAutotagSessionData(): any {
 }
 
 /**
- * Clear all autotag session data
+ * Clear session data for autotag configuration
  */
 export function clearAutotagSessionData(): void {
-  const keys = [
-    'autotag_complete_session_data',
-    'autotag_step1_clientId',
-    'autotag_step1_clientSecret',
-    'autotag_step1_scope',
-    'autotag_step1_token',
-    'autotag_property_id',
-    'autotag_report_suite_dev',
-    'autotag_report_suite_staging',
-    'autotag_report_suite_prod',
-    'autotag_project_id',
-    'autotag_config_id',
-    'autotag_access_token',
-    'autotag_client_id',
-    'autotag_organization_id',
-    'autotag_company_id'
-  ];
-  
-  keys.forEach(key => sessionStorage.removeItem(key));
-  console.log('✅ All autotag session data cleared');
+  try {
+    sessionStorage.removeItem('autotag_complete_session_data');
+    console.log('Autotag session data cleared');
+  } catch (error) {
+    console.error('Error clearing session data:', error);
+  }
 }
 
 /**
- * Get the status of an autotag process (session-only mode)
- * @param autotagId Autotag configuration ID (not used in session mode)
- * @returns Promise with process status
+ * Store session data for autotag configuration
+ * @param data Session data to store
  */
-export async function getAutotagProcessStatus(autotagId: number): Promise<AutotagProcessStatus> {
-  // In session-only mode, return mock status
-  const sessionData = getAutotagSessionData();
-  
-  if (!sessionData) {
-    throw new Error('No autotag session data found');
+export function storeAutotagSessionData(data: any): void {
+  try {
+    sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(data));
+    console.log('Autotag session data stored');
+  } catch (error) {
+    console.error('Error storing session data:', error);
   }
-
-  // Return mock completed status
-  return {
-    autotag_id: autotagId,
-    project_id: sessionData.project_id,
-    status: 'completed',
-    progress: 100,
-    steps: {
-      property_created: true,
-      extension_created: true,
-      data_element_created: true,
-      rules_created: true
-    },
-    logs: [
-      {
-        timestamp: new Date().toLocaleTimeString(),
-        level: 'SUCCESS',
-        message: 'Auto-Tag process completed (session mode)'
-      }
-    ],
-    property_id: sessionData.property_id,
-    company_id: sessionData.company_id,
-    extension_id: 'mock_extension_id'
-  };
 }
 
 /**
- * Start the autotag process (session-only mode)
- * @param autotagId Autotag configuration ID (not used in session mode)
- * @returns Promise with start response
+ * Get implementation status from the backend
+ * @param implementationId The implementation ID to check
+ * @returns Promise<ImplementationStatus>
  */
-export async function startAutotagProcess(autotagId: number): Promise<any> {
-  console.log('🚀 Starting autotag process (session mode) for ID:', autotagId);
-  
-  const sessionData = getAutotagSessionData();
-  if (!sessionData) {
-    throw new Error('No autotag session data found. Please complete configuration first.');
-  }
+export async function getImplementationStatus(implementationId: string): Promise<ImplementationStatus> {
+  try {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
 
-  // Return mock response
-  return {
-    message: 'Auto-Tag process started (session mode)',
-    autotag_id: autotagId,
-    status: 'started',
-    session_data: sessionData
-  };
+    if (!response.ok) {
+      throw new Error(`Failed to get implementation status: ${response.status} ${response.statusText}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Error getting implementation status:', error);
+    throw error;
+  }
 }
 
 /**
- * Start the autotag process with extensions (session-only mode)
- * @param autotagId Autotag configuration ID (not used in session mode)
- * @returns Promise with start response
+ * Trigger dynamic autotag implementation
+ * @param request The implementation request
+ * @returns Promise<any>
  */
-export async function startAutotagProcessWithExtensions(autotagId: number): Promise<any> {
-  console.log('🚀 Starting autotag process with extensions (session mode) for ID:', autotagId);
-  
-  const sessionData = getAutotagSessionData();
-  if (!sessionData) {
-    throw new Error('No autotag session data found. Please complete configuration first.');
+export async function triggerDynamicImplementation(request: {
+  xdr_config: any;
+  credentials: any;
+  config_structure?: string;
+  credentials_structure?: string;
+}): Promise<any> {
+  try {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to trigger dynamic implementation: ${response.status}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Error triggering dynamic implementation:', error);
+    throw error;
   }
-
-  // Return mock response with task ID
-  return {
-    task_id: `mock_task_${Date.now()}`,
-    message: 'Background extension creation started (session mode)',
-    autotag_id: autotagId,
-    status: 'started',
-    session_data: sessionData
-  };
-}
-
-/**
- * Poll extension creation progress (session-only mode)
- * @param taskId Task ID (not used in session mode)
- * @returns Promise with progress data
- */
-export async function pollExtensionCreationProgress(taskId: string): Promise<any> {
-  console.log('📊 Polling extension creation progress (session mode) for task:', taskId);
-  
-  const sessionData = getAutotagSessionData();
-  if (!sessionData) {
-    throw new Error('No autotag session data found');
-  }
-
-  // Return mock completed progress
-  return {
-    task_id: taskId,
-    current_step: 3,
-    total_steps: 3,
-    current_extension: 'All Extensions',
-    status: 'completed',
-    analytics_extension_id: 'mock_analytics_ext_123',
-    plugins_extension_id: 'mock_plugins_ext_456',
-    datalayer_extension_id: 'mock_datalayer_ext_789',
-    error_message: null
-  };
 }
 
 /**
  * Get autotag configuration by project ID
+ * @param projectId The project ID
+ * @returns Promise<any>
  */
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/by-project/${projectId}`);
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
 
     if (!response.ok) {
-      let errorMessage = 'Failed to get autotag configuration';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
+      throw new Error(`Failed to get autotag configuration: ${response.status} ${response.statusText}`);
     }
 
-    const configs = await response.json();
-    
-    // Return the active configuration if it exists
-    if (Array.isArray(configs)) {
-      const activeConfig = configs.find(config => config.is_active);
-      if (activeConfig) {
-        return activeConfig;
-      }
-    }
-    
-    // If no active configuration found, return the first one
-    return Array.isArray(configs) ? configs[0] : configs;
+    return await response.json();
   } catch (error) {
     console.error('Error getting autotag configuration:', error);
     throw error;
@@ -332,46 +205,125 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
 }
 
 /**
- * Create an extension for a property
- * @param extensionData Extension configuration data
- * @returns Promise with created extension
+ * Update config file directly
+ * @param request The config update request
+ * @returns Promise<any>
  */
-export async function createExtension(extensionData: ExtensionCreateRequest): Promise<any> {
+export async function updateConfigDirect(request: {
+  credentials: any;
+  xdr_config: any;
+}): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extension`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/update-config-direct`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(extensionData),
+      body: JSON.stringify(request),
     });
 
     if (!response.ok) {
-      let errorMessage = 'Failed to create extension';
-      try {
-        const errorData = await response.json();
-        errorMessage = errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
-      } catch (parseError) {
-        errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      }
-      throw new Error(errorMessage);
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to update config: ${response.status}`);
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error creating extension:', error);
+    console.error('Error updating config:', error);
     throw error;
   }
 }
 
-// Export the API functions as an object for easier imports
-export const autotagApi = {
-  generateAdobeToken,
-  createAutotagConfig,
-  getAutotagProcessStatus,
-  startAutotagProcess,
-  startAutotagProcessWithExtensions,
-  pollExtensionCreationProgress,
-  getAutotagByProject,
-  createExtension,
-}; 
+/**
+ * Save autotag configuration
+ * @param request The configuration request
+ * @returns Promise<any>
+ */
+export async function saveAutotagConfiguration(request: {
+  project_id: number;
+  auto_tag_schema_details: any;
+  auto_tag_project_details: any;
+}): Promise<any> {
+  try {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/configure`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to save configuration: ${response.status}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Error saving autotag configuration:', error);
+    throw error;
+  }
+}
+
+/**
+ * Get autotag process status
+ * @param autotagId The autotag ID
+ * @returns Promise<AutotagProcessStatus>
+ */
+export async function getAutotagProcessStatus(autotagId: number): Promise<AutotagProcessStatus> {
+  try {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/autotag/${autotagId}/status`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to get process status: ${response.status} ${response.statusText}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Error getting process status:', error);
+    throw error;
+  }
+}
+
+/**
+ * Start autotag process
+ * @param autotagId The autotag ID
+ * @param processData The process data
+ * @returns Promise<any>
+ */
+export async function startAutotagProcess(autotagId: number, processData: {
+  property_id: string;
+  report_suites: {
+    development: string;
+    staging: string;
+    production: string;
+  };
+  analytics_extension_id?: string;
+  plugins_extension_id?: string;
+  datalayer_extension_id?: string;
+}): Promise<any> {
+  try {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(processData),
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to start process: ${response.status}`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Error starting autotag process:', error);
+    throw error;
+  }
+} 

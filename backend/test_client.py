@@ -8,6 +8,12 @@ class AutotagTestClient:
     def __init__(self, base_url: str = "http://localhost:8000"):
         self.base_url = base_url
     
+    def _get_config_data(self, xdr_config: dict) -> dict:
+        """Helper method to extract config data from nested structure"""
+        if 'details' in xdr_config:
+            return xdr_config['details']
+        return xdr_config
+    
     async def test_implementation(self, xdr_config: dict, credentials: dict):
         """Test the full implementation process"""
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -312,9 +318,12 @@ class AutotagTestClient:
 
     async def test_local_preview(self, xdr_config: dict):
         """Local preview logic as fallback"""
+        # Handle nested structure where config might be in 'details'
+        config_data = self._get_config_data(xdr_config)
+        
         # Simulate the naming logic locally
-        domain = xdr_config.get("project_domain", "unknown.com").replace("www.", "")
-        platform = xdr_config.get("project_platform", "web")
+        domain = config_data.get("project_domain", "unknown.com").replace("www.", "")
+        platform = config_data.get("project_platform", "web")
         property_name = f"01|{domain}|{platform}"
         
         print(f"\n📄 Property Name: {property_name}")
@@ -341,7 +350,10 @@ class AutotagTestClient:
         data_elements = []
         counter = 1
         
-        for goal in xdr_config.get('goals', []):
+        # Handle nested structure where config might be in 'details'
+        config_data = self._get_config_data(xdr_config)
+        
+        for goal in config_data.get('goals', []):
             for kpi_category in goal.get('kpi_categories', []):
                 for kpi in kpi_category.get('kpis', []):
                     for dimension in kpi.get('dimensions', []):
@@ -370,7 +382,10 @@ class AutotagTestClient:
         rules = []
         counter = 1
         
-        for goal in xdr_config.get('goals', []):
+        # Handle nested structure where config might be in 'details'
+        config_data = self._get_config_data(xdr_config)
+        
+        for goal in config_data.get('goals', []):
             for kpi_category in goal.get('kpi_categories', []):
                 for kpi in kpi_category.get('kpis', []):
                     for metric in kpi.get('metrics', []):
