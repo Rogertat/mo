@@ -329,14 +329,12 @@ const handleConfirmDelete = () => {
             <DialogTrigger asChild>
               <Button>New Project</Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-hidden flex flex-col">
-              <DialogHeader className="flex-shrink-0">
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
                 <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
               </DialogHeader>
-              <div className="flex-1 overflow-y-auto pr-2">
                 <CreateProjectForm onSuccess={handleProjectCreated} />
-              </div>
             </DialogContent>
           </Dialog>
           {showTipsCard && (

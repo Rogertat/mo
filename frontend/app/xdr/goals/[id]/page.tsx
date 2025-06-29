@@ -107,6 +107,9 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/components/ui/use-toast";
 
+import { useProgress } from "@/context/progress-context";
+
+
 // This interface is a page-specific view model
 interface KpiRelationshipData {
   kpis: Kpi[];
@@ -247,6 +250,8 @@ export default function GoalDefinition() {
 
   const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
 
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress();
+
   // Reset initialization when project changes
   useEffect(() => {
     console.log("Project changed, resetting initialization state");
@@ -260,6 +265,9 @@ export default function GoalDefinition() {
   // Toast for new project creation
   useEffect(() => {
     if (searchParams.get("created") === "true") {
+      const channel = new BroadcastChannel('project-updates');
+      channel.postMessage({ type: 'PROJECT_CREATED' });
+      channel.close();
       toast({
         title: "🎉 Project Created Successfully!",
         description:
@@ -1033,6 +1041,8 @@ export default function GoalDefinition() {
       return;
     }
 
+    setCurrentMainStep("xdr");
+    setCurrentSubStep("preview");
     // If validation passes, proceed to preview
     setCurrentStep(2);
   };
@@ -1394,6 +1404,9 @@ export default function GoalDefinition() {
       sessionStorage.removeItem('project_complete_details');
       console.error('❌ Error fetching project complete details:', error);
     } finally {
+      setCurrentMainStep("auto-tag");
+
+      setCurrentSubStep("configure");
       setIsConfigureModalOpen(true);
     }
   };
@@ -1458,7 +1471,7 @@ export default function GoalDefinition() {
             <CardTitle className="text-2xl font-bold">
               Select KPIs and metrics
             </CardTitle>
-            <Button onClick={handlePreview}>Preview</Button>
+            <Button disabled={selectedKpis.length === 0} onClick={handlePreview}>Preview</Button>
           </CardHeader>
 
           {/* Add error message display */}
@@ -2375,15 +2388,58 @@ function EditItemModal({
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
 
-    if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
-      const updatedRelationships = { ...allKpiRelationships };
+    // if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
+    //   const updatedRelationships = { ...allKpiRelationships };
+    //   // First check if it's used within the same KPI
+    //   const sameKpiMetric = listData.find(
+    //     (metric) =>
+    //       metric.metric_id !== itemToEdit.metric_id &&
+    //       metric.events?.some((e: any) => e.id === newValue)
+    //   );
+
+    //   if (sameKpiMetric) {
+    //     // Same KPI swap
+    //     usedByMetric = sameKpiMetric;
+    //     isSameKpiSwap = true;
+    //     showMessage(
+    //       `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
+    //     );
+    //     setPendingGlobalUpdates(updatedRelationships);
+    //   } else {
+    //     // Different KPI swap
+    //     Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
+    //       if (relationship && relationship.metrics) {
+    //         relationship.metrics.forEach((metric) => {
+    //           if (metric.metric_id !== itemToEdit.metric_id && metric.events) {
+    //             const foundEvent = metric.events.find(
+    //               (e: any) => e.id === newValue
+    //             );
+    //             if (foundEvent) {
+    //               usedByMetric = metric;
+    //               usedByKpiId = parseInt(kpiId);
+    //             }
+    //           }
+    //         });
+    //       }
+    //     });
+
+    //     showMessage(
+    //       `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
+    //     );
+    //   }
+    // } else {
+    //   setShowSwapMessage(false);
+    //   setPendingGlobalUpdates(null);
+    // }
+
+    if (isAlreadyUsed && newValue !== previousValueInSlot) {
       // First check if it's used within the same KPI
       const sameKpiMetric = listData.find(
         (metric) =>
           metric.metric_id !== itemToEdit.metric_id &&
           metric.events?.some((e: any) => e.id === newValue)
       );
-
+    
       if (sameKpiMetric) {
         // Same KPI swap
         usedByMetric = sameKpiMetric;
@@ -2391,7 +2447,6 @@ function EditItemModal({
         showMessage(
           `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
         );
-        setPendingGlobalUpdates(updatedRelationships);
       } else {
         // Different KPI swap
         Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
@@ -2409,10 +2464,12 @@ function EditItemModal({
             });
           }
         });
-
-        showMessage(
-          `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
-        );
+    
+        if (usedByMetric) {
+          showMessage(
+            `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
+          );
+        }
       }
     } else {
       setShowSwapMessage(false);
