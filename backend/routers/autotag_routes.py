@@ -2565,10 +2565,11 @@ async def get_implementation_status(
             logger.warning(f"Error checking implementation_status table: {str(e)}")
             # Continue to 404 if this fails
         
-        # If not found anywhere, raise 404
+        # If not found anywhere, provide a helpful response
+        logger.warning(f"Implementation {implementation_id} not found in any storage location")
         raise HTTPException(
             status_code=404,
-            detail=f"Implementation {implementation_id} not found"
+            detail=f"Implementation {implementation_id} not found. It may have expired or the server may have restarted. Please start a new implementation."
         )
         
     except HTTPException:
@@ -2686,6 +2687,10 @@ async def trigger_dynamic_autotag_implementation(
         
         # Start implementation in background
         background_tasks.add_task(execute_implementation, implementation_id, standard_request)
+        
+        # Save implementation state immediately
+        from autotag_main import save_implementations
+        save_implementations()
         
         logger.info(f"✅ Dynamic autotag implementation triggered with ID {implementation_id}")
         
