@@ -2476,58 +2476,101 @@ async def get_implementation_status(
     implementation_id: str,
     db: Session = Depends(get_db)
 ):
-    """Get implementation status by implementation ID"""
+    """Get the status of an implementation with proper persistence"""
     try:
-        # Import the implementations from autotag_main
+        # First, check if implementation exists in memory
         from autotag_main import implementations
         
-        # Get the implementation progress
-        progress = implementations.get(implementation_id)
+        if implementation_id in implementations:
+            implementation = implementations[implementation_id]
+            
+            # Check if implementation is completed or errored
+            if implementation.status in ['completed', 'error']:
+                # Store in database for persistence
+                try:
+                    # Create or update implementation record
+                    stmt = text("""
+                        INSERT INTO implementation_status 
+                        (implementation_id, status, current_step, total_steps, started_at, completed_at, results, error)
+                        VALUES (:implementation_id, :status, :current_step, :total_steps, :started_at, :completed_at, :results, :error)
+                        ON DUPLICATE KEY UPDATE
+                        status = VALUES(status),
+                        current_step = VALUES(current_step),
+                        total_steps = VALUES(total_steps),
+                        completed_at = VALUES(completed_at),
+                        results = VALUES(results),
+                        error = VALUES(error)
+                    """)
+                    
+                    db.execute(stmt, {
+                        "implementation_id": implementation_id,
+                        "status": implementation.status,
+                        "current_step": implementation.current_step,
+                        "total_steps": implementation.total_steps,
+                        "started_at": implementation.started_at,
+                        "completed_at": implementation.completed_at,
+                        "results": json.dumps(implementation.results) if implementation.results else None,
+                        "error": next((step.error for step in implementation.steps if step.error), None)
+                    })
+                    db.commit()
+                except Exception as e:
+                    logger.error(f"Error storing implementation status: {str(e)}")
+                    # Continue even if storage fails - we still have the in-memory status
+            
+            return {
+                "implementation_id": implementation_id,
+                "status": implementation.status,
+                "current_step": implementation.current_step,
+                "total_steps": implementation.total_steps,
+                "steps": [
+                    {
+                        "id": step.id,
+                        "name": step.name,
+                        "description": step.description,
+                        "status": step.status,
+                        "started_at": step.started_at.isoformat() if step.started_at else None,
+                        "completed_at": step.completed_at.isoformat() if step.completed_at else None,
+                        "result": step.result,
+                        "error": step.error
+                    }
+                    for step in implementation.steps
+                ],
+                "started_at": implementation.started_at.isoformat(),
+                "completed_at": implementation.completed_at.isoformat() if implementation.completed_at else None,
+                "results": implementation.results
+            }
         
-        if not progress:
-            raise HTTPException(status_code=404, detail=f"Implementation {implementation_id} not found")
+        # If not in memory, check database
+        stmt = text("""
+            SELECT * FROM implementation_status 
+            WHERE implementation_id = :implementation_id
+        """)
+        result = db.execute(stmt, {"implementation_id": implementation_id}).fetchone()
         
-        # Get the config from database
-        config = db.exec(
-            select(AutotagConfigureDB)
-            .where(AutotagConfigureDB.implementation_id == implementation_id)
-        ).first()
+        if result:
+            return {
+                "implementation_id": result.implementation_id,
+                "status": result.status,
+                "current_step": result.current_step,
+                "total_steps": result.total_steps,
+                "started_at": result.started_at.isoformat(),
+                "completed_at": result.completed_at.isoformat() if result.completed_at else None,
+                "results": json.loads(result.results) if result.results else None,
+                "error": result.error
+            }
         
-        response = {
-            "implementation_id": implementation_id,
-            "status": progress.status,
-            "current_step": progress.current_step,
-            "total_steps": len(progress.steps),
-            "steps": [
-                {
-                    "id": step.id,
-                    "name": step.name,
-                    "description": step.description,
-                    "status": step.status,
-                    "started_at": step.started_at,
-                    "completed_at": step.completed_at,
-                    "result": step.result,
-                    "error": step.error
-                }
-                for step in progress.steps
-            ],
-            "started_at": progress.started_at,
-            "completed_at": progress.completed_at,
-            "results": progress.results
-        }
+        # If not found anywhere, raise 404
+        raise HTTPException(
+            status_code=404,
+            detail=f"Implementation {implementation_id} not found"
+        )
         
-        if config:
-            response["config_id"] = config.id
-            response["project_id"] = config.project_id
-            response["auto_tag_status"] = config.auto_tag_status
-        
-        return response
-        
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Error getting implementation status: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error getting implementation status: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error getting implementation status: {str(e)}"
+        )
 
 @router.post("/dynamic-implementations", response_model=Dict[str, Any])
 async def trigger_dynamic_autotag_implementation(

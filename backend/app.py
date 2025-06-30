@@ -9,6 +9,9 @@ from urllib.parse import urlparse
 import logging
 import json
 from pathlib import Path
+from contextlib import asynccontextmanager
+import uuid
+from fastapi.responses import JSONResponse
 
 # Import our custom modules
 from response_logger import ResponseLogger, ResponseMiddleware
@@ -24,7 +27,13 @@ EXTENSION_DESC = "List of extension types to create"
 setup_response_logging()
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Adobe AEP API Integration", version="2.0.0")
+# Configure FastAPI with lifespan and better error handling
+app = FastAPI(
+    title="Adobe AEP API Integration",
+    version="2.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc"
+)
 
 # Initialize response logging
 response_logger = ResponseLogger()
@@ -33,11 +42,67 @@ file_manager = LogFileManager()
 # Add response logging middleware
 app.add_middleware(ResponseMiddleware, response_logger=response_logger)
 
-# Create log directories on startup
-@app.on_event("startup")
-async def startup_event():
-    await file_manager.create_directories()
-    logger.info("🚀 Adobe AEP Integration Service Started with Enhanced Logging")
+# Lifespan context manager to handle startup/shutdown gracefully
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    try:
+        await file_manager.create_directories()
+        logger.info("🚀 Adobe AEP Integration Service Started with Enhanced Logging")
+        yield
+    except Exception as e:
+        logger.error(f"❌ Error during startup: {str(e)}")
+        raise
+    finally:
+        # Shutdown
+        try:
+            logger.info("👋 Gracefully shutting down Adobe AEP Integration Service")
+            # Perform any cleanup if needed
+            await asyncio.sleep(1)  # Give time for ongoing requests to complete
+        except Exception as e:
+            logger.error(f"❌ Error during shutdown: {str(e)}")
+
+# Add lifespan to app
+app.router.lifespan_context = lifespan
+
+# Global exception handler for unexpected errors
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error(f"❌ Unhandled exception: {str(exc)}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "An unexpected error occurred",
+            "error_type": exc.__class__.__name__,
+            "error_message": str(exc)
+        }
+    )
+
+# HTTP exception handler for expected errors
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    logger.warning(f"⚠️ HTTP exception: {exc.detail}")
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": exc.detail,
+            "status_code": exc.status_code
+        }
+    )
+
+# Add request ID middleware for better tracking
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    request_id = str(uuid.uuid4())
+    logger.info(f"📝 Processing request {request_id}: {request.method} {request.url.path}")
+    try:
+        response = await call_next(request)
+        return response
+    except Exception as e:
+        logger.error(f"❌ Error processing request {request_id}: {str(e)}")
+        raise
+    finally:
+        logger.info(f"✅ Completed request {request_id}")
 
 # Configuration
 ADOBE_CONFIG = {
