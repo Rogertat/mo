@@ -95,6 +95,8 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     print("🛑 Application shutting down...")
+    # Note: This should only happen when explicitly stopping the server
+    # Background tasks completing should NOT trigger shutdown
 
 # Setup admin
 admin = setup_admin(app)

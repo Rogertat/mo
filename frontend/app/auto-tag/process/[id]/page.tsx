@@ -77,7 +77,9 @@ export default function AutoTagProcessPage() {
   const [isMonitoring, setIsMonitoring] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
   const [isCompleted, setIsCompleted] = useState(false)
+  const [totalAttempts, setTotalAttempts] = useState(0)
   const maxRetries = 3
+  const maxTotalAttempts = 20 // Prevent infinite monitoring
 
   // Add log entry with timestamp
   const addLog = (level: string, message: string) => {
@@ -95,6 +97,16 @@ export default function AutoTagProcessPage() {
     
     // Don't monitor if already completed or errored
     if (isCompleted || error) {
+      return;
+    }
+    
+    // Prevent infinite monitoring
+    const newTotalAttempts = totalAttempts + 1;
+    setTotalAttempts(newTotalAttempts);
+    
+    if (newTotalAttempts > maxTotalAttempts) {
+      addLog('ERROR', `❌ Maximum monitoring attempts (${maxTotalAttempts}) exceeded. Stopping monitoring.`);
+      setError(`Monitoring stopped after ${maxTotalAttempts} attempts. Please refresh the page.`);
       return;
     }
     
@@ -150,7 +162,7 @@ export default function AutoTagProcessPage() {
         }
       });
       
-      // If completed, show results and stop monitoring
+      // If completed or error, show results and stop monitoring
       if (status.status === 'completed' && status.results) {
         addLog('SUCCESS', '🎉 Auto-tag implementation completed successfully!');
         addLog('INFO', `📄 Property: ${status.results.property_name} (${status.results.property_id})`);
@@ -170,6 +182,14 @@ export default function AutoTagProcessPage() {
         setIsMonitoring(false);
         return;
       }
+      
+      if (status.status === 'error') {
+        addLog('ERROR', '❌ Implementation failed');
+        setError('Implementation failed. Check the logs for details.');
+        setIsCompleted(true);
+        setIsMonitoring(false);
+        return;
+      }
 
     } catch (error) {
       console.error('Error monitoring implementation:', error);
@@ -181,10 +201,11 @@ export default function AutoTagProcessPage() {
       if (newRetryCount <= maxRetries) {
         addLog('WARNING', `⚠️ Retry ${newRetryCount}/${maxRetries}: Connection issue, retrying...`);
         // Wait longer between retries
-        await new Promise(resolve => setTimeout(resolve, newRetryCount * 2000));
+        await new Promise(resolve => setTimeout(resolve, Math.min(newRetryCount * 2000, 10000)));
       } else {
         addLog('ERROR', `❌ Failed to get implementation status after ${maxRetries} retries: ${error instanceof Error ? error.message : String(error)}`);
-        setError(`Failed to monitor implementation after ${maxRetries} retries. Please refresh the page or contact support.`);
+        setError(`Failed to monitor implementation after ${maxRetries} retries. The implementation may still be running in the background.`);
+        setIsCompleted(true); // Stop monitoring
       }
     } finally {
       setIsMonitoring(false);
@@ -193,22 +214,26 @@ export default function AutoTagProcessPage() {
 
   // Start monitoring if we have an implementation ID
   useEffect(() => {
-    if (implementationId && !isCompleted && !error) {
+    if (implementationId && !isCompleted && !error && totalAttempts < maxTotalAttempts) {
       addLog('INFO', `🔍 Monitoring implementation: ${implementationId}`);
       monitorImplementation();
       
-      // Set up polling every 3 seconds
+      // Set up polling every 5 seconds (increased from 3 to reduce server load)
       const interval = setInterval(() => {
-        if (isCompleted || error) {
+        if (isCompleted || error || totalAttempts >= maxTotalAttempts) {
+          console.log('🛑 Stopping monitoring interval:', { isCompleted, error, totalAttempts, maxTotalAttempts });
           clearInterval(interval);
         } else {
           monitorImplementation();
         }
-      }, 3000);
+      }, 5000);
       
-      return () => clearInterval(interval);
+      return () => {
+        console.log('🧹 Cleaning up monitoring interval');
+        clearInterval(interval);
+      };
     }
-  }, [implementationId, isCompleted, error]);
+  }, [implementationId, isCompleted, error, totalAttempts]);
 
   // Initialize the process
   useEffect(() => {
