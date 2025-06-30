@@ -22,3 +22,4 @@ starlette>=0.27.0
 pydantic[email]>=2.5.0
 httpx==0.25.2
 playwright==1.40.0
+aiofiles
