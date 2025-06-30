@@ -4,6 +4,7 @@ import warnings
 import os
 from dotenv import load_dotenv
 import time
+import traceback
 from sqlalchemy.exc import OperationalError, DisconnectionError
 
 load_dotenv()
@@ -61,6 +62,8 @@ try:
     print("✅ Database engine created successfully")
 except Exception as e:
     print(f"❌ Error creating database engine: {str(e)}")
+    print("📋 Full stack trace:")
+    traceback.print_exc()
     raise
 
 def get_db_with_retry(max_retries=3, retry_delay=1):
@@ -85,6 +88,8 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
                 raise
         except Exception as e:
             print(f"❌ Unexpected database error: {str(e)}")
+            print("📋 Full stack trace:")
+            traceback.print_exc()
             raise
 
 # Replace the old get_db with the new retry version
@@ -140,6 +145,8 @@ def create_db_and_tables():
         
     except Exception as e:
         print(f"❌ Error creating tables: {str(e)}")
+        print("📋 Full stack trace:")
+        traceback.print_exc()
         
         # Provide specific error messages
         error_str = str(e)
@@ -185,6 +192,8 @@ def test_connection():
         
     except Exception as e:
         print(f"❌ Connection test failed: {str(e)}")
+        print("📋 Full stack trace:")
+        traceback.print_exc()
         return False
     
     
