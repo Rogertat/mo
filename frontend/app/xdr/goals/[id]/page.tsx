@@ -2042,9 +2042,9 @@ export default function GoalDefinition() {
             </AlertDialogContent>
           </AlertDialog>
 
-          {/* <Button variant="outline" onClick={handleSave} disabled={isSaving}>
+          <Button variant="outline" onClick={handleSave} disabled={isSaving}>
             {isSaving ? "Saving..." : "Save My Goal"}
-          </Button> */}
+          </Button>
         </div>
 
         <div className="space-x-2">
