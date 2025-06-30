@@ -1059,66 +1059,99 @@ def verify_autotag_config(
             )
         ).all()
         
-        if not autotag_configs:
-            return {
-                "success": False,
-                "message": "No autotag configuration found for this project",
-                "property_ids": []
-            }
+        # Get all configure entries for this project
+        configure_entries = db.exec(
+            select(AutotagConfigureDB).where(
+                AutotagConfigureDB.project_id == project_id
+            )
+        ).all()
         
-        # Check for duplicates and clean up if needed
-        if len(autotag_configs) > 1:
-            logger.warning(f"Found {len(autotag_configs)} autotag configurations for project {project_id}. Cleaning up duplicates.")
+        # Initialize response data
+        response_data = {
+            "success": True,
+            "message": [],
+            "property_ids": [],
+            "active_config_id": None,
+            "cleaned_up": False
+        }
+        
+        # Clean up old configurations
+        if autotag_configs:
+            logger.info(f"Found {len(autotag_configs)} autotag configurations for project {project_id}")
             
             # Keep the most recent one active and deactivate others
             sorted_configs = sorted(autotag_configs, key=lambda x: x.created_at if hasattr(x, 'created_at') else x.created_date, reverse=True)
-            
-            # Keep track of property IDs
-            property_ids = []
             
             for i, config in enumerate(sorted_configs):
                 if i == 0:
                     # Keep the most recent one active
                     if not config.is_active:
                         config.is_active = True
+                        config.updated_at = datetime.utcnow()
                         db.add(config)
-                    
-                    if hasattr(config, 'property_id') and config.property_id:
-                        property_ids.append(config.property_id)
+                    response_data["active_config_id"] = config.id
+                    if config.property_id:
+                        response_data["property_ids"].append(config.property_id)
                 else:
-                    # Deactivate older duplicates
-                    if config.is_active:
-                        config.is_active = False
-                        db.add(config)
-                    
-                    # Collect property IDs from inactive configs too
-                    if hasattr(config, 'property_id') and config.property_id:
-                        property_ids.append(config.property_id)
+                    # Deactivate and clean up older configurations
+                    config.is_active = False
+                    config.status = "archived"
+                    config.updated_at = datetime.utcnow()
+                    if config.property_id:
+                        response_data["property_ids"].append(config.property_id)
+                    db.add(config)
             
-            db.commit()
+            response_data["message"].append(f"Found and cleaned up {len(autotag_configs) - 1} old configurations")
+            response_data["cleaned_up"] = True
+        
+        # Clean up configure entries
+        if configure_entries:
+            logger.info(f"Found {len(configure_entries)} configure entries for project {project_id}")
             
-            return {
-                "success": True,
-                "message": f"Found and cleaned up {len(autotag_configs) - 1} duplicate configurations",
-                "active_config_id": sorted_configs[0].id,
-                "property_ids": property_ids
-            }
+            # Keep only the most recent configure entry
+            sorted_entries = sorted(configure_entries, key=lambda x: x.created_at, reverse=True)
+            
+            for i, entry in enumerate(sorted_entries):
+                if i == 0:
+                    # Update status of most recent entry if needed
+                    if entry.auto_tag_status not in ["completed", "failed"]:
+                        entry.auto_tag_status = "configured"
+                        entry.updated_at = datetime.utcnow()
+                        db.add(entry)
+                else:
+                    # Archive old entries
+                    entry.auto_tag_status = "archived"
+                    entry.updated_at = datetime.utcnow()
+                    db.add(entry)
+            
+            response_data["message"].append(f"Found and archived {len(configure_entries) - 1} old configure entries")
         
-        # No duplicates, just return the property ID
-        property_ids = [config.property_id for config in autotag_configs if hasattr(config, 'property_id') and config.property_id]
+        # Clean up in-memory implementation data
+        from autotag_main import implementations
+        cleaned_impls = []
+        for impl_id in list(implementations.keys()):
+            impl = implementations[impl_id]
+            # Clean up old implementations for this project
+            if impl.status in ["completed", "error"] or (datetime.now() - impl.started_at).total_seconds() > 3600:
+                cleaned_impls.append(impl_id)
+                del implementations[impl_id]
         
-        return {
-            "success": True,
-            "message": "Autotag configuration verified",
-            "active_config_id": autotag_configs[0].id if autotag_configs[0].is_active else None,
-            "property_ids": property_ids
-        }
+        if cleaned_impls:
+            response_data["message"].append(f"Cleaned up {len(cleaned_impls)} old implementation(s)")
+        
+        # Commit all changes
+        db.commit()
+        
+        # Format final message
+        response_data["message"] = " | ".join(response_data["message"]) if response_data["message"] else "No cleanup needed"
+        
+        return response_data
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error verifying autotag configuration: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error verifying autotag configuration: {str(e)}")
+        logger.error(f"Error verifying project: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error verifying project: {str(e)}")
 
 @router.get("/table-info", response_model=Dict)
 def get_autotag_table_info(db: Session = Depends(get_db)):

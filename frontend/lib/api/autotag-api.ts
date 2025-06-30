@@ -98,14 +98,40 @@ export function getAutotagSessionData(): any {
 }
 
 /**
- * Clear session data for autotag configuration
+ * Clear ALL autotag-related session data
  */
 export function clearAutotagSessionData(): void {
   try {
-    sessionStorage.removeItem('autotag_complete_session_data');
-    console.log('Autotag session data cleared');
+    // Clear all autotag-related session storage keys
+    const keysToRemove = [
+      'autotag_complete_session_data',
+      'autotag_step1_clientId',
+      'autotag_step1_clientSecret',
+      'autotag_step1_scope',
+      'autotag_step1_organizationId',
+      'autotag_step1_companyId',
+      'autotag_step1_token',
+      'autotag_property_id',
+      'autotag_report_suite_dev',
+      'autotag_report_suite_staging',
+      'autotag_report_suite_prod',
+      'autotag_project_id',
+      'autotag_config_id',
+      'autotag_access_token',
+      'autotag_client_id',
+      'autotag_organization_id',
+      'autotag_company_id',
+      'last_implementation_status',
+      'extension_progress',
+      'analytics_extension_id',
+      'plugins_extension_id',
+      'datalayer_extension_id'
+    ];
+    
+    keysToRemove.forEach(key => sessionStorage.removeItem(key));
+    console.log('🧹 All autotag session data cleared');
   } catch (error) {
-    console.error('Error clearing session data:', error);
+    console.error('❌ Error clearing session data:', error);
   }
 }
 
@@ -129,20 +155,44 @@ export function storeAutotagSessionData(data: any): void {
  */
 export async function getImplementationStatus(implementationId: string): Promise<ImplementationStatus> {
   try {
+    console.log("🔍 Checking implementation status for:", implementationId);
+    
     const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(10000) // 10 second timeout
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to get implementation status: ${response.status} ${response.statusText}`);
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to get implementation status: ${response.status} ${response.statusText}`);
     }
 
-    return await response.json();
+    const status: ImplementationStatus = await response.json();
+    
+    console.log("📊 Implementation Status:", {
+      id: status.implementation_id,
+      status: status.status,
+      step: `${status.current_step}/${status.total_steps}`,
+      completed: status.completed_at ? new Date(status.completed_at).toLocaleString() : 'Not completed'
+    });
+
+    // Store implementation status in session storage for recovery
+    sessionStorage.setItem('last_implementation_status', JSON.stringify(status));
+    
+    return status;
   } catch (error) {
-    console.error('Error getting implementation status:', error);
+    console.error('❌ Error getting implementation status:', error);
+    
+    // Try to recover last known status from session storage
+    const lastStatus = sessionStorage.getItem('last_implementation_status');
+    if (lastStatus) {
+      console.log('📦 Recovered last known status from session storage');
+      return JSON.parse(lastStatus);
+    }
+    
     throw error;
   }
 }
@@ -324,6 +374,43 @@ export async function startAutotagProcess(autotagId: number, processData: {
     return await response.json();
   } catch (error) {
     console.error('Error starting autotag process:', error);
+    throw error;
+  }
+}
+
+/**
+ * Prepare for new autotag project by cleaning up previous data
+ * @param projectId The new project ID
+ */
+export async function prepareNewAutotagProject(projectId: number): Promise<void> {
+  try {
+    console.log(`🔄 Preparing for new autotag project: ${projectId}`);
+    
+    // 1. Clear all session storage data
+    clearAutotagSessionData();
+    
+    // 2. Verify and clean up any existing configurations
+    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Failed to verify project: ${response.status}`);
+    }
+
+    const result = await response.json();
+    console.log('✅ Project verification result:', result);
+    
+    // Store clean project ID
+    sessionStorage.setItem('autotag_project_id', projectId.toString());
+    
+    return result;
+  } catch (error) {
+    console.error('❌ Error preparing new autotag project:', error);
     throw error;
   }
 } 

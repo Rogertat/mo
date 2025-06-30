@@ -73,6 +73,8 @@ export default function AutoTagProcessPage() {
   const [error, setError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
   const [isMonitoring, setIsMonitoring] = useState(false)
+  const [retryCount, setRetryCount] = useState(0)
+  const maxRetries = 3
 
   // Add log entry with timestamp
   const addLog = (level: string, message: string) => {
@@ -92,6 +94,9 @@ export default function AutoTagProcessPage() {
     try {
       const status = await getImplementationStatus(implementationId);
       setImplementationStatus(status);
+      
+      // Reset retry count on successful fetch
+      setRetryCount(0);
       
       // Update process status based on implementation status
       const newStatus: ProcessStatus = {
@@ -120,24 +125,55 @@ export default function AutoTagProcessPage() {
       status.steps.forEach((step: ImplementationStep) => {
         if (step.status === 'completed' && step.completed_at) {
           addLog('SUCCESS', `✅ ${step.name} completed`);
+          if (step.result) {
+            // Add detailed results
+            if (step.result.count) {
+              addLog('INFO', `📊 Created ${step.result.count} ${step.name.toLowerCase()}`);
+            }
+            if (step.result.extension_ids) {
+              addLog('INFO', `🔧 Extensions installed: ${Object.keys(step.result.extension_ids).join(', ')}`);
+            }
+          }
         } else if (step.status === 'error' && step.error) {
           addLog('ERROR', `❌ ${step.name} failed: ${step.error}`);
+          setError(step.error);
+        } else if (step.status === 'running') {
+          addLog('INFO', `⏳ ${step.name} in progress...`);
         }
       });
       
       // If completed, show results
       if (status.status === 'completed' && status.results) {
         addLog('SUCCESS', '🎉 Auto-tag implementation completed successfully!');
-        addLog('INFO', `📄 Property: ${status.results.property_name}`);
+        addLog('INFO', `📄 Property: ${status.results.property_name} (${status.results.property_id})`);
         addLog('INFO', `🔧 Extensions: ${status.results.extensions_count}`);
         addLog('INFO', `📊 Data Elements: ${status.results.data_elements_count}`);
-        addLog('INFO', `📝 Rules: ${status.results.rules_count}`);
+        addLog('INFO', `📝 Rules: ${status.results.rules_count} (including global rule)`);
         addLog('INFO', `🌍 Environments: ${status.results.environments_count}`);
+        
+        // Add environment details
+        if (status.results.environment_list) {
+          status.results.environment_list.forEach((env: any) => {
+            addLog('INFO', `🌐 ${env.stage} environment: ${env.url}`);
+          });
+        }
       }
 
     } catch (error) {
       console.error('Error monitoring implementation:', error);
-      addLog('ERROR', `❌ Failed to get implementation status: ${error instanceof Error ? error.message : String(error)}`);
+      
+      // Increment retry count and handle retries
+      const newRetryCount = retryCount + 1;
+      setRetryCount(newRetryCount);
+      
+      if (newRetryCount <= maxRetries) {
+        addLog('WARNING', `⚠️ Retry ${newRetryCount}/${maxRetries}: Connection issue, retrying...`);
+        // Wait longer between retries
+        await new Promise(resolve => setTimeout(resolve, newRetryCount * 2000));
+      } else {
+        addLog('ERROR', `❌ Failed to get implementation status after ${maxRetries} retries: ${error instanceof Error ? error.message : String(error)}`);
+        setError(`Failed to monitor implementation after ${maxRetries} retries. Please refresh the page or contact support.`);
+      }
     } finally {
       setIsMonitoring(false);
     }
