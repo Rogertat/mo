@@ -821,9 +821,9 @@ const handleConfirmDelete = () => {
                       <Trash2 className="mr-2 h-4 w-4" />
                       Delete
                     </Button> */}
-                    <Link href="/auto-tag">
+                    {/* <Link href="/auto-tag">
                       <Button>Step 2 - Auto-Tag</Button>
-                    </Link>
+                    </Link> */}
                   </>
                 )}
                 {selectedProject.stage === "Auto-Tag" && (
