@@ -1404,11 +1404,41 @@ export default function GoalDefinition() {
       sessionStorage.removeItem('project_complete_details');
       console.error('❌ Error fetching project complete details:', error);
     } finally {
+      // Only update progress when actually proceeding, not just opening modal
       setCurrentMainStep("auto-tag");
-
       setCurrentSubStep("configure");
       setIsConfigureModalOpen(true);
     }
+  };
+
+  const handleCloseAutoTagModal = () => {
+    setIsConfigureModalOpen(false);
+    // Reset progress back to XDR preview since we're canceling auto-tag
+    setCurrentMainStep("xdr");
+    setCurrentSubStep("preview");
+  };
+
+  const handleFormSubmit = async (formData: any) => {
+    try {
+      // Submit the form
+      const result = await submitAutoTagForm(formData);
+      
+      if (result.success) {
+        // Only update progress to "get code" step after successful submission
+        setCurrentMainStep("auto-tag");
+        setCurrentSubStep("paste-code");
+        
+        // Close the modal
+        onClose();
+      }
+    } catch (error) {
+      console.error('Error submitting auto-tag form:', error);
+    }
+  };
+  
+  const handleFormCancel = () => {
+    // Don't update progress, just close
+    onClose();
   };
 
   if (loadingProject)
@@ -2072,7 +2102,13 @@ export default function GoalDefinition() {
               </Button>
               <Dialog
                 open={isConfigureModalOpen}
-                onOpenChange={setIsConfigureModalOpen}
+                // onOpenChange={setIsConfigureModalOpen}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    handleCloseAutoTagModal(); // Use the new handler
+                  } else {
+                    setIsConfigureModalOpen(true);
+                  }}}
               >
                 <DialogTrigger asChild>
                   <Button onClick={handleOpenAutoTagModal} disabled={!isGoalSaved}>
@@ -2093,7 +2129,8 @@ export default function GoalDefinition() {
                     {project && (
                       <AutoTagConfigureForm
                         projectId={project.id}
-                        onClose={() => setIsConfigureModalOpen(false)}
+                        // onClose={() => setIsConfigureModalOpen(false)}
+                        onClose={handleCloseAutoTagModal}
                       />
                     )}
                   </div>
@@ -3839,7 +3876,7 @@ const generateDatalayerDoc = async (
 
       // Generate properly formatted JSON code
       const jsonString = JSON.stringify(dataLayerObj, null, 2);
-      const codeText = `window.dataLayer.push(${jsonString});`;
+      const codeText = `adobeDataLayer(${jsonString});`;
 
       console.log("Adding code block to document");
 
