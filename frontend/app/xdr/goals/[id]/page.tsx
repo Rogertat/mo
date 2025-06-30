@@ -3616,27 +3616,22 @@ const generateDatalayerDoc = async (
     metricName: string = "",
     kpiCategoryName: string = ""
   ): string => {
-    console.log(
-      "Detecting context for dimensions:",
-      dimensions?.map((d) => d.dimension_name)
-    );
+    console.log("Detecting context for dimensions:", dimensions?.map((d) => d.dimension_name));
     console.log("Metric name:", metricName, "Category:", kpiCategoryName);
-
+  
     if (!dimensions || dimensions.length === 0) {
       return "data";
     }
-
-    // Combine all text for analysis
+  
     const dimensionText = dimensions
       .map((d) => d.dimension_name?.toLowerCase() || "")
       .join(" ");
-
+  
     const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${
       kpiCategoryName?.toLowerCase() || ""
     }`;
     console.log("Analysis text:", allText);
-
-    // Dynamic context detection
+  
     if (
       allText.includes("form") ||
       allText.includes("field") ||
@@ -3648,17 +3643,18 @@ const generateDatalayerDoc = async (
       console.log("Detected context: form");
       return "form";
     }
-
+  
     if (
       allText.includes("campaign") ||
       allText.includes("banner") ||
       allText.includes("promotion") ||
-      allText.includes("internal campaign")
+      allText.includes("internal campaign") ||
+      allText.includes("cta")
     ) {
-      console.log("Detected context: campaign");
-      return "campaign";
+      console.log("Detected context: CTA");
+      return "CTA";  // Changed from "campaign" to "CTA"
     }
-
+  
     if (
       allText.includes("search") ||
       allText.includes("query") ||
@@ -3667,7 +3663,7 @@ const generateDatalayerDoc = async (
       console.log("Detected context: search");
       return "search";
     }
-
+  
     if (
       allText.includes("page") ||
       allText.includes("content") ||
@@ -3676,46 +3672,74 @@ const generateDatalayerDoc = async (
       console.log("Detected context: page");
       return "page";
     }
-
+  
     console.log("Detected context: data (default)");
     return "data";
   };
 
   // Helper function to build dynamic properties from dimensions
-  const buildDynamicProperties = (
-    dimensions: any[]
-  ): Record<string, string> => {
-    console.log(
-      "Building properties from dimensions:",
-      dimensions?.map((d) => d.dimension_name)
-    );
+ const buildDynamicProperties = (dimensions: any[]): Record<string, string> => {
+  console.log("Building properties from dimensions:", dimensions?.map((d) => d.dimension_name));
 
-    const properties: Record<string, string> = {};
+  const properties: Record<string, string> = {};
 
-    if (!dimensions || dimensions.length === 0) {
-      console.log("No dimensions found, returning empty properties");
-      return properties;
+  if (!dimensions || dimensions.length === 0) {
+    console.log("No dimensions found, returning empty properties");
+    return properties;
+  }
+
+  dimensions.forEach((dimension, index) => {
+    console.log(`Processing dimension ${index}:`, dimension);
+
+    if (!dimension.dimension_name) {
+      console.log(`Dimension ${index} has no name, skipping`);
+      return;
     }
 
-    dimensions.forEach((dimension, index) => {
-      console.log(`Processing dimension ${index}:`, dimension);
+    // Map dimension names to proper property keys
+    const dimensionName = dimension.dimension_name.toLowerCase();
+    let propertyKey: string;
+    
+    // Form-related mappings
+    if (dimensionName.includes('form name')) {
+      propertyKey = 'name';
+    } else if (dimensionName.includes('form category')) {
+      propertyKey = 'category';
+    } else if (dimensionName.includes('validation error')) {
+      propertyKey = 'validationError';
+    } else if (dimensionName.includes('application status')) {
+      propertyKey = 'applicationStatus';
+    } else if (dimensionName.includes('field abandonment')) {
+      propertyKey = 'fieldAbandonment';
+    }
+    // Campaign-related mappings
+    else if (dimensionName.includes('campaign category')) {
+      propertyKey = 'category';
+    } else if (dimensionName.includes('campaign title')) {
+      propertyKey = 'title';
+    } else if (dimensionName.includes('cta text')) {
+      propertyKey = 'ctaText';
+    } else if (dimensionName.includes('campaign slot')) {
+      propertyKey = 'slot';
+    }
+    // Search-related mappings
+    else if (dimensionName.includes('search keyword')) {
+      propertyKey = 'keyword';
+    }
+    // Default: convert to camelCase
+    else {
+      propertyKey = toCamelCase(dimension.dimension_name);
+    }
 
-      if (!dimension.dimension_name) {
-        console.log(`Dimension ${index} has no name, skipping`);
-        return;
-      }
+    const propertyValue = `<${dimension.dimension_name}>`;
+    
+    console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
+    properties[propertyKey] = propertyValue;
+  });
 
-      // Generate property key dynamically from dimension name
-      const propertyKey = toCamelCase(dimension.dimension_name);
-      const propertyValue = `<${dimension.dimension_name}>`;
-
-      console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
-      properties[propertyKey] = propertyValue;
-    });
-
-    console.log("Final properties:", properties);
-    return properties;
-  };
+  console.log("Final properties:", properties);
+  return properties;
+};
 
   // Process each KPI data dynamically
   const processedEvents = new Set<string>();
@@ -3797,8 +3821,8 @@ const generateDatalayerDoc = async (
 
       // Add properties with dynamic wrapper or directly
       if (Object.keys(dynamicProperties).length > 0) {
-        if (contextWrapper === "campaign") {
-          dataLayerObj.campaign = dynamicProperties;
+        if (contextWrapper === "CTA") {  // Changed from "campaign"
+          dataLayerObj.CTA = dynamicProperties;
         } else if (contextWrapper === "search") {
           dataLayerObj.search = dynamicProperties;
         } else if (contextWrapper === "page") {
@@ -4118,17 +4142,17 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   // Helper function to detect context wrapper from dimensions
   const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = ""): string => {
     if (!dimensions || dimensions.length === 0) return "data";
-
+  
     const dimensionText = dimensions.map(d => d.dimension_name?.toLowerCase() || "").join(" ");
     const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${kpiCategoryName?.toLowerCase() || ""}`;
-
+  
     if (allText.includes("form") || allText.includes("field") || allText.includes("submit") || 
         allText.includes("application") || allText.includes("abandonment") || allText.includes("validation")) {
       return "form";
     }
     if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
-        allText.includes("internal campaign")) {
-      return "campaign";
+        allText.includes("internal campaign") || allText.includes("cta")) {
+      return "CTA";  // Changed from "campaign" to "CTA"
     }
     if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
       return "search";
@@ -4143,10 +4167,43 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   const buildProperties = (dimensions: any[]): Record<string, string> => {
     const properties: Record<string, string> = {};
     if (!dimensions || dimensions.length === 0) return properties;
-
+  
     dimensions.forEach((dimension) => {
       if (dimension.dimension_name) {
-        const propertyKey = toCamelCase(dimension.dimension_name);
+        const dimensionName = dimension.dimension_name.toLowerCase();
+        let propertyKey: string;
+        
+        // Form-related mappings
+        if (dimensionName.includes('form name')) {
+          propertyKey = 'name';
+        } else if (dimensionName.includes('form category')) {
+          propertyKey = 'category';
+        } else if (dimensionName.includes('validation error')) {
+          propertyKey = 'validationError';
+        } else if (dimensionName.includes('application status')) {
+          propertyKey = 'applicationStatus';
+        } else if (dimensionName.includes('field abandonment')) {
+          propertyKey = 'fieldAbandonment';
+        }
+        // Campaign-related mappings
+        else if (dimensionName.includes('campaign category')) {
+          propertyKey = 'category';
+        } else if (dimensionName.includes('campaign title')) {
+          propertyKey = 'title';
+        } else if (dimensionName.includes('cta text')) {
+          propertyKey = 'ctaText';
+        } else if (dimensionName.includes('campaign slot')) {
+          propertyKey = 'slot';
+        }
+        // Search-related mappings
+        else if (dimensionName.includes('search keyword')) {
+          propertyKey = 'keyword';
+        }
+        // Default: convert to camelCase
+        else {
+          propertyKey = toCamelCase(dimension.dimension_name);
+        }
+        
         properties[propertyKey] = `<${dimension.dimension_name}>`;
       }
     });
@@ -4182,7 +4239,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       if (Object.keys(properties).length > 0) {
         if (contextWrapper === "form") {
           datalayerEvent.form = properties;
-        } else if (contextWrapper === "campaign") {
+        } else if (contextWrapper === "CTA") {  // Changed from "campaign"
           datalayerEvent.CTA = properties;
         } else if (contextWrapper === "search") {
           datalayerEvent.search = properties;
