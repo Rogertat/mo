@@ -175,6 +175,7 @@ export async function getImplementationStatus(implementationId: string): Promise
 
       clearTimeout(timeoutId);
       console.log("🔍 Implementation Status Response:", response);
+      
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         
