@@ -80,65 +80,8 @@ class ImplementationProgress(BaseModel):
     completed_at: Optional[datetime] = None
     results: Dict[str, Any] = {}
 
-# In-memory storage for implementation progress (with persistence backup)
+# In-memory storage for implementation progress
 implementations: Dict[str, ImplementationProgress] = {}
-
-# Add implementation persistence to prevent data loss on server restart
-import pickle
-import os
-from pathlib import Path
-
-IMPLEMENTATIONS_CACHE_FILE = Path("implementations_cache.pkl")
-
-def save_implementations():
-    """Save implementations to disk"""
-    try:
-        with open(IMPLEMENTATIONS_CACHE_FILE, 'wb') as f:
-            pickle.dump(implementations, f)
-    except Exception as e:
-        logger.warning(f"Failed to save implementations cache: {e}")
-
-def load_implementations():
-    """Load implementations from disk"""
-    try:
-        if IMPLEMENTATIONS_CACHE_FILE.exists():
-            with open(IMPLEMENTATIONS_CACHE_FILE, 'rb') as f:
-                cached = pickle.load(f)
-                
-                # Clean up old implementations (older than 24 hours)
-                current_time = datetime.now()
-                cleaned_cached = {}
-                
-                for impl_id, impl in cached.items():
-                    if impl.started_at:
-                        age = current_time - impl.started_at
-                        if age.total_seconds() < 86400:  # 24 hours
-                            cleaned_cached[impl_id] = impl
-                        else:
-                            logger.info(f"Removing old implementation {impl_id} (age: {age})")
-                
-                implementations.update(cleaned_cached)
-                logger.info(f"Loaded {len(cleaned_cached)} implementations from cache (cleaned {len(cached) - len(cleaned_cached)} old ones)")
-    except Exception as e:
-        logger.warning(f"Failed to load implementations cache: {e}")
-
-def cleanup_old_implementations():
-    """Clean up implementations older than 24 hours"""
-    current_time = datetime.now()
-    to_remove = []
-    
-    for impl_id, impl in implementations.items():
-        if impl.started_at:
-            age = current_time - impl.started_at
-            if age.total_seconds() > 86400:  # 24 hours
-                to_remove.append(impl_id)
-    
-    for impl_id in to_remove:
-        del implementations[impl_id]
-        logger.info(f"Cleaned up old implementation: {impl_id}")
-    
-    if to_remove:
-        save_implementations()
 
 # ===========================
 # AUTOTAG SERVICE CLASS
@@ -1312,7 +1255,7 @@ def validate_xdr_structure(xdr_config: Dict[str, Any]) -> List[str]:
 # ===========================
 
 async def update_step_status(implementation_id: str, step_index: int, status: StepStatus, result: Any = None, error: str = None):
-    """Update step status and persist to disk"""
+    """Update step status"""
     progress = implementations[implementation_id]
     progress.current_step = step_index
     
@@ -1328,9 +1271,6 @@ async def update_step_status(implementation_id: str, step_index: int, status: St
                 step.result = result
             if error:
                 step.error = error
-    
-    # Save to disk after each update
-    save_implementations()
 
 async def execute_implementation(implementation_id: str, request: ImplementationRequest):
     """Execute the implementation process with improved error handling"""
@@ -1499,17 +1439,11 @@ async def execute_implementation(implementation_id: str, request: Implementation
         
         logger.info(f"🎉 Implementation {implementation_id} completed successfully")
         
-        # Final save to disk
-        save_implementations()
-        
     except Exception as e:
         logger.error(f"❌ Implementation failed: {str(e)}", exc_info=True)
         progress.status = StepStatus.ERROR
         if progress.current_step < len(progress.steps):
             await update_step_status(implementation_id, progress.current_step, StepStatus.ERROR, error=str(e))
-        
-        # Save error state to disk
-        save_implementations()
 
 # ===========================
 # API ENDPOINTS
@@ -1546,9 +1480,6 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
     
     # Start background task
     background_tasks.add_task(execute_implementation, implementation_id, request)
-    
-    # Save immediately after creation
-    save_implementations()
     
     return {"implementation_id": implementation_id, "status": "started"}
 
@@ -1708,14 +1639,6 @@ async def root():
 async def startup_event():
     """Startup event handler"""
     logger.info("Adobe Launch Autotag Implementation Service started")
-    
-    # Load cached implementations from disk
-    load_implementations()
-    
-    # Schedule periodic cleanup (every hour)
-    import asyncio
-    asyncio.create_task(periodic_cleanup())
-    
     logger.info("Available endpoints:")
     logger.info("  POST /implementations - Start implementation")
     logger.info("  GET /implementations/{id} - Get progress")
@@ -1723,23 +1646,10 @@ async def startup_event():
     logger.info("  POST /preview-implementation - Preview implementation")
     logger.info("  GET /docs - API documentation")
 
-async def periodic_cleanup():
-    """Periodic cleanup task"""
-    while True:
-        try:
-            await asyncio.sleep(3600)  # Wait 1 hour
-            cleanup_old_implementations()
-        except Exception as e:
-            logger.error(f"Error in periodic cleanup: {e}")
-
 @app.on_event("shutdown")
 async def shutdown_event():
     """Shutdown event handler"""
     logger.info("Adobe Launch Autotag Implementation Service shutting down")
-    
-    # Save implementations before shutdown
-    save_implementations()
-    logger.info("Implementations saved to disk")
 
 # ===========================
 # EXCEPTION HANDLERS
