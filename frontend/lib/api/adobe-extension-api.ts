@@ -440,9 +440,9 @@ export async function startBackgroundExtensionCreation(
   });
 
   try {
-    console.log("🌐 Making API call to:", `${API_CONFIG.BASE_URL}/autotag/extensions/create-background`);
+    console.log("🌐 Making API call to:", `${API_CONFIG.BASE_URL}/api/autotag/extensions/create-background`);
     
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/extensions/create-background`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extensions/create-background`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -503,7 +503,7 @@ export async function getExtensionProgress(taskId: string): Promise<ExtensionPro
   try {
     console.log("🔍 Checking progress for task:", taskId);
     
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/extensions/progress/${taskId}`, {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extensions/progress/${taskId}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',

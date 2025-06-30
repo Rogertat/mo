@@ -134,6 +134,7 @@ export default function Dashboard() {
 
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
   const [showTipsCard, setShowTipsCard] = useState(false)
+  const [hasShownWelcome, setHasShownWelcome] = useState(false)
 
   const [dashboardCounts, setDashboardCounts] = useState({
     total_websites: 0,
@@ -168,14 +169,28 @@ export default function Dashboard() {
   }, [])
 
   useEffect(() => {
-    // Only show welcome modal if not already shown in localStorage
-    const hasSeenWelcome = localStorage.getItem('xelera:welcome_shown');
-    if (!hasSeenWelcome) {
+    // Check localStorage - if already shown, don't show again
+    const hasSeenWelcomeBefore = localStorage.getItem('xelera:welcome_shown');
+    
+    if (!hasSeenWelcomeBefore) {
       const timer = setTimeout(() => {
         setIsWelcomeModalOpen(true);
       }, 3000); // Open after 3 seconds
       return () => clearTimeout(timer);
     }
+  }, []); // Run only once on component mount
+
+  useEffect(() => {
+    // Clear localStorage when tab is closed
+    const handleBeforeUnload = () => {
+      localStorage.removeItem('xelera:welcome_shown');
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, []);
 
   const handleProjectCreated = async () => {
@@ -314,12 +329,12 @@ const handleConfirmDelete = () => {
             <DialogTrigger asChild>
               <Button>New Project</Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px]">
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
                 <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
               </DialogHeader>
-              <CreateProjectForm onSuccess={handleProjectCreated} />
+                <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
           {showTipsCard && (

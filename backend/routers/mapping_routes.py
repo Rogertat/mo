@@ -966,6 +966,11 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 if hasattr(event, 'unique_event_recording') and event.unique_event_recording is not None:
                     event_dict["unique_event_recording"] = event.unique_event_recording
 
+                if hasattr(event, 'event_scope') and event.event_scope is not None:
+                    event_dict["event_scope"] = event.event_scope
+                if hasattr(event, 'event_trigger_type') and event.event_trigger_type is not None:
+                    event_dict["event_trigger_type"] = event.event_trigger_type
+
             except Exception as e:
                 print(f"Error processing event properties for event {event.id}: {str(e)}")
                 
@@ -2358,6 +2363,10 @@ def get_kpis_hierarchical_relationships(
                             event_data["datalayer_path"] = event.datalayer_path
                         if event.unique_event_recording:
                             event_data["unique_event_recording"] = event.unique_event_recording
+                        
+                        # Always include these fields, even if None
+                        event_data["event_scope"] = event.event_scope
+                        event_data["event_trigger_type"] = event.event_trigger_type
                         
                         events.append(event_data)
                 

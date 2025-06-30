@@ -144,6 +144,25 @@ export class ProjectsApi {
     return response;
   }
 
+  // Save data to config file
+  static async saveToConfigFile(projectDetails: any, autotagForm: any): Promise<any> {
+    try {
+      console.log('Sending to config file - Project Details:', JSON.stringify(projectDetails, null, 2));
+      console.log('Sending to config file - Autotag Form:', JSON.stringify(autotagForm, null, 2));
+      
+      const payload = {
+        project_details: projectDetails,
+        autotag_form: autotagForm
+      };
+      
+      const response = await ApiClient.post('/api/config/save', payload);
+      return response;
+    } catch (error) {
+      console.error('Error saving to config file:', error);
+      throw error;
+    }
+  }
+
   // Reset project - clear all goal definitions and details
   static async resetProject(projectId: number): Promise<{ success: boolean; message: string }> {
     try {

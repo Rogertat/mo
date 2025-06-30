@@ -14,6 +14,7 @@ export interface AutotagFormData {
   is_active?: boolean
 }
 
+
 export interface AdobeAuthResponse {
   status: string
   message: string

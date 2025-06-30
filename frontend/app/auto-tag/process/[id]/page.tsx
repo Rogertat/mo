@@ -1,107 +1,202 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useParams } from "next/navigation"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Progress } from "@/components/ui/progress"
+import { useParams, useSearchParams } from "next/navigation"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { cn } from "@/lib/utils"
-
-interface Log {
-  timestamp: string;
-  level: 'INFO' | 'DEBUG' | 'SUCCESS' | 'ERROR' | string;
-  message: string;
-}
+import { Progress } from "@/components/ui/progress"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { CheckCircle, AlertTriangle, Clock, Play, RefreshCw } from "lucide-react"
+import { toast } from "@/hooks/use-toast"
+import { getImplementationStatus } from "@/lib/api/autotag-api"
 
 interface ProcessStatus {
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'in_progress';
-  progress: number;
+  status: 'pending' | 'running' | 'completed' | 'error'
+  progress: number
   steps: {
-    property_created: boolean;
-    extension_created: boolean;
-    data_element_created: boolean;
-    rules_created: boolean;
-  };
-  logs: Log[];
+    property_created: boolean
+    extension_created: boolean
+    data_element_created: boolean
+    rules_created: boolean
+  }
+  logs: Log[]
+}
+
+interface Log {
+  timestamp: string
+  level: string
+  message: string
+}
+
+interface ImplementationStep {
+  id: string
+  name: string
+  description: string
+  status: 'pending' | 'running' | 'completed' | 'error'
+  started_at?: string
+  completed_at?: string
+  result?: any
+  error?: string
+}
+
+interface ImplementationStatus {
+  implementation_id: string
+  status: 'pending' | 'running' | 'completed' | 'error'
+  current_step: number
+  total_steps: number
+  steps: ImplementationStep[]
+  started_at: string
+  completed_at?: string
+  results?: any
 }
 
 export default function AutoTagProcessPage() {
   const { id } = useParams()
-  const [status, setStatus] = useState<ProcessStatus | null>(null)
+  const searchParams = useSearchParams()
+  const implementationId = searchParams.get('implementationId')
+  
+  const [status, setStatus] = useState<ProcessStatus>({
+    status: 'pending',
+    progress: 0,
+    steps: {
+      property_created: false,
+      extension_created: false,
+      data_element_created: false,
+      rules_created: false
+    },
+    logs: []
+  })
+  
+  const [implementationStatus, setImplementationStatus] = useState<ImplementationStatus | null>(null)
   const [logs, setLogs] = useState<Log[]>([])
   const [error, setError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
+  const [isMonitoring, setIsMonitoring] = useState(false)
 
   // Add log entry with timestamp
   const addLog = (level: string, message: string) => {
-    const timestamp = new Date().toLocaleTimeString('en-US', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
-
-    setLogs(prev => [...prev, {
-      timestamp,
+    const newLog: Log = {
+      timestamp: new Date().toISOString(),
       level,
-      message
-    }]);
+      message,
+    };
+    setLogs((prev) => [...prev, newLog]);
   };
+
+  // Monitor implementation progress
+  const monitorImplementation = async () => {
+    if (!implementationId) return;
+    
+    setIsMonitoring(true);
+    try {
+      const status = await getImplementationStatus(implementationId);
+      setImplementationStatus(status);
+      
+      // Update process status based on implementation status
+      const newStatus: ProcessStatus = {
+        status: status.status,
+        progress: Math.round((status.current_step / status.total_steps) * 100),
+        steps: {
+          property_created: status.steps.some((step: ImplementationStep) => 
+            step.name.toLowerCase().includes('property') && step.status === 'completed'
+          ),
+          extension_created: status.steps.some((step: ImplementationStep) => 
+            step.name.toLowerCase().includes('extension') && step.status === 'completed'
+          ),
+          data_element_created: status.steps.some((step: ImplementationStep) => 
+            step.name.toLowerCase().includes('data element') && step.status === 'completed'
+          ),
+          rules_created: status.steps.some((step: ImplementationStep) => 
+            step.name.toLowerCase().includes('rule') && step.status === 'completed'
+          )
+        },
+        logs: logs
+      };
+      
+      setStatus(newStatus);
+      
+      // Add logs for completed steps
+      status.steps.forEach((step: ImplementationStep) => {
+        if (step.status === 'completed' && step.completed_at) {
+          addLog('SUCCESS', `✅ ${step.name} completed`);
+        } else if (step.status === 'error' && step.error) {
+          addLog('ERROR', `❌ ${step.name} failed: ${step.error}`);
+        }
+      });
+      
+      // If completed, show results
+      if (status.status === 'completed' && status.results) {
+        addLog('SUCCESS', '🎉 Auto-tag implementation completed successfully!');
+        addLog('INFO', `📄 Property: ${status.results.property_name}`);
+        addLog('INFO', `🔧 Extensions: ${status.results.extensions_count}`);
+        addLog('INFO', `📊 Data Elements: ${status.results.data_elements_count}`);
+        addLog('INFO', `📝 Rules: ${status.results.rules_count}`);
+        addLog('INFO', `🌍 Environments: ${status.results.environments_count}`);
+      }
+
+    } catch (error) {
+      console.error('Error monitoring implementation:', error);
+      addLog('ERROR', `❌ Failed to get implementation status: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setIsMonitoring(false);
+    }
+  };
+
+  // Start monitoring if we have an implementation ID
+  useEffect(() => {
+    if (implementationId) {
+      addLog('INFO', `🔍 Monitoring implementation: ${implementationId}`);
+      monitorImplementation();
+      
+      // Set up polling every 3 seconds
+      const interval = setInterval(() => {
+        if (implementationStatus?.status === 'completed' || implementationStatus?.status === 'error') {
+          clearInterval(interval);
+        } else {
+          monitorImplementation();
+        }
+      }, 3000);
+      
+      return () => clearInterval(interval);
+    }
+  }, [implementationId]);
 
   // Initialize the process
   useEffect(() => {
     const initializeProcess = async () => {
-      try {
+      if (!implementationId) {
+        addLog('INFO', '🔍 No implementation ID provided, starting with mock process...');
         setIsStarting(true);
-        setError(null);
         
-        addLog('INFO', '🔍 Initializing Auto-Tag process with session data only...');
-        addLog('INFO', '📋 No API calls will be made - using session storage data');
-        
-        // Get session data
-        const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
-        if (!sessionDataStr) {
-          throw new Error('No autotag session data found. Please complete the configuration first.');
-        }
-
-        const sessionData = JSON.parse(sessionDataStr);
-        addLog('SUCCESS', '✅ Session data loaded successfully');
-        addLog('INFO', `📊 Project: ${sessionData.project_name} (ID: ${sessionData.project_id})`);
-        addLog('INFO', `🏠 Property: ${sessionData.property_name}`);
-        addLog('INFO', `🏢 Company ID: ${sessionData.company_id}`);
-        addLog('INFO', `📈 Report Suites: Dev(${sessionData.report_suite_dev}), Staging(${sessionData.report_suite_staging}), Prod(${sessionData.report_suite_prod})`);
-
-        // Simulate process steps with mock data
+        // Fallback to mock process if no implementation ID
+        try {
         addLog('INFO', '🚀 Starting simulated Auto-Tag process...');
         
-        // Simulate property creation (already "done" since we have session data)
-        addLog('SUCCESS', '✅ Property configuration ready');
+          // Simulate property creation
+          await new Promise(resolve => setTimeout(resolve, 2000));
+          addLog('SUCCESS', '✅ Property configuration ready (simulated)');
         
         // Simulate extension creation process
         addLog('INFO', '🔧 Simulating extension creation...');
-        await new Promise(resolve => setTimeout(resolve, 2000)); // Simulate 2 second delay
+          await new Promise(resolve => setTimeout(resolve, 2000));
         addLog('SUCCESS', '✅ Adobe Analytics Extension created (simulated)');
         addLog('SUCCESS', '✅ Common Analytics Plugins Extension created (simulated)');
         addLog('SUCCESS', '✅ Adobe Client Data Layer Extension created (simulated)');
         
         // Simulate data elements creation
         addLog('INFO', '📊 Simulating data elements creation...');
-        await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate 1.5 second delay
+          await new Promise(resolve => setTimeout(resolve, 1500));
         addLog('SUCCESS', '✅ Data elements created (simulated)');
         
         // Simulate rules creation
         addLog('INFO', '📋 Simulating rules creation...');
-        await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate 1 second delay
+          await new Promise(resolve => setTimeout(resolve, 1000));
         addLog('SUCCESS', '✅ Rules created (simulated)');
         
         // Mark process as completed
         addLog('SUCCESS', '🎉 Auto-Tag process completed successfully (simulated)');
-        addLog('INFO', '📝 All configuration data stored in session storage');
-        addLog('INFO', '💡 No actual API calls were made to Adobe or database');
         
-        // Set completed status
         setStatus({
           status: 'completed',
           progress: 100,
@@ -115,225 +210,194 @@ export default function AutoTagProcessPage() {
         });
 
       } catch (error) {
-        console.error('Error initializing process:', error);
+          console.error('Error in mock process:', error);
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         setError(errorMessage);
-        addLog('ERROR', `❌ Failed to initialize Auto-Tag process: ${errorMessage}`);
+          addLog('ERROR', `❌ Failed to complete mock process: ${errorMessage}`);
       } finally {
         setIsStarting(false);
+        }
       }
     };
 
-    // Only initialize if we have an ID
-    if (id) {
       initializeProcess();
+  }, [implementationId]);
+
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return <CheckCircle className="h-5 w-5 text-green-500" />
+      case 'error':
+        return <AlertTriangle className="h-5 w-5 text-red-500" />
+      case 'running':
+        return <RefreshCw className="h-5 w-5 text-blue-500 animate-spin" />
+      default:
+        return <Clock className="h-5 w-5 text-gray-500" />
     }
+  }
 
-    // Cleanup function
-    return () => {
-      // stopPolling();
-    };
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Manual retry function
-  const handleRetry = () => {
-    setError(null);
-    window.location.reload(); // Simple reload for now
-  };
-
-  // Get session data for display
-  const getSessionData = () => {
-    try {
-      const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
-      return sessionDataStr ? JSON.parse(sessionDataStr) : null;
-    } catch (error) {
-      console.error('Error parsing session data:', error);
-      return null;
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return 'bg-green-100 text-green-800'
+      case 'error':
+        return 'bg-red-100 text-red-800'
+      case 'running':
+        return 'bg-blue-100 text-blue-800'
+      default:
+        return 'bg-gray-100 text-gray-800'
     }
-  };
-
-  const sessionData = getSessionData();
+  }
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Session Data Status Banner */}
-      <Alert className="border-blue-200 bg-blue-50">
-        <AlertDescription className="flex items-center justify-between">
-          <span className="text-blue-800">
-            📋 Session-Only Mode: All data stored in browser session. No API calls made.
-          </span>
-        </AlertDescription>
-      </Alert>
+    <div className="container mx-auto py-8 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Auto-Tag Process</h1>
+          <p className="text-muted-foreground">
+            {implementationId ? 'Monitoring real implementation' : 'Simulated process'}
+          </p>
+        </div>
+        <div className="flex items-center space-x-2">
+          {implementationId && (
+            <Button
+              onClick={monitorImplementation}
+              disabled={isMonitoring}
+              variant="outline"
+            >
+              <RefreshCw className={`h-4 w-4 mr-2 ${isMonitoring ? 'animate-spin' : ''}`} />
+              {isMonitoring ? 'Refreshing...' : 'Refresh Status'}
+              </Button>
+          )}
+        </div>
+      </div>
 
-      {/* Error Display */}
-      {error && (
-        <Alert className="border-red-200 bg-red-50">
-          <AlertDescription className="flex items-center justify-between">
-            <span className="text-red-800">{error}</span>
-            <Button onClick={handleRetry} size="sm" variant="outline">
-              Retry
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {/* Process Status Header */}
+      {/* Status Overview */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            Auto-Tag Process Status (Session Mode)
-            <Badge variant="default">
-              Session Only
-            </Badge>
-            {isStarting && <Badge variant="outline">Processing</Badge>}
+          <CardTitle className="flex items-center space-x-2">
+            {getStatusIcon(status.status)}
+            <span>Process Status</span>
           </CardTitle>
+          <CardDescription>
+            Current progress of the auto-tag implementation
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Overall Progress</span>
+            <Badge className={getStatusColor(status.status)}>
+              {status.status.toUpperCase()}
+            </Badge>
+          </div>
+          <Progress value={status.progress} className="w-full" />
+          <div className="text-sm text-muted-foreground">
+            {status.progress}% complete
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Implementation Steps */}
+      {implementationStatus && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Implementation Steps</CardTitle>
+            <CardDescription>
+              Detailed progress of each implementation step
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              {implementationStatus.steps.map((step, index) => (
+                <div key={step.id} className="flex items-center space-x-3">
+                  <div className="flex-shrink-0">
+                    {getStatusIcon(step.status)}
+            </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium">{step.name}</p>
+                    <p className="text-sm text-muted-foreground">{step.description}</p>
+                    {step.error && (
+                      <p className="text-sm text-red-600 mt-1">{step.error}</p>
+                    )}
+                  </div>
+                  <Badge className={getStatusColor(step.status)}>
+                    {step.status.toUpperCase()}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Process Steps */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Process Steps</CardTitle>
+          <CardDescription>
+            High-level process steps
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-            <div>
-              <span className="font-medium">Project ID:</span> {id}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-center space-x-3">
+              <CheckCircle className={`h-5 w-5 ${status.steps.property_created ? 'text-green-500' : 'text-gray-300'}`} />
+              <span className="text-sm">Property Created</span>
             </div>
-            <div>
-              <span className="font-medium">Mode:</span> Session Storage Only
+            <div className="flex items-center space-x-3">
+              <CheckCircle className={`h-5 w-5 ${status.steps.extension_created ? 'text-green-500' : 'text-gray-300'}`} />
+              <span className="text-sm">Extensions Created</span>
             </div>
-            <div>
-              <span className="font-medium">Status:</span> {status?.status || 'pending'}
+            <div className="flex items-center space-x-3">
+              <CheckCircle className={`h-5 w-5 ${status.steps.data_element_created ? 'text-green-500' : 'text-gray-300'}`} />
+              <span className="text-sm">Data Elements Created</span>
+            </div>
+            <div className="flex items-center space-x-3">
+              <CheckCircle className={`h-5 w-5 ${status.steps.rules_created ? 'text-green-500' : 'text-gray-300'}`} />
+              <span className="text-sm">Rules Created</span>
             </div>
           </div>
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Log Data Section */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              Auto-Tag Log Data
-              <Badge variant="outline">{logs.length} entries</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="bg-gray-50 rounded-lg p-4 font-mono text-sm h-[500px] overflow-y-auto">
-              {logs.map((log, index) => (
-                <div key={index} className="whitespace-pre-wrap mb-1">
-                  <span className="text-gray-600">[{log.timestamp}] </span>
-                  <span className={cn(
-                    log.level === 'INFO' && 'text-blue-600',
-                    log.level === 'DEBUG' && 'text-yellow-600',
-                    log.level === 'SUCCESS' && 'text-green-600',
-                    log.level === 'ERROR' && 'text-red-600',
-                    'font-semibold'
-                  )}>{log.level}: </span>
-                  <span className="text-gray-800">{log.message}</span>
-                </div>
-              ))}
-              {logs.length === 0 && (
-                <div className="text-gray-500 italic">No log entries yet...</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+      {/* Error Display */}
+      {error && (
+        <Alert>
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
 
-        {/* Session Data Section */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              Session Configuration Data
-              <Badge variant="outline">Session Only</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="bg-gray-50 rounded-lg p-4 font-mono text-sm h-[500px] overflow-y-auto">
-              {sessionData ? (
-                <div className="space-y-2">
-                  <div><span className="font-semibold text-blue-600">Project:</span> {sessionData.project_name} (ID: {sessionData.project_id})</div>
-                  <div><span className="font-semibold text-blue-600">Property:</span> {sessionData.property_name}</div>
-                  <div><span className="font-semibold text-blue-600">Company ID:</span> {sessionData.company_id}</div>
-                  <div><span className="font-semibold text-blue-600">Organization ID:</span> {sessionData.organization_id}</div>
-                  <div><span className="font-semibold text-blue-600">Domain:</span> {sessionData.domain}</div>
-                  <div><span className="font-semibold text-blue-600">Client ID:</span> {sessionData.client_id}</div>
-                  <div><span className="font-semibold text-blue-600">Report Suites:</span></div>
-                  <div className="ml-4">
-                    <div>• Dev: {sessionData.report_suite_dev}</div>
-                    <div>• Staging: {sessionData.report_suite_staging}</div>
-                    <div>• Prod: {sessionData.report_suite_prod}</div>
-                  </div>
-                  <div><span className="font-semibold text-blue-600">Created:</span> {new Date(sessionData.created_at).toLocaleString()}</div>
-                  <div><span className="font-semibold text-blue-600">Status:</span> {sessionData.status}</div>
-                  <div><span className="font-semibold text-blue-600">Progress:</span> {sessionData.progress}%</div>
-                </div>
-              ) : (
-                <div className="text-gray-500 italic">No session data found</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Process Status Section */}
+      {/* Logs */}
       <Card>
         <CardHeader>
-          <CardTitle>Process Status (Simulated)</CardTitle>
+          <CardTitle>Process Logs</CardTitle>
+          <CardDescription>
+            Detailed logs of the implementation process
+          </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-6">
-          <div>
-            <div className="flex justify-between mb-2">
-              <span className="text-sm font-medium">Overall Progress</span>
-              <span className="text-sm font-medium">{status?.progress || 0}%</span>
-            </div>
-            <Progress value={status?.progress || 0} className="h-2" />
+        <CardContent>
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {logs.map((log, index) => (
+              <div key={index} className="flex items-start space-x-2 text-sm">
+                <span className="text-muted-foreground min-w-[100px]">
+                  {new Date(log.timestamp).toLocaleTimeString()}
+                </span>
+                <span className={`font-mono ${
+                  log.level === 'ERROR' ? 'text-red-600' :
+                  log.level === 'SUCCESS' ? 'text-green-600' :
+                  log.level === 'WARNING' ? 'text-yellow-600' :
+                  'text-gray-600'
+                }`}>
+                  [{log.level}]
+                </span>
+                <span className="flex-1">{log.message}</span>
+              </div>
+            ))}
+            {logs.length === 0 && (
+              <p className="text-muted-foreground">No logs available yet...</p>
+            )}
           </div>
-
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span>Property Configuration</span>
-              <span className={cn(
-                "px-2 py-1 rounded text-xs font-semibold",
-                status?.steps.property_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-              )}>
-                {status?.steps.property_created ? "Completed" : "Pending"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span>Extensions Creation</span>
-              <span className={cn(
-                "px-2 py-1 rounded text-xs font-semibold",
-                status?.steps.extension_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-              )}>
-                {status?.steps.extension_created ? "Completed" : "Pending"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span>Data Elements Creation</span>
-              <span className={cn(
-                "px-2 py-1 rounded text-xs font-semibold",
-                status?.steps.data_element_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-              )}>
-                {status?.steps.data_element_created ? "Completed" : "Pending"}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span>Rules Creation</span>
-              <span className={cn(
-                "px-2 py-1 rounded text-xs font-semibold",
-                status?.steps.rules_created ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
-              )}>
-                {status?.steps.rules_created ? "Completed" : "Pending"}
-              </span>
-            </div>
-          </div>
-
-          {/* Loading States */}
-          {isStarting && (
-            <Alert className="border-blue-200 bg-blue-50">
-              <AlertDescription className="text-blue-800">
-                🚀 Initializing simulated process...
-              </AlertDescription>
-            </Alert>
-          )}
         </CardContent>
       </Card>
     </div>

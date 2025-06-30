@@ -90,6 +90,7 @@ import {
   TableRow,
   WidthType,
   TextRun,
+  AlignmentType,
 } from "docx";
 import {
   Popover,
@@ -105,6 +106,9 @@ import {
 } from "@/components/ui/command";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/components/ui/use-toast";
+
+import { useProgress } from "@/context/progress-context";
+
 
 // This interface is a page-specific view model
 interface KpiRelationshipData {
@@ -143,7 +147,6 @@ interface DimensionDisplayData {
 interface EventDetailsCreate {
   event_id: number;
   event_name: string;
-  event_details?: any;
   event_scope?: string;
   event_trigger_type?: string;
   datalayer_path?: string[];
@@ -151,7 +154,6 @@ interface EventDetailsCreate {
 interface EvarDetailsCreate {
   evar_id: number;
   evar_name: string;
-  evar_details?: any;
   data_layer_path?: string[];
 }
 interface PropertyDetailsCreate {
@@ -187,8 +189,6 @@ interface GoalDetailsCreate {
 }
 interface ProjectCompleteDetailsCreate {
   project_title: string;
-  project_platform?: string;
-  project_domain?: string;
   goals: GoalDetailsCreate[];
 }
 
@@ -248,6 +248,10 @@ export default function GoalDefinition() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
 
+  const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
+
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress();
+
   // Reset initialization when project changes
   useEffect(() => {
     console.log("Project changed, resetting initialization state");
@@ -261,6 +265,9 @@ export default function GoalDefinition() {
   // Toast for new project creation
   useEffect(() => {
     if (searchParams.get("created") === "true") {
+      const channel = new BroadcastChannel('project-updates');
+      channel.postMessage({ type: 'PROJECT_CREATED' });
+      channel.close();
       toast({
         title: "🎉 Project Created Successfully!",
         description:
@@ -453,11 +460,11 @@ export default function GoalDefinition() {
                       tech_spec_dimension: "",
                       datalayer_trigger: "",
                       datalayer_event_name: "",
-                      datalayer_path: [],
+                      datalayer_path: e.datalayer_path || [],
                       unique_event_recording: "",
-                      event_scope: e.event_scope || "",
-                      event_trigger_type: e.event_trigger_type || "",
-                    })) as Event[],
+                      event_scope: e.event_scope || "Global",
+                      event_trigger_type: e.event_trigger_type || "Pageload",
+                    })),
                   }));
 
                   const dimensions: Dimension[] = kpi.dimensions.map((d) => ({
@@ -480,9 +487,8 @@ export default function GoalDefinition() {
                       key_notes: "",
                       allocation: "",
                       type: "",
-                      platforms: "",
                       datalayer_path: ev.data_layer_path || [],
-                    })) as EVar[],
+                    })),
                     properties: d.properties.map((p) => ({
                       id: p.property_id,
                       name: p.property_name,
@@ -495,7 +501,7 @@ export default function GoalDefinition() {
                       where_when_to_set: "",
                       set_example: "",
                       path: "",
-                    })),
+                    })) as Property[],
                   }));
 
                   initialRelationships[kpi.kpi_id] = {
@@ -640,15 +646,7 @@ export default function GoalDefinition() {
           // Store the relationships by KPI ID for easy access
           const relationshipsByKpi: Record<number, KpiRelationshipData> = {};
           newKpiIds.forEach((kpiId) => {
-            // Filter metrics and dimensions for this specific KPI
-            const kpiMetrics = relationships.metrics.filter(m => m.kpi_id === kpiId);
-            const kpiDimensions = relationships.dimensions.filter(d => d.kpi_id === kpiId);
-            
-            relationshipsByKpi[kpiId] = {
-              kpis: relationships.kpis,
-              metrics: kpiMetrics,
-              dimensions: kpiDimensions,
-            };
+            relationshipsByKpi[kpiId] = relationships;
           });
 
           console.log("Storing relationships by KPI:", relationshipsByKpi);
@@ -730,38 +728,35 @@ export default function GoalDefinition() {
             const kpi = kpis.find((k) => k.kpi_id === kpiId);
             const relationships = kpiRelationships[kpiId];
 
-            // Get metrics for this KPI from relationships
             const metrics: MetricDetailsCreate[] =
               relationships?.metrics
                 .filter((m) => m.kpi_id === kpiId)
                 .map((m) => ({
                   metric_id: m.metric_id,
                   metric_name: m.metric_name,
-                  events: (m.events || []).map((e) => ({
-                    event_id: e.id || 0,
-                    event_name: e.name || "",
-                    event_details: null,
-                    event_scope: e.event_scope || null,
-                    event_trigger_type: e.event_trigger_type || null,
-                  })) as EventDetailsCreate[],
+                  events: m.events.map((e) => ({
+                    event_id: e.id,
+                    event_name: e.name,
+                    event_scope: e.event_scope || "Global",
+                    event_trigger_type: e.event_trigger_type || "Pageload",
+                    datalayer_path: e.datalayer_path || [], // Added datalayer_path
+                  })),
                 })) || [];
 
-            // Get dimensions for this KPI from relationships
             const dimensions: DimensionDetailsCreate[] =
               relationships?.dimensions
                 .filter((d) => d.kpi_id === kpiId)
                 .map((d) => ({
                   dimension_id: d.dimension_id,
                   dimension_name: d.dimension_name,
-                  evars: (d.evars || []).map((ev) => ({
-                    evar_id: ev.id || 0,
-                    evar_name: ev.name || "",
-                    evar_details: null,
-                    data_layer_path: ev.datalayer_path || [],
-                  })) as EvarDetailsCreate[],
-                  properties: (d.properties || []).map((p) => ({
-                    property_id: p.id || 0,
-                    property_name: p.name || "",
+                  evars: d.evars.map((ev) => ({
+                    evar_id: ev.id,
+                    evar_name: ev.name,
+                    data_layer_path: ev.datalayer_path || [], // Added datalayer_path
+                  })),
+                  properties: d.properties.map((p) => ({
+                    property_id: p.id,
+                    property_name: p.name,
                   })),
                 })) || [];
 
@@ -790,27 +785,15 @@ export default function GoalDefinition() {
 
     const payload: ProjectCompleteDetailsCreate = {
       project_title: project.name,
-      project_platform: project.platform,
-      project_domain: project.domain,
       goals: goalDetails,
     };
 
     console.log("Saving payload:", JSON.stringify(payload, null, 2));
-    console.log("KPI Relationships for debugging:", JSON.stringify(kpiRelationships, null, 2));
-    
-    // Add debugging for events data
-    console.log("=== EVENTS DEBUG ===");
-    Object.entries(kpiRelationships).forEach(([kpiId, relationship]) => {
-      console.log(`KPI ${kpiId} metrics:`, relationship.metrics);
-      relationship.metrics.forEach(metric => {
-        console.log(`Metric ${metric.metric_id} events:`, metric.events);
-      });
-    });
-    console.log("=== END EVENTS DEBUG ===");
 
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
+        setIsGoalSaved(true); // ENABLE AUTO-TAG BUTTON ON SUCCESS
         toast({
           title: "✅ Goals Saved Successfully!",
           description:
@@ -965,10 +948,6 @@ export default function GoalDefinition() {
   const previewKpisData = useMemo(() => {
     if (currentStep !== 2) return [];
 
-    console.log("=== PREVIEW KPIS DATA DEBUG ===");
-    console.log("Selected KPIs:", selectedKpis);
-    console.log("KPI Relationships:", kpiRelationships);
-
     const newPreviewData: PreviewKpiData[] = [];
     selectedKpis.forEach((kpiId) => {
       const kpi = kpis.find((k) => k.kpi_id === kpiId);
@@ -985,21 +964,14 @@ export default function GoalDefinition() {
       if (!goal) return;
 
       const relationships = kpiRelationships[kpiId];
-      if (!relationships) {
-        console.log(`No relationships found for KPI ${kpiId}`);
-        return;
-      }
+      if (!relationships) return;
 
-      // Filter metrics and dimensions specifically for this KPI
       const kpiMetrics = relationships.metrics.filter(
         (m) => m.kpi_id === kpiId
       );
       const kpiDimensions = relationships.dimensions.filter(
         (d) => d.kpi_id === kpiId
       );
-
-      console.log(`KPI ${kpiId} metrics:`, kpiMetrics);
-      console.log(`KPI ${kpiId} dimensions:`, kpiDimensions);
 
       newPreviewData.push({
         goalId: goal.id,
@@ -1011,9 +983,6 @@ export default function GoalDefinition() {
         dimensions: kpiDimensions,
       });
     });
-
-    console.log("Final preview data:", newPreviewData);
-    console.log("=== END PREVIEW KPIS DATA DEBUG ===");
     return newPreviewData;
   }, [currentStep, selectedKpis, kpis, kpiCategories, goals, kpiRelationships]);
 
@@ -1072,6 +1041,8 @@ export default function GoalDefinition() {
       return;
     }
 
+    setCurrentMainStep("xdr");
+    setCurrentSubStep("preview");
     // If validation passes, proceed to preview
     setCurrentStep(2);
   };
@@ -1097,6 +1068,20 @@ export default function GoalDefinition() {
       // 3. Generate Adobe Analytics Tech Spec
       const techSpecBlob = await generateTechSpec(data, project.name);
       zip.file(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, techSpecBlob);
+
+      // 4. Generate Datalayer JSON file
+      const datalayerJsonData = generateDatalayerJson(data);
+      const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
+        type: "application/json",
+      });
+      zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
+
+      // 5. Generate Excel JSON file
+      const excelJsonData = generateExcelJson(data);
+      const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
+        type: "application/json",
+      });
+      zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
 
       const zipBlob = await zip.generateAsync({ type: "blob" });
       saveAs(zipBlob, `${baseFileName}_Export.zip`);
@@ -1136,26 +1121,30 @@ export default function GoalDefinition() {
     if (previewKpisData.length === 0) {
       return true;
     }
-  
+
     // Check if any KPI has insufficient metrics AND dimensions
     for (const kpiData of previewKpisData) {
       const relationships = kpiRelationships[kpiData.kpiId];
-      
+
       if (!relationships) {
         continue; // Skip if no relationships found
       }
-  
+
       // Get metrics and dimensions for this specific KPI
-      const kpiMetrics = relationships.metrics.filter(m => m.kpi_id === kpiData.kpiId);
-      const kpiDimensions = relationships.dimensions.filter(d => d.kpi_id === kpiData.kpiId);
-  
+      const kpiMetrics = relationships.metrics.filter(
+        (m) => m.kpi_id === kpiData.kpiId
+      );
+      const kpiDimensions = relationships.dimensions.filter(
+        (d) => d.kpi_id === kpiData.kpiId
+      );
+
       // Only disable download if a KPI has BOTH only 1 metric AND only 1 dimension
       // This means no delete buttons would be functional for that KPI
       if (kpiMetrics.length <= 1 && kpiDimensions.length <= 1) {
         return true; // Disable download only if KPI has both insufficient metrics AND dimensions
       }
     }
-  
+
     return false; // Enable download if all KPIs have sufficient items for deletion
   }, [previewKpisData, kpiRelationships]);
 
@@ -1272,17 +1261,20 @@ export default function GoalDefinition() {
 
   const handleDeleteMetric = (metricId: number, kpiId: number) => {
     // Check if this is the last metric - if so, don't allow deletion
-    const currentMetrics = kpiRelationships[kpiId]?.metrics.filter(m => m.kpi_id === kpiId) || [];
+    const currentMetrics =
+      kpiRelationships[kpiId]?.metrics.filter((m) => m.kpi_id === kpiId) || [];
     if (currentMetrics.length <= 1) {
       return; // Prevent deletion of last metric
     }
-    
-    setKpiRelationships(prev => {
+
+    setKpiRelationships((prev) => {
       const updated = { ...prev };
       if (updated[kpiId]) {
         updated[kpiId] = {
           ...updated[kpiId],
-          metrics: updated[kpiId].metrics.filter(m => m.metric_id !== metricId)
+          metrics: updated[kpiId].metrics.filter(
+            (m) => m.metric_id !== metricId
+          ),
         };
       }
       return updated;
@@ -1323,23 +1315,26 @@ export default function GoalDefinition() {
 
   const handleDeleteDimension = (dimensionId: number, kpiId: number) => {
     // Check if this is the last dimension - if so, don't allow deletion
-    const currentDimensions = kpiRelationships[kpiId]?.dimensions.filter(d => d.kpi_id === kpiId) || [];
+    const currentDimensions =
+      kpiRelationships[kpiId]?.dimensions.filter((d) => d.kpi_id === kpiId) ||
+      [];
     if (currentDimensions.length <= 1) {
       return; // Prevent deletion of last dimension
     }
-    
-    setKpiRelationships(prev => {
+
+    setKpiRelationships((prev) => {
       const updated = { ...prev };
       if (updated[kpiId]) {
         updated[kpiId] = {
           ...updated[kpiId],
-          dimensions: updated[kpiId].dimensions.filter(d => d.dimension_id !== dimensionId)
+          dimensions: updated[kpiId].dimensions.filter(
+            (d) => d.dimension_id !== dimensionId
+          ),
         };
       }
       return updated;
     });
   };
-  
 
   const handleSaveEdit = (updatedList: any[]) => {
     if (!editingItem) return;
@@ -1370,6 +1365,50 @@ export default function GoalDefinition() {
     updatedRelationships: Record<number, KpiRelationshipData>
   ) => {
     setKpiRelationships(updatedRelationships);
+  };
+
+  const handleOpenAutoTagModal = async () => {
+    if (!project) return;
+    try {
+      // Fetch project complete details and store in sessionStorage
+      const result = await getProjectCompleteDetailsAction(project.id);
+      if (result.success && result.data) {
+        // Format date as 'Month DD, YYYY'
+        const formatDate = (dateStr: string) => {
+          const date = new Date(dateStr);
+          return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: '2-digit' });
+        };
+        const details = {
+          goals: result.data.goals || [],
+          project_title: project.name,
+          project_domain: project.domain,
+          project_platform: project.platform,
+          project_details: null
+        };
+        const fullDetails = {
+          project_id: project.id,
+          project_title: project.name,
+          project_platform: project.platform,
+          project_domain: project.domain,
+          details,
+          created_date: formatDate(project.createdDate),
+          updated_date: formatDate(project.createdDate)
+        };
+        sessionStorage.setItem('project_complete_details', JSON.stringify(fullDetails));
+        console.log('✅ Project complete details stored in session:', fullDetails);
+      } else {
+        sessionStorage.removeItem('project_complete_details');
+        console.warn('⚠️ No project complete details found, session cleared.');
+      }
+    } catch (error) {
+      sessionStorage.removeItem('project_complete_details');
+      console.error('❌ Error fetching project complete details:', error);
+    } finally {
+      setCurrentMainStep("auto-tag");
+
+      setCurrentSubStep("configure");
+      setIsConfigureModalOpen(true);
+    }
   };
 
   if (loadingProject)
@@ -1432,7 +1471,7 @@ export default function GoalDefinition() {
             <CardTitle className="text-2xl font-bold">
               Select KPIs and metrics
             </CardTitle>
-            <Button onClick={handlePreview}>Preview</Button>
+            <Button disabled={selectedKpis.length === 0} onClick={handlePreview}>Preview</Button>
           </CardHeader>
 
           {/* Add error message display */}
@@ -1724,9 +1763,9 @@ export default function GoalDefinition() {
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Metrics:</h4>
                         {data.metrics.length > 0 ? (
-                          data.metrics.map((metric, index) => (
+                          data.metrics.map((metric) => (
                             <div
-                              key={`${data.kpiId}-metric-${metric.metric_id}-${index}`}
+                              key={metric.metric_id}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
                             >
                               <div>
@@ -1759,7 +1798,11 @@ export default function GoalDefinition() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      disabled={data.metrics.filter(m => m.kpi_id === data.kpiId).length <= 1}
+                                      disabled={
+                                        data.metrics.filter(
+                                          (m) => m.kpi_id === data.kpiId
+                                        ).length <= 1
+                                      }
                                     >
                                       <Trash2 className="h-3 w-3 text-red-500" />
                                     </Button>
@@ -1853,9 +1896,9 @@ export default function GoalDefinition() {
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Dimensions:</h4>
                         {data.dimensions.length > 0 ? (
-                          data.dimensions.map((dimension, index) => (
+                          data.dimensions.map((dimension) => (
                             <div
-                              key={`${data.kpiId}-dimension-${dimension.dimension_id}-${index}`}
+                              key={dimension.dimension_id}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
                             >
                               <div>
@@ -1888,8 +1931,11 @@ export default function GoalDefinition() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                            disabled={data.dimensions.filter(d => d.kpi_id === data.kpiId).length <= 1}
-
+                                      disabled={
+                                        data.dimensions.filter(
+                                          (d) => d.kpi_id === data.kpiId
+                                        ).length <= 1
+                                      }
                                     >
                                       <Trash2 className="h-3 w-3 text-red-500" />
                                     </Button>
@@ -2029,7 +2075,7 @@ export default function GoalDefinition() {
                 onOpenChange={setIsConfigureModalOpen}
               >
                 <DialogTrigger asChild>
-                  <Button onClick={() => setIsConfigureModalOpen(true)}>
+                  <Button onClick={handleOpenAutoTagModal} disabled={!isGoalSaved}>
                     Step2 - Auto-Tag
                   </Button>
                 </DialogTrigger>
@@ -2043,12 +2089,14 @@ export default function GoalDefinition() {
                       project.
                     </DialogDescription>
                   </DialogHeader>
-                  {project && (
-                    <AutoTagConfigureForm
-                      projectId={project.id}
-                      onClose={() => setIsConfigureModalOpen(false)}
-                    />
-                  )}
+                  <div className="max-h-[60vh] overflow-y-auto">
+                    {project && (
+                      <AutoTagConfigureForm
+                        projectId={project.id}
+                        onClose={() => setIsConfigureModalOpen(false)}
+                      />
+                    )}
+                  </div>
                 </DialogContent>
               </Dialog>
             </>
@@ -2188,18 +2236,25 @@ function EditItemModal({
   ) => void;
 }) {
   const [listData, setListData] = useState<any[] | null>(null);
+  const [originalData, setOriginalData] = useState<any[] | null>(null); 
+  const [pendingGlobalUpdates, setPendingGlobalUpdates] = useState<Record<number, KpiRelationshipData> | null>(null);
   const [showSwapMessage, setShowSwapMessage] = useState(false);
   const [swapMessage, setSwapMessage] = useState("");
   const [isAnimating, setIsAnimating] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   useEffect(() => {
     if (item) {
-      setListData(JSON.parse(JSON.stringify(item.allItems)));
+      const clonedData = JSON.parse(JSON.stringify(item.allItems));
+      setListData(clonedData);
+      setOriginalData(JSON.parse(JSON.stringify(item.allItems))); // Store original
+      setPendingGlobalUpdates(null); 
       setShowSwapMessage(false);
       setSwapMessage("");
       setIsAnimating(false);
     } else {
       setListData(null);
+      setOriginalData(null);
+      setPendingGlobalUpdates(null);
     }
   }, [item]);
 
@@ -2215,9 +2270,23 @@ function EditItemModal({
     }, 5000);
   };
 
+  const handleCancel = () => {
+    // Restore original data if user cancels
+    if (originalData) {
+      onSave(originalData);
+    }
+    setPendingGlobalUpdates(null);
+    onClose();
+  };
+
   const handleSave = () => {
     if (listData) {
       onSave(listData);
+
+       // Apply pending global updates only when saving
+       if (pendingGlobalUpdates) {
+        onGlobalUpdate(pendingGlobalUpdates);
+      }
       onClose();
     }
   };
@@ -2319,6 +2388,50 @@ function EditItemModal({
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
 
+    // if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
+    //   const updatedRelationships = { ...allKpiRelationships };
+    //   // First check if it's used within the same KPI
+    //   const sameKpiMetric = listData.find(
+    //     (metric) =>
+    //       metric.metric_id !== itemToEdit.metric_id &&
+    //       metric.events?.some((e: any) => e.id === newValue)
+    //   );
+
+    //   if (sameKpiMetric) {
+    //     // Same KPI swap
+    //     usedByMetric = sameKpiMetric;
+    //     isSameKpiSwap = true;
+    //     showMessage(
+    //       `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
+    //     );
+    //     setPendingGlobalUpdates(updatedRelationships);
+    //   } else {
+    //     // Different KPI swap
+    //     Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
+    //       if (relationship && relationship.metrics) {
+    //         relationship.metrics.forEach((metric) => {
+    //           if (metric.metric_id !== itemToEdit.metric_id && metric.events) {
+    //             const foundEvent = metric.events.find(
+    //               (e: any) => e.id === newValue
+    //             );
+    //             if (foundEvent) {
+    //               usedByMetric = metric;
+    //               usedByKpiId = parseInt(kpiId);
+    //             }
+    //           }
+    //         });
+    //       }
+    //     });
+
+    //     showMessage(
+    //       `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
+    //     );
+    //   }
+    // } else {
+    //   setShowSwapMessage(false);
+    //   setPendingGlobalUpdates(null);
+    // }
+
     if (isAlreadyUsed && newValue !== previousValueInSlot) {
       // First check if it's used within the same KPI
       const sameKpiMetric = listData.find(
@@ -2326,7 +2439,7 @@ function EditItemModal({
           metric.metric_id !== itemToEdit.metric_id &&
           metric.events?.some((e: any) => e.id === newValue)
       );
-
+    
       if (sameKpiMetric) {
         // Same KPI swap
         usedByMetric = sameKpiMetric;
@@ -2351,13 +2464,16 @@ function EditItemModal({
             });
           }
         });
-
-        showMessage(
-          `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
-        );
+    
+        if (usedByMetric) {
+          showMessage(
+            `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
+          );
+        }
       }
     } else {
       setShowSwapMessage(false);
+      setPendingGlobalUpdates(null);
     }
 
     // Update current event
@@ -2394,6 +2510,18 @@ function EditItemModal({
       const updatedListData = listData.map((listItem) => {
         if (listItem.metric_id === itemToEdit.metric_id) {
           return { ...listItem, events: newEvents };
+        }
+        if (isSameKpiSwap && usedByMetric && listItem.metric_id === usedByMetric.metric_id) {
+          // Handle same-KPI swap locally
+          const previousItem = availableEvents.find((ae) => ae.id === previousValueInSlot);
+          return {
+            ...listItem,
+            events: listItem.events.map((e: any) =>
+              e.id === newValue
+                ? { ...e, id: previousItem?.id, name: previousItem?.name || "" }
+                : e
+            ),
+          };
         }
         return listItem;
       });
@@ -2670,7 +2798,8 @@ function EditItemModal({
       open={isOpen}
       modal={true}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        // if (!open) onClose();
+        if (!open) handleCancel();
       }}
     >
       <DialogContent
@@ -2816,7 +2945,7 @@ function EditItemModal({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleCancel}>
             Cancel
           </Button>
           <Button
@@ -2837,71 +2966,305 @@ function EditItemModal({
 
 // Helper functions for file generation
 
+// const generateSdrExcel = (
+//   data: PreviewKpiData[],
+//   projectName: string
+// ): Blob => {
+//   const wb = XLSX.utils.book_new();
+
+//   // Sheet 1: XDR-Event
+//   const eventWorksheetData: any[][] = [
+//     [
+//       "Goal",
+//       "KPI Category",
+//       "KPI",
+//       "Metric",
+//       "Event",
+//       "Adobe analytics name",
+//       "Type",
+//       "Visibility",
+//       "Unique Event Recording",
+//       "Description",
+//     ],
+//   ];
+
+//   data.forEach((kpiData) => {
+//     if (!kpiData.metrics || kpiData.metrics.length === 0) {
+//       // Add a placeholder row if no metrics
+//       eventWorksheetData.push([
+//         kpiData.goalName,
+//         kpiData.kpiCategoryName,
+//         kpiData.kpiName,
+//         "No metrics available",
+//         "",
+//         "",
+//         "",
+//         "",
+//         "",
+//         "",
+//       ]);
+//     } else {
+//       kpiData.metrics.forEach((metric) => {
+//         if (!metric.events || metric.events.length === 0) {
+//           // Add a placeholder row if no events
+//           eventWorksheetData.push([
+//             kpiData.goalName,
+//             kpiData.kpiCategoryName,
+//             kpiData.kpiName,
+//             metric.metric_name,
+//             "No events available",
+//             "",
+//             "",
+//             "",
+//             "",
+//             "",
+//           ]);
+//         } else {
+//           metric.events.forEach((event) => {
+//             eventWorksheetData.push([
+//               kpiData.goalName,
+//               kpiData.kpiCategoryName,
+//               kpiData.kpiName,
+//               metric.metric_name,
+//               event.name || "N/A",
+//               event.adobe_analytics_name || "",
+//               event.type || "",
+//               event.visibility || "",
+//               event.unique_event_recording || "",
+//               event.description || "",
+//             ]);
+//           });
+//         }
+//       });
+//     }
+//   });
+
+//   const wsEvents = XLSX.utils.aoa_to_sheet(eventWorksheetData);
+//   wsEvents["!cols"] = [
+//     { wch: 30 },
+//     { wch: 30 },
+//     { wch: 30 },
+//     { wch: 30 }, // Goal, KPI Category, KPI, Metric
+//     { wch: 20 },
+//     { wch: 30 },
+//     { wch: 15 },
+//     { wch: 20 }, // Event, Adobe analytics name, Type, Visibility
+//     { wch: 25 },
+//     { wch: 40 }, // Unique Event Recording, Description
+//   ];
+//   XLSX.utils.book_append_sheet(wb, wsEvents, "XDR-Event");
+
+//   // Sheet 2: XDR-Evar
+//   const evarWorksheetData: any[][] = [
+//     [
+//       "Goal",
+//       "KPI Category",
+//       "KPI",
+//       "Dimension",
+//       "Evar",
+//       "Adobe Analytics Name",
+//       "Allocation",
+//       "Expiration",
+//       "Type",
+//       "Status",
+//       "Description",
+//     ],
+//   ];
+
+//   data.forEach((kpiData) => {
+//     if (kpiData.dimensions.length === 0) {
+//       // Add a placeholder row if no dimensions
+//       evarWorksheetData.push([
+//         kpiData.goalName,
+//         kpiData.kpiCategoryName,
+//         kpiData.kpiName,
+//         "No dimensions available",
+//         "",
+//         "",
+//         "",
+//         "",
+//         "",
+//         "",
+//         "",
+//       ]);
+//     } else {
+//       kpiData.dimensions.forEach((dimension) => {
+//         if (dimension.evars.length === 0) {
+//           // Add a placeholder row if no evars
+//           evarWorksheetData.push([
+//             kpiData.goalName,
+//             kpiData.kpiCategoryName,
+//             kpiData.kpiName,
+//             dimension.dimension_name,
+//             "No eVars available",
+//             "",
+//             "",
+//             "",
+//             "",
+//             "",
+//             "",
+//           ]);
+//         } else {
+//           dimension.evars.forEach((evar) => {
+//             evarWorksheetData.push([
+//               kpiData.goalName,
+//               kpiData.kpiCategoryName,
+//               kpiData.kpiName,
+//               dimension.dimension_name,
+//               evar.name,
+//               evar.adobe_analytics_name || `eVar${evar.id}`,
+//               evar.allocation || "Most Recent (Last)",
+//               evar.expiration || "Visit",
+//               evar.type || "Text String",
+//               evar.status || "Enabled",
+//               evar.description || "",
+//             ]);
+//           });
+//         }
+//       });
+//     }
+//   });
+
+//   const wsEvars = XLSX.utils.aoa_to_sheet(evarWorksheetData);
+//   wsEvars["!cols"] = [
+//     { wch: 30 },
+//     { wch: 30 },
+//     { wch: 30 },
+//     { wch: 30 }, // Goal, KPI Category, KPI, Dimension
+//     { wch: 15 },
+//     { wch: 20 },
+//     { wch: 15 },
+//     { wch: 15 }, // Evar, Adobe Name, Allocation, Expiration
+//     { wch: 25 },
+//     { wch: 15 },
+//     { wch: 40 }, // Type, Status, Description
+//   ];
+//   XLSX.utils.book_append_sheet(wb, wsEvars, "XDR-Evar");
+
+//   const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+//   return new Blob([wbout], { type: "application/octet-stream" });
+// };
+
 const generateSdrExcel = (
   data: PreviewKpiData[],
   projectName: string
 ): Blob => {
   const wb = XLSX.utils.book_new();
 
-  // Sheet 1: XDR-Event
-  const eventWorksheetData: any[][] = [
-    [
+  // Helper function to safely get nested properties
+  const safeGet = (obj: any, path: string, defaultValue: any = "") => {
+    return path.split(".").reduce((current, key) => {
+      return current && current[key] !== undefined
+        ? current[key]
+        : defaultValue;
+    }, obj);
+  };
+
+  // Helper function to get description with multiple fallback options
+  const getDescription = (
+    item: any,
+    type: "event" | "evar",
+    itemName: string
+  ) => {
+    // Try multiple possible description field names
+    const possibleDescriptions = [
+      "description",
+      "desc",
+      "event_description",
+      "evar_description",
+      "adobe_description",
+      "notes",
+      "comment",
+    ];
+
+    for (const field of possibleDescriptions) {
+      if (
+        item[field] &&
+        typeof item[field] === "string" &&
+        item[field].trim()
+      ) {
+        return item[field].trim();
+      }
+    }
+
+    // Generate default description based on type and name
+    if (type === "event") {
+      return `Tracks when ${itemName.toLowerCase()} occurs`;
+    } else {
+      return `Captures ${itemName.toLowerCase()} information`;
+    }
+  };
+
+  // Helper function to apply basic worksheet styles
+  const applyBasicStyles = (ws: any, dataLength: number) => {
+    // Apply header styling (row 1)
+    if (ws["A1"]) {
+      const headerRange = XLSX.utils.decode_range(ws["!ref"] || "A1");
+      for (let col = headerRange.s.c; col <= headerRange.e.c; col++) {
+        const cellAddress = XLSX.utils.encode_cell({ r: 0, c: col });
+        if (ws[cellAddress]) {
+          ws[cellAddress].s = {
+            font: { bold: true },
+            fill: { fgColor: { rgb: "366092" } },
+            alignment: { horizontal: "center" },
+          };
+        }
+      }
+    }
+  };
+
+  // Enhanced createEventsSheet function
+  const createEventsSheet = () => {
+    const headers = [
       "Goal",
       "KPI Category",
       "KPI",
       "Metric",
       "Event",
-      "Adobe analytics name",
+      "Adobe Analytics Name",
       "Type",
       "Visibility",
       "Unique Event Recording",
       "Description",
-    ],
-  ];
+    ];
 
-  // data.forEach(kpiData => {
-  //   kpiData.metrics.forEach(metric => {
-  //     metric.events.forEach(event => {
-  //       eventWorksheetData.push([
-  //         kpiData.goalName,
-  //         kpiData.kpiCategoryName,
-  //         kpiData.kpiName,
-  //         metric.metric_name,
-  //         event.name,
-  //         event.adobe_analytics_name || "",
-  //         event.type || "",
-  //         event.visibility || "",
-  //         event.unique_event_recording || "",
-  //         event.description || ""
-  //       ]);
-  //     });
-  //   });
-  // });
+    const eventWorksheetData: any[][] = [headers];
+    const processedEvents = new Set<string>();
 
-  data.forEach((kpiData) => {
-    if (kpiData.metrics.length === 0) {
-      // Add a placeholder row if no metrics
-      eventWorksheetData.push([
-        kpiData.goalName,
-        kpiData.kpiCategoryName,
-        kpiData.kpiName,
-        "No metrics available",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-      ]);
-    } else {
+    // Process data with enhanced error handling
+    data.forEach((kpiData) => {
+      const goalName = kpiData.goalName || "Unknown Goal";
+      const categoryName = kpiData.kpiCategoryName || "Unknown Category";
+      const kpiName = kpiData.kpiName || "Unknown KPI";
+
+      // Handle case where no metrics exist
+      if (!kpiData.metrics || kpiData.metrics.length === 0) {
+        eventWorksheetData.push([
+          goalName,
+          categoryName,
+          kpiName,
+          "No metrics available",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+        ]);
+        return;
+      }
+
+      // Process each metric
       kpiData.metrics.forEach((metric) => {
-        if (metric.events.length === 0) {
-          // Add a placeholder row if no events
+        const metricName = metric.metric_name || "Unknown Metric";
+
+        // Handle case where no events exist
+        if (!metric.events || metric.events.length === 0) {
           eventWorksheetData.push([
-            kpiData.goalName,
-            kpiData.kpiCategoryName,
-            kpiData.kpiName,
-            metric.metric_name,
+            goalName,
+            categoryName,
+            kpiName,
+            metricName,
             "No events available",
             "",
             "",
@@ -2909,103 +3272,130 @@ const generateSdrExcel = (
             "",
             "",
           ]);
-        } else {
-          metric.events.forEach((event) => {
-            eventWorksheetData.push([
-              kpiData.goalName,
-              kpiData.kpiCategoryName,
-              kpiData.kpiName,
-              metric.metric_name,
-              event.name,
-              event.adobe_analytics_name || "",
-              event.type || "",
-              event.visibility || "",
-              event.unique_event_recording || "",
-              event.description || "",
-            ]);
-          });
+          return;
         }
+
+        // Process each event
+        metric.events.forEach((event) => {
+          const eventName = event.name || "Unknown Event";
+          const eventKey = `${goalName}-${categoryName}-${kpiName}-${metricName}-${eventName}`;
+
+          // Avoid duplicates
+          if (processedEvents.has(eventKey)) {
+            return;
+          }
+          processedEvents.add(eventKey);
+
+          const row = [
+            goalName,
+            categoryName,
+            kpiName,
+            metricName,
+            eventName,
+            safeGet(event, "adobe_analytics_name", eventName),
+            safeGet(event, "type", "Custom Event"),
+            safeGet(event, "visibility", "Visible"),
+            safeGet(event, "unique_event_recording", "Once Per Visit"),
+            getDescription(event, "event", eventName),
+          ];
+
+          eventWorksheetData.push(row);
+        });
       });
-    }
-  });
+    });
 
-  const wsEvents = XLSX.utils.aoa_to_sheet(eventWorksheetData);
-  wsEvents["!cols"] = [
-    { wch: 30 },
-    { wch: 30 },
-    { wch: 30 },
-    { wch: 30 }, // Goal, KPI Category, KPI, Metric
-    { wch: 20 },
-    { wch: 30 },
-    { wch: 15 },
-    { wch: 20 }, // Event, Adobe analytics name, Type, Visibility
-    { wch: 25 },
-    { wch: 40 }, // Unique Event Recording, Description
-  ];
-  XLSX.utils.book_append_sheet(wb, wsEvents, "XDR-Event");
+    // Sort data by Goal -> Category -> KPI -> Metric -> Event
+    const dataRows = eventWorksheetData.slice(1);
+    dataRows.sort((a, b) => {
+      for (let i = 0; i < 5; i++) {
+        const comparison = (a[i] || "")
+          .toString()
+          .localeCompare((b[i] || "").toString());
+        if (comparison !== 0) return comparison;
+      }
+      return 0;
+    });
 
-  // Sheet 2: XDR-Evar
-  const evarWorksheetData: any[][] = [
-    [
+    // Rebuild worksheet data with sorted rows
+    const sortedWorksheetData = [headers, ...dataRows];
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
+
+    // Set column widths for better readability
+    ws["!cols"] = [
+      { wch: 25 }, // Goal
+      { wch: 20 }, // KPI Category
+      { wch: 25 }, // KPI
+      { wch: 20 }, // Metric
+      { wch: 20 }, // Event
+      { wch: 25 }, // Adobe Analytics Name
+      { wch: 15 }, // Type
+      { wch: 15 }, // Visibility
+      { wch: 20 }, // Unique Event Recording
+      { wch: 35 }, // Description
+    ];
+
+    // Apply basic styling
+    applyBasicStyles(ws, sortedWorksheetData.length);
+
+    return ws;
+  };
+
+  // Enhanced createEvarsSheet function
+  const createEvarsSheet = () => {
+    const headers = [
       "Goal",
       "KPI Category",
       "KPI",
       "Dimension",
-      "Evar",
+      "eVar",
       "Adobe Analytics Name",
       "Allocation",
       "Expiration",
       "Type",
       "Status",
       "Description",
-    ],
-  ];
+    ];
 
-  // data.forEach(kpiData => {
-  //   kpiData.dimensions.forEach(dimension => {
-  //     dimension.evars.forEach(evar => {
-  //       evarWorksheetData.push([
-  //         kpiData.goalName,
-  //         kpiData.kpiCategoryName,
-  //         kpiData.kpiName,
-  //         dimension.dimension_name,
-  //         evar.name,
-  //         evar.adobe_analytics_name || `eVar${evar.id}`,
-  //         evar.allocation || "Most Recent (Last)",
-  //         evar.expiration || "Visit",
-  //         evar.type || "Text String",
-  //         evar.status || "Enabled",
-  //         evar.description || "" // Added Description column
-  //       ]);
-  //     });
-  //   });
-  // });
+    const evarWorksheetData: any[][] = [headers];
+    const processedEVars = new Set<string>();
 
-  data.forEach((kpiData) => {
-    if (kpiData.dimensions.length === 0) {
-      // Add a placeholder row if no dimensions
-      evarWorksheetData.push([
-        kpiData.goalName,
-        kpiData.kpiCategoryName,
-        kpiData.kpiName,
-        "No dimensions available",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-      ]);
-    } else {
+    // Process data with enhanced error handling
+    data.forEach((kpiData) => {
+      const goalName = kpiData.goalName || "Unknown Goal";
+      const categoryName = kpiData.kpiCategoryName || "Unknown Category";
+      const kpiName = kpiData.kpiName || "Unknown KPI";
+
+      // Handle case where no dimensions exist
+      if (!kpiData.dimensions || kpiData.dimensions.length === 0) {
+        evarWorksheetData.push([
+          goalName,
+          categoryName,
+          kpiName,
+          "No dimensions available",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+        ]);
+        return;
+      }
+
+      // Process each dimension
       kpiData.dimensions.forEach((dimension) => {
-        if (dimension.evars.length === 0) {
-          // Add a placeholder row if no evars
+        const dimensionName = dimension.dimension_name || "Unknown Dimension";
+
+        // Handle case where no eVars exist
+        if (!dimension.evars || dimension.evars.length === 0) {
           evarWorksheetData.push([
-            kpiData.goalName,
-            kpiData.kpiCategoryName,
-            kpiData.kpiName,
-            dimension.dimension_name,
+            goalName,
+            categoryName,
+            kpiName,
+            dimensionName,
             "No eVars available",
             "",
             "",
@@ -3014,321 +3404,160 @@ const generateSdrExcel = (
             "",
             "",
           ]);
-        } else {
-          dimension.evars.forEach((evar) => {
-            evarWorksheetData.push([
-              kpiData.goalName,
-              kpiData.kpiCategoryName,
-              kpiData.kpiName,
-              dimension.dimension_name,
-              evar.name,
-              evar.adobe_analytics_name || `eVar${evar.id}`,
-              evar.allocation || "Most Recent (Last)",
-              evar.expiration || "Visit",
-              evar.type || "Text String",
-              evar.status || "Enabled",
-              evar.description || "",
-            ]);
-          });
+          return;
         }
+
+        // Process each eVar
+        dimension.evars.forEach((evar) => {
+          const evarName = evar.name || "Unknown eVar";
+          const evarKey = `${goalName}-${categoryName}-${kpiName}-${dimensionName}-${evarName}`;
+
+          // Avoid duplicates
+          if (processedEVars.has(evarKey)) {
+            return;
+          }
+          processedEVars.add(evarKey);
+
+          const row = [
+            goalName,
+            categoryName,
+            kpiName,
+            dimensionName,
+            evarName,
+            safeGet(evar, "adobe_analytics_name", `eVar${evar.id || ""}`),
+            safeGet(evar, "allocation", "Most Recent (Last)"),
+            safeGet(evar, "expiration", "Visit"),
+            safeGet(evar, "type", "Text String"),
+            safeGet(evar, "status", "Enabled"),
+            getDescription(evar, "evar", evarName),
+          ];
+
+          evarWorksheetData.push(row);
+        });
       });
+    });
+
+    // Sort data by Goal -> Category -> KPI -> Dimension -> eVar
+    const dataRows = evarWorksheetData.slice(1);
+    dataRows.sort((a, b) => {
+      for (let i = 0; i < 5; i++) {
+        const comparison = (a[i] || "")
+          .toString()
+          .localeCompare((b[i] || "").toString());
+        if (comparison !== 0) return comparison;
+      }
+      return 0;
+    });
+
+    // Rebuild worksheet data with sorted rows
+    const sortedWorksheetData = [headers, ...dataRows];
+
+    // Create worksheet
+    const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
+
+    // Set column widths for better readability
+    ws["!cols"] = [
+      { wch: 25 }, // Goal
+      { wch: 20 }, // KPI Category
+      { wch: 25 }, // KPI
+      { wch: 20 }, // Dimension
+      { wch: 15 }, // eVar
+      { wch: 25 }, // Adobe Analytics Name
+      { wch: 15 }, // Allocation
+      { wch: 15 }, // Expiration
+      { wch: 15 }, // Type
+      { wch: 15 }, // Status
+      { wch: 35 }, // Description
+    ];
+
+    // Apply basic styling
+    applyBasicStyles(ws, sortedWorksheetData.length);
+
+    return ws;
+  };
+
+  // Create both sheets
+  try {
+    const eventsSheet = createEventsSheet();
+    const evarsSheet = createEvarsSheet();
+
+    // Add sheets to workbook
+    XLSX.utils.book_append_sheet(wb, eventsSheet, "XDR-Event");
+    XLSX.utils.book_append_sheet(wb, evarsSheet, "XDR-Evar");
+
+    // Add workbook properties
+    wb.Props = {
+      Title: `${projectName} - XDR Documentation`,
+      Subject: "XDR Analysis Report",
+      Author: "XDR Generator",
+      CreatedDate: new Date(),
+    };
+  } catch (error) {
+    console.error("Error creating Excel sheets:", error);
+
+    // Fallback to basic sheet creation if enhanced version fails
+    const basicEventSheet = XLSX.utils.aoa_to_sheet([
+      ["Error", "Details"],
+      [
+        "Failed to generate XDR sheets",
+        error instanceof Error ? error.message : "Unknown error",
+      ],
+    ]);
+    XLSX.utils.book_append_sheet(wb, basicEventSheet, "Error");
+  }
+
+  // Generate and return blob
+  const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  return new Blob([wbout], { type: "application/octet-stream" });
+};
+
+// Additional helper function for data validation (can be used elsewhere)
+const validateKpiData = (
+  data: PreviewKpiData[]
+): { isValid: boolean; errors: string[] } => {
+  const errors: string[] = [];
+
+  if (!data || data.length === 0) {
+    errors.push("No KPI data provided");
+    return { isValid: false, errors };
+  }
+
+  data.forEach((kpiData, index) => {
+    if (!kpiData.goalName) {
+      errors.push(`KPI ${index + 1}: Missing goal name`);
+    }
+    if (!kpiData.kpiCategoryName) {
+      errors.push(`KPI ${index + 1}: Missing category name`);
+    }
+    if (!kpiData.kpiName) {
+      errors.push(`KPI ${index + 1}: Missing KPI name`);
     }
   });
 
-  const wsEvars = XLSX.utils.aoa_to_sheet(evarWorksheetData);
-  wsEvars["!cols"] = [
-    { wch: 30 },
-    { wch: 30 },
-    { wch: 30 },
-    { wch: 30 }, // Goal, KPI Category, KPI, Dimension
-    { wch: 15 },
-    { wch: 20 },
-    { wch: 15 },
-    { wch: 15 }, // Evar, Adobe Name, Allocation, Expiration
-    { wch: 25 },
-    { wch: 15 },
-    { wch: 40 }, // Type, Status, Description
-  ];
-  XLSX.utils.book_append_sheet(wb, wsEvars, "XDR-Evar");
-
-  const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-  return new Blob([wbout], { type: "application/octet-stream" });
+  return { isValid: errors.length === 0, errors };
 };
 
 const generateDatalayerDoc = async (
   data: PreviewKpiData[],
   projectName: string
 ): Promise<Blob> => {
-  // Extract all unique metrics and their events
-  const allMetrics = new Map<
-    number,
-    {
-      id: number;
-      name: string;
-      events: any[];
-      context: string[];
-    }
-  >();
-
-  // Process the data to extract metrics and their events
-  // data.forEach(kpiData => {
-  //   // Extract metrics and their events
-  //   kpiData.metrics.forEach(metric => {
-  //     if (!allMetrics.has(metric.metric_id)) {
-  //       allMetrics.set(metric.metric_id, {
-  //         id: metric.metric_id,
-  //         name: metric.metric_name,
-  //         events: metric.events,
-  //         context: [`Goal: ${kpiData.goalName}`, `KPI Category: ${kpiData.kpiCategoryName}`, `KPI: ${kpiData.kpiName}`]
-  //         });
-  //       }
-  //     });
-  //   });
-
-  data.forEach((kpiData) => {
-    // Handle case where no metrics exist
-    if (kpiData.metrics.length === 0) {
-      // Create a placeholder metric entry
-      const placeholderKey = `placeholder_${kpiData.kpiId}`;
-      allMetrics.set(parseInt(placeholderKey), {
-        id: kpiData.kpiId,
-        name: `${kpiData.kpiName} (No metrics available)`,
-        events: [],
-        context: [
-          `Goal: ${kpiData.goalName}`,
-          `KPI Category: ${kpiData.kpiCategoryName}`,
-          `KPI: ${kpiData.kpiName}`,
-        ],
-      });
-    } else {
-      kpiData.metrics.forEach((metric) => {
-        if (!allMetrics.has(metric.metric_id)) {
-          allMetrics.set(metric.metric_id, {
-            id: metric.metric_id,
-            name: metric.metric_name,
-            events: metric.events,
-            context: [
-              `Goal: ${kpiData.goalName}`,
-              `KPI Category: ${kpiData.kpiCategoryName}`,
-              `KPI: ${kpiData.kpiName}`,
-            ],
-          });
-        }
-      });
-    }
-  });
-
-  // Convert to array for easier processing
-  const metricsArray = Array.from(allMetrics.values());
-
-  // Create simplified event structures based on metric names
-  const gtmEvents = metricsArray.map((metric) => {
-    // Create a simplified event name from the metric name
-    const eventName = metric.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "")
-      .replace(/\s+/g, "")
-      .substring(0, 30); // Limit length for GTM
-
-    // Create event-specific data structure based on metric name
-    // let dataLayerStructure: any = {
-    //   event: eventName || `metric${metric.id}`
-    // };
-
-    // // Add event-specific data based on the metric name
-    // if (metric.name.toLowerCase().includes('form loaded')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('form started')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('form completed')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('form steps completed')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('abandonment')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>",
-    //     fieldAbandonment: "<Field Abandonment>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('form completion time')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('validation errors')) {
-    //   dataLayerStructure.form = {
-    //     name: "<Name>",
-    //     category: "<Category>",
-    //     applicationStatus: "<Application Status>",
-    //     validationError: "<Validation Error>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('internal campaign clicks')) {
-    //   dataLayerStructure.internalCampaign = {
-    //     category: "<Category>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('searches with result')) {
-    //   dataLayerStructure.searches = {
-    //     withResult: "<Searches With Result With Result>",
-    //     withoutResult: "<Searches With Result Without Result>"
-    //   };
-    //   dataLayerStructure.search = {
-    //     resultClick: "<Searches With Result Result Click>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('searches without result')) {
-    //   dataLayerStructure.searches = {
-    //     withResult: "<Searches Without Result With Result>",
-    //     withoutResult: "<Searches Without Result Without Result>"
-    //   };
-    //   dataLayerStructure.search = {
-    //     resultClick: "<Searches Without Result Result Click>"
-    //   };
-    // } else if (metric.name.toLowerCase().includes('search result click')) {
-    //   dataLayerStructure.searches = {
-    //     withResult: "<Search Result Click With Result>",
-    //     withoutResult: "<Search Result Click Without Result>"
-    //   };
-    //   dataLayerStructure.search = {
-    //     resultClick: "<Search Result Click Result Click>"
-    //   };
-    // }
-
-    // return {
-    //   eventName: eventName || `metric${metric.id}`,
-    //   originalMetricName: metric.name,
-    //   metricId: metric.id,
-    //   description: `Triggered when: ${metric.name}`,
-    //   context: metric.context,
-    //   dataLayerStructure
-    // };
-
-    // REPLACE the existing dataLayerStructure logic with this:
-
-    // Create event-specific data structure based on metric name
-    let dataLayerStructure: any = {
-      event: eventName || `metric${metric.id}`,
-    };
-
-    // Add standard data layer structure based on metric name patterns
-    if (metric.events.length === 0) {
-      dataLayerStructure.note = "No events configured for this metric";
-    } else if (metric.name.toLowerCase().includes("form loaded")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-      };
-    } else if (metric.name.toLowerCase().includes("form started")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-      };
-    } else if (metric.name.toLowerCase().includes("form completed")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-      };
-    } else if (metric.name.toLowerCase().includes("form steps completed")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-      };
-    } else if (metric.name.toLowerCase().includes("abandonment")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-        fieldAbandonment: "<Field Abandonment>",
-      };
-    } else if (metric.name.toLowerCase().includes("form completion time")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-      };
-    } else if (metric.name.toLowerCase().includes("validation errors")) {
-      dataLayerStructure.form = {
-        name: "<Name>",
-        category: "<Category>",
-        applicationStatus: "<Application Status>",
-        validationError: "<Validation Error>",
-      };
-    } else if (metric.name.toLowerCase().includes("internal campaign clicks")) {
-      dataLayerStructure.internalCampaign = {
-        category: "<Category>",
-      };
-    } else if (metric.name.toLowerCase().includes("searches with result")) {
-      dataLayerStructure.searches = {
-        withResult: "<Searches With Result With Result>",
-        withoutResult: "<Searches With Result Without Result>",
-      };
-      dataLayerStructure.search = {
-        resultClick: "<Searches With Result Result Click>",
-      };
-    } else if (metric.name.toLowerCase().includes("searches without result")) {
-      dataLayerStructure.searches = {
-        withResult: "<Searches Without Result With Result>",
-        withoutResult: "<Searches Without Result Without Result>",
-      };
-      dataLayerStructure.search = {
-        resultClick: "<Searches Without Result Result Click>",
-      };
-    } else if (metric.name.toLowerCase().includes("search result click")) {
-      dataLayerStructure.searches = {
-        withResult: "<Search Result Click With Result>",
-        withoutResult: "<Search Result Click Without Result>",
-      };
-      dataLayerStructure.search = {
-        resultClick: "<Search Result Click Result Click>",
-      };
-    } else {
-      // Default structure for other metrics
-      dataLayerStructure.data = {
-        category: "<Category>",
-        action: "<Action>",
-        label: "<Label>",
-      };
-    }
-
-    return {
-      eventName: eventName || `metric${metric.id}`,
-      originalMetricName: metric.name,
-      metricId: metric.id,
-      description: `Triggered when: ${metric.name}`,
-      context: metric.context,
-      dataLayerStructure,
-    };
-  });
+  // Debug: Log the actual data structure
+  console.log("=== DATALAYER DEBUG ===");
+  console.log("Project Name:", projectName);
+  console.log("Data received:", JSON.stringify(data, null, 2));
+  console.log("Data length:", data.length);
 
   const children: (Paragraph | Table)[] = [
     new Paragraph({
       text: `Datalayer Documentation`,
       heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: projectName,
       heading: HeadingLevel.HEADING_1,
       spacing: { after: 200 },
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: "_".repeat(80),
@@ -3341,36 +3570,310 @@ const generateDatalayerDoc = async (
     }),
   ];
 
-  // Generate event sections with simplified structure
-  gtmEvents.forEach((event) => {
-    children.push(
-      new Paragraph({
-        text: event.originalMetricName,
-        heading: HeadingLevel.HEADING_2,
-        spacing: { before: 300, after: 150 },
-      })
+  // Helper function to convert any string to camelCase dynamically
+  const toCamelCase = (str: string): string => {
+    if (!str || typeof str !== "string") return "customEvent";
+
+    return str
+      .toLowerCase()
+      .replace(/[^a-zA-Z0-9\s]/g, "")
+      .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+      .replace(/^\w/, (char) => char.toLowerCase());
+  };
+
+  // Helper function to generate event name from metric name
+  const generateEventName = (metricName: string): string => {
+    console.log("Generating event name for:", metricName);
+
+    if (!metricName || typeof metricName !== "string") {
+      return "customEvent";
+    }
+
+    const cleanName = metricName.trim();
+    const camelCaseName = toCamelCase(cleanName);
+    console.log("Generated event name:", camelCaseName);
+    return camelCaseName;
+  };
+
+  // Helper function to generate proper heading from metric name
+  const generateHeading = (metricName: string, kpiName: string): string => {
+    console.log("Generating heading for metric:", metricName, "KPI:", kpiName);
+
+    if (!metricName || typeof metricName !== "string") {
+      return `On ${kpiName || "Event Trigger"}`;
+    }
+
+    // Clean the metric name for display
+    const cleanName = metricName.trim();
+    const heading = `On ${cleanName}`;
+    console.log("Generated heading:", heading);
+    return heading;
+  };
+
+  // Helper function to detect context wrapper name from dimensions
+  const detectContextWrapper = (
+    dimensions: any[],
+    metricName: string = "",
+    kpiCategoryName: string = ""
+  ): string => {
+    console.log(
+      "Detecting context for dimensions:",
+      dimensions?.map((d) => d.dimension_name)
+    );
+    console.log("Metric name:", metricName, "Category:", kpiCategoryName);
+
+    if (!dimensions || dimensions.length === 0) {
+      return "data";
+    }
+
+    // Combine all text for analysis
+    const dimensionText = dimensions
+      .map((d) => d.dimension_name?.toLowerCase() || "")
+      .join(" ");
+
+    const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${
+      kpiCategoryName?.toLowerCase() || ""
+    }`;
+    console.log("Analysis text:", allText);
+
+    // Dynamic context detection
+    if (
+      allText.includes("form") ||
+      allText.includes("field") ||
+      allText.includes("submit") ||
+      allText.includes("application") ||
+      allText.includes("abandonment") ||
+      allText.includes("validation")
+    ) {
+      console.log("Detected context: form");
+      return "form";
+    }
+
+    if (
+      allText.includes("campaign") ||
+      allText.includes("banner") ||
+      allText.includes("promotion") ||
+      allText.includes("internal campaign")
+    ) {
+      console.log("Detected context: campaign");
+      return "campaign";
+    }
+
+    if (
+      allText.includes("search") ||
+      allText.includes("query") ||
+      allText.includes("keyword")
+    ) {
+      console.log("Detected context: search");
+      return "search";
+    }
+
+    if (
+      allText.includes("page") ||
+      allText.includes("content") ||
+      allText.includes("navigation")
+    ) {
+      console.log("Detected context: page");
+      return "page";
+    }
+
+    console.log("Detected context: data (default)");
+    return "data";
+  };
+
+  // Helper function to build dynamic properties from dimensions
+  const buildDynamicProperties = (
+    dimensions: any[]
+  ): Record<string, string> => {
+    console.log(
+      "Building properties from dimensions:",
+      dimensions?.map((d) => d.dimension_name)
     );
 
-    // Data Layer Code
-    const jsonString = JSON.stringify(event.dataLayerStructure, null, 4);
-    const codeText = `window.dataLayer.push(${jsonString});`;
+    const properties: Record<string, string> = {};
 
-    codeText.split("\n").forEach((line) => {
+    if (!dimensions || dimensions.length === 0) {
+      console.log("No dimensions found, returning empty properties");
+      return properties;
+    }
+
+    dimensions.forEach((dimension, index) => {
+      console.log(`Processing dimension ${index}:`, dimension);
+
+      if (!dimension.dimension_name) {
+        console.log(`Dimension ${index} has no name, skipping`);
+        return;
+      }
+
+      // Generate property key dynamically from dimension name
+      const propertyKey = toCamelCase(dimension.dimension_name);
+      const propertyValue = `<${dimension.dimension_name}>`;
+
+      console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
+      properties[propertyKey] = propertyValue;
+    });
+
+    console.log("Final properties:", properties);
+    return properties;
+  };
+
+  // Process each KPI data dynamically
+  const processedEvents = new Set<string>();
+  let eventCounter = 0;
+
+  console.log("Starting to process KPI data...");
+
+  data.forEach((kpiData, kpiIndex) => {
+    console.log(`\n=== Processing KPI ${kpiIndex} ===`);
+    console.log("KPI Data:", {
+      goalName: kpiData.goalName,
+      kpiCategoryName: kpiData.kpiCategoryName,
+      kpiName: kpiData.kpiName,
+      metricsCount: kpiData.metrics?.length || 0,
+      dimensionsCount: kpiData.dimensions?.length || 0,
+    });
+
+    if (!kpiData.metrics || kpiData.metrics.length === 0) {
+      console.log("No metrics found for this KPI, skipping");
+      return;
+    }
+
+    kpiData.metrics.forEach((metric, metricIndex) => {
+      console.log(`\n--- Processing Metric ${metricIndex} ---`);
+      console.log("Metric:", {
+        metric_id: metric.metric_id,
+        metric_name: metric.metric_name,
+        kpi_id: metric.kpi_id,
+      });
+
+      if (!metric.metric_name) {
+        console.log("Metric has no name, skipping");
+        return;
+      }
+
+      const eventName = generateEventName(metric.metric_name);
+      const heading = generateHeading(metric.metric_name, kpiData.kpiName);
+      const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
+
+      console.log("Event details:", { eventName, heading, eventKey });
+
+      // Avoid duplicate events
+      if (processedEvents.has(eventKey)) {
+        console.log("Duplicate event detected, skipping");
+        return;
+      }
+      processedEvents.add(eventKey);
+      eventCounter++;
+
+      console.log("Adding heading to document:", heading);
+      // Add section heading
       children.push(
         new Paragraph({
-          children: [new TextRun({ text: line })],
-          style: "code",
+          text: heading,
+          heading: HeadingLevel.HEADING_2,
+          spacing: { before: 300, after: 150 },
+        })
+      );
+
+      // Build dynamic properties from actual dimensions
+      const dynamicProperties = buildDynamicProperties(
+        kpiData.dimensions || []
+      );
+
+      // Detect context wrapper dynamically
+      const contextWrapper = detectContextWrapper(
+        kpiData.dimensions || [],
+        metric.metric_name,
+        kpiData.kpiCategoryName
+      );
+
+      // Build the datalayer object dynamically
+      const dataLayerObj: any = {
+        event: eventName,
+      };
+
+      console.log("Context wrapper:", contextWrapper);
+      console.log("Dynamic properties:", dynamicProperties);
+
+      // Add properties with dynamic wrapper or directly
+      if (Object.keys(dynamicProperties).length > 0) {
+        if (contextWrapper === "campaign") {
+          dataLayerObj.campaign = dynamicProperties;
+        } else if (contextWrapper === "search") {
+          dataLayerObj.search = dynamicProperties;
+        } else if (contextWrapper === "page") {
+          dataLayerObj.page = dynamicProperties;
+        } else if (contextWrapper === "form") {
+          dataLayerObj.form = dynamicProperties;
+        } else {
+          // Add properties directly to the main object
+          Object.assign(dataLayerObj, dynamicProperties);
+        }
+      }
+
+      console.log("Final datalayer object:", dataLayerObj);
+
+      // Generate properly formatted JSON code
+      const jsonString = JSON.stringify(dataLayerObj, null, 2);
+      const codeText = `window.dataLayer.push(${jsonString});`;
+
+      console.log("Adding code block to document");
+
+      // Split the code into lines and add each line as a separate paragraph for proper formatting
+      const codeLines = codeText.split("\n");
+
+      codeLines.forEach((line, lineIndex) => {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: line,
+                font: "Courier New",
+                size: 16,
+                color: "000080",
+              }),
+            ],
+            spacing: {
+              after: lineIndex === codeLines.length - 1 ? 200 : 0,
+              line: 240,
+              lineRule: "auto",
+            },
+          })
+        );
+      });
+
+      // Add extra spacing between sections
+      children.push(
+        new Paragraph({
+          text: "",
+          spacing: { after: 300 },
         })
       );
     });
+  });
 
+  console.log(`\n=== SUMMARY ===`);
+  console.log(`Total events processed: ${eventCounter}`);
+  console.log(`Unique events: ${processedEvents.size}`);
+  console.log("=== END DATALAYER DEBUG ===");
+
+  // If no events were processed, add a note
+  if (processedEvents.size === 0) {
+    console.log("No events processed, adding empty note");
     children.push(
       new Paragraph({
-        text: "",
-        spacing: { after: 200 },
+        children: [
+          new TextRun({
+            text: "No metrics found in the selected KPIs for datalayer configuration.",
+            italics: true,
+            size: 16,
+            color: "666666",
+          }),
+        ],
+        spacing: { before: 200 },
       })
     );
-  });
+  }
 
   const doc = new Document({
     styles: {
@@ -3385,7 +3888,8 @@ const generateDatalayerDoc = async (
           },
           run: {
             font: "Courier New",
-            size: 20,
+            size: 18,
+            color: "000080",
           },
         },
       ],
@@ -3400,112 +3904,17 @@ const generateTechSpec = async (
   data: PreviewKpiData[],
   projectName: string
 ): Promise<Blob> => {
-  const techSpecSections = [
-    {
-      title: "1. On Form Load",
-      code: [
-        's.pageName = <"Form page loaded">',
-        's.events = "event40";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "2. On Internal Campaign Click",
-      code: [
-        's.pageName = <"Internal Campaign Clicks">',
-        's.events = "event20";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-        's.eVar20 = "<Internal Campaign Category>";',
-      ],
-    },
-    {
-      title: "3. On Search Keyword",
-      code: [
-        's.pageName = <"Search Keyword">',
-        's.events = "event21";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-        's.eVar21 = "<Internal Campaign Title>";',
-      ],
-    },
-    {
-      title: "4. On Field Focus",
-      code: [
-        's.pageName = <"First interaction in form">',
-        's.events = "event41";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "5. On Successful Form Completion",
-      code: [
-        's.pageName = <"User completed the form">',
-        's.events = "event42";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "6. On Successful Step Form Completion",
-      code: [
-        's.pageName = <"Form Steps Completed">',
-        's.events = "event43";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "7. On Form Abandonment",
-      code: [
-        's.pageName = <"Exited without completion">',
-        's.events = "event44";',
-        's.eVar44 = "<Field Abandonment>";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "8. On Form Completion Time",
-      code: [
-        's.pageName = <"Time taken for current step ">',
-        's.events = "event45";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-    {
-      title: "9. On Form Validation Error",
-      code: [
-        's.pageName = <"Error shown on field">',
-        's.events = "event46";',
-        's.eVar47 = "<Validation Error Name with Field Name>";',
-        's.eVar41 = "<Form Name>";',
-        's.eVar42 = "<Form Category>";',
-        's.eVar43 = "<Application Status>";',
-      ],
-    },
-  ];
-
   const children: Paragraph[] = [
     new Paragraph({
       text: `Adobe Analytics Tech Spec`,
       heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: projectName,
       heading: HeadingLevel.HEADING_1,
       spacing: { after: 200 },
+      alignment: AlignmentType.CENTER,
     }),
     new Paragraph({
       text: "_".repeat(80),
@@ -3513,22 +3922,158 @@ const generateTechSpec = async (
     }),
   ];
 
-  techSpecSections.forEach((section) => {
-    children.push(
-      new Paragraph({
-        text: section.title,
-        heading: HeadingLevel.HEADING_2,
-        spacing: { before: 300, after: 150 },
-      })
-    );
-    section.code.forEach((line) => {
+  // --- DYNAMIC: Generate sections for each KPI/Metric/Dimension ---
+  data.forEach((kpiData, idx) => {
+    // children.push(
+    //   new Paragraph({
+    //     text: `${idx + 1}. ${kpiData.kpiName}`,
+    //     heading: HeadingLevel.HEADING_2,
+    //     spacing: { before: 300, after: 150 },
+    //   })
+    // );
+
+    // Metrics section
+    if (kpiData.metrics && kpiData.metrics.length > 0) {
+      kpiData.metrics.forEach((metric, metricIdx) => {
+        children.push(
+          new Paragraph({
+            text: `${idx + 1}.${metricIdx + 1} ${metric.metric_name}`,
+            heading: HeadingLevel.HEADING_3,
+            spacing: { before: 200, after: 100 },
+          })
+        );
+
+        // Add metric implementation code
+        // children.push(
+        //   new Paragraph({
+        //     children: [
+        //       new TextRun({
+        //         text: `s.linkTrackEvents = "${metric.metric_name}";`,
+        //         font: "Courier New",
+        //         size: 20
+        //       })
+        //     ],
+        //     spacing: { after: 100 },
+        //   })
+        // );
+
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `s.events = "event${metric.metric_id}";`,
+                font: "Courier New",
+                size: 20,
+              }),
+            ],
+            spacing: { after: 100 },
+          })
+        );
+
+        // Add events for this metric
+        // if (metric.events && metric.events.length > 0) {
+        //   metric.events.forEach((event) => {
+        //     children.push(
+        //       new Paragraph({
+        //         children: [
+        //           new TextRun({
+        //             text: `s.tl(this, 'o', '${event.name}');`,
+        //             font: "Courier New",
+        //             size: 20
+        //           })
+        //         ],
+        //         spacing: { after: 50 },
+        //       })
+        //     );
+        //   });
+        // }
+
+        // Add dimensions for this metric (eVars)
+        if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+          kpiData.dimensions.forEach((dimension) => {
+            if (dimension.evars && dimension.evars.length > 0) {
+              dimension.evars.forEach((evar) => {
+                children.push(
+                  new Paragraph({
+                    children: [
+                      new TextRun({
+                        text: `s.eVar${evar.id} = "<${dimension.dimension_name}>";`,
+                        font: "Courier New",
+                        size: 20,
+                      }),
+                    ],
+                    spacing: { after: 50 },
+                  })
+                );
+              });
+            }
+          });
+        }
+
+        // Add blank line after each metric section
+        children.push(
+          new Paragraph({
+            text: "",
+            spacing: { after: 200 },
+          })
+        );
+      });
+    }
+
+    // Dimensions section (if you want separate dimension sections)
+    if (kpiData.dimensions && kpiData.dimensions.length > 0) {
       children.push(
         new Paragraph({
-          children: [new TextRun({ text: line })],
-          style: "code",
+          text: `${idx + 1}.${
+            (kpiData.metrics?.length || 0) + 1
+          } Dimensions & Context`,
+          heading: HeadingLevel.HEADING_3,
+          spacing: { before: 200, after: 100 },
         })
       );
-    });
+
+      kpiData.dimensions.forEach((dimension) => {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `${dimension.dimension_name}`,
+                font: "Courier New",
+                size: 20,
+                italics: true,
+              }),
+            ],
+            spacing: { after: 50 },
+          })
+        );
+
+        // Add eVars for this dimension
+        if (dimension.evars && dimension.evars.length > 0) {
+          dimension.evars.forEach((evar) => {
+            children.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `s.eVar${evar.id} = "<${evar.name}>";`,
+                    font: "Courier New",
+                    size: 20,
+                  }),
+                ],
+                spacing: { after: 50 },
+              })
+            );
+          });
+        }
+      });
+
+      // Add blank line after dimensions section
+      children.push(
+        new Paragraph({
+          text: "",
+          spacing: { after: 200 },
+        })
+      );
+    }
   });
 
   const doc = new Document({
@@ -3553,6 +4098,223 @@ const generateTechSpec = async (
   });
 
   return await Packer.toBlob(doc);
+};
+
+// Helper functions for JSON generation
+const generateDatalayerJson = (data: PreviewKpiData[]) => {
+  const datalayerEvents: any[] = [];
+  const processedEvents = new Set<string>();
+
+  // Helper function to convert metric name to camelCase event name
+  const toCamelCase = (str: string): string => {
+    if (!str || typeof str !== "string") return "customEvent";
+    return str
+      .toLowerCase()
+      .replace(/[^a-zA-Z0-9\s]/g, "")
+      .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+      .replace(/^\w/, (char) => char.toLowerCase());
+  };
+
+  // Helper function to detect context wrapper from dimensions
+  const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = ""): string => {
+    if (!dimensions || dimensions.length === 0) return "data";
+
+    const dimensionText = dimensions.map(d => d.dimension_name?.toLowerCase() || "").join(" ");
+    const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${kpiCategoryName?.toLowerCase() || ""}`;
+
+    if (allText.includes("form") || allText.includes("field") || allText.includes("submit") || 
+        allText.includes("application") || allText.includes("abandonment") || allText.includes("validation")) {
+      return "form";
+    }
+    if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
+        allText.includes("internal campaign")) {
+      return "campaign";
+    }
+    if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
+      return "search";
+    }
+    if (allText.includes("page") || allText.includes("content") || allText.includes("navigation")) {
+      return "page";
+    }
+    return "data";
+  };
+
+  // Helper function to build properties from dimensions
+  const buildProperties = (dimensions: any[]): Record<string, string> => {
+    const properties: Record<string, string> = {};
+    if (!dimensions || dimensions.length === 0) return properties;
+
+    dimensions.forEach((dimension) => {
+      if (dimension.dimension_name) {
+        const propertyKey = toCamelCase(dimension.dimension_name);
+        properties[propertyKey] = `<${dimension.dimension_name}>`;
+      }
+    });
+    return properties;
+  };
+
+  // Process each KPI data
+  data.forEach((kpiData) => {
+    if (!kpiData.metrics || kpiData.metrics.length === 0) return;
+
+    kpiData.metrics.forEach((metric) => {
+      if (!metric.metric_name) return;
+
+      const eventName = toCamelCase(metric.metric_name);
+      const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
+
+      if (processedEvents.has(eventKey)) return;
+      processedEvents.add(eventKey);
+
+      const contextWrapper = detectContextWrapper(
+        kpiData.dimensions || [], 
+        metric.metric_name, 
+        kpiData.kpiCategoryName
+      );
+      const properties = buildProperties(kpiData.dimensions || []);
+
+      const datalayerEvent: any = {
+        label: metric.metric_name,
+        event: eventName
+      };
+
+      // Add properties with appropriate context wrapper
+      if (Object.keys(properties).length > 0) {
+        if (contextWrapper === "form") {
+          datalayerEvent.form = properties;
+        } else if (contextWrapper === "campaign") {
+          datalayerEvent.CTA = properties;
+        } else if (contextWrapper === "search") {
+          datalayerEvent.search = properties;
+        } else if (contextWrapper === "page") {
+          datalayerEvent.pageInfo = properties;
+        } else {
+          Object.assign(datalayerEvent, properties);
+        }
+      }
+
+      datalayerEvents.push(datalayerEvent);
+    });
+  });
+
+  return datalayerEvents;
+};
+
+const generateExcelJson = (data: PreviewKpiData[]) => {
+  const excelData: any[] = [];
+  const processedItems = new Set<string>();
+
+  data.forEach((kpiData) => {
+    if (!kpiData.metrics || kpiData.metrics.length === 0) return;
+
+    kpiData.metrics.forEach((metric) => {
+      if (!metric.metric_name) return;
+
+      // Process each dimension for this metric
+      if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+        kpiData.dimensions.forEach((dimension) => {
+          if (!dimension.dimension_name) return;
+
+          const itemKey = `${kpiData.kpiId}-${metric.metric_id}-${dimension.dimension_id}`;
+          if (processedItems.has(itemKey)) return;
+          processedItems.add(itemKey);
+
+          // Generate event name in camelCase
+          const eventName = metric.metric_name
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, "")
+            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+            .replace(/^\w/, (char) => char.toLowerCase());
+
+          // Get eVar info
+          const firstEVar = dimension.evars && dimension.evars.length > 0 ? dimension.evars[0] : null;
+          const evarId = firstEVar ? firstEVar.id : "";
+          const evarName = `eVar${evarId}`;
+
+          // Get event info  
+          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const eventId = firstEvent ? firstEvent.id : "";
+          const eventCode = `event${eventId}`;
+
+          const excelRow = {
+            "Goal": kpiData.goalName || "",
+            "KPI Category": kpiData.kpiCategoryName || "",
+            "KPI": kpiData.kpiName || "",
+            "Metrics": metric.metric_name || "",
+            "Dimensions": dimension.dimension_name || "",
+            "Evar": evarName,
+            "Adobe Analytics Name": dimension.dimension_name || "",
+            "Allocation": "Most Recent (Last)",
+            "Expiration": "Visit", 
+            "Type": "Text String",
+            "Status": "Enabled",
+            "Event": eventCode,
+            "Name": metric.metric_name || "",
+            "Type.1": "Counter",
+            "Visibility": "Visible Everywhere",
+            "Unique Event Recording": "Always Record Event",
+            "Tech Spec Trigger": `On ${metric.metric_name}`,
+            "Tech Spec Metric": `s.events="${eventCode}"`,
+            "Tech Spec Dimension": `s.${evarName}`,
+            "Datalayer Trigger": metric.metric_name || "",
+            "Datalayer event name": eventName,
+            "Datalayer path": `${dimension.dimension_name?.toLowerCase().replace(/\s+/g, ".")}.${dimension.dimension_name?.toLowerCase().replace(/\s+/g, "")}`,
+            "Event Scope": "Multiple",
+            "Event Trigger Type": "Page Load"
+          };
+
+          excelData.push(excelRow);
+        });
+      } else {
+        // Handle metrics without dimensions
+        const itemKey = `${kpiData.kpiId}-${metric.metric_id}-no-dimension`;
+        if (!processedItems.has(itemKey)) {
+          processedItems.add(itemKey);
+
+          const eventName = metric.metric_name
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, "")
+            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+            .replace(/^\w/, (char) => char.toLowerCase());
+
+          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const eventId = firstEvent ? firstEvent.id : "";
+          const eventCode = `event${eventId}`;
+
+          const excelRow = {
+            "Goal": kpiData.goalName || "",
+            "KPI Category": kpiData.kpiCategoryName || "",
+            "KPI": kpiData.kpiName || "",
+            "Metrics": metric.metric_name || "",
+            "Dimensions": null,
+            "Evar": null,
+            "Adobe Analytics Name": null,
+            "Allocation": null,
+            "Expiration": null,
+            "Type": null,
+            "Status": null,
+            "Event": eventCode,
+            "Name": metric.metric_name || "",
+            "Type.1": "Counter",
+            "Visibility": "Visible Everywhere",
+            "Unique Event Recording": "Always Record Event",
+            "Tech Spec Trigger": `On ${metric.metric_name}`,
+            "Tech Spec Metric": `s.events="${eventCode}"`,
+            "Tech Spec Dimension": null,
+            "Datalayer Trigger": metric.metric_name || "",
+            "Datalayer event name": eventName,
+            "Datalayer path": null,
+            "Event Scope": "Multiple",
+            "Event Trigger Type": "Page Load"
+          };
+
+          excelData.push(excelRow);
+        }
+      }
+    });
+  });
+
+  return excelData;
 };
 
 function getExportFileName(projectName: string) {

@@ -91,12 +91,61 @@ class AutotagService:
     def __init__(self):
         self.base_url = "https://reactor.adobe.io"
         self.ims_url = "https://ims-na1.adobelogin.com"
+    
+    def _get_config_data(self, xdr_config: Dict[str, Any]) -> Dict[str, Any]:
+        """Helper method to extract config data from nested structure"""
+        if not xdr_config:
+            logger.warning("Empty XDR config provided")
+            return {}
+        
+        logger.info(f"XDR config keys: {list(xdr_config.keys()) if xdr_config else 'None'}")
+        
+        # Check if config has a nested structure with 'details'
+        if 'details' in xdr_config and xdr_config['details'] is not None:
+            logger.info("Found nested structure with 'details' key")
+            details_data = xdr_config['details']
+            logger.info(f"Details keys: {list(details_data.keys()) if details_data else 'None'}")
+            
+            # If details has goals, use it
+            if 'goals' in details_data and details_data['goals']:
+                logger.info(f"Found {len(details_data['goals'])} goals in details")
+                return details_data
+            else:
+                logger.info("No goals found in details, checking root level")
+        
+        # Check if config has goals directly at root level
+        if 'goals' in xdr_config and xdr_config['goals']:
+            logger.info(f"Found {len(xdr_config['goals'])} goals at root level")
+            return xdr_config
+        
+        # If neither structure is found, return the original config
+        logger.warning("No standard structure found, returning original config")
+        return xdr_config
         
     def generate_property_name(self, xdr_config: Dict[str, Any]) -> str:
         """Generate property name using naming convention: 01|domain|platform"""
-        domain = xdr_config.get("project_domain", "unknown.com").replace("www.", "")
-        platform = xdr_config.get("project_platform", "web")
-        return f"01|{domain}|{platform}"
+        if not xdr_config:
+            logger.warning("Empty XDR config provided, using default values")
+            return "01|unknown.com|web"
+            
+        config_data = self._get_config_data(xdr_config)
+        if not config_data:
+            logger.warning("No config data found, using default values")
+            return "01|unknown.com|web"
+            
+        domain = config_data.get("project_domain", "unknown.com")
+        if domain:
+            domain = domain.replace("www.", "")
+        else:
+            domain = "unknown.com"
+            
+        platform = config_data.get("project_platform", "web")
+        if not platform:
+            platform = "web"
+            
+        property_name = f"01|{domain}|{platform}"
+        logger.info(f"Generated property name: {property_name}")
+        return property_name
     
     def generate_data_element_name(self, dimension_name: str, evar_scope: str, counter: int) -> str:
         """Generate data element name: auto-increment|event_scope|dimension_name"""
@@ -116,27 +165,60 @@ class AutotagService:
         elements = []
         counter = 1
         
-        for goal in xdr_config.get('goals', []):
-            for kpi_category in goal.get('kpi_categories', []):
-                for kpi in kpi_category.get('kpis', []):
-                    for dimension in kpi.get('dimensions', []):
+        config_data = self._get_config_data(xdr_config)
+        if not config_data:
+            logger.warning("No config data found for data elements extraction")
+            return elements
+        
+        logger.info(f"Config data keys: {list(config_data.keys()) if config_data else 'None'}")
+        goals = config_data.get('goals', [])
+        logger.info(f"Found {len(goals)} goals in config")
+        
+        for goal_idx, goal in enumerate(goals):
+            logger.info(f"Processing goal {goal_idx + 1}: {goal.get('goal_name', 'Unnamed')}")
+            kpi_categories = goal.get('kpi_categories', [])
+            logger.info(f"  Found {len(kpi_categories)} KPI categories in goal {goal_idx + 1}")
+            
+            for category_idx, kpi_category in enumerate(kpi_categories):
+                logger.info(f"  Processing KPI category {category_idx + 1}")
+                kpis = kpi_category.get('kpis', [])
+                logger.info(f"    Found {len(kpis)} KPIs in category {category_idx + 1}")
+                
+                for kpi_idx, kpi in enumerate(kpis):
+                    logger.info(f"    Processing KPI {kpi_idx + 1}: {kpi.get('kpi_name', 'Unnamed')}")
+                    dimensions = kpi.get('dimensions', [])
+                    logger.info(f"      Found {len(dimensions)} dimensions in KPI {kpi_idx + 1}")
+                    
+                    for dimension_idx, dimension in enumerate(dimensions):
                         dimension_name = dimension.get('dimension_name')
+                        logger.info(f"      Processing dimension {dimension_idx + 1}: {dimension_name}")
                         evars = dimension.get('evars', [])
+                        logger.info(f"        Found {len(evars)} eVars in dimension {dimension_idx + 1}")
                         
-                        for evar in evars:
+                        for evar_idx, evar in enumerate(evars):
+                            logger.info(f"        Processing eVar {evar_idx + 1}: {evar.get('evar_name', 'Unnamed')}")
+                            
                             # Extract evar scope from events if available, default to Global
                             evar_scope = "Global"
                             
                             # Check if there are metrics with events to get scope
-                            for metric in kpi.get('metrics', []):
-                                for event in metric.get('events', []):
+                            metrics = kpi.get('metrics', [])
+                            logger.info(f"        Found {len(metrics)} metrics in KPI {kpi_idx + 1}")
+                            
+                            for metric in metrics:
+                                events = metric.get('events', [])
+                                logger.info(f"          Found {len(events)} events in metric {metric.get('metric_name', 'Unnamed')}")
+                                
+                                for event in events:
                                     if event.get('event_scope'):
                                         evar_scope = event.get('event_scope')
+                                        logger.info(f"          Using event scope: {evar_scope}")
                                         break
                                 if evar_scope != "Global":
                                     break
                             
                             data_layer_paths = evar.get('data_layer_path', ["form.name"])
+                            logger.info(f"        Data layer paths: {data_layer_paths}")
                             
                             for path in data_layer_paths:
                                 element_name = self.generate_data_element_name(dimension_name, evar_scope, counter)
@@ -154,7 +236,9 @@ class AutotagService:
                                     "settings": json.dumps({"path": path})
                                 })
                                 counter += 1
+                                logger.info(f"        Created data element: {element_name}")
         
+        logger.info(f"Extracted {len(elements)} data elements from XDR config")
         return elements
     
     def extract_rules(self, xdr_config: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -162,17 +246,43 @@ class AutotagService:
         rules = []
         counter = 1
         
-        for goal in xdr_config.get('goals', []):
-            for kpi_category in goal.get('kpi_categories', []):
-                for kpi in kpi_category.get('kpis', []):
-                    for metric in kpi.get('metrics', []):
+        config_data = self._get_config_data(xdr_config)
+        if not config_data:
+            logger.warning("No config data found for rules extraction")
+            return rules
+        
+        logger.info(f"Config data keys for rules: {list(config_data.keys()) if config_data else 'None'}")
+        goals = config_data.get('goals', [])
+        logger.info(f"Found {len(goals)} goals for rules extraction")
+        
+        for goal_idx, goal in enumerate(goals):
+            logger.info(f"Processing goal {goal_idx + 1} for rules: {goal.get('goal_name', 'Unnamed')}")
+            kpi_categories = goal.get('kpi_categories', [])
+            logger.info(f"  Found {len(kpi_categories)} KPI categories in goal {goal_idx + 1}")
+            
+            for category_idx, kpi_category in enumerate(kpi_categories):
+                logger.info(f"  Processing KPI category {category_idx + 1} for rules")
+                kpis = kpi_category.get('kpis', [])
+                logger.info(f"    Found {len(kpis)} KPIs in category {category_idx + 1}")
+                
+                for kpi_idx, kpi in enumerate(kpis):
+                    logger.info(f"    Processing KPI {kpi_idx + 1} for rules: {kpi.get('kpi_name', 'Unnamed')}")
+                    metrics = kpi.get('metrics', [])
+                    logger.info(f"      Found {len(metrics)} metrics in KPI {kpi_idx + 1}")
+                    
+                    for metric_idx, metric in enumerate(metrics):
                         metric_name = metric.get('metric_name', 'Unnamed')
+                        logger.info(f"      Processing metric {metric_idx + 1}: {metric_name}")
                         events = metric.get('events', [])
+                        logger.info(f"        Found {len(events)} events in metric {metric_idx + 1}")
                         
-                        for event in events:
+                        for event_idx, event in enumerate(events):
+                            logger.info(f"        Processing event {event_idx + 1}: {event.get('event_name', 'Unnamed')}")
                             event_scope = event.get('event_scope', 'Global')
                             trigger_type = event.get('event_trigger_type', 'Pageload')
                             event_name = event.get('event_name', 'event1')
+                            
+                            logger.info(f"          Event scope: {event_scope}, trigger type: {trigger_type}, event name: {event_name}")
                             
                             rule_name = self.generate_rule_name(event_scope, trigger_type, metric_name, counter)
                             
@@ -197,8 +307,14 @@ class AutotagService:
                             
                             # Get associated dimensions and eVars for this metric/event
                             associated_evars = []
-                            for dimension in kpi.get('dimensions', []):
-                                for evar in dimension.get('evars', []):
+                            dimensions = kpi.get('dimensions', [])
+                            logger.info(f"          Found {len(dimensions)} dimensions for associated eVars")
+                            
+                            for dimension in dimensions:
+                                evars = dimension.get('evars', [])
+                                logger.info(f"            Found {len(evars)} eVars in dimension {dimension.get('dimension_name', 'Unnamed')}")
+                                
+                                for evar in evars:
                                     associated_evars.append({
                                         "name": evar.get('evar_name', 'eVar1'),
                                         "dimension_name": dimension.get('dimension_name', ''),
@@ -221,7 +337,9 @@ class AutotagService:
                                 "event_id": event.get('event_id')
                             })
                             counter += 1
+                            logger.info(f"          Created rule: {rule_name}")
         
+        logger.info(f"Extracted {len(rules)} rules from XDR config")
         return rules
 
     async def authenticate(self, credentials: AdobeCredentials) -> str:
@@ -268,13 +386,47 @@ class AutotagService:
             }
         }
         
+        # Log the request details for debugging
+        logger.info(f"Creating property: {property_name} for domain: {domain}")
+        logger.info(f"Company ID: {credentials.company_id}")
+        logger.info(f"IMS Org: {credentials.ims_org}")
+        logger.info(f"API Key: {credentials.api_key[:10]}...")
+        
         async with httpx.AsyncClient() as client:
-            response = await client.post(url, json=payload, headers=headers)
-            
-            if response.status_code not in [200, 201]:
-                raise HTTPException(status_code=400, detail=f"Property creation failed: {response.text}")
-            
-            return response.json()
+            try:
+                response = await client.post(url, json=payload, headers=headers)
+                
+                logger.info(f"Property creation response status: {response.status_code}")
+                
+                if response.status_code not in [200, 201]:
+                    error_detail = response.text
+                    logger.error(f"Property creation failed with status {response.status_code}: {error_detail}")
+                    
+                    # Provide more specific error messages
+                    if response.status_code == 401:
+                        raise HTTPException(status_code=401, detail="Authentication failed. Please check your credentials.")
+                    elif response.status_code == 403:
+                        raise HTTPException(status_code=403, detail="Access denied. Please check your permissions.")
+                    elif response.status_code == 404:
+                        raise HTTPException(status_code=404, detail=f"Company ID '{credentials.company_id}' not found.")
+                    elif response.status_code == 409:
+                        raise HTTPException(status_code=409, detail=f"Property '{property_name}' already exists.")
+                    else:
+                        raise HTTPException(status_code=400, detail=f"Property creation failed: {error_detail}")
+                
+                result = response.json()
+                logger.info(f"✅ Property created successfully: {result.get('data', {}).get('id', 'unknown')}")
+                return result
+                
+            except httpx.TimeoutException:
+                logger.error("Property creation request timed out")
+                raise HTTPException(status_code=408, detail="Property creation request timed out")
+            except httpx.RequestError as e:
+                logger.error(f"Network error during property creation: {str(e)}")
+                raise HTTPException(status_code=500, detail=f"Network error: {str(e)}")
+            except Exception as e:
+                logger.error(f"Unexpected error during property creation: {str(e)}")
+                raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
     
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
                               property_id: str) -> List[Dict[str, Any]]:
@@ -1037,22 +1189,24 @@ def validate_xdr_structure(xdr_config: Dict[str, Any]) -> List[str]:
     """Validate XDR structure and return issues"""
     issues = []
     
+    config_data = autotag_service._get_config_data(xdr_config)
+    
     # Check required fields
-    if not xdr_config.get('project_title'):
+    if not config_data.get('project_title'):
         issues.append("Missing project_title")
     
-    if not xdr_config.get('project_domain'):
+    if not config_data.get('project_domain'):
         issues.append("Missing project_domain")
     
-    if not xdr_config.get('project_platform'):
+    if not config_data.get('project_platform'):
         issues.append("Missing project_platform")
     
-    if not xdr_config.get('goals'):
+    if not config_data.get('goals'):
         issues.append("Missing goals array")
         return issues
     
     # Check goals structure
-    for goal_idx, goal in enumerate(xdr_config.get('goals', [])):
+    for goal_idx, goal in enumerate(config_data.get('goals', [])):
         if not goal.get('kpi_categories'):
             issues.append(f"Goal {goal_idx + 1}: Missing kpi_categories")
             continue
@@ -1124,6 +1278,11 @@ async def execute_implementation(implementation_id: str, request: Implementation
     progress.status = StepStatus.RUNNING
     
     try:
+        # Log the incoming request data for debugging
+        logger.info(f"Starting implementation {implementation_id}")
+        logger.info(f"XDR config keys: {list(request.xdr_config.keys()) if request.xdr_config else 'None'}")
+        logger.info(f"XDR config sample: {str(request.xdr_config)[:200]}...")
+        
         # Step 1: Authentication
         await update_step_status(implementation_id, 0, StepStatus.RUNNING)
         access_token = await autotag_service.authenticate(request.credentials)
@@ -1132,7 +1291,19 @@ async def execute_implementation(implementation_id: str, request: Implementation
         # Step 2: Create Property
         await update_step_status(implementation_id, 1, StepStatus.RUNNING)
         property_name = autotag_service.generate_property_name(request.xdr_config)
-        domain = request.xdr_config.get("project_domain", "demo.xerago.com").replace("www.", "")
+        
+        # Handle nested structure for domain access
+        config_data = autotag_service._get_config_data(request.xdr_config)
+        logger.info(f"Config data keys: {list(config_data.keys()) if config_data else 'None'}")
+        
+        domain = config_data.get("project_domain", "demo.xerago.com")
+        if domain:
+            domain = domain.replace("www.", "")
+        else:
+            domain = "demo.xerago.com"
+        
+        logger.info(f"Using domain: {domain}")
+        
         property_result = await autotag_service.create_property(access_token, request.credentials, property_name, domain)
         property_id = property_result["data"]["id"]
         await update_step_status(implementation_id, 1, StepStatus.COMPLETED, property_result)
@@ -1226,12 +1397,13 @@ async def execute_implementation(implementation_id: str, request: Implementation
             "environment_details": environment_details
         })
         
-        # Generate environment details including head tag scripts
-        environment_details = autotag_service.generate_environment_details(environments_result, property_id)
-        
         # Mark as completed
         progress.status = StepStatus.COMPLETED
         progress.completed_at = datetime.now()
+        
+        # Handle nested structure for platform access
+        config_data = autotag_service._get_config_data(request.xdr_config)
+        
         progress.results = {
             "property_id": property_id,
             "property_name": property_name,
@@ -1245,7 +1417,7 @@ async def execute_implementation(implementation_id: str, request: Implementation
             "environment_ids": {env["stage"]: env["id"] for env in environment_details["environments"]},
             "head_tag_scripts": environment_details["head_tag_scripts"],
             "domain": domain,
-            "platform": request.xdr_config.get("project_platform", "web"),
+            "platform": config_data.get("project_platform", "web"),
             "extension_ids": extension_ids
         }
         

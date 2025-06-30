@@ -1,24 +1,67 @@
+#!/usr/bin/env python3
+"""
+Main application with Windows compatibility built-in.
+Clean and optimized version.
+"""
+
+import sys
+import platform
 import os
-from fastapi import FastAPI, Depends
+
+# CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
+if platform.system() == "Windows":
+    import asyncio
+    if sys.version_info >= (3, 8):
+        try:
+            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+            print("✅ Windows event loop policy set successfully")
+        except AttributeError:
+            print("⚠️ Windows event loop policy not available, using default")
+
+# Set environment
+if not os.getenv("ENVIRONMENT"):
+    os.environ["ENVIRONMENT"] = "development"
+
+from fastapi import FastAPI, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session
+
+# Import database and routers
 from database import get_db, engine, create_db_and_tables
 from routers import base_routes, mapping_routes, autotag_routes
+
 # Try to import adobe_aep_routes
 try:
     from routers import adobe_aep_routes
     adobe_router_available = True
 except ImportError:
     adobe_router_available = False
+
 from admin import setup_admin
 from models import *
-# Explicitly import AutotagDB to ensure it's loaded for table creation
 from models import AutotagDB
 
-# Create FastAPI app instance
+# Import analytics service
+analytics_available = False
+analytics_error = None
+
+try:
+    from analytics_service import (
+        AnalyticsTestRequest, start_analytics_test, get_job_status, 
+        get_job_results, download_results, cleanup_job, 
+        get_job_logs, stream_job_logs, job_status, job_results, job_logs
+    )
+    analytics_available = True
+    print("✅ Analytics service imported successfully")
+except ImportError as e:
+    analytics_available = False
+    analytics_error = str(e)
+    print(f"⚠️ Analytics service import failed: {e}")
+
+# Create FastAPI app
 app = FastAPI(
-    title="Project Management API with Adobe AEP Integration",
-    description="A comprehensive project management system with KPI tracking, analytics, and Adobe AEP integration",
+    title="Project Management API with Adobe AEP & Analytics Integration",
+    description="A comprehensive project management system with KPI tracking, analytics, Adobe AEP integration, and Adobe Analytics testing",
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc"
@@ -27,108 +70,227 @@ app = FastAPI(
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, specify actual origins
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Create database tables on startup
+# Startup event
 @app.on_event("startup")
 async def startup_event():
-    """Initialize database and sample data on application startup."""
     try:
-        # Create all database tables
         print("🔧 Creating database tables...")
         create_db_and_tables()
         print("✅ Database tables created successfully!")
         
-        # Initialize sample data
         print("📊 Initializing sample data...")
         db = next(get_db())
         base_routes.init_sample_data(db)
         print("✅ Sample data initialized successfully!")
         
-        print("🚀 Application startup completed!")
-        
     except Exception as e:
         print(f"❌ Error during startup: {str(e)}")
-        # Don't crash the app, but log the error
-        import traceback
-        traceback.print_exc()
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    """Cleanup on application shutdown."""
     print("🛑 Application shutting down...")
 
-# Setup SQLAdmin
+# Setup admin
 admin = setup_admin(app)
 
-# Include API routers
+# Include routers
 app.include_router(base_routes.router)
 app.include_router(mapping_routes.router)
 app.include_router(autotag_routes.router)
 
-# Include Adobe AEP router if available
 if adobe_router_available:
     app.include_router(adobe_aep_routes.router)
-    print("✅ Adobe AEP Router included successfully at /api/adobe")
+    print("✅ Adobe AEP Router included successfully")
 
-# Try to mount Adobe AEP app if dependencies are available
+# Add analytics endpoints if available
+if analytics_available:
+    @app.post("/api/v1/analytics/test", tags=["📊 Analytics Testing"])
+    async def analytics_test_endpoint(request: AnalyticsTestRequest, background_tasks: BackgroundTasks):
+        """🚀 Start Adobe Analytics testing for a website"""
+        return await start_analytics_test(request, background_tasks)
+    
+    @app.get("/api/v1/analytics/status/{job_id}", tags=["📊 Analytics Testing"])
+    async def analytics_status_endpoint(job_id: str):
+        """📋 Check the status of a running analytics test job"""
+        return await get_job_status(job_id)
+    
+    @app.get("/api/v1/analytics/results/{job_id}", tags=["📊 Analytics Testing"])
+    async def analytics_results_endpoint(job_id: str):
+        """📈 Get the results of a completed analytics test job"""
+        return await get_job_results(job_id)
+        
+    @app.get("/api/v1/analytics/results/{job_id}/download", tags=["📊 Analytics Testing"])
+    async def analytics_download_endpoint(job_id: str):
+        """📥 Download results as JSON files"""
+        return await download_results(job_id)
+        
+    @app.delete("/api/v1/analytics/cleanup/{job_id}", tags=["📊 Analytics Testing"])
+    async def analytics_cleanup_endpoint(job_id: str):
+        """🗑️ Clean up job data to free memory"""
+        return await cleanup_job(job_id)
+        
+    @app.get("/api/v1/analytics/logs/{job_id}", tags=["📊 Analytics Testing"])
+    async def analytics_logs_endpoint(job_id: str, limit: int = 100):
+        """📝 Get logs for a specific job"""
+        return await get_job_logs(job_id, limit)
+        
+    @app.get("/api/v1/analytics/logs/{job_id}/stream", tags=["📊 Analytics Testing"])
+    async def analytics_stream_endpoint(job_id: str):
+        """🔄 Stream logs in real-time using Server-Sent Events (SSE)"""
+        return await stream_job_logs(job_id)
+    
+    @app.get("/api/v1/analytics/debug", tags=["📊 Analytics Testing"])
+    async def analytics_debug_endpoint():
+        """🔧 Debug Analytics Service Configuration"""
+        import asyncio
+        debug_info = {
+            "system_info": {
+                "python_version": sys.version,
+                "platform": platform.platform(),
+                "environment": os.getenv("ENVIRONMENT", "development"),
+            },
+            "asyncio_info": {
+                "event_loop_policy": str(asyncio.get_event_loop_policy().__class__.__name__),
+                "current_loop": str(type(asyncio.get_event_loop()).__name__),
+                "platform_system": platform.system()
+            },
+            "dependencies": {},
+            "current_jobs": {
+                "active_jobs": len(job_status),
+                "job_results": len(job_results),
+                "job_logs": len(job_logs)
+            }
+        }
+        
+        # Check dependencies
+        try:
+            from playwright.async_api import async_playwright
+            debug_info["dependencies"]["playwright"] = "✅ Available"
+        except ImportError as e:
+            debug_info["dependencies"]["playwright"] = f"❌ Missing: {str(e)}"
+        
+        try:
+            from xrapper_module import xrapper
+            debug_info["dependencies"]["xrapper_module"] = "✅ Available"
+        except ImportError as e:
+            debug_info["dependencies"]["xrapper_module"] = f"❌ Missing: {str(e)}"
+        
+        return debug_info
+
+    @app.get("/api/v1/analytics/test-windows", tags=["📊 Analytics Testing"])
+    async def analytics_test_windows_endpoint():
+        """🧪 Test Windows Compatibility"""
+        import asyncio
+        test_results = {
+            "platform": platform.system(),
+            "python_version": platform.python_version(),
+            "event_loop_policy": str(asyncio.get_event_loop_policy().__class__.__name__),
+            "tests": {}
+        }
+        
+        # Test basic asyncio
+        try:
+            await asyncio.sleep(0.1)
+            test_results["tests"]["asyncio_basic"] = "✅ Working"
+        except Exception as e:
+            test_results["tests"]["asyncio_basic"] = f"❌ Failed: {str(e)}"
+        
+        # Test playwright import
+        try:
+            from playwright.async_api import async_playwright
+            test_results["tests"]["playwright_import"] = "✅ Working"
+        except Exception as e:
+            test_results["tests"]["playwright_import"] = f"❌ Failed: {str(e)}"
+            return test_results
+        
+        # Test playwright initialization
+        try:
+            async with async_playwright() as p:
+                browsers = ["chromium", "firefox", "webkit"]
+                available_browsers = []
+                for browser_name in browsers:
+                    try:
+                        getattr(p, browser_name)
+                        available_browsers.append(browser_name)
+                    except Exception:
+                        continue
+                
+                test_results["tests"]["playwright_init"] = f"✅ Working - Available browsers: {available_browsers}"
+                
+        except Exception as e:
+            test_results["tests"]["playwright_init"] = f"❌ Failed: {str(e)}"
+            if "NotImplementedError" in str(e):
+                test_results["tests"]["playwright_init"] += " - Windows subprocess issue detected"
+        
+        return test_results
+
+    @app.get("/api/v1/analytics/info", tags=["📊 Analytics Testing"])
+    async def analytics_info_endpoint():
+        """ℹ️ Get information about Analytics Testing Service"""
+        return {
+            "service": "Adobe Analytics Testing Service",
+            "version": "1.0.0",
+            "description": "Automated testing service for Adobe Analytics implementations",
+            "capabilities": [
+                "Form interaction testing",
+                "Button click validation", 
+                "Adobe Data Layer validation",
+                "Page load event checking",
+                "Real-time job monitoring",
+                "Background processing"
+            ],
+            "endpoints": {
+                "start_test": "/api/v1/analytics/test",
+                "check_status": "/api/v1/analytics/status/{job_id}",
+                "get_results": "/api/v1/analytics/results/{job_id}",
+                "download_results": "/api/v1/analytics/results/{job_id}/download",
+                "get_logs": "/api/v1/analytics/logs/{job_id}",
+                "stream_logs": "/api/v1/analytics/logs/{job_id}/stream",
+                "cleanup": "/api/v1/analytics/cleanup/{job_id}",
+                "debug": "/api/v1/analytics/debug",
+                "test_windows": "/api/v1/analytics/test-windows",
+                "info": "/api/v1/analytics/info"
+            }
+        }
+    
+    print("✅ Analytics endpoints included successfully")
+
+# Try to mount Adobe AEP app
 try:
     from app import app as adobe_app
     app.mount("/adobe", adobe_app)
     adobe_status = "active"
-    adobe_message = "Adobe AEP integration active at /adobe"
-    print("✅ Adobe AEP Integration mounted successfully at /adobe")
+    print("✅ Adobe AEP Integration mounted successfully")
 except ImportError as e:
     adobe_status = "disabled"
-    adobe_message = f"Adobe AEP integration disabled - missing dependency: {str(e)}"
     print(f"⚠️ Adobe AEP Integration disabled: {str(e)}")
-    print("💡 To enable: pip install aiofiles")
+
+# Set analytics status
+analytics_status = "active" if analytics_available else "disabled"
 
 # Root endpoint
 @app.get("/", tags=["Root"])
 def read_root():
     """Root endpoint with API information."""
     return {
-        "message": "Welcome to Project Management API with Adobe AEP Integration",
+        "message": "Welcome to Project Management API with Adobe AEP & Analytics Integration",
         "version": "1.0.0",
         "docs": "/docs",
         "admin": "/admin", 
         "adobe_aep": "/adobe" if adobe_status == "active" else None,
-        "adobe_docs": "/adobe/docs" if adobe_status == "active" else None,
         "adobe_api": "/api/adobe",
+        "analytics": "/api/v1/analytics" if analytics_status == "active" else None,
+        "analytics_info": "/api/v1/analytics/info" if analytics_status == "active" else None,
         "status": "running",
         "integrations": {
-            "adobe_aep_standalone": {
-                "status": adobe_status,
-                "base_path": "/adobe" if adobe_status == "active" else None,
-                "description": "Adobe Experience Platform Launch Property and Extension Management (Standalone App)",
-                "message": adobe_message
-            },
-            "adobe_aep_integrated": {
-                "status": "active",
-                "base_path": "/api/adobe",
-                "description": "Integrated Adobe AEP API using Autotag Configuration Management",
-                "endpoints": {
-                    "dynamic_auth": "/api/adobe/auth/token/dynamic",
-                    "workflow": "/api/adobe/workflow/property-with-extensions",
-                    "properties": "/api/adobe/properties",
-                    "extensions": "/api/adobe/extensions/templates",
-                    "auth_autotag": "/api/adobe/auth/token/{autotag_id}",
-                    "health": "/api/adobe/health"
-                },
-                "features": [
-                    "Dynamic OAuth Token Management with Client Parameters",
-                    "Property Creation with Autotag Configs",
-                    "Extension Management with Templates",
-                    "Flexible Authentication (Autotag + Dynamic)",
-                    "Workflow Automation",
-                    "Comprehensive Logging"
-                ]
-            }
+            "adobe_aep": {"status": adobe_status},
+            "analytics_testing": {"status": analytics_status}
         }
     }
 
@@ -140,71 +302,53 @@ def health_check():
         "status": "healthy",
         "database": "connected",
         "adobe_aep_integration": adobe_status,
-        "timestamp": "2025-05-26",
+        "analytics_service": analytics_status,
         "services": {
             "project_management": "healthy",
             "adobe_aep": adobe_status, 
+            "analytics_testing": analytics_status,
             "database": "connected",
             "admin_panel": "active"
         }
     }
 
-# API information endpoint
-@app.get("/api/info", tags=["Info"])
-def api_info():
-    """Get API information and available endpoints."""
-    base_endpoints = {
-        "projects": "/api/projects",
-        "goals": "/api/goals", 
-        "kpis": "/api/kpis",
-        "users": "/api/users",
-        "autotag": "/api/autotag",
-        "adobe_aep_api": "/api/adobe",
-        "admin": "/admin",
-        "docs": "/docs"
-    }
-    
-    if adobe_status == "active":
-        base_endpoints.update({
-            "adobe_aep": "/adobe",
-            "adobe_docs": "/adobe/docs"
-        })
-    
-    adobe_features = [
-        "Property Creation and Management",
-        "Extension Management (Adobe Analytics, Data Layer, etc.)",
-        "OAuth Token Management", 
-        "Automated Workflows",
-        "Batch Processing with Retry Logic",
-        "Enhanced Logging and Response Tracking"
-    ] if adobe_status == "active" else ["Adobe AEP integration available after installing dependencies"]
-    
-    # Always include the integrated Adobe API features
-    adobe_features.extend([
-        "Integrated Adobe AEP API at /api/adobe",
-        "Autotag Configuration Management",
-        "Property and Extension Creation", 
-        "Token Management with Autotag Credentials"
-    ])
-    
-    return {
-        "title": "Project Management API with Adobe AEP Integration",
-        "description": "Comprehensive project management with KPI tracking and Adobe AEP integration",
-        "version": "1.0.0",
-        "features": [
-            "Project Management",
-            "KPI Tracking", 
-            "Goal Management",
-            "Analytics Integration",
-            "User Management",
-            "Relationship Mapping",
-            "Autotag Configuration"
-        ] + (["Adobe AEP Property Management", "Adobe Launch Extension Management"] if adobe_status == "active" else []),
-        "endpoints": base_endpoints,
-        "adobe_aep_features": adobe_features,
-        "adobe_integration_status": adobe_status
-    }
-
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True, reload_dirs=["./"], log_level="info") 
+    
+    print("🚀 Starting Project Management API with integrations...")
+    print(f"🖥️  Platform: {platform.system()}")
+    print(f"🐍 Python: {platform.python_version()}")
+    print(f"📊 Adobe AEP Integration: {adobe_status}")
+    print(f"🔍 Analytics Service: {analytics_status}")
+    
+    if platform.system() == "Windows":
+        import asyncio
+        print(f"🔄 Event Loop Policy: {asyncio.get_event_loop_policy().__class__.__name__}")
+    
+    print("🌐 Server: http://localhost:8000")
+    print("📚 API Docs: http://localhost:8000/docs")
+    print("⚙️ Admin Panel: http://localhost:8000/admin")
+    
+    if analytics_status == "active":
+        print("🧪 Analytics: http://localhost:8000/api/v1/analytics/info")
+    
+    # Smart reload logic
+    use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
+    
+    if not use_reload and platform.system() == "Windows":
+        print("ℹ️  Reload disabled on Windows for Playwright compatibility")
+        
+    try:
+        uvicorn.run(
+            "main:app", 
+            host="0.0.0.0", 
+            port=8000, 
+            reload=use_reload,
+            reload_dirs=["./"] if use_reload else None,
+            log_level="info"
+        )
+    except KeyboardInterrupt:
+        print("\n🛑 Server stopped by user")
+    except Exception as e:
+        print(f"❌ Server failed to start: {e}")
+        sys.exit(1)
