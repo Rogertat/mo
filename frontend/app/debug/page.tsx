@@ -4,15 +4,63 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { API_CONFIG } from "@/lib/api-config";
 
 export default function DebugPage() {
   const [sessionData, setSessionData] = useState<Record<string, any>>({});
   const [localData, setLocalData] = useState<Record<string, any>>({});
   const [activeTab, setActiveTab] = useState("session");
+  const [debugInfo, setDebugInfo] = useState<any>({});
 
   useEffect(() => {
     loadStorageData();
+    loadDebugInfo();
   }, []);
+
+  const loadDebugInfo = () => {
+    if (typeof window !== 'undefined') {
+      setDebugInfo({
+        apiBaseUrl: API_CONFIG.BASE_URL,
+        windowLocation: window.location.href,
+        hostname: window.location.hostname,
+        protocol: window.location.protocol,
+        port: window.location.port,
+        nodeEnv: process.env.NODE_ENV,
+        nextPublicApiUrl: process.env.NEXT_PUBLIC_API_URL,
+        isLocalhost: window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1',
+        timestamp: new Date().toISOString()
+      });
+    }
+  };
+
+  const testApiConnection = async () => {
+    if (typeof window === 'undefined') return;
+    
+    try {
+      console.log('🧪 Testing API connection...');
+      const response = await fetch(`${API_CONFIG.BASE_URL}/health`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+      
+      console.log(`📡 Health check response: ${response.status} ${response.statusText}`);
+      
+      if (response.ok) {
+        const data = await response.json();
+        console.log('✅ API connection successful:', data);
+        alert('✅ API connection successful!');
+      } else {
+        console.error('❌ API connection failed:', response.status, response.statusText);
+        alert(`❌ API connection failed: ${response.status} ${response.statusText}`);
+      }
+    } catch (error) {
+      console.error('❌ API connection error:', error);
+      alert(`❌ API connection error: ${error}`);
+    }
+  };
 
   const loadStorageData = () => {
     // Get session storage data
@@ -78,11 +126,95 @@ export default function DebugPage() {
   };
 
   return (
-    <div className="container mx-auto py-8">
-      <h1 className="text-3xl font-bold mb-6">Storage Debug Page</h1>
+    <div className="container mx-auto py-8 space-y-6">
+      <h1 className="text-3xl font-bold mb-6">Debug Page</h1>
+      
+      <Card className="w-full">
+        <CardHeader>
+          <CardTitle>API Debug Information</CardTitle>
+          <CardDescription>
+            Debug information for API configuration and environment
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <strong>Environment:</strong>
+              <Badge variant={debugInfo.nodeEnv === 'development' ? 'default' : 'secondary'}>
+                {debugInfo.nodeEnv}
+              </Badge>
+            </div>
+            
+            <div>
+              <strong>Client Side:</strong>
+              <Badge variant="default">✅ Yes</Badge>
+            </div>
+            
+            <div className="col-span-2">
+              <strong>API Base URL:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
+                {debugInfo.apiBaseUrl}
+              </code>
+            </div>
+            
+            <div className="col-span-2">
+              <strong>Current Page URL:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs break-all">
+                {debugInfo.windowLocation}
+              </code>
+            </div>
+            
+            <div>
+              <strong>Hostname:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
+                {debugInfo.hostname}
+              </code>
+            </div>
+            
+            <div>
+              <strong>Protocol:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
+                {debugInfo.protocol}
+              </code>
+            </div>
+            
+            <div>
+              <strong>Is Localhost:</strong>
+              <Badge variant={debugInfo.isLocalhost ? 'default' : 'secondary'}>
+                {debugInfo.isLocalhost ? 'Yes' : 'No'}
+              </Badge>
+            </div>
+            
+            <div>
+              <strong>Port:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
+                {debugInfo.port || 'default'}
+              </code>
+            </div>
+            
+            <div className="col-span-2">
+              <strong>NEXT_PUBLIC_API_URL:</strong>
+              <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
+                {debugInfo.nextPublicApiUrl || 'Not set'}
+              </code>
+            </div>
+          </div>
+          
+          <div className="pt-4 border-t">
+            <Button onClick={testApiConnection} variant="outline" className="w-full">
+              🧪 Test API Connection
+            </Button>
+          </div>
+          
+          <div className="text-xs text-gray-500">
+            <strong>Generated at:</strong> {debugInfo.timestamp}
+          </div>
+        </CardContent>
+      </Card>
+      
       <div className="mb-4">
         <Button onClick={loadStorageData} className="mr-2">
-          Refresh Data
+          Refresh Storage Data
         </Button>
       </div>
 

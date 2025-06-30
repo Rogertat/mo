@@ -93,6 +93,12 @@ export default function AutoTagProcessPage() {
   const monitorImplementation = async () => {
     if (!implementationId) return;
     
+    // Ensure this only runs on the client side
+    if (typeof window === 'undefined') {
+      console.warn('Monitoring attempted on server side, skipping...');
+      return;
+    }
+    
     // Don't monitor if already completed or errored
     if (isCompleted || error) {
       return;
@@ -193,20 +199,32 @@ export default function AutoTagProcessPage() {
 
   // Start monitoring if we have an implementation ID
   useEffect(() => {
+    // Ensure this only runs on the client side
+    if (typeof window === 'undefined') {
+      return;
+    }
+    
     if (implementationId && !isCompleted && !error) {
+      console.log('🔍 Starting client-side monitoring for implementation:', implementationId);
       addLog('INFO', `🔍 Monitoring implementation: ${implementationId}`);
+      
+      // Start initial monitoring
       monitorImplementation();
       
       // Set up polling every 3 seconds
       const interval = setInterval(() => {
         if (isCompleted || error) {
+          console.log('🛑 Stopping monitoring interval');
           clearInterval(interval);
         } else {
           monitorImplementation();
         }
       }, 3000);
       
-      return () => clearInterval(interval);
+      return () => {
+        console.log('🧹 Cleaning up monitoring interval');
+        clearInterval(interval);
+      };
     }
   }, [implementationId, isCompleted, error]);
 

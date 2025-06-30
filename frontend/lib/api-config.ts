@@ -1,7 +1,31 @@
 // API configuration and base URL
+const getBaseUrl = (): string => {
+  // Always prioritize the environment variable
+  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  
+  if (envApiUrl) {
+    return envApiUrl;
+  }
+  
+  // Only run fallback detection on client side
+  if (typeof window === 'undefined') {
+    // Server-side: return default fallback
+    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+  }
+  
+  // Client-side fallback: detect from current hostname
+  const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  
+  if (isLocalhost) {
+    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+  } else {
+    // Production fallback: same server, port 8000
+    return `${window.location.protocol}//${window.location.hostname}:8000`;
+  }
+};
+
 export const API_CONFIG = {
-  BASE_URL: process.env.NEXT_PUBLIC_API_URL,
-  //||(process.env.NODE_ENV === 'development'  ? 'http://127.0.0.1:8000' : 'https://devxelera-api.xerago.com/api'),
+  BASE_URL: getBaseUrl(),
   TIMEOUT: 10000,
   HEADERS: {
     'Content-Type': 'application/json',
@@ -34,7 +58,14 @@ export class ApiClient {
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
+    // Ensure this only runs on the client side
+    if (typeof window === 'undefined') {
+      throw new ApiError('API calls are not available on the server side', 0);
+    }
+    
     const url = `${API_CONFIG.BASE_URL}${endpoint}`;
+    
+    console.log(`🌐 Making API request to: ${url}`);
     
     const config: RequestInit = {
       headers: {
@@ -47,10 +78,12 @@ export class ApiClient {
     try {
       const response = await fetch(url, config);
       
+      console.log(`📡 API Response: ${response.status} ${response.statusText}`);
+      
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new ApiError(
-          errorData.message || `HTTP error! status: ${response.status}`,
+          errorData.detail || errorData.message || `HTTP error! status: ${response.status}`,
           response.status,
           errorData
         );
@@ -58,6 +91,8 @@ export class ApiClient {
 
       return await response.json();
     } catch (error) {
+      console.error('❌ API Request failed:', error);
+      
       if (error instanceof ApiError) {
         throw error;
       }
