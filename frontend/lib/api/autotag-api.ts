@@ -157,23 +157,13 @@ export async function getImplementationStatus(implementationId: string): Promise
   const maxRetries = 3;
   const baseDelay = 2000; // 2 seconds
   let retryCount = 0;
-  let totalAttempts = 0;
-  const maxTotalAttempts = 10; // Prevent infinite loops
 
   const tryGetStatus = async (): Promise<ImplementationStatus> => {
-    totalAttempts++;
-    
-    // Safety check to prevent infinite loops
-    if (totalAttempts > maxTotalAttempts) {
-      console.error(`❌ Maximum total attempts (${maxTotalAttempts}) exceeded for implementation ${implementationId}`);
-      throw new Error(`Maximum monitoring attempts exceeded. Please refresh the page.`);
-    }
-    
     try {
-      console.log(`🔍 Checking implementation status for: ${implementationId} (Attempt ${retryCount + 1}/${maxRetries + 1}, Total: ${totalAttempts})`);
+      console.log(`🔍 Checking implementation status for: ${implementationId} (Attempt ${retryCount + 1}/${maxRetries + 1})`);
       
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000); // Reduced to 15 second timeout
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
       
       const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
         method: 'GET',
@@ -184,39 +174,18 @@ export async function getImplementationStatus(implementationId: string): Promise
       });
 
       clearTimeout(timeoutId);
-      console.log("🔍 Implementation Status Response:", response.status, response.statusText);
+      console.log("🔍 Implementation Status Response:", response);
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         
-        // If implementation not found, check cached data first before failing
+        // If implementation not found, don't retry
         if (response.status === 404) {
-          console.warn(`Implementation ${implementationId} not found on server, checking cache...`);
-          
-          // Try to recover from session storage
-          const lastStatusStr = sessionStorage.getItem('last_implementation_status');
-          if (lastStatusStr) {
-            const lastStatus = JSON.parse(lastStatusStr);
-            const lastUpdated = new Date(lastStatus.lastUpdated);
-            const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-            
-            // Use cached status if it's less than 10 minutes old and matches the implementation ID
-            if (lastUpdated > tenMinutesAgo && lastStatus.implementation_id === implementationId) {
-              console.log('📦 Using cached implementation status (less than 10 minutes old)');
-              return lastStatus;
-            }
-          }
-          
-          throw new Error(errorData.detail || 'Implementation not found and no valid cache available');
+          throw new Error(errorData.detail || 'Implementation not found');
         }
         
-        // For server errors (5xx), allow retry
-        if (response.status >= 500) {
-          throw new Error(`Server error: ${response.status} ${response.statusText}`);
-        }
-        
-        // For client errors (4xx other than 404), don't retry
-        throw new Error(errorData.detail || `Client error: ${response.status} ${response.statusText}`);
+        // For other errors, throw with details
+        throw new Error(errorData.detail || `Failed to get implementation status: ${response.status} ${response.statusText}`);
       }
 
       const status: ImplementationStatus = await response.json();
@@ -228,9 +197,6 @@ export async function getImplementationStatus(implementationId: string): Promise
         completed: status.completed_at ? new Date(status.completed_at).toLocaleString() : 'Not completed'
       });
 
-      // Reset retry count on successful response
-      retryCount = 0;
-
       // Store implementation status in session storage for recovery
       sessionStorage.setItem('last_implementation_status', JSON.stringify({
         ...status,
@@ -239,35 +205,34 @@ export async function getImplementationStatus(implementationId: string): Promise
       
       return status;
     } catch (error) {
-      console.error('❌ Error getting implementation status:', error);
-      
-      // Handle timeout or network errors - only retry these
+      // Handle timeout or network errors
       if (error instanceof Error && 
           (error.name === 'AbortError' || 
            error.name === 'TimeoutError' || 
            error.message.includes('network') || 
-           error.message.includes('fetch') ||
-           error.message.includes('Server error'))) {
+           error.message.includes('failed to fetch'))) {
         
         if (retryCount < maxRetries) {
           retryCount++;
-          const delay = Math.min(baseDelay * Math.pow(2, retryCount - 1), 10000); // Cap at 10 seconds
+          const delay = baseDelay * retryCount; // Exponential backoff
           console.log(`⚠️ Request failed, retrying in ${delay/1000} seconds... (Attempt ${retryCount + 1}/${maxRetries + 1})`);
           await new Promise(resolve => setTimeout(resolve, delay));
           return tryGetStatus();
         }
       }
       
-      // If all retries failed or it's a non-retryable error, check cache one more time
+      // For 404 or other errors, try to recover from session storage
+      console.error('❌ Error getting implementation status:', error);
       const lastStatusStr = sessionStorage.getItem('last_implementation_status');
+      
       if (lastStatusStr) {
         const lastStatus = JSON.parse(lastStatusStr);
         const lastUpdated = new Date(lastStatus.lastUpdated);
-        const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
         
-        // Use cached status if it's less than 15 minutes old and matches the implementation ID
-        if (lastUpdated > fifteenMinutesAgo && lastStatus.implementation_id === implementationId) {
-          console.log('📦 Falling back to cached implementation status');
+        // Only use cached status if it's less than 5 minutes old
+        if (lastUpdated > fiveMinutesAgo) {
+          console.log('📦 Recovered last known status from session storage (less than 5 minutes old)');
           return lastStatus;
         }
       }
