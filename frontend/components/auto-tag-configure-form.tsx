@@ -20,7 +20,8 @@ import { API_CONFIG } from "@/lib/api-config";
 import { 
   getAutotagByProject, 
   updateConfigDirect, 
-  triggerDynamicImplementation 
+  triggerDynamicImplementation,
+  prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
 
 // Interface for Adobe IMS OAuth response
@@ -108,6 +109,51 @@ export function AutoTagConfigureForm({
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
+
+  // Initialize form and clean up old data
+  useEffect(() => {
+    const initializeForm = async () => {
+      try {
+        setLoading(true);
+        
+        // Clean up old data and prepare for new project
+        await prepareNewAutotagProject(projectId);
+        
+        // Load any existing configuration
+        const existingConfig = await getAutotagByProject(projectId);
+        if (existingConfig) {
+          // Load the most recent configuration if it exists
+          const latestConfig = existingConfig.configurations[0];
+          if (latestConfig) {
+            const schemaDetails = JSON.parse(latestConfig.auto_tag_schema_details || '{}');
+            setClientId(schemaDetails.client_id || '');
+            setClientSecret(schemaDetails.client_secret || '');
+            setScope(schemaDetails.scope || defaultScope);
+            setOrganizationId(schemaDetails.organization_id || '');
+            setCompanyId(schemaDetails.company_id || '');
+            
+            // Store loaded data in session
+            sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
+            sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
+            sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
+            sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
+            sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
+          }
+        }
+      } catch (error) {
+        console.error('Error initializing form:', error);
+        toast({
+          title: "Error",
+          description: "Failed to initialize form. Please try again.",
+          variant: "destructive",
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initializeForm();
+  }, [projectId]);
 
   useEffect(() => {
     const fetchProject = async () => {
@@ -263,27 +309,7 @@ export function AutoTagConfigureForm({
 
   // Clear session data
   const clearSessionData = () => {
-    const keys = [
-      'autotag_complete_session_data',
-      'autotag_step1_clientId',
-      'autotag_step1_clientSecret',
-      'autotag_step1_scope',
-      'autotag_step1_organizationId',
-      'autotag_step1_companyId',
-      'autotag_step1_token',
-      'autotag_property_id',
-      'autotag_report_suite_dev',
-      'autotag_report_suite_staging',
-      'autotag_report_suite_prod',
-      'autotag_project_id',
-      'autotag_config_id',
-      'autotag_access_token',
-      'autotag_client_id',
-      'autotag_organization_id',
-      'autotag_company_id'
-    ];
-    
-    keys.forEach(key => sessionStorage.removeItem(key));
+    clearAutotagSessionData();
     toast({
       title: "Session Data Cleared",
       description: "All autotag session data has been cleared",

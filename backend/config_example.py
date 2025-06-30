@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2025-06-29T15:07:35.240661
+# Generated on: 2025-06-30T07:37:50.631745
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 168,
-    "created_date": "2025-06-29T15:07:35.235Z",
-    "updated_date": "2025-06-29T15:07:35.235Z",
-    "project_title": "Punjabi Bank",
-    "project_domain": "www.pnbindia.in",
+    "project_id": 149,
+    "created_date": "2025-06-30T07:37:50.617Z",
+    "updated_date": "2025-06-30T07:37:50.617Z",
+    "project_title": "Korenbank",
+    "project_domain": "www.korenbank.com",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -16,105 +16,110 @@ SAMPLE_XDR_CONFIG = {
                 "goal_name": "Maximize the percentage of visitors who complete desired actions, driving revenue growth and customer acquisition",
                 "kpi_categories": [
                     {
+                        "kpi_category_id": 2,
+                        "kpi_category_name": "Conversion",
                         "kpis": [
                             {
                                 "kpi_id": 9,
+                                "kpi_name": "Conversion Rate",
                                 "metrics": [
                                     {
+                                        "metric_id": 10,
+                                        "metric_name": "Form Loaded",
                                         "events": [
                                             {
                                                 "event_id": 1,
                                                 "event_name": "event40",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 10,
-                                        "metric_name": "Form Loaded"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 11,
+                                        "metric_name": "Form Started",
                                         "events": [
                                             {
                                                 "event_id": 2,
                                                 "event_name": "event41",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Non-Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 11,
-                                        "metric_name": "Form Started"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 12,
+                                        "metric_name": "Form Completed",
                                         "events": [
                                             {
                                                 "event_id": 3,
                                                 "event_name": "event42",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 12,
-                                        "metric_name": "Form Completed"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 13,
+                                        "metric_name": "Form Steps Completed",
                                         "events": [
                                             {
                                                 "event_id": 4,
                                                 "event_name": "event43",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Non-Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 13,
-                                        "metric_name": "Form Steps Completed"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 14,
+                                        "metric_name": "Abandonment",
                                         "events": [
                                             {
                                                 "event_id": 5,
                                                 "event_name": "event44",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 14,
-                                        "metric_name": "Abandonment"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 15,
+                                        "metric_name": "Form Completion Time",
                                         "events": [
                                             {
                                                 "event_id": 6,
                                                 "event_name": "event45",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 15,
-                                        "metric_name": "Form Completion Time"
+                                        ]
                                     },
                                     {
+                                        "metric_id": 16,
+                                        "metric_name": "Validation Errors",
                                         "events": [
                                             {
                                                 "event_id": 7,
                                                 "event_name": "event46",
-                                                "event_scope": "Multiple",
                                                 "event_details": null,
-                                                "event_trigger_type": "Page Load"
+                                                "event_scope": "Global",
+                                                "event_trigger_type": "Pageload"
                                             }
-                                        ],
-                                        "metric_id": 16,
-                                        "metric_name": "Validation Errors"
+                                        ]
                                     }
                                 ],
-                                "kpi_name": "Conversion Rate",
                                 "dimensions": [
                                     {
+                                        "dimension_id": 6,
+                                        "dimension_name": "Form Name",
+                                        "dimension_details": null,
                                         "evars": [
                                             {
                                                 "evar_id": 1,
@@ -131,12 +136,12 @@ SAMPLE_XDR_CONFIG = {
                                                 "property_name": "prop49",
                                                 "property_details": null
                                             }
-                                        ],
-                                        "dimension_id": 6,
-                                        "dimension_name": "Form Name",
-                                        "dimension_details": null
+                                        ]
                                     },
                                     {
+                                        "dimension_id": 7,
+                                        "dimension_name": "Form Category",
+                                        "dimension_details": null,
                                         "evars": [
                                             {
                                                 "evar_id": 2,
@@ -153,12 +158,12 @@ SAMPLE_XDR_CONFIG = {
                                                 "property_name": "prop50",
                                                 "property_details": null
                                             }
-                                        ],
-                                        "dimension_id": 7,
-                                        "dimension_name": "Form Category",
-                                        "dimension_details": null
+                                        ]
                                     },
                                     {
+                                        "dimension_id": 8,
+                                        "dimension_name": "Application Status",
+                                        "dimension_details": null,
                                         "evars": [
                                             {
                                                 "evar_id": 3,
@@ -175,20 +180,18 @@ SAMPLE_XDR_CONFIG = {
                                                 "property_name": "prop51",
                                                 "property_details": null
                                             }
-                                        ],
-                                        "dimension_id": 8,
-                                        "dimension_name": "Application Status",
-                                        "dimension_details": null
+                                        ]
                                     },
                                     {
+                                        "dimension_id": 9,
+                                        "dimension_name": "Field Abandonment",
+                                        "dimension_details": null,
                                         "evars": [
                                             {
                                                 "evar_id": 4,
                                                 "evar_name": "eVar44",
                                                 "evar_details": null,
-                                                "data_layer_path": [
-                                                    "form.name"
-                                                ]
+                                                "data_layer_path": []
                                             }
                                         ],
                                         "properties": [
@@ -197,20 +200,18 @@ SAMPLE_XDR_CONFIG = {
                                                 "property_name": "prop52",
                                                 "property_details": null
                                             }
-                                        ],
-                                        "dimension_id": 9,
-                                        "dimension_name": "Field Abandonment",
-                                        "dimension_details": null
+                                        ]
                                     },
                                     {
+                                        "dimension_id": 10,
+                                        "dimension_name": "Validation Error Name with Field Name",
+                                        "dimension_details": null,
                                         "evars": [
                                             {
                                                 "evar_id": 7,
                                                 "evar_name": "eVar47",
                                                 "evar_details": null,
-                                                "data_layer_path": [
-                                                    "form.name"
-                                                ]
+                                                "data_layer_path": []
                                             }
                                         ],
                                         "properties": [
@@ -219,24 +220,19 @@ SAMPLE_XDR_CONFIG = {
                                                 "property_name": "prop53",
                                                 "property_details": null
                                             }
-                                        ],
-                                        "dimension_id": 10,
-                                        "dimension_name": "Validation Error Name with Field Name",
-                                        "dimension_details": null
+                                        ]
                                     }
                                 ]
                             }
-                        ],
-                        "kpi_category_id": 2,
-                        "kpi_category_name": "Conversion"
+                        ]
                     }
                 ]
             }
         ],
-        "project_title": "Punjabi Bank",
-        "project_domain": "www.pnbindia.in",
-        "project_details": null,
-        "project_platform": "Web"
+        "project_title": "Korenbank",
+        "project_domain": "www.korenbank.com",
+        "project_platform": "Web",
+        "project_details": null
     },
     "goals": [],
     "project_details": null
