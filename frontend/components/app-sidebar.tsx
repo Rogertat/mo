@@ -31,26 +31,31 @@ const menuItems = [
     title: "Dashboard",
     url: "/",
     icon: Home,
+    matchPaths: ["/"] // Exact match for dashboard
   },
   {
     title: "XDR",
     url: "/xdr",
     icon: FileText,
+    matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
   },
   {
     title: "Auto-Tag",
     url: "/auto-tag",
     icon: Tag,
+    matchPaths: ["/auto-tag"] // Match auto-tag pages
   },
   {
     title: "Xrapper",
     url: "/xrapper",
     icon: TestTube,
+    matchPaths: ["/xrapper"] // Match xrapper pages
   },
   {
     title: "Settings",
     url: "http://10.100.21.224:8013/admin/login",
     icon: Settings,
+    matchPaths: [] // External link, no path matching
   },
 ]
 
@@ -75,6 +80,27 @@ export function AppSidebar() {
     }
   }, [])
 
+  // Function to check if a menu item should be active
+  const isMenuItemActive = (item: typeof menuItems[0]) => {
+    // For external links, don't highlight
+    if (item.url.startsWith('http')) {
+      return false
+    }
+
+    // For dashboard, exact match only
+    if (item.url === "/" && pathname === "/") {
+      return true
+    }
+
+    // For other items, check if pathname starts with any of the match paths
+    return item.matchPaths.some(matchPath => {
+      if (matchPath === "/") {
+        return pathname === "/" // Exact match for root
+      }
+      return pathname.startsWith(matchPath)
+    })
+  }
+
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
@@ -97,7 +123,7 @@ export function AppSidebar() {
                 <SidebarMenuItem key={item.title}>
                   <SidebarMenuButton
                     asChild
-                    isActive={pathname === item.url}
+                    isActive={isMenuItemActive(item)}
                     className="data-[active=true]:text-primary"
                   >
                     <Link 

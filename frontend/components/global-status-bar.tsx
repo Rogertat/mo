@@ -34,6 +34,9 @@ export function GlobalStatusBar() {
   const [isCollapsed, setIsCollapsed] = useState(false)
 
   const currentMainStepIndex = mainStepsConfig.findIndex((step) => step.key === currentMainStep)
+  const currentSubStepIndex = currentMainStepIndex >= 0 
+    ? mainStepsConfig[currentMainStepIndex].subSteps.findIndex((s) => s.key === currentSubStep)
+    : -1
 
   return (
     <div className="w-full bg-background border-b border-gray-200 py-4 px-8 shadow-sm">
@@ -59,18 +62,26 @@ export function GlobalStatusBar() {
                       {mainStep.name}
                     </span>
                     {mainStep.subSteps.map((subStep, subIndex) => {
-                      const isActiveSubStep = currentMainStep === mainStep.key && currentSubStep === subStep.key
+                      const isActiveSubStep = 
+                        currentMainStep === mainStep.key && 
+                        currentSubStep === subStep.key
+
+                      // A substep is completed if:
+                      // 1. We're on a later main step, OR
+                      // 2. We're on the same main step but a later substep
                       const isCompletedSubStep =
                         currentMainStepIndex > mainIndex ||
-                        (currentMainStepIndex === mainIndex &&
-                          subIndex < mainStepsConfig[mainIndex].subSteps.findIndex((s) => s.key === currentSubStep))
+                        (currentMainStepIndex === mainIndex && currentSubStepIndex > subIndex)
+
+                      // Only show as active/green if it's truly the current step or completed
+                      const shouldHighlight = isActiveSubStep || isCompletedSubStep
 
                       return (
                         <div
                           key={subStep.key}
                           className={cn(
-                            "flex items-center px-4 py-2 rounded-full text-sm whitespace-nowrap",
-                            isActiveSubStep || isCompletedSubStep
+                            "flex items-center px-4 py-2 rounded-full text-sm whitespace-nowrap transition-colors",
+                            shouldHighlight
                               ? "bg-green-600 text-white"
                               : "bg-gray-200 text-gray-700",
                           )}
