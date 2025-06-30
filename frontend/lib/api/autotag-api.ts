@@ -149,52 +149,98 @@ export function storeAutotagSessionData(data: any): void {
 }
 
 /**
- * Get implementation status from the backend
+ * Get implementation status from the backend with improved error handling and retries
  * @param implementationId The implementation ID to check
  * @returns Promise<ImplementationStatus>
  */
 export async function getImplementationStatus(implementationId: string): Promise<ImplementationStatus> {
-  try {
-    console.log("🔍 Checking implementation status for:", implementationId);
-    
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(10000) // 10 second timeout
-    });
+  const maxRetries = 3;
+  const baseDelay = 2000; // 2 seconds
+  let retryCount = 0;
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to get implementation status: ${response.status} ${response.statusText}`);
+  const tryGetStatus = async (): Promise<ImplementationStatus> => {
+    try {
+      console.log(`🔍 Checking implementation status for: ${implementationId} (Attempt ${retryCount + 1}/${maxRetries + 1})`);
+      
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+      
+      const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        
+        // If implementation not found, don't retry
+        if (response.status === 404) {
+          throw new Error(errorData.detail || 'Implementation not found');
+        }
+        
+        // For other errors, throw with details
+        throw new Error(errorData.detail || `Failed to get implementation status: ${response.status} ${response.statusText}`);
+      }
+
+      const status: ImplementationStatus = await response.json();
+      
+      console.log("📊 Implementation Status:", {
+        id: status.implementation_id,
+        status: status.status,
+        step: `${status.current_step}/${status.total_steps}`,
+        completed: status.completed_at ? new Date(status.completed_at).toLocaleString() : 'Not completed'
+      });
+
+      // Store implementation status in session storage for recovery
+      sessionStorage.setItem('last_implementation_status', JSON.stringify({
+        ...status,
+        lastUpdated: new Date().toISOString()
+      }));
+      
+      return status;
+    } catch (error) {
+      // Handle timeout or network errors
+      if (error instanceof Error && 
+          (error.name === 'AbortError' || 
+           error.name === 'TimeoutError' || 
+           error.message.includes('network') || 
+           error.message.includes('failed to fetch'))) {
+        
+        if (retryCount < maxRetries) {
+          retryCount++;
+          const delay = baseDelay * retryCount; // Exponential backoff
+          console.log(`⚠️ Request failed, retrying in ${delay/1000} seconds... (Attempt ${retryCount + 1}/${maxRetries + 1})`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+          return tryGetStatus();
+        }
+      }
+      
+      // For 404 or other errors, try to recover from session storage
+      console.error('❌ Error getting implementation status:', error);
+      const lastStatusStr = sessionStorage.getItem('last_implementation_status');
+      
+      if (lastStatusStr) {
+        const lastStatus = JSON.parse(lastStatusStr);
+        const lastUpdated = new Date(lastStatus.lastUpdated);
+        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+        
+        // Only use cached status if it's less than 5 minutes old
+        if (lastUpdated > fiveMinutesAgo) {
+          console.log('📦 Recovered last known status from session storage (less than 5 minutes old)');
+          return lastStatus;
+        }
+      }
+      
+      throw error;
     }
+  };
 
-    const status: ImplementationStatus = await response.json();
-    
-    console.log("📊 Implementation Status:", {
-      id: status.implementation_id,
-      status: status.status,
-      step: `${status.current_step}/${status.total_steps}`,
-      completed: status.completed_at ? new Date(status.completed_at).toLocaleString() : 'Not completed'
-    });
-
-    // Store implementation status in session storage for recovery
-    sessionStorage.setItem('last_implementation_status', JSON.stringify(status));
-    
-    return status;
-  } catch (error) {
-    console.error('❌ Error getting implementation status:', error);
-    
-    // Try to recover last known status from session storage
-    const lastStatus = sessionStorage.getItem('last_implementation_status');
-    if (lastStatus) {
-      console.log('📦 Recovered last known status from session storage');
-      return JSON.parse(lastStatus);
-    }
-    
-    throw error;
-  }
+  return tryGetStatus();
 }
 
 /**

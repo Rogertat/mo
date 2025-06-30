@@ -3,6 +3,8 @@ import urllib.parse
 import warnings
 import os
 from dotenv import load_dotenv
+import time
+from sqlalchemy.exc import OperationalError, DisconnectionError
 
 load_dotenv()
 
@@ -45,12 +47,15 @@ try:
         SQLALCHEMY_DATABASE_URL,
         echo=False,  # Set to True for SQL debugging
         pool_pre_ping=True,  # Verify connections before use
-        pool_recycle=300,  # Recycle connections every 5 minutes
-        pool_timeout=30,  # Wait up to 30 seconds for connection
-        max_overflow=10,  # Allow up to 10 overflow connections
+        pool_recycle=1800,  # Recycle connections every 30 minutes (increased from 5)
+        pool_timeout=60,  # Wait up to 60 seconds for connection (increased from 30)
+        pool_size=20,  # Set a fixed pool size
+        max_overflow=20,  # Allow up to 20 overflow connections (increased from 10)
         connect_args={
-            "connect_timeout": 10,  # Connection timeout
+            "connect_timeout": 30,  # Connection timeout increased
             "charset": "utf8mb4",   # Support full UTF-8
+            "read_timeout": 60,     # Read timeout in seconds
+            "write_timeout": 60,    # Write timeout in seconds
         }
     )
     print("✅ Database engine created successfully")
@@ -58,15 +63,32 @@ except Exception as e:
     print(f"❌ Error creating database engine: {str(e)}")
     raise
 
-# Dependency to get DB session
-def get_db():
-    """Get database session with proper error handling."""
-    try:
-        with Session(engine) as session:
-            yield session
-    except Exception as e:
-        print(f"❌ Database session error: {str(e)}")
-        raise
+def get_db_with_retry(max_retries=3, retry_delay=1):
+    """Get database session with retry mechanism."""
+    attempt = 0
+    last_error = None
+
+    while attempt < max_retries:
+        try:
+            with Session(engine) as session:
+                yield session
+                return
+        except (OperationalError, DisconnectionError) as e:
+            last_error = e
+            attempt += 1
+            if attempt < max_retries:
+                print(f"⚠️ Database connection attempt {attempt} failed. Retrying in {retry_delay} seconds...")
+                time.sleep(retry_delay)
+                retry_delay *= 2  # Exponential backoff
+            else:
+                print(f"❌ All database connection attempts failed: {str(e)}")
+                raise
+        except Exception as e:
+            print(f"❌ Unexpected database error: {str(e)}")
+            raise
+
+# Replace the old get_db with the new retry version
+get_db = get_db_with_retry
 
 # Function to create all tables
 def create_db_and_tables():
