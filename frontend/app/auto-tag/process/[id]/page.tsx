@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { CheckCircle, AlertTriangle, Clock, Play, RefreshCw } from "lucide-react"
+import { CheckCircle, AlertTriangle, Clock, Play, RefreshCw, Copy, ArrowLeft } from "lucide-react"
 import { toast } from "@/hooks/use-toast"
 import { getImplementationStatus } from "@/lib/api/autotag-api"
+import { Switch } from "@/components/ui/switch"
+import Link from "next/link"
 
 interface ProcessStatus {
   status: 'pending' | 'running' | 'completed' | 'error'
@@ -74,6 +76,7 @@ export default function AutoTagProcessPage() {
   const [isStarting, setIsStarting] = useState(false)
   const [isMonitoring, setIsMonitoring] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
+  const [isCompleted, setIsCompleted] = useState(false)
   const maxRetries = 3
 
   // Add log entry with timestamp
@@ -89,6 +92,11 @@ export default function AutoTagProcessPage() {
   // Monitor implementation progress
   const monitorImplementation = async () => {
     if (!implementationId) return;
+    
+    // Don't monitor if already completed or errored
+    if (isCompleted || error) {
+      return;
+    }
     
     setIsMonitoring(true);
     try {
@@ -142,7 +150,7 @@ export default function AutoTagProcessPage() {
         }
       });
       
-      // If completed, show results
+      // If completed, show results and stop monitoring
       if (status.status === 'completed' && status.results) {
         addLog('SUCCESS', '🎉 Auto-tag implementation completed successfully!');
         addLog('INFO', `📄 Property: ${status.results.property_name} (${status.results.property_id})`);
@@ -151,12 +159,16 @@ export default function AutoTagProcessPage() {
         addLog('INFO', `📝 Rules: ${status.results.rules_count} (including global rule)`);
         addLog('INFO', `🌍 Environments: ${status.results.environments_count}`);
         
-        // Add environment details
+        // Add environment details with report suite info
         if (status.results.environment_list) {
           status.results.environment_list.forEach((env: any) => {
-            addLog('INFO', `🌐 ${env.stage} environment: ${env.url}`);
+            addLog('INFO', `🌐 ${env.stage} environment: ${env.report_suite}`);
           });
         }
+        
+        setIsCompleted(true);
+        setIsMonitoring(false);
+        return;
       }
 
     } catch (error) {
@@ -181,13 +193,13 @@ export default function AutoTagProcessPage() {
 
   // Start monitoring if we have an implementation ID
   useEffect(() => {
-    if (implementationId) {
+    if (implementationId && !isCompleted && !error) {
       addLog('INFO', `🔍 Monitoring implementation: ${implementationId}`);
       monitorImplementation();
       
       // Set up polling every 3 seconds
       const interval = setInterval(() => {
-        if (implementationStatus?.status === 'completed' || implementationStatus?.status === 'error') {
+        if (isCompleted || error) {
           clearInterval(interval);
         } else {
           monitorImplementation();
@@ -196,7 +208,7 @@ export default function AutoTagProcessPage() {
       
       return () => clearInterval(interval);
     }
-  }, [implementationId]);
+  }, [implementationId, isCompleted, error]);
 
   // Initialize the process
   useEffect(() => {
@@ -259,183 +271,210 @@ export default function AutoTagProcessPage() {
       initializeProcess();
   }, [implementationId]);
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'completed':
-        return <CheckCircle className="h-5 w-5 text-green-500" />
-      case 'error':
-        return <AlertTriangle className="h-5 w-5 text-red-500" />
-      case 'running':
-        return <RefreshCw className="h-5 w-5 text-blue-500 animate-spin" />
-      default:
-        return <Clock className="h-5 w-5 text-gray-500" />
-    }
-  }
+  // Function to copy text to clipboard
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    toast({
+      title: "Copied to clipboard",
+      description: "The code has been copied to your clipboard.",
+    });
+  };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed':
-        return 'bg-green-100 text-green-800'
-      case 'error':
-        return 'bg-red-100 text-red-800'
-      case 'running':
-        return 'bg-blue-100 text-blue-800'
-      default:
-        return 'bg-gray-100 text-gray-800'
-    }
-  }
+  // Function to render success screen
+  const renderSuccessScreen = () => {
+    if (!implementationStatus?.results) return null;
+    const { data_elements_count, rules_count, environment_list } = implementationStatus.results;
+    const devEnvironment = environment_list?.find((env: any) => env.stage.toLowerCase() === 'development');
 
-  return (
-    <div className="container mx-auto py-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold">Auto-Tag Process</h1>
-          <p className="text-muted-foreground">
-            {implementationId ? 'Monitoring real implementation' : 'Simulated process'}
-          </p>
+    return (
+      <div className="flex flex-col items-center justify-center space-y-8 py-12">
+        <div className="flex flex-col items-center text-center space-y-4">
+          <CheckCircle className="h-16 w-16 text-green-500" />
+          <h2 className="text-2xl font-semibold text-green-500">Auto-Tag Successfully Deployed</h2>
+          <div className="text-gray-600">
+            <p>{data_elements_count} Data Elements Created</p>
+            <p>{rules_count} Rules Created</p>
+          </div>
         </div>
-        <div className="flex items-center space-x-2">
-          {implementationId && (
-            <Button
-              onClick={monitorImplementation}
-              disabled={isMonitoring}
-              variant="outline"
-            >
-              <RefreshCw className={`h-4 w-4 mr-2 ${isMonitoring ? 'animate-spin' : ''}`} />
-              {isMonitoring ? 'Refreshing...' : 'Refresh Status'}
-              </Button>
-          )}
+
+        <Card className="w-full max-w-2xl">
+          <CardHeader>
+            <CardTitle>Web Install Instructions</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-gray-600">Environment</span>
+                <span className="font-medium">Development</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-gray-600">Environment ID</span>
+                <div className="flex items-center gap-2">
+                  <code className="bg-gray-100 px-2 py-1 rounded">{devEnvironment?.id}</code>
+                  <Button variant="ghost" size="icon" onClick={() => copyToClipboard(devEnvironment?.id)}>
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span>Load Library Asynchronously</span>
+                <Switch />
+              </div>
+              <p className="text-sm text-gray-500">Paste this code inside the &lt;head&gt; tag of your document.</p>
+              <div className="relative">
+                <pre className="bg-gray-100 p-4 rounded-lg overflow-x-auto">
+                  <code>{devEnvironment?.embed_code}</code>
+                </pre>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="absolute top-2 right-2"
+                  onClick={() => copyToClipboard(devEnvironment?.embed_code)}
+                >
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-sm text-gray-600">
+                After installing the embed code and deploying your changes, you can validate your implementation using the
+                Adobe Experience Cloud Debugger extension.
+              </p>
+              <div className="flex gap-2">
+                <Link href="https://chrome.google.com/webstore/detail/adobe-experience-cloud-deb/ocdmogmohccmeicdhlhhgepeaijenapj" target="_blank" className="text-blue-600 hover:underline">
+                  Chrome Extension
+                </Link>
+                <Link href="https://addons.mozilla.org/en-US/firefox/addon/adobe-experience-platform-dbg/" target="_blank" className="text-blue-600 hover:underline">
+                  Firefox Extension
+                </Link>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <div className="flex gap-4">
+          <Button asChild variant="outline">
+            <Link href={`/auto-tag`}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Auto-Tag
+            </Link>
+          </Button>
+          <Button onClick={() => window.location.reload()}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Rerun Auto-Tag
+          </Button>
         </div>
       </div>
+    );
+  };
 
-      {/* Status Overview */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center space-x-2">
-            {getStatusIcon(status.status)}
-            <span>Process Status</span>
-          </CardTitle>
-          <CardDescription>
-            Current progress of the auto-tag implementation
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Overall Progress</span>
-            <Badge className={getStatusColor(status.status)}>
-              {status.status.toUpperCase()}
-            </Badge>
-          </div>
-          <Progress value={status.progress} className="w-full" />
-          <div className="text-sm text-muted-foreground">
-            {status.progress}% complete
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Implementation Steps */}
-      {implementationStatus && (
+  // Function to render process screen
+  const renderProcessScreen = () => {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
           <CardHeader>
-            <CardTitle>Implementation Steps</CardTitle>
-            <CardDescription>
-              Detailed progress of each implementation step
-            </CardDescription>
+            <CardTitle>Auto-Tag Log Data</CardTitle>
+            <CardDescription>Real-time output from the Auto-Tag configuration process.</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-4">
-              {implementationStatus.steps.map((step, index) => (
-                <div key={step.id} className="flex items-center space-x-3">
-                  <div className="flex-shrink-0">
-                    {getStatusIcon(step.status)}
-            </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium">{step.name}</p>
-                    <p className="text-sm text-muted-foreground">{step.description}</p>
-                    {step.error && (
-                      <p className="text-sm text-red-600 mt-1">{step.error}</p>
-                    )}
-                  </div>
-                  <Badge className={getStatusColor(step.status)}>
-                    {step.status.toUpperCase()}
-                  </Badge>
+            <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
+              {logs.map((log, index) => (
+                <div key={index} className="whitespace-pre-wrap">
+                  <span className="text-gray-500">[{new Date(log.timestamp).toLocaleTimeString()}]</span>{" "}
+                  <span className={`font-semibold ${
+                    log.level === "ERROR" ? "text-red-600" :
+                    log.level === "WARNING" ? "text-yellow-600" :
+                    log.level === "SUCCESS" ? "text-green-600" :
+                    "text-blue-600"
+                  }`}>
+                    {log.level}:
+                  </span>{" "}
+                  {log.message}
                 </div>
               ))}
             </div>
           </CardContent>
         </Card>
-      )}
 
-      {/* Process Steps */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Process Steps</CardTitle>
-          <CardDescription>
-            High-level process steps
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="flex items-center space-x-3">
-              <CheckCircle className={`h-5 w-5 ${status.steps.property_created ? 'text-green-500' : 'text-gray-300'}`} />
-              <span className="text-sm">Property Created</span>
-            </div>
-            <div className="flex items-center space-x-3">
-              <CheckCircle className={`h-5 w-5 ${status.steps.extension_created ? 'text-green-500' : 'text-gray-300'}`} />
-              <span className="text-sm">Extensions Created</span>
-            </div>
-            <div className="flex items-center space-x-3">
-              <CheckCircle className={`h-5 w-5 ${status.steps.data_element_created ? 'text-green-500' : 'text-gray-300'}`} />
-              <span className="text-sm">Data Elements Created</span>
-            </div>
-            <div className="flex items-center space-x-3">
-              <CheckCircle className={`h-5 w-5 ${status.steps.rules_created ? 'text-green-500' : 'text-gray-300'}`} />
-              <span className="text-sm">Rules Created</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Error Display */}
-      {error && (
-        <Alert>
-          <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Logs */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Process Logs</CardTitle>
-          <CardDescription>
-            Detailed logs of the implementation process
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
-            {logs.map((log, index) => (
-              <div key={index} className="flex items-start space-x-2 text-sm">
-                <span className="text-muted-foreground min-w-[100px]">
-                  {new Date(log.timestamp).toLocaleTimeString()}
-                </span>
-                <span className={`font-mono ${
-                  log.level === 'ERROR' ? 'text-red-600' :
-                  log.level === 'SUCCESS' ? 'text-green-600' :
-                  log.level === 'WARNING' ? 'text-yellow-600' :
-                  'text-gray-600'
-                }`}>
-                  [{log.level}]
-                </span>
-                <span className="flex-1">{log.message}</span>
+        <Card>
+          <CardHeader>
+            <CardTitle>Process Status</CardTitle>
+            <CardDescription>Current progress and outcome of the Auto-Tag process.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-lg font-medium">Auto-Tagging in progress...</span>
+                <span className="text-sm text-gray-500">{status.progress}% Complete</span>
               </div>
-            ))}
-            {logs.length === 0 && (
-              <p className="text-muted-foreground">No logs available yet...</p>
+              <Progress value={status.progress} className="h-2" />
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                {status.steps.property_created ? (
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                ) : (
+                  <Clock className="h-5 w-5 text-gray-400" />
+                )}
+                <span>Property Created</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {status.steps.extension_created ? (
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                ) : (
+                  <Clock className="h-5 w-5 text-gray-400" />
+                )}
+                <span>Extension Created</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {status.steps.data_element_created ? (
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                ) : (
+                  <Clock className="h-5 w-5 text-gray-400" />
+                )}
+                <span>Data Element Created</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {status.steps.rules_created ? (
+                  <CheckCircle className="h-5 w-5 text-green-500" />
+                ) : (
+                  <Clock className="h-5 w-5 text-gray-400" />
+                )}
+                <span>Rules Created</span>
+              </div>
+            </div>
+
+            {error && (
+              <Alert variant="destructive">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
             )}
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  };
+
+  return (
+    <div className="container py-6 space-y-6">
+      <div className="flex items-center gap-2">
+        <Link href="/auto-tag" className="hover:opacity-80">
+          <ArrowLeft className="h-6 w-6" />
+        </Link>
+        <h1 className="text-2xl font-semibold">Auto-Tag Process: {id}</h1>
+      </div>
+
+      {isCompleted ? renderSuccessScreen() : renderProcessScreen()}
     </div>
   )
 }
