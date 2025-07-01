@@ -96,3 +96,99 @@ Traceback (most recent call last):
     raise Exception(f"Playwright initialization failed: {str(e)}")
 Exception: Playwright initialization failed: 
 
+2025-07-01 16:58:19 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-40' coro=<Connection.run() done, defined at F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py:268> exception=NotImplementedError()>
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py", line 275, in run
+    await self._transport.connect()
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 135, in connect
+    raise exc
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+2025-07-01 16:58:19 - analytics_service - ERROR - Analytics job 55bf31e2-31ae-46e5-b1f9-6dce01c70d0a failed:
+2025-07-01 16:58:19 - analytics_service - ERROR - Error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 16:58:19 - analytics_service - ERROR - Traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+
+2025-07-01 17:00:29 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-8' coro=<Connection.run() done, defined at F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py:268> exception=NotImplementedError()>
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py", line 275, in run
+    await self._transport.connect()
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 135, in connect
+    raise exc
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+2025-07-01 17:00:29 - analytics_service - ERROR - Analytics job 386d1ddd-a6ab-49a1-97f8-ac9e9d7bd8e8 failed:
+2025-07-01 17:00:29 - analytics_service - ERROR - Error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 17:00:29 - analytics_service - ERROR - Traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+

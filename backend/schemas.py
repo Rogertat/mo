@@ -703,3 +703,15 @@ class XrapperUpdateResponse(BaseModel):
                 "project_id": 1
             }
         }
+
+class XrapperGetResponse(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    website_url: str = Field(..., description="Target website URL for Xrapper processing")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_id": 1,
+                "website_url": "https://xerabank.xerago.com/"
+            }
+        }
