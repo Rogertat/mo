@@ -41,7 +41,8 @@ from schemas import (
     MapGoalIndustryBase,
     GoalIndustryMappingRequest,
     XrapperUpdateRequest, 
-    XrapperUpdateResponse
+    XrapperUpdateResponse,
+    XrapperGetResponse
 )
 
 
@@ -2695,7 +2696,29 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
         "total_kpis_mapped": total_kpis_mapped
     }
 
-# Xrapper API endpoint
+# Xrapper API endpoints
+@router.get("/xrapper", response_model=XrapperGetResponse, tags=["Xrapper"])
+def get_xrapper_data():
+    """
+    Get project ID and website URL for Xrapper processing
+    """
+    try:
+        # Return fixed data for Xrapper processing
+        return XrapperGetResponse(
+            project_id=163,
+            website_url="https://xerabank.xerago.com/"
+        )
+        
+    except Exception as e:
+        import traceback
+        error_detail = traceback.format_exc()
+        print(f"Error getting xrapper data: {str(e)}")
+        print(f"Full traceback: {error_detail}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error getting xrapper data: {str(e)}"
+        )
+
 @router.put("/xrapper", response_model=XrapperUpdateResponse, tags=["Xrapper"])
 def update_xrapper_data(
     request_data: XrapperUpdateRequest,

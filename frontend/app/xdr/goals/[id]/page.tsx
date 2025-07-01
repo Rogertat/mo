@@ -1103,6 +1103,16 @@ export default function GoalDefinition() {
           datalayerJsonPayload
         );
         console.log("✓ Project updated with xrapper data successfully");
+
+        // Call the new Xrapper GET API to get project ID and website URL
+        try {
+          const xrapperData = await ProjectsApi.getXrapperData();
+          console.log("✓ Xrapper data retrieved successfully:", xrapperData);
+          console.log(`Project ID: ${xrapperData.project_id}, Website URL: ${xrapperData.website_url}`);
+        } catch (xrapperError) {
+          console.error("Error retrieving xrapper data:", xrapperError);
+          // Don't fail the entire download process if xrapper GET fails
+        }
       } catch (error) {
         console.error("Error updating xrapper data:", error);
         // Don't fail the entire download process if xrapper update fails
