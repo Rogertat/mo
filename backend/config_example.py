@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2025-06-30T07:37:50.631745
+# Generated on: 2025-06-30T17:47:42.790878
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 149,
-    "created_date": "2025-06-30T07:37:50.617Z",
-    "updated_date": "2025-06-30T07:37:50.617Z",
-    "project_title": "Korenbank",
-    "project_domain": "www.korenbank.com",
+    "project_id": 161,
+    "created_date": "2025-06-30T17:47:42.784Z",
+    "updated_date": "2025-06-30T17:47:42.784Z",
+    "project_title": "Apple Bank",
+    "project_domain": "www.apple.com",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -229,8 +229,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Korenbank",
-        "project_domain": "www.korenbank.com",
+        "project_title": "Apple Bank",
+        "project_domain": "www.apple.com",
         "project_platform": "Web",
         "project_details": null
     },

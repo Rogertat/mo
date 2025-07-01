@@ -154,6 +154,11 @@ export function storeAutotagSessionData(data: any): void {
  * @returns Promise<ImplementationStatus>
  */
 export async function getImplementationStatus(implementationId: string): Promise<ImplementationStatus> {
+  // Ensure this only runs on the client side
+  if (typeof window === 'undefined') {
+    throw new Error('Implementation status can only be checked on the client side');
+  }
+
   const maxRetries = 3;
   const baseDelay = 2000; // 2 seconds
   let retryCount = 0;
@@ -161,11 +166,15 @@ export async function getImplementationStatus(implementationId: string): Promise
   const tryGetStatus = async (): Promise<ImplementationStatus> => {
     try {
       console.log(`🔍 Checking implementation status for: ${implementationId} (Attempt ${retryCount + 1}/${maxRetries + 1})`);
+      console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
       
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
       
-      const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`, {
+      const url = `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`;
+      console.log(`📡 Making request to: ${url}`);
+      
+      const response = await fetch(url, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -174,7 +183,8 @@ export async function getImplementationStatus(implementationId: string): Promise
       });
 
       clearTimeout(timeoutId);
-
+      console.log("🔍 Implementation Status Response:", response.status, response.statusText);
+      
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         
@@ -197,13 +207,17 @@ export async function getImplementationStatus(implementationId: string): Promise
       });
 
       // Store implementation status in session storage for recovery
-      sessionStorage.setItem('last_implementation_status', JSON.stringify({
-        ...status,
-        lastUpdated: new Date().toISOString()
-      }));
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('last_implementation_status', JSON.stringify({
+          ...status,
+          lastUpdated: new Date().toISOString()
+        }));
+      }
       
       return status;
     } catch (error) {
+      console.error('❌ Error getting implementation status:', error);
+      
       // Handle timeout or network errors
       if (error instanceof Error && 
           (error.name === 'AbortError' || 
@@ -221,18 +235,19 @@ export async function getImplementationStatus(implementationId: string): Promise
       }
       
       // For 404 or other errors, try to recover from session storage
-      console.error('❌ Error getting implementation status:', error);
-      const lastStatusStr = sessionStorage.getItem('last_implementation_status');
-      
-      if (lastStatusStr) {
-        const lastStatus = JSON.parse(lastStatusStr);
-        const lastUpdated = new Date(lastStatus.lastUpdated);
-        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+      if (typeof sessionStorage !== 'undefined') {
+        const lastStatusStr = sessionStorage.getItem('last_implementation_status');
         
-        // Only use cached status if it's less than 5 minutes old
-        if (lastUpdated > fiveMinutesAgo) {
-          console.log('📦 Recovered last known status from session storage (less than 5 minutes old)');
-          return lastStatus;
+        if (lastStatusStr) {
+          const lastStatus = JSON.parse(lastStatusStr);
+          const lastUpdated = new Date(lastStatus.lastUpdated);
+          const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+          
+          // Only use cached status if it's less than 5 minutes old
+          if (lastUpdated > fiveMinutesAgo) {
+            console.log('📦 Recovered last known status from session storage (less than 5 minutes old)');
+            return lastStatus;
+          }
         }
       }
       
@@ -254,8 +269,19 @@ export async function triggerDynamicImplementation(request: {
   config_structure?: string;
   credentials_structure?: string;
 }): Promise<any> {
+  // Ensure this only runs on the client side
+  if (typeof window === 'undefined') {
+    throw new Error('Dynamic implementation can only be triggered on the client side');
+  }
+
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`, {
+    console.log('🚀 Triggering dynamic implementation...');
+    console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
+    
+    const url = `${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`;
+    console.log(`📡 Making request to: ${url}`);
+    
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -263,14 +289,19 @@ export async function triggerDynamicImplementation(request: {
       body: JSON.stringify(request),
     });
 
+    console.log(`📡 Response: ${response.status} ${response.statusText}`);
+
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(errorData.detail || `Failed to trigger dynamic implementation: ${response.status}`);
     }
 
-    return await response.json();
+    const result = await response.json();
+    console.log('✅ Dynamic implementation triggered successfully:', result);
+    
+    return result;
   } catch (error) {
-    console.error('Error triggering dynamic implementation:', error);
+    console.error('❌ Error triggering dynamic implementation:', error);
     throw error;
   }
 }
