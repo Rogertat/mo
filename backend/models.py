@@ -68,6 +68,10 @@ class ProjectDB(SQLModel, table=True):
     project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     is_active: bool = Field(default=True)
     
+    # New JSON columns for xrapper
+    xdr_excel_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    datalayer_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")

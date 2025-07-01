@@ -198,6 +198,8 @@ class ProjectUpdate(BaseModel):
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
     is_active: Optional[bool] = None
+    xdr_excel_json: Optional[Dict] = None
+    datalayer_json: Optional[Dict] = None
 
 class Project(ProjectBase):
     id: int
@@ -657,5 +659,47 @@ class ProjectStatusUpdate(BaseModel):
         schema_extra = {
             "example": {
                 "is_active": False  # Changed from false to False
+            }
+        }
+
+# Xrapper API schemas
+class XrapperUpdateRequest(BaseModel):
+    project_id: int = Field(..., description="Project ID to update")
+    xdr_excel_json: Dict = Field(..., description="XDR Excel JSON data")
+    datalayer_json: Dict = Field(..., description="Data layer JSON data")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_id": 1,
+                "xdr_excel_json": {
+                    "goals": [
+                        {
+                            "goal_id": 1,
+                            "goal_name": "Sample Goal",
+                            "kpi_categories": []
+                        }
+                    ],
+                    "project_title": "Sample Project"
+                },
+                "datalayer_json": {
+                    "events": [],
+                    "variables": [],
+                    "context": {}
+                }
+            }
+        }
+
+class XrapperUpdateResponse(BaseModel):
+    status: str = Field(..., description="Response status")
+    message: str = Field(..., description="Response message")
+    project_id: int = Field(..., description="Updated project ID")
+    
+    class Config:
+        schema_extra = {
+            "example": {
+                "status": "success",
+                "message": "Xrapper updated successfully",
+                "project_id": 1
             }
         }

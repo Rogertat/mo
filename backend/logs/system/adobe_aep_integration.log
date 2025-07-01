@@ -14,3 +14,553 @@
 2025-06-30 14:55:47 - logging_config - INFO -    - Adobe API request/response logging
 2025-06-30 14:55:47 - logging_config - INFO -    - Response logs in separate files by date
 2025-06-30 14:55:47 - logging_config - INFO - ================================================================================
+2025-06-30 18:22:29 - logging_config - INFO - ================================================================================
+2025-06-30 18:22:29 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-06-30 18:22:29 - logging_config - INFO - ================================================================================
+2025-06-30 18:22:29 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-06-30 18:22:29 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-06-30 18:22:29 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-06-30 18:22:29 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-06-30
+2025-06-30 18:22:29 - logging_config - INFO - 🔧 Log Features:
+2025-06-30 18:22:29 - logging_config - INFO -    - Console logging with colors
+2025-06-30 18:22:29 - logging_config - INFO -    - System log files with rotation
+2025-06-30 18:22:29 - logging_config - INFO -    - JSON structured logging
+2025-06-30 18:22:29 - logging_config - INFO -    - Error-specific logging
+2025-06-30 18:22:29 - logging_config - INFO -    - Performance logging
+2025-06-30 18:22:29 - logging_config - INFO -    - Adobe API request/response logging
+2025-06-30 18:22:29 - logging_config - INFO -    - Response logs in separate files by date
+2025-06-30 18:22:29 - logging_config - INFO - ================================================================================
+2025-07-01 00:01:54 - routers.autotag_routes - INFO - Found 1 configure entries for project 203
+2025-07-01 00:01:54 - routers.autotag_routes - INFO - Found 1 configure entries for project 203
+2025-07-01 02:36:06 - logging_config - INFO - ================================================================================
+2025-07-01 02:36:06 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 02:36:06 - logging_config - INFO - ================================================================================
+2025-07-01 02:36:06 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 02:36:06 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 02:36:06 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 02:36:06 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 02:36:06 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 02:36:06 - logging_config - INFO -    - Console logging with colors
+2025-07-01 02:36:06 - logging_config - INFO -    - System log files with rotation
+2025-07-01 02:36:06 - logging_config - INFO -    - JSON structured logging
+2025-07-01 02:36:06 - logging_config - INFO -    - Error-specific logging
+2025-07-01 02:36:06 - logging_config - INFO -    - Performance logging
+2025-07-01 02:36:06 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 02:36:06 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 02:36:06 - logging_config - INFO - ================================================================================
+2025-07-01 02:38:55 - logging_config - INFO - ================================================================================
+2025-07-01 02:38:55 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 02:38:55 - logging_config - INFO - ================================================================================
+2025-07-01 02:38:55 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 02:38:55 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 02:38:55 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 02:38:55 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 02:38:55 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 02:38:55 - logging_config - INFO -    - Console logging with colors
+2025-07-01 02:38:55 - logging_config - INFO -    - System log files with rotation
+2025-07-01 02:38:55 - logging_config - INFO -    - JSON structured logging
+2025-07-01 02:38:55 - logging_config - INFO -    - Error-specific logging
+2025-07-01 02:38:55 - logging_config - INFO -    - Performance logging
+2025-07-01 02:38:55 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 02:38:55 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 02:38:55 - logging_config - INFO - ================================================================================
+2025-07-01 02:44:29 - logging_config - INFO - ================================================================================
+2025-07-01 02:44:29 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 02:44:29 - logging_config - INFO - ================================================================================
+2025-07-01 02:44:29 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 02:44:29 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 02:44:29 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 02:44:29 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 02:44:29 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 02:44:29 - logging_config - INFO -    - Console logging with colors
+2025-07-01 02:44:29 - logging_config - INFO -    - System log files with rotation
+2025-07-01 02:44:29 - logging_config - INFO -    - JSON structured logging
+2025-07-01 02:44:29 - logging_config - INFO -    - Error-specific logging
+2025-07-01 02:44:29 - logging_config - INFO -    - Performance logging
+2025-07-01 02:44:29 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 02:44:29 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 02:44:29 - logging_config - INFO - ================================================================================
+2025-07-01 03:25:05 - logging_config - INFO - ================================================================================
+2025-07-01 03:25:05 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 03:25:05 - logging_config - INFO - ================================================================================
+2025-07-01 03:25:05 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 03:25:05 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 03:25:05 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 03:25:05 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 03:25:05 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 03:25:05 - logging_config - INFO -    - Console logging with colors
+2025-07-01 03:25:05 - logging_config - INFO -    - System log files with rotation
+2025-07-01 03:25:05 - logging_config - INFO -    - JSON structured logging
+2025-07-01 03:25:05 - logging_config - INFO -    - Error-specific logging
+2025-07-01 03:25:05 - logging_config - INFO -    - Performance logging
+2025-07-01 03:25:05 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 03:25:05 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 03:25:05 - logging_config - INFO - ================================================================================
+2025-07-01 03:26:47 - logging_config - INFO - ================================================================================
+2025-07-01 03:26:47 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 03:26:47 - logging_config - INFO - ================================================================================
+2025-07-01 03:26:47 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 03:26:47 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 03:26:47 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 03:26:47 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 03:26:47 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 03:26:47 - logging_config - INFO -    - Console logging with colors
+2025-07-01 03:26:47 - logging_config - INFO -    - System log files with rotation
+2025-07-01 03:26:47 - logging_config - INFO -    - JSON structured logging
+2025-07-01 03:26:47 - logging_config - INFO -    - Error-specific logging
+2025-07-01 03:26:47 - logging_config - INFO -    - Performance logging
+2025-07-01 03:26:47 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 03:26:47 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 03:26:47 - logging_config - INFO - ================================================================================
+2025-07-01 03:58:28 - logging_config - INFO - ================================================================================
+2025-07-01 03:58:28 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 03:58:28 - logging_config - INFO - ================================================================================
+2025-07-01 03:58:28 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 03:58:28 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 03:58:28 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 03:58:28 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 03:58:28 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 03:58:28 - logging_config - INFO -    - Console logging with colors
+2025-07-01 03:58:28 - logging_config - INFO -    - System log files with rotation
+2025-07-01 03:58:28 - logging_config - INFO -    - JSON structured logging
+2025-07-01 03:58:28 - logging_config - INFO -    - Error-specific logging
+2025-07-01 03:58:28 - logging_config - INFO -    - Performance logging
+2025-07-01 03:58:28 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 03:58:28 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 03:58:28 - logging_config - INFO - ================================================================================
+2025-07-01 04:14:26 - logging_config - INFO - ================================================================================
+2025-07-01 04:14:26 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:14:26 - logging_config - INFO - ================================================================================
+2025-07-01 04:14:26 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:14:26 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:14:26 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:14:26 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:14:26 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:14:26 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:14:26 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:14:26 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:14:26 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:14:26 - logging_config - INFO -    - Performance logging
+2025-07-01 04:14:26 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:14:26 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:14:26 - logging_config - INFO - ================================================================================
+2025-07-01 04:22:57 - logging_config - INFO - ================================================================================
+2025-07-01 04:22:57 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:22:57 - logging_config - INFO - ================================================================================
+2025-07-01 04:22:57 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:22:57 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:22:57 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:22:57 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:22:57 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:22:57 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:22:57 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:22:57 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:22:57 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:22:57 - logging_config - INFO -    - Performance logging
+2025-07-01 04:22:57 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:22:57 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:22:57 - logging_config - INFO - ================================================================================
+2025-07-01 04:26:18 - logging_config - INFO - ================================================================================
+2025-07-01 04:26:18 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:26:18 - logging_config - INFO - ================================================================================
+2025-07-01 04:26:18 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:26:18 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:26:18 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:26:18 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:26:18 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:26:18 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:26:18 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:26:18 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:26:18 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:26:18 - logging_config - INFO -    - Performance logging
+2025-07-01 04:26:18 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:26:18 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:26:18 - logging_config - INFO - ================================================================================
+2025-07-01 04:30:42 - logging_config - INFO - ================================================================================
+2025-07-01 04:30:42 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:30:42 - logging_config - INFO - ================================================================================
+2025-07-01 04:30:42 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:30:42 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:30:42 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:30:42 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:30:42 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:30:42 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:30:42 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:30:42 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:30:42 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:30:42 - logging_config - INFO -    - Performance logging
+2025-07-01 04:30:42 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:30:42 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:30:42 - logging_config - INFO - ================================================================================
+2025-07-01 04:33:43 - logging_config - INFO - ================================================================================
+2025-07-01 04:33:43 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:33:43 - logging_config - INFO - ================================================================================
+2025-07-01 04:33:43 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:33:43 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:33:43 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:33:43 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:33:43 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:33:43 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:33:43 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:33:43 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:33:43 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:33:43 - logging_config - INFO -    - Performance logging
+2025-07-01 04:33:43 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:33:43 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:33:43 - logging_config - INFO - ================================================================================
+2025-07-01 04:40:54 - logging_config - INFO - ================================================================================
+2025-07-01 04:40:54 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:40:54 - logging_config - INFO - ================================================================================
+2025-07-01 04:40:54 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:40:54 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:40:54 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:40:54 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:40:54 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:40:54 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:40:54 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:40:54 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:40:54 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:40:54 - logging_config - INFO -    - Performance logging
+2025-07-01 04:40:54 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:40:54 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:40:54 - logging_config - INFO - ================================================================================
+2025-07-01 04:41:30 - logging_config - INFO - ================================================================================
+2025-07-01 04:41:30 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:41:30 - logging_config - INFO - ================================================================================
+2025-07-01 04:41:30 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:41:30 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:41:30 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:41:30 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:41:30 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:41:30 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:41:30 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:41:30 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:41:30 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:41:30 - logging_config - INFO -    - Performance logging
+2025-07-01 04:41:30 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:41:30 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:41:30 - logging_config - INFO - ================================================================================
+2025-07-01 04:48:41 - logging_config - INFO - ================================================================================
+2025-07-01 04:48:41 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:48:41 - logging_config - INFO - ================================================================================
+2025-07-01 04:48:41 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:48:41 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:48:41 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:48:41 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:48:41 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:48:41 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:48:41 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:48:41 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:48:41 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:48:41 - logging_config - INFO -    - Performance logging
+2025-07-01 04:48:41 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:48:41 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:48:41 - logging_config - INFO - ================================================================================
+2025-07-01 04:56:57 - logging_config - INFO - ================================================================================
+2025-07-01 04:56:57 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 04:56:57 - logging_config - INFO - ================================================================================
+2025-07-01 04:56:57 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 04:56:57 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 04:56:57 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 04:56:57 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 04:56:57 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 04:56:57 - logging_config - INFO -    - Console logging with colors
+2025-07-01 04:56:57 - logging_config - INFO -    - System log files with rotation
+2025-07-01 04:56:57 - logging_config - INFO -    - JSON structured logging
+2025-07-01 04:56:57 - logging_config - INFO -    - Error-specific logging
+2025-07-01 04:56:57 - logging_config - INFO -    - Performance logging
+2025-07-01 04:56:57 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 04:56:57 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 04:56:57 - logging_config - INFO - ================================================================================
+2025-07-01 05:11:59 - logging_config - INFO - ================================================================================
+2025-07-01 05:11:59 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 05:11:59 - logging_config - INFO - ================================================================================
+2025-07-01 05:11:59 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 05:11:59 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 05:11:59 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 05:11:59 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 05:11:59 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 05:11:59 - logging_config - INFO -    - Console logging with colors
+2025-07-01 05:11:59 - logging_config - INFO -    - System log files with rotation
+2025-07-01 05:11:59 - logging_config - INFO -    - JSON structured logging
+2025-07-01 05:11:59 - logging_config - INFO -    - Error-specific logging
+2025-07-01 05:11:59 - logging_config - INFO -    - Performance logging
+2025-07-01 05:11:59 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 05:11:59 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 05:11:59 - logging_config - INFO - ================================================================================
+2025-07-01 05:29:13 - logging_config - INFO - ================================================================================
+2025-07-01 05:29:13 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 05:29:13 - logging_config - INFO - ================================================================================
+2025-07-01 05:29:13 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 05:29:13 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 05:29:13 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 05:29:13 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 05:29:13 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 05:29:13 - logging_config - INFO -    - Console logging with colors
+2025-07-01 05:29:13 - logging_config - INFO -    - System log files with rotation
+2025-07-01 05:29:13 - logging_config - INFO -    - JSON structured logging
+2025-07-01 05:29:13 - logging_config - INFO -    - Error-specific logging
+2025-07-01 05:29:13 - logging_config - INFO -    - Performance logging
+2025-07-01 05:29:13 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 05:29:13 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 05:29:13 - logging_config - INFO - ================================================================================
+2025-07-01 05:50:54 - logging_config - INFO - ================================================================================
+2025-07-01 05:50:54 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 05:50:54 - logging_config - INFO - ================================================================================
+2025-07-01 05:50:54 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 05:50:54 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 05:50:54 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 05:50:54 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 05:50:54 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 05:50:54 - logging_config - INFO -    - Console logging with colors
+2025-07-01 05:50:54 - logging_config - INFO -    - System log files with rotation
+2025-07-01 05:50:54 - logging_config - INFO -    - JSON structured logging
+2025-07-01 05:50:54 - logging_config - INFO -    - Error-specific logging
+2025-07-01 05:50:54 - logging_config - INFO -    - Performance logging
+2025-07-01 05:50:54 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 05:50:54 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 05:50:54 - logging_config - INFO - ================================================================================
+2025-07-01 06:09:39 - logging_config - INFO - ================================================================================
+2025-07-01 06:09:39 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 06:09:39 - logging_config - INFO - ================================================================================
+2025-07-01 06:09:39 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 06:09:39 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 06:09:39 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 06:09:39 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 06:09:39 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 06:09:39 - logging_config - INFO -    - Console logging with colors
+2025-07-01 06:09:39 - logging_config - INFO -    - System log files with rotation
+2025-07-01 06:09:39 - logging_config - INFO -    - JSON structured logging
+2025-07-01 06:09:39 - logging_config - INFO -    - Error-specific logging
+2025-07-01 06:09:39 - logging_config - INFO -    - Performance logging
+2025-07-01 06:09:39 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 06:09:39 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 06:09:39 - logging_config - INFO - ================================================================================
+2025-07-01 11:08:07 - logging_config - INFO - ================================================================================
+2025-07-01 11:08:07 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 11:08:07 - logging_config - INFO - ================================================================================
+2025-07-01 11:08:07 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 11:08:07 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 11:08:07 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 11:08:07 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 11:08:07 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 11:08:07 - logging_config - INFO -    - Console logging with colors
+2025-07-01 11:08:07 - logging_config - INFO -    - System log files with rotation
+2025-07-01 11:08:07 - logging_config - INFO -    - JSON structured logging
+2025-07-01 11:08:07 - logging_config - INFO -    - Error-specific logging
+2025-07-01 11:08:07 - logging_config - INFO -    - Performance logging
+2025-07-01 11:08:07 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 11:08:07 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 11:08:07 - logging_config - INFO - ================================================================================
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Analytics testing job started
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Target Base URL: https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Entry URL: https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/index.html
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Headless mode: True
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Platform: Windows
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Current event loop policy: WindowsProactorEventLoopPolicy
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Checking required dependencies...
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: ✅ Playwright available
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: ✅ Xrapper module available
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Validating URLs...
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: ✅ URLs validated successfully
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Initializing AsyncAnalyticsCollector...
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Testing Playwright initialization...
+2025-07-01 11:25:33 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-102' coro=<Connection.run() done, defined at F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py:268> exception=NotImplementedError()>
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py", line 275, in run
+    await self._transport.connect()
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 135, in connect
+    raise exc
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Playwright initialization failed: 
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Job failed with error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 11:25:33 - analytics_service - INFO - Job 5ed4af0c-ec54-4db2-9529-0fea25813189: Full traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+
+2025-07-01 11:25:33 - analytics_service - ERROR - Analytics job 5ed4af0c-ec54-4db2-9529-0fea25813189 failed:
+2025-07-01 11:25:33 - analytics_service - ERROR - Error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 11:25:33 - analytics_service - ERROR - Traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+
+2025-07-01 11:36:56 - logging_config - INFO - ================================================================================
+2025-07-01 11:36:56 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 11:36:56 - logging_config - INFO - ================================================================================
+2025-07-01 11:36:56 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 11:36:56 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 11:36:56 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 11:36:56 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 11:36:56 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 11:36:56 - logging_config - INFO -    - Console logging with colors
+2025-07-01 11:36:56 - logging_config - INFO -    - System log files with rotation
+2025-07-01 11:36:56 - logging_config - INFO -    - JSON structured logging
+2025-07-01 11:36:56 - logging_config - INFO -    - Error-specific logging
+2025-07-01 11:36:56 - logging_config - INFO -    - Performance logging
+2025-07-01 11:36:56 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 11:36:56 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 11:36:56 - logging_config - INFO - ================================================================================
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Analytics testing job started
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Target Base URL: https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Entry URL: https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/index.html
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Headless mode: True
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Platform: Windows
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Current event loop policy: WindowsProactorEventLoopPolicy
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Checking required dependencies...
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: ✅ Playwright available
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: ✅ Xrapper module available
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Validating URLs...
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: ✅ URLs validated successfully
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Initializing AsyncAnalyticsCollector...
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Testing Playwright initialization...
+2025-07-01 11:37:15 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-10' coro=<Connection.run() done, defined at F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py:268> exception=NotImplementedError()>
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_connection.py", line 275, in run
+    await self._transport.connect()
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 135, in connect
+    raise exc
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Playwright initialization failed: 
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Job failed with error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 11:37:15 - analytics_service - INFO - Job b9433954-9495-4454-a469-dc79f9439587: Full traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+
+2025-07-01 11:37:15 - analytics_service - ERROR - Analytics job b9433954-9495-4454-a469-dc79f9439587 failed:
+2025-07-01 11:37:15 - analytics_service - ERROR - Error: Windows subprocess issue detected. Please run: python run_server.py instead of python main.py
+2025-07-01 11:37:15 - analytics_service - ERROR - Traceback: Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 602, in run_analytics_test
+    async with async_playwright() as p:
+               ^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\async_api\_context_manager.py", line 47, in __aenter__
+    playwright = AsyncPlaywright(next(iter(done)).result())
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\playwright\_impl\_transport.py", line 123, in connect
+    self._proc = await asyncio.create_subprocess_exec(
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\subprocess.py", line 224, in create_subprocess_exec
+    transport, protocol = await loop.subprocess_exec(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 1743, in subprocess_exec
+    transport = await self._make_subprocess_transport(
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\asyncio\base_events.py", line 524, in _make_subprocess_transport
+    raise NotImplementedError
+NotImplementedError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "F:\Acclerator-XDR-Web-App\backend\analytics_service.py", line 609, in run_analytics_test
+    raise Exception(f"Playwright initialization failed: {str(e)}")
+Exception: Playwright initialization failed: 
+
+2025-07-01 11:51:00 - logging_config - INFO - ================================================================================
+2025-07-01 11:51:00 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-07-01 11:51:00 - logging_config - INFO - ================================================================================
+2025-07-01 11:51:00 - logging_config - INFO - 📁 Log Directory: F:\Acclerator-XDR-Web-App\backend\logs
+2025-07-01 11:51:00 - logging_config - INFO - 📊 System Logs: F:\Acclerator-XDR-Web-App\backend\logs\system
+2025-07-01 11:51:00 - logging_config - INFO - 📋 Response Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses
+2025-07-01 11:51:00 - logging_config - INFO - 📅 Today's Logs: F:\Acclerator-XDR-Web-App\backend\logs\responses\2025-07-01
+2025-07-01 11:51:00 - logging_config - INFO - 🔧 Log Features:
+2025-07-01 11:51:00 - logging_config - INFO -    - Console logging with colors
+2025-07-01 11:51:00 - logging_config - INFO -    - System log files with rotation
+2025-07-01 11:51:00 - logging_config - INFO -    - JSON structured logging
+2025-07-01 11:51:00 - logging_config - INFO -    - Error-specific logging
+2025-07-01 11:51:00 - logging_config - INFO -    - Performance logging
+2025-07-01 11:51:00 - logging_config - INFO -    - Adobe API request/response logging
+2025-07-01 11:51:00 - logging_config - INFO -    - Response logs in separate files by date
+2025-07-01 11:51:00 - logging_config - INFO - ================================================================================
