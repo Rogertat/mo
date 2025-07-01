@@ -39,7 +39,9 @@ from schemas import (
     MapGoalIndustryCreate, 
     MapGoalIndustryUpdate, 
     MapGoalIndustryBase,
-    GoalIndustryMappingRequest
+    GoalIndustryMappingRequest,
+    XrapperUpdateRequest, 
+    XrapperUpdateResponse
 )
 
 
@@ -2692,3 +2694,46 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
         "total_goals_mapped": total_goals_mapped,
         "total_kpis_mapped": total_kpis_mapped
     }
+
+# Xrapper API endpoint
+@router.put("/xrapper", response_model=XrapperUpdateResponse, tags=["Xrapper"])
+def update_xrapper_data(
+    request_data: XrapperUpdateRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Update project with xdr_excel_json and datalayer_json data
+    """
+    try:
+        # Find the project
+        project = db.get(ProjectDB, request_data.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Update the JSON fields
+        project.xdr_excel_json = request_data.xdr_excel_json
+        project.datalayer_json = request_data.datalayer_json
+        
+        # Save changes
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        
+        return XrapperUpdateResponse(
+            status="success",
+            message="Xrapperupdated successfully",
+            project_id=project.id
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        import traceback
+        error_detail = traceback.format_exc()
+        print(f"Error updating xrapper data for project {request_data.project_id}: {str(e)}")
+        print(f"Full traceback: {error_detail}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error updating xrapper data: {str(e)}"
+        )

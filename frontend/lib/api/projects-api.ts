@@ -113,7 +113,7 @@ export class ProjectsApi {
       name: projectData.projectName
     };
 
-    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData);
+    const response = await ApiClient.post<Project>(`/projects/${id}`, formattedData);
     return {
       ...response,
       id: response.id || id,
@@ -182,6 +182,22 @@ export class ProjectsApi {
   // Add this method to ProjectsApi
   static async getDashboardCounts(): Promise<DashboardCounts> {
     const response = await ApiClient.get<DashboardCounts>('/dashboard-counts');
+    return response;
+  }
+
+  // Xrapper API - Update project with JSON data
+  static async updateXrapperData(
+    projectId: number, 
+    xdrExcelJson: any, 
+    datalayerJson: any
+  ): Promise<{ status: string; message: string; project_id: number }> {
+    const payload = {
+      project_id: projectId,
+      xdr_excel_json: xdrExcelJson,
+      datalayer_json: datalayerJson
+    };
+    
+    const response = await ApiClient.put<{ status: string; message: string; project_id: number }>('/xrapper', payload);
     return response;
   }
 }

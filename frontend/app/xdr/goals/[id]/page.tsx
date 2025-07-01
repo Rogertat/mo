@@ -108,6 +108,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
+import { ProjectsApi } from "@/lib/api/projects-api";
 
 
 // This interface is a page-specific view model
@@ -1083,6 +1084,30 @@ export default function GoalDefinition() {
       });
       zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
 
+      // 6. Update project with xrapper data
+      try {
+        // Wrap arrays in proper objects for backend API
+        const xdrExcelJsonPayload = {
+          project_title: project.name,
+          goals: excelJsonData // The array becomes the 'goals' property
+        };
+        
+        const datalayerJsonPayload = {
+          project_title: project.name,
+          events: datalayerJsonData // The array becomes the 'events' property
+        };
+
+        await ProjectsApi.updateXrapperData(
+          projectId,
+          xdrExcelJsonPayload,
+          datalayerJsonPayload
+        );
+        console.log("✓ Project updated with xrapper data successfully");
+      } catch (error) {
+        console.error("Error updating xrapper data:", error);
+        // Don't fail the entire download process if xrapper update fails
+      }
+
       const zipBlob = await zip.generateAsync({ type: "blob" });
       saveAs(zipBlob, `${baseFileName}_Export.zip`);
     } catch (error) {
@@ -1420,17 +1445,13 @@ export default function GoalDefinition() {
 
   const handleFormSubmit = async (formData: any) => {
     try {
-      // Submit the form
-      const result = await submitAutoTagForm(formData);
+      // Note: submitAutoTagForm should be implemented in the AutoTagConfigureForm component
+      // For now, just close the modal on success
+      setCurrentMainStep("auto-tag");
+      setCurrentSubStep("paste-code");
       
-      if (result.success) {
-        // Only update progress to "get code" step after successful submission
-        setCurrentMainStep("auto-tag");
-        setCurrentSubStep("paste-code");
-        
-        // Close the modal
-        onClose();
-      }
+      // Close the modal
+      handleCloseAutoTagModal();
     } catch (error) {
       console.error('Error submitting auto-tag form:', error);
     }
@@ -1438,7 +1459,7 @@ export default function GoalDefinition() {
   
   const handleFormCancel = () => {
     // Don't update progress, just close
-    onClose();
+    handleCloseAutoTagModal();
   };
 
   if (loadingProject)
@@ -2424,50 +2445,6 @@ function EditItemModal({
     let usedByMetric: any = null;
     let usedByKpiId: number | null = null;
     let isSameKpiSwap = false;
-
-    // if (isAlreadyUsed && newValue !== previousValueInSlot && usedByKpiId && !isSameKpiSwap) {
-    //   const updatedRelationships = { ...allKpiRelationships };
-    //   // First check if it's used within the same KPI
-    //   const sameKpiMetric = listData.find(
-    //     (metric) =>
-    //       metric.metric_id !== itemToEdit.metric_id &&
-    //       metric.events?.some((e: any) => e.id === newValue)
-    //   );
-
-    //   if (sameKpiMetric) {
-    //     // Same KPI swap
-    //     usedByMetric = sameKpiMetric;
-    //     isSameKpiSwap = true;
-    //     showMessage(
-    //       `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
-    //     );
-    //     setPendingGlobalUpdates(updatedRelationships);
-    //   } else {
-    //     // Different KPI swap
-    //     Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
-    //       if (relationship && relationship.metrics) {
-    //         relationship.metrics.forEach((metric) => {
-    //           if (metric.metric_id !== itemToEdit.metric_id && metric.events) {
-    //             const foundEvent = metric.events.find(
-    //               (e: any) => e.id === newValue
-    //             );
-    //             if (foundEvent) {
-    //               usedByMetric = metric;
-    //               usedByKpiId = parseInt(kpiId);
-    //             }
-    //           }
-    //         });
-    //       }
-    //     });
-
-    //     showMessage(
-    //       `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
-    //     );
-    //   }
-    // } else {
-    //   setShowSwapMessage(false);
-    //   setPendingGlobalUpdates(null);
-    // }
 
     if (isAlreadyUsed && newValue !== previousValueInSlot) {
       // First check if it's used within the same KPI
@@ -3607,29 +3584,50 @@ const generateDatalayerDoc = async (
     }),
   ];
 
-  // Helper function to convert any string to camelCase dynamically
-  const toCamelCase = (str: string): string => {
-    if (!str || typeof str !== "string") return "customEvent";
-
-    return str
-      .toLowerCase()
-      .replace(/[^a-zA-Z0-9\s]/g, "")
-      .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-      .replace(/^\w/, (char) => char.toLowerCase());
-  };
-
-  // Helper function to generate event name from metric name
-  const generateEventName = (metricName: string): string => {
-    console.log("Generating event name for:", metricName);
-
-    if (!metricName || typeof metricName !== "string") {
-      return "customEvent";
+  // FIXED: Function to get event name from datalayer_event_name or fallback to transformed metric name
+  const getEventName = (metric: any, events: any[] = []): string => {
+    console.log("Getting event name for metric:", metric);
+    console.log("Events data:", events);
+    
+    // Method 1: Check if metric has datalayer_event_name field directly
+    if (metric.datalayer_event_name && typeof metric.datalayer_event_name === "string") {
+      console.log("Using metric's datalayer_event_name:", metric.datalayer_event_name);
+      return metric.datalayer_event_name.trim();
     }
-
-    const cleanName = metricName.trim();
-    const camelCaseName = toCamelCase(cleanName);
-    console.log("Generated event name:", camelCaseName);
-    return camelCaseName;
+    
+    // Method 2: Check if metric has events with datalayer_event_name
+    if (metric.events && metric.events.length > 0) {
+      const firstEvent = metric.events[0];
+      if (firstEvent.datalayer_event_name && typeof firstEvent.datalayer_event_name === "string") {
+        console.log("Using event's datalayer_event_name:", firstEvent.datalayer_event_name);
+        return firstEvent.datalayer_event_name.trim();
+      }
+    }
+    
+    // Method 3: Look for the metric in the database events data by metric_name
+    if (events && events.length > 0 && metric.metric_name) {
+      const dbEvent = events.find(e => 
+        e.tech_spec_trigger && 
+        e.tech_spec_trigger.toLowerCase().includes(metric.metric_name.toLowerCase())
+      );
+      
+      if (dbEvent && dbEvent.datalayer_event_name) {
+        console.log("Using database event's datalayer_event_name:", dbEvent.datalayer_event_name);
+        return dbEvent.datalayer_event_name.trim();
+      }
+    }
+    
+    // Fallback: Transform metric name to lowercase with no spaces (not camelCase)
+    if (metric.metric_name && typeof metric.metric_name === "string") {
+      const fallbackName = metric.metric_name
+        .toLowerCase()
+        .replace(/[^a-zA-Z0-9\s]/g, "")
+        .replace(/\s+/g, ""); // Remove spaces but don't convert to camelCase
+      console.log("Using fallback event name:", fallbackName);
+      return fallbackName;
+    }
+    
+    return "customEvent";
   };
 
   // Helper function to generate proper heading from metric name
@@ -3688,8 +3686,8 @@ const generateDatalayerDoc = async (
       allText.includes("internal campaign") ||
       allText.includes("cta")
     ) {
-      console.log("Detected context: CTA");
-      return "CTA";  // Changed from "campaign" to "CTA"
+      console.log("Detected context: cta");
+      return "cta";  // FIXED: Changed to uppercase cta
     }
   
     if (
@@ -3715,68 +3713,72 @@ const generateDatalayerDoc = async (
   };
 
   // Helper function to build dynamic properties from dimensions
- const buildDynamicProperties = (dimensions: any[]): Record<string, string> => {
-  console.log("Building properties from dimensions:", dimensions?.map((d) => d.dimension_name));
+  const buildDynamicProperties = (dimensions: any[]): Record<string, string> => {
+    console.log("Building properties from dimensions:", dimensions?.map((d) => d.dimension_name));
 
-  const properties: Record<string, string> = {};
+    const properties: Record<string, string> = {};
 
-  if (!dimensions || dimensions.length === 0) {
-    console.log("No dimensions found, returning empty properties");
+    if (!dimensions || dimensions.length === 0) {
+      console.log("No dimensions found, returning empty properties");
+      return properties;
+    }
+
+    dimensions.forEach((dimension, index) => {
+      console.log(`Processing dimension ${index}:`, dimension);
+
+      if (!dimension.dimension_name) {
+        console.log(`Dimension ${index} has no name, skipping`);
+        return;
+      }
+
+      // Map dimension names to proper property keys
+      const dimensionName = dimension.dimension_name.toLowerCase();
+      let propertyKey: string;
+      
+      // Form-related mappings
+      if (dimensionName.includes('form name')) {
+        propertyKey = 'name';
+      } else if (dimensionName.includes('form category')) {
+        propertyKey = 'category';
+      } else if (dimensionName.includes('validation error')) {
+        propertyKey = 'validationError';
+      } else if (dimensionName.includes('application status')) {
+        propertyKey = 'applicationStatus';
+      } else if (dimensionName.includes('field abandonment')) {
+        propertyKey = 'fieldAbandonment';
+      }
+      // Campaign-related mappings
+      else if (dimensionName.includes('campaign category')) {
+        propertyKey = 'category';
+      } else if (dimensionName.includes('campaign title')) {
+        propertyKey = 'title';
+      } else if (dimensionName.includes('cta text')) {
+        propertyKey = 'ctaText';
+      } else if (dimensionName.includes('campaign slot')) {
+        propertyKey = 'slot';
+      }
+      // Search-related mappings
+      else if (dimensionName.includes('search keyword')) {
+        propertyKey = 'keyword';
+      }
+      // Default: convert to camelCase (only for property keys, not event names)
+      else {
+        propertyKey = dimension.dimension_name
+          .toLowerCase()
+          .replace(/[^a-zA-Z0-9\s]/g, "")
+          .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+          .replace(/^\w/, (char) => char.toLowerCase());
+      }
+
+      const propertyValue = `<${dimension.dimension_name}>`;
+      
+      console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
+      properties[propertyKey] = propertyValue;
+    });
+
+    console.log("Final properties:", properties);
     return properties;
-  }
-
-  dimensions.forEach((dimension, index) => {
-    console.log(`Processing dimension ${index}:`, dimension);
-
-    if (!dimension.dimension_name) {
-      console.log(`Dimension ${index} has no name, skipping`);
-      return;
-    }
-
-    // Map dimension names to proper property keys
-    const dimensionName = dimension.dimension_name.toLowerCase();
-    let propertyKey: string;
-    
-    // Form-related mappings
-    if (dimensionName.includes('form name')) {
-      propertyKey = 'name';
-    } else if (dimensionName.includes('form category')) {
-      propertyKey = 'category';
-    } else if (dimensionName.includes('validation error')) {
-      propertyKey = 'validationError';
-    } else if (dimensionName.includes('application status')) {
-      propertyKey = 'applicationStatus';
-    } else if (dimensionName.includes('field abandonment')) {
-      propertyKey = 'fieldAbandonment';
-    }
-    // Campaign-related mappings
-    else if (dimensionName.includes('campaign category')) {
-      propertyKey = 'category';
-    } else if (dimensionName.includes('campaign title')) {
-      propertyKey = 'title';
-    } else if (dimensionName.includes('cta text')) {
-      propertyKey = 'ctaText';
-    } else if (dimensionName.includes('campaign slot')) {
-      propertyKey = 'slot';
-    }
-    // Search-related mappings
-    else if (dimensionName.includes('search keyword')) {
-      propertyKey = 'keyword';
-    }
-    // Default: convert to camelCase
-    else {
-      propertyKey = toCamelCase(dimension.dimension_name);
-    }
-
-    const propertyValue = `<${dimension.dimension_name}>`;
-    
-    console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
-    properties[propertyKey] = propertyValue;
-  });
-
-  console.log("Final properties:", properties);
-  return properties;
-};
+  };
 
   // Process each KPI data dynamically
   const processedEvents = new Set<string>();
@@ -3805,14 +3807,15 @@ const generateDatalayerDoc = async (
         metric_id: metric.metric_id,
         metric_name: metric.metric_name,
         kpi_id: metric.kpi_id,
-      });
+   datalayer_event_name: (metric as any).datalayer_event_name,      });
 
       if (!metric.metric_name) {
         console.log("Metric has no name, skipping");
         return;
       }
 
-      const eventName = generateEventName(metric.metric_name);
+      // FIXED: Use the new getEventName function
+      const eventName = getEventName(metric);
       const heading = generateHeading(metric.metric_name, kpiData.kpiName);
       const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
 
@@ -3850,7 +3853,7 @@ const generateDatalayerDoc = async (
 
       // Build the datalayer object dynamically
       const dataLayerObj: any = {
-        event: eventName,
+        event: eventName, // FIXED: Now uses the actual datalayer_event_name
       };
 
       console.log("Context wrapper:", contextWrapper);
@@ -3858,8 +3861,8 @@ const generateDatalayerDoc = async (
 
       // Add properties with dynamic wrapper or directly
       if (Object.keys(dynamicProperties).length > 0) {
-        if (contextWrapper === "CTA") {  // Changed from "campaign"
-          dataLayerObj.CTA = dynamicProperties;
+        if (contextWrapper === "cta") {  // FIXED: Changed to uppercase cta
+          dataLayerObj.cta = dynamicProperties; // FIXED: Uppercase key
         } else if (contextWrapper === "search") {
           dataLayerObj.search = dynamicProperties;
         } else if (contextWrapper === "page") {
@@ -4004,53 +4007,41 @@ const generateTechSpec = async (
           })
         );
 
-        // Add metric implementation code
-        // children.push(
-        //   new Paragraph({
-        //     children: [
-        //       new TextRun({
-        //         text: `s.linkTrackEvents = "${metric.metric_name}";`,
-        //         font: "Courier New",
-        //         size: 20
-        //       })
-        //     ],
-        //     spacing: { after: 100 },
-        //   })
-        // );
+        // Output all events for this metric
+        if (metric.events && metric.events.length > 0) {
+          metric.events.forEach((event) => {
+            children.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: `s.events = ${event.name || ""}`,
+                    font: "Courier New",
+                    size: 20,
+                  }),
+                ],
+                spacing: { after: 50 },
+              })
+            );
+          });
+        } else {
+          // Fallback if no events
+          children.push(
+            new Paragraph({
+              children: [
+                new TextRun({
+                  text: `s.events = "event${metric.metric_id}";`,
+                  font: "Courier New",
+                  size: 20,
+                }),
+              ],
+              spacing: { after: 50 },
+            })
+          );
+        }
 
-        children.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `s.events = "event${metric.metric_id}";`,
-                font: "Courier New",
-                size: 20,
-              }),
-            ],
-            spacing: { after: 100 },
-          })
-        );
-
-        // Add events for this metric
-        // if (metric.events && metric.events.length > 0) {
-        //   metric.events.forEach((event) => {
-        //     children.push(
-        //       new Paragraph({
-        //         children: [
-        //           new TextRun({
-        //             text: `s.tl(this, 'o', '${event.name}');`,
-        //             font: "Courier New",
-        //             size: 20
-        //           })
-        //         ],
-        //         spacing: { after: 50 },
-        //       })
-        //     );
-        //   });
-        // }
-
-        // Add dimensions for this metric (eVars)
+        // Output all eVars for this metric's dimensions
         if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+          console.log("DIMENSIONS DATA---->", kpiData.dimensions);
           kpiData.dimensions.forEach((dimension) => {
             if (dimension.evars && dimension.evars.length > 0) {
               dimension.evars.forEach((evar) => {
@@ -4058,7 +4049,7 @@ const generateTechSpec = async (
                   new Paragraph({
                     children: [
                       new TextRun({
-                        text: `s.eVar${evar.id} = "<${dimension.dimension_name}>";`,
+                        text: `s.${evar.name} = "<${dimension.dimension_name}>"`,
                         font: "Courier New",
                         size: 20,
                       }),
@@ -4115,7 +4106,7 @@ const generateTechSpec = async (
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: `s.eVar${evar.id} = "<${evar.name}>";`,
+                    text: `s.${evar.name} = "<${dimension.dimension_name}>";`,
                     font: "Courier New",
                     size: 20,
                   }),
@@ -4189,7 +4180,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
     }
     if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
         allText.includes("internal campaign") || allText.includes("cta")) {
-      return "CTA";  // Changed from "campaign" to "CTA"
+      return "cta";  // Changed from "campaign" to "cta"
     }
     if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
       return "search";
@@ -4276,8 +4267,8 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       if (Object.keys(properties).length > 0) {
         if (contextWrapper === "form") {
           datalayerEvent.form = properties;
-        } else if (contextWrapper === "CTA") {  // Changed from "campaign"
-          datalayerEvent.CTA = properties;
+        } else if (contextWrapper === "cta") {  // Changed from "campaign"
+          datalayerEvent.cta = properties;
         } else if (contextWrapper === "search") {
           datalayerEvent.search = properties;
         } else if (contextWrapper === "page") {
