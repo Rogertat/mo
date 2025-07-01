@@ -1124,3 +1124,4 @@ if __name__ == "__main__":
         print(f"❌ Server failed to start: {e}")
         cleanup_processes()
         sys.exit(1)
+        
