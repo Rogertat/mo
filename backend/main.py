@@ -92,9 +92,9 @@ async def startup_event():
     except Exception as e:
         print(f"❌ Error during startup: {str(e)}")
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    print("🛑 Application shutting down...")
+# @app.on_event("shutdown")
+# async def shutdown_event():
+#     print("🛑 Application shutting down...")
 
 # Setup admin
 admin = setup_admin(app)
