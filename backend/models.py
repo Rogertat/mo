@@ -72,6 +72,7 @@ class ProjectDB(SQLModel, table=True):
     xdr_excel_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     datalayer_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
+    
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
