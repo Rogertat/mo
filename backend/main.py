@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Updated main.py with complete validation fix integration
+Complete main.py with validation fix integration and comprehensive debugging
 """
 
 import sys
@@ -11,6 +11,7 @@ import signal
 import atexit
 import time
 import uuid
+import json
 from typing import Dict, List, Optional
 
 # Set display for GUI applications (critical for server environment)
@@ -329,8 +330,9 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
         # Fallback to regular analytics test
         try:
             # Convert enhanced request to basic request
+            base_url = request.url.rsplit('/', 1)[0] + '/' if request.url.count('/') > 2 else request.url
             basic_request = AnalyticsTestRequest(
-                base_url=request.url.rsplit('/', 1)[0] + '/' if request.url.count('/') > 2 else request.url,
+                base_url=base_url,
                 entry_url=request.url,
                 headless=request.headless
             )
@@ -338,12 +340,13 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
             # Import the background task functions
             from analytics_service import run_analytics_test
             
-            # Run the test
+            # Run the test with enhanced features if available
             await run_analytics_test(
                 job_id=job_id,
                 base_url=basic_request.base_url,
                 entry_url=basic_request.entry_url,
-                headless=request.headless
+                headless=request.headless,
+                enhanced_request=request if enhanced_features_available else None
             )
             
             # Return results if available
@@ -354,6 +357,212 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
                 
         except Exception as e:
             return {"error": str(e), "job_id": job_id}
+
+# Debug validation test function
+async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: str):
+    """Debug validation step by step"""
+    
+    try:
+        if not analytics_available:
+            return {"error": "Analytics service not available"}
+            
+        from analytics_service import job_logs, job_status, job_results, add_job_log
+        
+        job_status[job_id] = "running"
+        
+        add_job_log(job_id, "INFO", "🔍 Starting debug validation test")
+        add_job_log(job_id, "INFO", f"Target URL: {request.url}")
+        add_job_log(job_id, "INFO", f"Platform: {platform.system()}")
+        add_job_log(job_id, "INFO", f"Display: {os.getenv('DISPLAY')}")
+        
+        # Step 1: Check config files
+        add_job_log(job_id, "INFO", "📁 Step 1: Checking configuration files...")
+        
+        config_paths_to_check = [
+            "E:\\Xerago programmes\\xdr_json\\xdr_json\\",  # Original Windows path
+            "./config/",                                    # Relative config path
+            "./xdr_json/",                                  # Relative xdr path
+            "/app/config/",                                 # Docker config path
+            "./",                                          # Current directory
+        ]
+        
+        config_found = False
+        working_config_path = None
+        
+        for config_path in config_paths_to_check:
+            add_job_log(job_id, "INFO", f"🔍 Checking path: {config_path}")
+            
+            xdr_output_path = f"{config_path}xdr_output.json"
+            xdr_path = f"{config_path}xdr.json"
+            
+            if os.path.exists(xdr_output_path) and os.path.exists(xdr_path):
+                add_job_log(job_id, "INFO", f"✅ Found config files at: {config_path}")
+                working_config_path = config_path
+                config_found = True
+                
+                try:
+                    with open(xdr_output_path, "r", encoding="utf-8") as f:
+                        xdr_output = json.load(f)
+                    add_job_log(job_id, "INFO", f"✅ Loaded xdr_output.json: {len(xdr_output)} items")
+                    
+                    with open(xdr_path, "r", encoding="utf-8") as f:
+                        xdr_data = json.load(f)
+                    add_job_log(job_id, "INFO", f"✅ Loaded xdr.json: {len(xdr_data)} items")
+                    
+                    break
+                    
+                except Exception as e:
+                    add_job_log(job_id, "ERROR", f"❌ Failed to parse config files: {str(e)}")
+                    continue
+            else:
+                if os.path.exists(config_path):
+                    files = [f for f in os.listdir(config_path) if f.endswith('.json')]
+                    add_job_log(job_id, "INFO", f"📁 Found JSON files in {config_path}: {files}")
+                else:
+                    add_job_log(job_id, "INFO", f"📁 Path doesn't exist: {config_path}")
+        
+        if not config_found:
+            add_job_log(job_id, "ERROR", "❌ No valid config files found in any location")
+            add_job_log(job_id, "ERROR", "💡 Solution: Upload xdr_output.json and xdr.json to ./config/ directory")
+            add_job_log(job_id, "ERROR", "💡 Or update config_path in analytics_service.py")
+            job_status[job_id] = "failed"
+            job_results[job_id] = {
+                "error": "Configuration files not found",
+                "checked_paths": config_paths_to_check,
+                "solution": "Upload config files or update path"
+            }
+            return
+        
+        # Step 2: Test browser and data collection
+        add_job_log(job_id, "INFO", "🌐 Step 2: Testing data collection...")
+        
+        try:
+            from analytics_service import AsyncAnalyticsCollector
+            
+            # Create collector with debug mode
+            collector = AsyncAnalyticsCollector(job_id=job_id, force_gui=True, debug_mode=True)
+            
+            # Extract base URL
+            base_url = request.url.rsplit('/', 1)[0] + '/'
+            
+            add_job_log(job_id, "INFO", f"🔗 Base URL: {base_url}")
+            add_job_log(job_id, "INFO", f"🔗 Entry URL: {request.url}")
+            
+            # Collect data
+            raw_data = await collector.collect_analytics_data(base_url, request.url, False)  # GUI mode
+            
+            add_job_log(job_id, "INFO", f"📊 Data collection completed: {len(raw_data)} pages")
+            
+            # Log the raw data structure
+            for url, data in raw_data.items():
+                add_job_log(job_id, "INFO", f"📄 Page: {url}")
+                add_job_log(job_id, "INFO", f"   Keys: {list(data.keys())}")
+                
+                if 'console_data' in data:
+                    add_job_log(job_id, "INFO", f"   Console data: {len(data['console_data'])} items")
+                    for i, console_item in enumerate(data['console_data'][:3]):  # Show first 3
+                        add_job_log(job_id, "INFO", f"   Console[{i}]: {console_item}")
+                
+                if 'formtype' in data:
+                    add_job_log(job_id, "INFO", f"   Form type: {data['formtype']}")
+                
+                if 'event_name_tracking' in data:
+                    add_job_log(job_id, "INFO", f"   Events: {data['event_name_tracking']}")
+        
+        except Exception as e:
+            add_job_log(job_id, "ERROR", f"❌ Data collection failed: {str(e)}")
+            import traceback
+            add_job_log(job_id, "ERROR", f"Traceback: {traceback.format_exc()}")
+            job_status[job_id] = "failed"
+            return
+        
+        # Step 3: Test validation logic
+        add_job_log(job_id, "INFO", "🔍 Step 3: Testing validation logic...")
+        
+        try:
+            from analytics_service import AnalyticsValidator
+            
+            # Create validator with correct config path
+            validator = AnalyticsValidator()
+            
+            # Temporarily update config path if we found a working one
+            if working_config_path and working_config_path != "E:\\Xerago programmes\\xdr_json\\xdr_json\\":
+                add_job_log(job_id, "INFO", f"🔧 Using config path: {working_config_path}")
+                # Update validator's config path
+                validator.config_path = working_config_path
+                validator.load_config_files()
+            
+            add_job_log(job_id, "INFO", "✅ Validator created successfully")
+            
+            # Test validation
+            validation_errors = validator.validate_analytics_data(raw_data)
+            
+            add_job_log(job_id, "INFO", f"📋 Validation completed")
+            add_job_log(job_id, "INFO", f"   Validation errors type: {type(validation_errors)}")
+            
+            # Check validation result type
+            if isinstance(validation_errors, dict):
+                if "validation_failed" in validation_errors:
+                    add_job_log(job_id, "ERROR", "❌ Validation failed with error")
+                    for error in validation_errors["validation_failed"]:
+                        add_job_log(job_id, "ERROR", f"   Error: {error}")
+                elif "validation_skipped" in validation_errors:
+                    add_job_log(job_id, "WARNING", "⚠️ Validation was skipped")
+                    for error in validation_errors["validation_skipped"]:
+                        add_job_log(job_id, "WARNING", f"   Reason: {error}")
+                else:
+                    add_job_log(job_id, "INFO", "✅ Validation completed with specific errors")
+                    for url, errors in validation_errors.items():
+                        add_job_log(job_id, "INFO", f"   {url}: {len(errors)} errors")
+                        for error in errors[:2]:  # Show first 2 errors
+                            add_job_log(job_id, "INFO", f"     - {error}")
+            
+        except Exception as e:
+            add_job_log(job_id, "ERROR", f"❌ Validation failed with exception: {str(e)}")
+            import traceback
+            add_job_log(job_id, "ERROR", f"Validation traceback: {traceback.format_exc()}")
+            
+            # Try to identify the specific issue
+            if "FileNotFoundError" in str(e):
+                add_job_log(job_id, "ERROR", "🔍 Issue: Configuration files not found")
+                add_job_log(job_id, "INFO", "💡 Solution: Update config file paths in analytics_service.py")
+            elif "JSONDecodeError" in str(e):
+                add_job_log(job_id, "ERROR", "🔍 Issue: Invalid JSON in configuration files")
+                add_job_log(job_id, "INFO", "💡 Solution: Check JSON syntax in config files")
+            elif "KeyError" in str(e):
+                add_job_log(job_id, "ERROR", "🔍 Issue: Missing expected keys in data")
+                add_job_log(job_id, "INFO", "💡 Solution: Check data structure compatibility")
+            else:
+                add_job_log(job_id, "ERROR", f"🔍 Unknown validation issue: {type(e).__name__}")
+        
+        # Step 4: Environment comparison
+        add_job_log(job_id, "INFO", "🔄 Step 4: Environment comparison...")
+        add_job_log(job_id, "INFO", f"   Current platform: {platform.system()}")
+        add_job_log(job_id, "INFO", f"   Working platform: Windows")
+        add_job_log(job_id, "INFO", f"   GUI mode active: {not request.headless}")
+        add_job_log(job_id, "INFO", f"   Display set: {os.getenv('DISPLAY')}")
+        
+        # Store results
+        job_results[job_id] = {
+            "debug_results": {
+                "config_files_found": config_found,
+                "working_config_path": working_config_path,
+                "data_collection_success": len(raw_data) > 0,
+                "validation_attempted": True,
+                "raw_data": raw_data,
+                "validation_errors": validation_errors if 'validation_errors' in locals() else None
+            }
+        }
+        
+        job_status[job_id] = "completed"
+        add_job_log(job_id, "SUCCESS", "🔍 Debug validation test completed")
+        
+    except Exception as e:
+        add_job_log(job_id, "ERROR", f"❌ Debug test failed: {str(e)}")
+        import traceback
+        add_job_log(job_id, "ERROR", f"Debug traceback: {traceback.format_exc()}")
+        job_status[job_id] = "failed"
+
 # Add analytics endpoints if available
 if analytics_available:
     @app.post("/api/v1/analytics/test", tags=["📊 Analytics Testing"])
@@ -419,6 +628,93 @@ if analytics_available:
             "forced_gui": True,
             "novnc_url": "http://localhost:6080" if platform.system() == "Linux" else None,
             "note": "This test forces GUI mode for better validation results"
+        }
+    
+    @app.post("/api/v1/analytics/debug-validation", tags=["🔍 Debug Analytics"])
+    async def debug_validation_endpoint(request: EnhancedAnalyticsTestRequest, background_tasks: BackgroundTasks):
+        """🔍 Debug validation issues step by step"""
+        
+        job_id = str(uuid.uuid4())
+        
+        # Force GUI mode and debug mode
+        debug_request = EnhancedAnalyticsTestRequest(
+            url=request.url,
+            test_type=request.test_type,
+            headless=False,  # Force GUI
+            force_gui=True,
+            debug_mode=True,
+            enable_screenshots=True,
+            enhanced_validation=True,
+            timeout=60  # Longer timeout for debugging
+        )
+        
+        # Run debug validation
+        background_tasks.add_task(debug_validation_test, debug_request, job_id)
+        
+        return {
+            "job_id": job_id,
+            "status": "started",
+            "message": "Debug validation test started",
+            "debug_mode": True,
+            "gui_mode": True,
+            "novnc_url": "http://localhost:6080",
+            "note": "Check logs for detailed validation debugging information"
+        }
+    
+    @app.post("/api/v1/analytics/fix-config-path", tags=["🔧 Fix Analytics"])
+    async def fix_config_path_endpoint():
+        """🔧 Fix configuration file path issue"""
+        
+        # Common config file locations to check
+        possible_paths = [
+            "E:\\Xerago programmes\\xdr_json\\xdr_json\\",  # Original path
+            "./xdr_json/",                                  # Relative path
+            "./config/",                                    # Config directory
+            "/app/config/",                                 # Docker path
+            "./",                                          # Current directory
+            "/app/",                                       # App root
+        ]
+        
+        config_status = {}
+        
+        for path in possible_paths:
+            config_status[path] = {
+                "exists": os.path.exists(path),
+                "files": []
+            }
+            
+            if os.path.exists(path):
+                try:
+                    files = os.listdir(path)
+                    json_files = [f for f in files if f.endswith('.json')]
+                    config_status[path]["files"] = json_files
+                    
+                    # Check for specific files
+                    if "xdr_output.json" in json_files and "xdr.json" in json_files:
+                        config_status[path]["has_required_files"] = True
+                    else:
+                        config_status[path]["has_required_files"] = False
+                except Exception as e:
+                    config_status[path]["error"] = str(e)
+        
+        # Find the best path
+        recommended_path = None
+        for path, status in config_status.items():
+            if status.get("has_required_files"):
+                recommended_path = path
+                break
+        
+        return {
+            "current_config_path": "E:\\Xerago programmes\\xdr_json\\xdr_json\\",
+            "path_analysis": config_status,
+            "recommended_path": recommended_path,
+            "fix_needed": recommended_path != "E:\\Xerago programmes\\xdr_json\\xdr_json\\",
+            "instructions": {
+                "step1": "Find where your xdr_output.json and xdr.json files are located",
+                "step2": "Update the config_path variable in analytics_service.py",
+                "step3": "Change line: config_path = 'E:\\\\Xerago programmes\\\\xdr_json\\\\xdr_json\\\\'",
+                "step4": f"To: config_path = '{recommended_path}'" if recommended_path else "Upload config files to ./config/ directory"
+            }
         }
     
     @app.get("/api/v1/analytics/status/{job_id}", tags=["📊 Analytics Testing"])
@@ -673,12 +969,15 @@ if analytics_available:
                 "GUI browser automation",
                 "Enhanced debugging mode",
                 "Validation fix for Linux servers",
-                "Windows-equivalent validation results"
+                "Windows-equivalent validation results",
+                "Comprehensive validation debugging"
             ],
             "endpoints": {
                 "start_test": "/api/v1/analytics/test",
                 "enhanced_test": "/api/v1/analytics/enhanced-test",
                 "validation_test": "/api/v1/analytics/validation-test",
+                "debug_validation": "/api/v1/analytics/debug-validation",
+                "fix_config_path": "/api/v1/analytics/fix-config-path",
                 "check_status": "/api/v1/analytics/status/{job_id}",
                 "get_results": "/api/v1/analytics/results/{job_id}",
                 "download_results": "/api/v1/analytics/results/{job_id}/download",
@@ -702,7 +1001,7 @@ if analytics_available:
             }
         }
     
-    print("✅ Analytics endpoints with validation fix included successfully")
+    print("✅ Analytics endpoints with validation fix and debugging included successfully")
 
 # Try to mount Adobe AEP app
 try:
@@ -733,6 +1032,7 @@ def read_root():
         "analytics": "/api/v1/analytics" if analytics_status == "active" else None,
         "analytics_info": "/api/v1/analytics/info" if analytics_status == "active" else None,
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
+        "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
         "remote_desktop": "http://localhost:6080" if platform.system() != "Windows" else None,
         "status": "running",
         "integrations": {
@@ -800,6 +1100,7 @@ if __name__ == "__main__":
     if analytics_status == "active":
         print("🧪 Analytics: http://localhost:8000/api/v1/analytics/info")
         print("🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test")
+        print("🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation")
     
     # Smart reload logic
     use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
