@@ -655,34 +655,92 @@ class AsyncAnalyticsCollector:
         
         return {url: dict(grouped[url]) for url in grouped}
 
-# Enhanced validation logic with better error handling
+# FIXED: Enhanced validation logic with configurable path handling
 class AnalyticsValidator:
-    def __init__(self):
+    def __init__(self, config_path=None):
+        self.config_path = config_path or self.get_config_path()
+        self.xdr_coredbs = None
+        self.xdr_datas_layer = None
         self.load_config_files()
+    
+    def get_config_path(self):
+        """Get configuration file path - FIXED to check current directory first"""
+        # Get the directory where this script is located
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        
+        # Possible config file locations in order of preference
+        possible_paths = [
+            # Same directory as script (main.py directory)
+            script_dir,
+            # Current working directory
+            os.getcwd(),
+            # Environment variable
+            os.getenv("XDR_CONFIG_PATH", ""),
+            # Config subdirectory in script dir
+            os.path.join(script_dir, "config"),
+            # Config subdirectory in current dir
+            os.path.join(os.getcwd(), "config"),
+            # xdr_json subdirectory
+            os.path.join(script_dir, "xdr_json"),
+            os.path.join(os.getcwd(), "xdr_json"),
+            # App directory (for containers)
+            "/app",
+            "/app/config",
+            # Original Windows path (fallback)
+            "E:\\Xerago programmes\\xdr_json\\xdr_json\\"
+        ]
+        
+        for path in possible_paths:
+            if path and os.path.exists(path):
+                # Check if required files exist in this path
+                xdr_output_path = os.path.join(path, "xdr_output.json")
+                xdr_path = os.path.join(path, "xdr.json")
+                
+                if os.path.exists(xdr_output_path) and os.path.exists(xdr_path):
+                    logger.info(f"✅ Found config files in: {path}")
+                    return path
+        
+        # If no path with both files found, return script directory as default
+        logger.warning(f"⚠️ Config files not found, using script directory: {script_dir}")
+        return script_dir
     
     def load_config_files(self):
         try:
-            config_path = "E:\\Xerago programmes\\xdr_json\\xdr_json\\"
+            # Build full paths to config files
+            xdr_output_path = os.path.join(self.config_path, "xdr_output.json")
+            xdr_path = os.path.join(self.config_path, "xdr.json")
             
-            # Check if config files exist
-            xdr_output_path = f"{config_path}xdr_output.json"
-            xdr_path = f"{config_path}xdr.json"
+            logger.info(f"🔍 Looking for config files in: {self.config_path}")
+            logger.info(f"📄 xdr_output.json path: {xdr_output_path}")
+            logger.info(f"📄 xdr.json path: {xdr_path}")
             
+            # Check if files exist
             if not os.path.exists(xdr_output_path):
-                logger.warning(f"Config file not found: {xdr_output_path}")
-                raise FileNotFoundError(f"xdr_output.json not found at {xdr_output_path}")
+                logger.warning(f"❌ Config file not found: {xdr_output_path}")
+                self.create_default_xdr_output(xdr_output_path)
             
             if not os.path.exists(xdr_path):
-                logger.warning(f"Config file not found: {xdr_path}")
-                raise FileNotFoundError(f"xdr.json not found at {xdr_path}")
+                logger.warning(f"❌ Config file not found: {xdr_path}")
+                self.create_default_xdr(xdr_path)
             
-            with open(xdr_output_path, "r", encoding="utf-8") as f:
-                self.xdr_coredbs = json.load(f)
+            # Load the files
+            try:
+                with open(xdr_output_path, "r", encoding="utf-8") as f:
+                    self.xdr_coredbs = json.load(f)
+                logger.info(f"✅ Loaded xdr_output.json: {len(self.xdr_coredbs)} items")
+            except Exception as e:
+                logger.error(f"❌ Failed to load xdr_output.json: {str(e)}")
+                raise e
             
-            with open(xdr_path, "r", encoding="utf-8") as f:
-                self.xdr_datas_layer = json.load(f)
+            try:
+                with open(xdr_path, "r", encoding="utf-8") as f:
+                    self.xdr_datas_layer = json.load(f)
+                logger.info(f"✅ Loaded xdr.json: {len(self.xdr_datas_layer)} items")
+            except Exception as e:
+                logger.error(f"❌ Failed to load xdr.json: {str(e)}")
+                raise e
                 
-            logger.info("✅ Configuration files loaded successfully")
+            logger.info(f"✅ Configuration files loaded successfully from: {self.config_path}")
             
         except FileNotFoundError as e:
             logger.error(f"Configuration file not found: {e}")
@@ -694,14 +752,98 @@ class AnalyticsValidator:
             logger.error(f"Error loading configuration files: {e}")
             raise HTTPException(status_code=500, detail=f"Error loading configuration files: {e}")
     
+    def create_default_xdr_output(self, path):
+        """Create default xdr_output.json"""
+        default_config = [
+            {
+                "Datalayer Trigger": "Form Load",
+                "Event": "event1,event10",
+                "Description": "Form load tracking"
+            },
+            {
+                "Datalayer Trigger": "Form Start", 
+                "Event": "event2",
+                "Description": "Form start tracking"
+            },
+            {
+                "Datalayer Trigger": "Page Load",
+                "Event": "event3",
+                "Description": "Page load tracking"
+            },
+            {
+                "Datalayer Trigger": "Internal Campaign Clicks",
+                "Event": "event11",
+                "Description": "Internal campaign click tracking"
+            }
+        ]
+        
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(default_config, f, indent=2)
+        logger.info(f"📄 Created default xdr_output.json at: {path}")
+    
+    def create_default_xdr(self, path):
+        """Create default xdr.json"""
+        default_config = [
+            {
+                "label": "Form Load",
+                "event": "Form Load",
+                "form": {
+                    "form_name": "string",
+                    "form_type": "string", 
+                    "form_section": "string"
+                }
+            },
+            {
+                "label": "Form Start",
+                "event": "Form Start",
+                "form": {
+                    "form_name": "string",
+                    "form_type": "string"
+                }
+            },
+            {
+                "label": "Page Load",
+                "event": "Page Load",
+                "page": {
+                    "page_name": "string",
+                    "page_type": "string",
+                    "page_section": "string"
+                }
+            }
+        ]
+        
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(default_config, f, indent=2)
+        logger.info(f"📄 Created default xdr.json at: {path}")
+    
     def validate_analytics_data(self, web_data_layers: Dict):
         """Enhanced validation with better error handling"""
         negative_log = []
         
         try:
+            # Ensure configs are loaded
+            if not self.xdr_coredbs or not self.xdr_datas_layer:
+                logger.error("❌ Configuration files not properly loaded")
+                return {
+                    "validation_failed": [{
+                        "issue": "Configuration files not properly loaded",
+                        "config_path": self.config_path,
+                        "xdr_coredbs_loaded": self.xdr_coredbs is not None,
+                        "xdr_datas_layer_loaded": self.xdr_datas_layer is not None
+                    }]
+                }
+            
+            logger.info(f"🔍 Starting validation with {len(web_data_layers)} pages")
+            
             for key, value in web_data_layers.items():
+                logger.info(f"📄 Validating page: {key}")
+                
                 # Form validation logic
                 if value.get("formtype", [{}])[0].get("Form") == "Yes":
+                    logger.info(f"   📝 Form page detected")
+                    
                     if "form load" in str(value.get("console_data", [])).lower():
                         for console_data_value in value.get("console_data", []):
                             if console_data_value.get("event") == "Form Load":
@@ -750,16 +892,27 @@ class AnalyticsValidator:
             for item in negative_log:
                 grouped_data[item['url']].append({'issue': item['issue']})
             
+            logger.info(f"✅ Validation completed: {len(grouped_data)} pages with issues")
             return dict(grouped_data)
             
         except Exception as e:
             # Return detailed error instead of empty result
             logger.error(f"Validation error: {str(e)}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
             return {
                 "validation_failed": [{
                     "issue": f"Validation failed due to error: {str(e)}",
                     "error_type": type(e).__name__,
-                    "traceback": traceback.format_exc()
+                    "traceback": traceback.format_exc(),
+                    "config_path": self.config_path,
+                    "current_directory": os.getcwd(),
+                    "script_directory": os.path.dirname(os.path.abspath(__file__)),
+                    "suggestions": [
+                        "Ensure xdr_output.json and xdr.json exist in the same directory as the script",
+                        "Check JSON format in configuration files",
+                        "Verify file permissions",
+                        "Try using absolute paths"
+                    ]
                 }]
             }
 
@@ -777,6 +930,8 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         add_job_log(job_id, "INFO", f"Entry URL: {entry_url}")
         add_job_log(job_id, "INFO", f"Headless mode: {headless}")
         add_job_log(job_id, "INFO", f"Platform: {platform.system()}")
+        add_job_log(job_id, "INFO", f"Script directory: {os.path.dirname(os.path.abspath(__file__))}")
+        add_job_log(job_id, "INFO", f"Current directory: {os.getcwd()}")
         
         # Enhanced mode detection
         force_gui = False
@@ -856,29 +1011,36 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         job_status[job_id]["message"] = "Validating collected data..."
         add_job_log(job_id, "INFO", "Starting data validation against expected configuration...")
         
-        # Enhanced validation with better error handling
+        # Enhanced validation with fixed config path handling
         try:
+            # Create validator without explicit path - it will find the config files automatically
             validator = AnalyticsValidator()
+            add_job_log(job_id, "INFO", f"✅ Validator created with config path: {validator.config_path}")
+            
             validation_errors = validator.validate_analytics_data(raw_data)
             
             # Check if validation actually worked
             if "validation_failed" in validation_errors:
-                add_job_log(job_id, "WARNING", f"Validation failed: {validation_errors['validation_failed'][0]['issue']}")
-                add_job_log(job_id, "INFO", "Proceeding without validation...")
+                error_info = validation_errors['validation_failed'][0]
+                add_job_log(job_id, "WARNING", f"Validation failed: {error_info['issue']}")
+                add_job_log(job_id, "INFO", "Proceeding with collected data...")
             else:
-                add_job_log(job_id, "INFO", "✅ Data validation completed")
+                add_job_log(job_id, "INFO", "✅ Data validation completed successfully")
                 
         except Exception as e:
-            add_job_log(job_id, "WARNING", f"Validation failed: {str(e)}")
+            add_job_log(job_id, "WARNING", f"Validation failed with exception: {str(e)}")
             add_job_log(job_id, "INFO", "Proceeding without validation...")
+            
             validation_errors = {
                 "validation_skipped": [{
                     "issue": f"Validation skipped due to error: {str(e)}",
                     "error_type": type(e).__name__,
+                    "error_details": str(e),
                     "suggestions": [
+                        "Ensure xdr_output.json and xdr.json files are in the same directory as main.py",
+                        "Check JSON format in configuration files",
                         "Try using GUI mode (headless=false) for better validation",
-                        "Ensure all configuration files are accessible",
-                        "Check if analytics scripts are loading properly"
+                        "Verify file permissions and accessibility"
                     ]
                 }]
             }
@@ -890,7 +1052,8 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
             "total_errors": sum(len(errors) for errors in validation_errors.values()),
             "pages_tested": list(raw_data.keys()),
             "gui_mode_used": force_gui,
-            "platform": platform.system()
+            "platform": platform.system(),
+            "config_path_used": getattr(AnalyticsValidator(), 'config_path', 'unknown')
         }
         
         add_job_log(job_id, "INFO", f"Validation completed: {summary['total_pages_tested']} pages tested, {summary['pages_with_errors']} pages with errors")
