@@ -253,9 +253,6 @@ export default function GoalDefinition() {
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
-  const [showStepTip, setShowStepTip] = useState(true);
-  const [showStepTipPreview, setShowStepTipPreview] = useState(true);
-
   // Reset initialization when project changes
   useEffect(() => {
     console.log("Project changed, resetting initialization state");
@@ -2188,41 +2185,6 @@ export default function GoalDefinition() {
         allKpiRelationships={kpiRelationships}
         onGlobalUpdate={handleGlobalUpdate} // Add this prop
       />
-
-      {/* Floating Step 1.1 Tip Card */}
-      {showStepTip && (
-        <div
-          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
-        >
-          <button
-            onClick={() => setShowStepTip(false)}
-            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
-            aria-label="Close tip"
-            style={{ lineHeight: 0 }}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-          </button>
-          <div className="font-bold text-base mb-1">Step 1.1: Set up your KPIs and metrics</div>
-          <div className="text-sm">Track what matters! Choose the key KPIs, metrics, and dimensions you want to measure. Once configured, you can save this goal for reuse later. When you're ready, proceed to the preview to review your selections.</div>
-        </div>
-      )}
-      {/* Floating Step 1.2 Tip Card (only on preview step) */}
-      {currentStep === 2 && showStepTipPreview && (
-        <div
-          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
-        >
-          <button
-            onClick={() => setShowStepTipPreview(false)}
-            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
-            aria-label="Close tip"
-            style={{ lineHeight: 0 }}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-          </button>
-          <div className="font-bold text-base mb-1">Step 1.2: Review and confirm your tracking setup</div>
-          <div className="text-sm">Take a moment to review your chosen KPIs, metrics, and dimensions. If everything’s in order, download your XDR documentation and proceed to Auto-Tag to continue your setup.</div>
-        </div>
-      )}
     </div>
   );
 }
