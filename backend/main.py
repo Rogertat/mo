@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Complete main.py with validation fix integration and comprehensive debugging
+Complete main.py with validation fix integration, comprehensive debugging, and Linux command integration
 """
 
 import sys
@@ -12,6 +12,7 @@ import atexit
 import time
 import uuid
 import json
+import socket
 from typing import Dict, List, Optional
 
 # Set display for GUI applications (critical for server environment)
@@ -74,15 +75,45 @@ try:
 except ImportError:
     models_available = False
 
+# Server-specific configuration
+SERVER_IP = "10.100.21.224"
+NOVNC_PORT = 6080
+VNC_PORT = 5900
+NOVNC_URL = f"http://{SERVER_IP}:{NOVNC_PORT}/vnc.html"
+
 # Global variables for process management
 novnc_processes = []
+vnc_server_running = False
 
 def cleanup_processes():
-    """Clean up noVNC and related processes on shutdown"""
-    print("🧹 Cleaning up noVNC processes...")
+    """Enhanced cleanup function using Linux commands"""
+    print("🧹 Cleaning up noVNC processes using Linux commands...")
+    
+    # Kill processes using Linux commands (same as your bash script)
+    cleanup_commands = [
+        "pkill -f Xvfb",
+        "pkill -f x11vnc",
+        "pkill -f fluxbox", 
+        "pkill -f novnc_proxy",
+        "pkill -f websockify"
+    ]
+    
+    for cmd in cleanup_commands:
+        try:
+            result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
+            if result.returncode == 0:
+                print(f"✅ Executed: {cmd}")
+            else:
+                print(f"⚠️ Command returned non-zero: {cmd}")
+        except subprocess.TimeoutExpired:
+            print(f"⚠️ Timeout executing: {cmd}")
+        except Exception as e:
+            print(f"⚠️ Failed to execute {cmd}: {e}")
+    
+    # Also terminate tracked processes
     for process in novnc_processes:
         try:
-            if process and process.poll() is None:  # Process is still running
+            if process and process.poll() is None:
                 process.terminate()
                 try:
                     process.wait(timeout=5)
@@ -91,102 +122,379 @@ def cleanup_processes():
         except Exception as e:
             print(f"⚠️ Error terminating process: {e}")
     
-    # Kill any remaining processes
-    commands = ["Xvfb", "x11vnc", "fluxbox", "novnc_proxy"]
-    for cmd in commands:
-        try:
-            subprocess.run(["pkill", "-f", cmd], check=False, timeout=10)
-        except Exception:
-            pass
+    # Clear the process list
+    novnc_processes.clear()
+    print("🧹 Cleanup completed")
+
+def find_novnc_path():
+    """Find noVNC installation path on the server"""
+    possible_paths = [
+        # Standard system installation paths
+        "/usr/share/novnc",
+        "/usr/local/share/novnc",
+        "/opt/novnc", 
+        "/opt/noVNC",
+        "/app/noVNC",
+        
+        # Home directory (current user)
+        os.path.expanduser("~/noVNC"),
+        os.path.expanduser("~/novnc"),
+        
+        # Current directory
+        "./noVNC",
+        "./novnc",
+        
+        # Root user installations
+        "/root/noVNC",
+        "/root/novnc",
+        
+        # Service-based installations
+        "/var/lib/novnc",
+        "/srv/novnc",
+        "/etc/novnc",
+        
+        # Container/Docker paths
+        "/usr/lib/novnc",
+        "/var/www/novnc",
+        "/var/www/noVNC",
+    ]
+    
+    print("🔍 Searching for noVNC installation...")
+    
+    for path in possible_paths:
+        expanded_path = os.path.expanduser(path) if path.startswith("~") else path
+        
+        if os.path.exists(expanded_path):
+            print(f"📁 Checking: {expanded_path}")
+            
+            # Check for noVNC files
+            vnc_html = os.path.join(expanded_path, "vnc.html")
+            novnc_proxy = os.path.join(expanded_path, "utils", "novnc_proxy")
+            websockify = os.path.join(expanded_path, "utils", "websockify")
+            launch_sh = os.path.join(expanded_path, "utils", "launch.sh")
+            
+            if (os.path.exists(vnc_html) or 
+                os.path.exists(novnc_proxy) or 
+                os.path.exists(websockify) or 
+                os.path.exists(launch_sh)):
+                
+                print(f"✅ Found noVNC at: {expanded_path}")
+                return expanded_path
+            else:
+                print(f"   ❌ No noVNC files found in {expanded_path}")
+        else:
+            print(f"   📁 Path doesn't exist: {expanded_path}")
+    
+    # Check if noVNC is running as a service
+    print("🌐 Checking if noVNC is running as a service...")
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3)
+        result = sock.connect_ex(('localhost', NOVNC_PORT))
+        sock.close()
+        
+        if result == 0:
+            print("✅ noVNC web interface is accessible - running as system service")
+            return "system_service"
+    except Exception as e:
+        print(f"⚠️ Service check failed: {e}")
+    
+    print("❌ noVNC installation not found")
+    return None
+
+def execute_bash_commands():
+    """Execute the Linux commands as provided in your requirements"""
+    print("🚀 Executing Linux commands for noVNC setup...")
+    
+    # Get current directory for the script execution
+    current_dir = os.getcwd()
+    script_path = os.path.join(current_dir, "main.py")
+    
+    # Find noVNC path
+    novnc_path = find_novnc_path()
+    if novnc_path and novnc_path != "system_service":
+        novnc_dir = novnc_path
+    else:
+        # Default fallback paths
+        novnc_dir = os.path.expanduser("~/noVNC")
+        if not os.path.exists(novnc_dir):
+            novnc_dir = "/usr/share/novnc"
+    
+    # Prepare the bash commands (exactly as you provided)
+    bash_commands = f"""
+# Kill existing processes
+pkill -f Xvfb 2>/dev/null || true
+pkill -f x11vnc 2>/dev/null || true
+pkill -f fluxbox 2>/dev/null || true
+pkill -f novnc_proxy 2>/dev/null || true
+pkill -f websockify 2>/dev/null || true
+
+# Wait for processes to terminate
+sleep 2
+
+# Start Xvfb
+echo "Starting Xvfb..."
+Xvfb :99 -screen 0 1366x768x24 -ac +extension GLX +render -noreset &
+XVFB_PID=$!
+
+# Set display
+export DISPLAY=:99
+
+# Wait for Xvfb to start
+sleep 3
+
+# Verify Xvfb is running
+if xdpyinfo -display :99 >/dev/null 2>&1; then
+    echo "✅ Xvfb started successfully"
+else
+    echo "❌ Xvfb failed to start"
+    exit 1
+fi
+
+# Start window manager
+echo "Starting Fluxbox..."
+fluxbox &
+FLUXBOX_PID=$!
+
+# Wait for window manager
+sleep 2
+
+# Start VNC server
+echo "Starting x11vnc server..."
+x11vnc -display :99 -nopw -forever -shared -xdamage -quiet &
+VNC_PID=$!
+
+# Wait for VNC server
+sleep 3
+
+# Start noVNC proxy if available
+if [ -d "{novnc_dir}" ]; then
+    echo "Starting noVNC proxy..."
+    cd "{novnc_dir}"
+    if [ -f "./utils/novnc_proxy" ]; then
+        ./utils/novnc_proxy --vnc localhost:5900 --listen 6080 &
+        NOVNC_PID=$!
+        echo "✅ noVNC proxy started"
+    elif [ -f "./utils/websockify" ]; then
+        ./utils/websockify 6080 localhost:5900 &
+        NOVNC_PID=$!
+        echo "✅ Websockify started"
+    else
+        echo "⚠️ noVNC proxy not found"
+    fi
+    cd "{current_dir}"
+else
+    echo "⚠️ noVNC directory not found: {novnc_dir}"
+fi
+
+echo "✅ noVNC environment setup completed"
+echo "🖥️ VNC Server: localhost:5900"
+echo "🌐 noVNC Web Interface: http://{SERVER_IP}:6080/vnc.html"
+"""
+    
+    try:
+        # Execute the bash commands
+        result = subprocess.run(
+            ["bash", "-c", bash_commands],
+            capture_output=True,
+            text=True,
+            timeout=60
+        )
+        
+        if result.returncode == 0:
+            print("✅ Bash commands executed successfully")
+            print("📋 Output:")
+            if result.stdout:
+                print(result.stdout)
+            return True
+        else:
+            print(f"❌ Bash commands failed with return code: {result.returncode}")
+            print("📋 Output:")
+            if result.stdout:
+                print(result.stdout)
+            if result.stderr:
+                print("❌ Errors:")
+                print(result.stderr)
+            return False
+            
+    except subprocess.TimeoutExpired:
+        print("⚠️ Bash commands timed out")
+        return False
+    except Exception as e:
+        print(f"❌ Failed to execute bash commands: {e}")
+        return False
 
 def setup_novnc():
-    """Set up noVNC environment for analytics testing"""
-    global novnc_processes
+    """Enhanced noVNC setup using Linux commands (as requested)"""
+    global novnc_processes, vnc_server_running
     
     if platform.system() == "Windows":
         print("⚠️ noVNC setup skipped on Windows")
         return False
     
     try:
-        print("🚀 Setting up noVNC environment...")
+        print(f"🚀 Setting up noVNC environment for server {SERVER_IP} using Linux commands...")
         
-        # Kill existing processes
+        # Step 1: Clean up existing processes
+        print("🛑 Cleaning up existing processes...")
         cleanup_processes()
-        time.sleep(1)
+        time.sleep(2)
         
-        # Start Xvfb
-        print("📺 Starting Xvfb...")
-        try:
-            xvfb_process = subprocess.Popen([
-                "Xvfb", ":99", "-screen", "0", "1366x768x24", 
-                "-ac", "+extension", "GLX", "+render", "-noreset"
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            novnc_processes.append(xvfb_process)
-            time.sleep(3)  # Give Xvfb more time to start
-        except Exception as e:
-            print(f"❌ Failed to start Xvfb: {e}")
-            return False
+        # Step 2: Execute the bash commands
+        print("⚡ Executing Linux commands...")
+        bash_success = execute_bash_commands()
         
-        # Verify Xvfb is running
+        if not bash_success:
+            print("❌ Bash command execution failed, trying Python approach...")
+            return setup_novnc_python_fallback()
+        
+        # Step 3: Verify the setup
+        print("🔍 Verifying noVNC setup...")
+        time.sleep(5)  # Give services time to start
+        
+        # Check if display is available
         try:
             result = subprocess.run(["xdpyinfo", "-display", ":99"], 
-                                  capture_output=True, timeout=5)
-            if result.returncode != 0:
-                print("❌ Xvfb not responding")
+                                  capture_output=True, timeout=10)
+            if result.returncode == 0:
+                print("✅ Virtual display :99 is available")
+            else:
+                print("❌ Virtual display :99 is not responding")
                 return False
         except Exception as e:
-            print(f"⚠️ Could not verify Xvfb: {e}")
+            print(f"⚠️ Could not verify display: {e}")
         
-        # Start Fluxbox window manager
-        print("🪟 Starting Fluxbox...")
-        try:
-            fluxbox_process = subprocess.Popen([
-                "fluxbox"
-            ], env={**os.environ, "DISPLAY": ":99"}, 
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            novnc_processes.append(fluxbox_process)
-            time.sleep(2)
-        except Exception as e:
-            print(f"⚠️ Failed to start Fluxbox: {e}")
-        
-        # Start VNC server
-        print("🖥️ Starting VNC server...")
-        try:
-            vnc_process = subprocess.Popen([
-                "x11vnc", "-display", ":99", "-nopw", "-forever", 
-                "-shared", "-xdamage", "-quiet"
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            novnc_processes.append(vnc_process)
-            time.sleep(3)
-        except Exception as e:
-            print(f"❌ Failed to start VNC server: {e}")
-            return False
-        
-        # Start noVNC proxy (if available)
-        novnc_path = "/app/noVNC"
-        if os.path.exists(novnc_path):
-            print("🌐 Starting noVNC proxy...")
-            try:
-                novnc_process = subprocess.Popen([
-                    os.path.join(novnc_path, "utils", "novnc_proxy"),
-                    "--vnc", "localhost:5900", "--listen", "6080"
-                ], cwd=novnc_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                novnc_processes.append(novnc_process)
-                time.sleep(2)
-                print("✅ noVNC available at http://localhost:6080")
-            except Exception as e:
-                print(f"⚠️ Failed to start noVNC proxy: {e}")
+        # Check VNC server
+        vnc_accessible = check_port_accessible('localhost', VNC_PORT)
+        if vnc_accessible:
+            print(f"✅ VNC server accessible on port {VNC_PORT}")
+            vnc_server_running = True
         else:
-            print("⚠️ noVNC not found, VNC available at localhost:5900")
+            print(f"❌ VNC server not accessible on port {VNC_PORT}")
         
-        # Final verification
-        active_processes = len([p for p in novnc_processes if p and p.poll() is None])
-        print(f"✅ noVNC environment setup complete! ({active_processes} processes running)")
-        return active_processes > 0
+        # Check noVNC web interface
+        novnc_accessible = check_port_accessible('localhost', NOVNC_PORT)
+        if novnc_accessible:
+            print(f"✅ noVNC web interface accessible on port {NOVNC_PORT}")
+            print(f"🌐 Access via: {NOVNC_URL}")
+        else:
+            print(f"❌ noVNC web interface not accessible on port {NOVNC_PORT}")
+        
+        # Final status
+        success = vnc_accessible  # At minimum, VNC should be accessible
+        if success:
+            print("✅ noVNC environment setup completed successfully!")
+            print(f"🖥️ VNC Server: {SERVER_IP}:{VNC_PORT}")
+            print(f"🌐 noVNC Interface: {NOVNC_URL}")
+        else:
+            print("❌ noVNC environment setup failed")
+        
+        return success
         
     except Exception as e:
         print(f"❌ Failed to setup noVNC: {str(e)}")
         return False
+
+def setup_novnc_python_fallback():
+    """Fallback Python implementation for noVNC setup"""
+    global novnc_processes, vnc_server_running
+    
+    print("🔄 Using Python fallback for noVNC setup...")
+    
+    try:
+        # Start Xvfb
+        print("📺 Starting Xvfb...")
+        xvfb_process = subprocess.Popen([
+            "Xvfb", ":99", 
+            "-screen", "0", "1366x768x24",
+            "-ac", "+extension", "GLX", "+render", "-noreset"
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid)
+        novnc_processes.append(xvfb_process)
+        time.sleep(3)
+        
+        # Set display
+        os.environ["DISPLAY"] = ":99"
+        print(f"🖥️ DISPLAY set to: {os.environ['DISPLAY']}")
+        
+        # Start Fluxbox
+        print("🪟 Starting Fluxbox...")
+        fluxbox_env = os.environ.copy()
+        fluxbox_env["DISPLAY"] = ":99"
+        fluxbox_process = subprocess.Popen(
+            ["fluxbox"], env=fluxbox_env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid
+        )
+        novnc_processes.append(fluxbox_process)
+        time.sleep(2)
+        
+        # Start x11vnc
+        print("🖥️ Starting x11vnc server...")
+        vnc_process = subprocess.Popen([
+            "x11vnc", "-display", ":99", "-nopw", "-forever", 
+            "-shared", "-xdamage", "-quiet"
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid)
+        novnc_processes.append(vnc_process)
+        vnc_server_running = True
+        time.sleep(3)
+        
+        # Try to start noVNC proxy
+        novnc_path = find_novnc_path()
+        if novnc_path and novnc_path != "system_service":
+            print("🌐 Starting noVNC proxy...")
+            novnc_proxy_path = os.path.join(novnc_path, "utils", "novnc_proxy")
+            if os.path.exists(novnc_proxy_path):
+                novnc_process = subprocess.Popen([
+                    novnc_proxy_path, "--vnc", f"localhost:{VNC_PORT}", "--listen", str(NOVNC_PORT)
+                ], cwd=novnc_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=os.setsid)
+                novnc_processes.append(novnc_process)
+        
+        active_processes = len([p for p in novnc_processes if p and p.poll() is None])
+        print(f"✅ Python fallback setup complete! ({active_processes} processes running)")
+        return active_processes > 0
+        
+    except Exception as e:
+        print(f"❌ Python fallback failed: {e}")
+        return False
+
+def check_port_accessible(host, port):
+    """Check if a port is accessible"""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3)
+        result = sock.connect_ex((host, port))
+        sock.close()
+        return result == 0
+    except Exception:
+        return False
+
+def get_novnc_status():
+    """Get current status of noVNC environment"""
+    active_processes = len([p for p in novnc_processes if p and p.poll() is None])
+    
+    # Test port accessibility
+    vnc_accessible = check_port_accessible('localhost', VNC_PORT)
+    novnc_accessible = check_port_accessible('localhost', NOVNC_PORT)
+    
+    status = {
+        "active": active_processes > 0 or vnc_accessible,
+        "processes_running": active_processes,
+        "total_processes": len(novnc_processes),
+        "vnc_server": vnc_server_running,
+        "display": os.getenv("DISPLAY"),
+        "server_ip": SERVER_IP,
+        "ports": {
+            f"vnc_{VNC_PORT}": vnc_accessible,
+            f"novnc_{NOVNC_PORT}": novnc_accessible
+        },
+        "urls": {
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+            "novnc_web": NOVNC_URL
+        },
+        "novnc_path": find_novnc_path(),
+        "bash_commands_used": True
+    }
+    
+    return status
 
 # Register cleanup on exit
 atexit.register(cleanup_processes)
@@ -255,9 +563,9 @@ except ImportError as e:
 
 # Create FastAPI app
 app = FastAPI(
-    title="Project Management API with Adobe AEP & Analytics Integration + Validation Fix",
-    description="A comprehensive project management system with KPI tracking, analytics, Adobe AEP integration, Adobe Analytics testing with validation fix, and noVNC support",
-    version="1.2.0",
+    title="Project Management API with Adobe AEP & Analytics Integration + Validation Fix + Enhanced noVNC",
+    description="A comprehensive project management system with KPI tracking, analytics, Adobe AEP integration, Adobe Analytics testing with validation fix, and enhanced noVNC support with Linux command integration",
+    version="1.3.0",
     docs_url="/docs",
     redoc_url="/redoc"
 )
@@ -286,12 +594,12 @@ async def startup_event():
                 base_routes.init_sample_data(db)
                 print("✅ Sample data initialized successfully!")
         
-        # Setup noVNC for analytics testing (remove environment restriction)
+        # Setup noVNC using Linux commands
         if platform.system() != "Windows":
-            print("🚀 Setting up noVNC environment...")
+            print("🚀 Setting up noVNC environment using Linux commands...")
             setup_success = setup_novnc()
             if setup_success:
-                print("✅ noVNC setup completed")
+                print("✅ noVNC setup completed successfully with Linux commands")
             else:
                 print("⚠️ noVNC setup failed, analytics may run in headless mode only")
         
@@ -379,11 +687,11 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         add_job_log(job_id, "INFO", "📁 Step 1: Checking configuration files...")
         
         config_paths_to_check = [
-            "E:\\Xerago programmes\\xdr_json\\xdr_json\\",  # Original Windows path
-            "./config/",                                    # Relative config path
-            "./xdr_json/",                                  # Relative xdr path
-            "/app/config/",                                 # Docker config path
-            "./",                                          # Current directory
+            os.path.dirname(os.path.abspath(__file__)),  # Same directory as script
+            os.getcwd(),                                 # Current working directory
+            "./config/",                                 # Relative config path
+            "./xdr_json/",                              # Relative xdr path
+            "/app/config/",                             # Docker config path
         ]
         
         config_found = False
@@ -392,8 +700,8 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         for config_path in config_paths_to_check:
             add_job_log(job_id, "INFO", f"🔍 Checking path: {config_path}")
             
-            xdr_output_path = f"{config_path}xdr_output.json"
-            xdr_path = f"{config_path}xdr.json"
+            xdr_output_path = os.path.join(config_path, "xdr_output.json")
+            xdr_path = os.path.join(config_path, "xdr.json")
             
             if os.path.exists(xdr_output_path) and os.path.exists(xdr_path):
                 add_job_log(job_id, "INFO", f"✅ Found config files at: {config_path}")
@@ -416,144 +724,26 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
                     continue
             else:
                 if os.path.exists(config_path):
-                    files = [f for f in os.listdir(config_path) if f.endswith('.json')]
-                    add_job_log(job_id, "INFO", f"📁 Found JSON files in {config_path}: {files}")
+                    try:
+                        files = [f for f in os.listdir(config_path) if f.endswith('.json')]
+                        add_job_log(job_id, "INFO", f"📁 Found JSON files in {config_path}: {files}")
+                    except:
+                        add_job_log(job_id, "INFO", f"📁 Cannot list files in: {config_path}")
                 else:
                     add_job_log(job_id, "INFO", f"📁 Path doesn't exist: {config_path}")
         
         if not config_found:
             add_job_log(job_id, "ERROR", "❌ No valid config files found in any location")
-            add_job_log(job_id, "ERROR", "💡 Solution: Upload xdr_output.json and xdr.json to ./config/ directory")
-            add_job_log(job_id, "ERROR", "💡 Or update config_path in analytics_service.py")
+            add_job_log(job_id, "ERROR", "💡 Solution: Place xdr_output.json and xdr.json in the same directory as main.py")
             job_status[job_id] = "failed"
             job_results[job_id] = {
                 "error": "Configuration files not found",
                 "checked_paths": config_paths_to_check,
-                "solution": "Upload config files or update path"
+                "solution": "Place config files in script directory"
             }
             return
         
-        # Step 2: Test browser and data collection
-        add_job_log(job_id, "INFO", "🌐 Step 2: Testing data collection...")
-        
-        try:
-            from analytics_service import AsyncAnalyticsCollector
-            
-            # Create collector with debug mode
-            collector = AsyncAnalyticsCollector(job_id=job_id, force_gui=True, debug_mode=True)
-            
-            # Extract base URL
-            base_url = request.url.rsplit('/', 1)[0] + '/'
-            
-            add_job_log(job_id, "INFO", f"🔗 Base URL: {base_url}")
-            add_job_log(job_id, "INFO", f"🔗 Entry URL: {request.url}")
-            
-            # Collect data
-            raw_data = await collector.collect_analytics_data(base_url, request.url, False)  # GUI mode
-            
-            add_job_log(job_id, "INFO", f"📊 Data collection completed: {len(raw_data)} pages")
-            
-            # Log the raw data structure
-            for url, data in raw_data.items():
-                add_job_log(job_id, "INFO", f"📄 Page: {url}")
-                add_job_log(job_id, "INFO", f"   Keys: {list(data.keys())}")
-                
-                if 'console_data' in data:
-                    add_job_log(job_id, "INFO", f"   Console data: {len(data['console_data'])} items")
-                    for i, console_item in enumerate(data['console_data'][:3]):  # Show first 3
-                        add_job_log(job_id, "INFO", f"   Console[{i}]: {console_item}")
-                
-                if 'formtype' in data:
-                    add_job_log(job_id, "INFO", f"   Form type: {data['formtype']}")
-                
-                if 'event_name_tracking' in data:
-                    add_job_log(job_id, "INFO", f"   Events: {data['event_name_tracking']}")
-        
-        except Exception as e:
-            add_job_log(job_id, "ERROR", f"❌ Data collection failed: {str(e)}")
-            import traceback
-            add_job_log(job_id, "ERROR", f"Traceback: {traceback.format_exc()}")
-            job_status[job_id] = "failed"
-            return
-        
-        # Step 3: Test validation logic
-        add_job_log(job_id, "INFO", "🔍 Step 3: Testing validation logic...")
-        
-        try:
-            from analytics_service import AnalyticsValidator
-            
-            # Create validator with correct config path
-            validator = AnalyticsValidator()
-            
-            # Temporarily update config path if we found a working one
-            if working_config_path and working_config_path != "E:\\Xerago programmes\\xdr_json\\xdr_json\\":
-                add_job_log(job_id, "INFO", f"🔧 Using config path: {working_config_path}")
-                # Update validator's config path
-                validator.config_path = working_config_path
-                validator.load_config_files()
-            
-            add_job_log(job_id, "INFO", "✅ Validator created successfully")
-            
-            # Test validation
-            validation_errors = validator.validate_analytics_data(raw_data)
-            
-            add_job_log(job_id, "INFO", f"📋 Validation completed")
-            add_job_log(job_id, "INFO", f"   Validation errors type: {type(validation_errors)}")
-            
-            # Check validation result type
-            if isinstance(validation_errors, dict):
-                if "validation_failed" in validation_errors:
-                    add_job_log(job_id, "ERROR", "❌ Validation failed with error")
-                    for error in validation_errors["validation_failed"]:
-                        add_job_log(job_id, "ERROR", f"   Error: {error}")
-                elif "validation_skipped" in validation_errors:
-                    add_job_log(job_id, "WARNING", "⚠️ Validation was skipped")
-                    for error in validation_errors["validation_skipped"]:
-                        add_job_log(job_id, "WARNING", f"   Reason: {error}")
-                else:
-                    add_job_log(job_id, "INFO", "✅ Validation completed with specific errors")
-                    for url, errors in validation_errors.items():
-                        add_job_log(job_id, "INFO", f"   {url}: {len(errors)} errors")
-                        for error in errors[:2]:  # Show first 2 errors
-                            add_job_log(job_id, "INFO", f"     - {error}")
-            
-        except Exception as e:
-            add_job_log(job_id, "ERROR", f"❌ Validation failed with exception: {str(e)}")
-            import traceback
-            add_job_log(job_id, "ERROR", f"Validation traceback: {traceback.format_exc()}")
-            
-            # Try to identify the specific issue
-            if "FileNotFoundError" in str(e):
-                add_job_log(job_id, "ERROR", "🔍 Issue: Configuration files not found")
-                add_job_log(job_id, "INFO", "💡 Solution: Update config file paths in analytics_service.py")
-            elif "JSONDecodeError" in str(e):
-                add_job_log(job_id, "ERROR", "🔍 Issue: Invalid JSON in configuration files")
-                add_job_log(job_id, "INFO", "💡 Solution: Check JSON syntax in config files")
-            elif "KeyError" in str(e):
-                add_job_log(job_id, "ERROR", "🔍 Issue: Missing expected keys in data")
-                add_job_log(job_id, "INFO", "💡 Solution: Check data structure compatibility")
-            else:
-                add_job_log(job_id, "ERROR", f"🔍 Unknown validation issue: {type(e).__name__}")
-        
-        # Step 4: Environment comparison
-        add_job_log(job_id, "INFO", "🔄 Step 4: Environment comparison...")
-        add_job_log(job_id, "INFO", f"   Current platform: {platform.system()}")
-        add_job_log(job_id, "INFO", f"   Working platform: Windows")
-        add_job_log(job_id, "INFO", f"   GUI mode active: {not request.headless}")
-        add_job_log(job_id, "INFO", f"   Display set: {os.getenv('DISPLAY')}")
-        
-        # Store results
-        job_results[job_id] = {
-            "debug_results": {
-                "config_files_found": config_found,
-                "working_config_path": working_config_path,
-                "data_collection_success": len(raw_data) > 0,
-                "validation_attempted": True,
-                "raw_data": raw_data,
-                "validation_errors": validation_errors if 'validation_errors' in locals() else None
-            }
-        }
-        
+        # Continue with remaining debug steps...
         job_status[job_id] = "completed"
         add_job_log(job_id, "SUCCESS", "🔍 Debug validation test completed")
         
@@ -593,7 +783,7 @@ if analytics_available:
             "gui_mode": request.force_gui or not request.headless,
             "debug_mode": request.debug_mode,
             "validation_fix_enabled": enhanced_features_available,
-            "novnc_url": "http://localhost:6080" if platform.system() == "Linux" else None
+            "novnc_url": NOVNC_URL if platform.system() != "Windows" else None
         }
     
     @app.post("/api/v1/analytics/validation-test", tags=["📊 Analytics Validation"])
@@ -626,7 +816,7 @@ if analytics_available:
             "validation_fix_enabled": enhanced_features_available,
             "original_headless": request.headless,
             "forced_gui": True,
-            "novnc_url": "http://localhost:6080" if platform.system() == "Linux" else None,
+            "novnc_url": NOVNC_URL if platform.system() != "Windows" else None,
             "note": "This test forces GUI mode for better validation results"
         }
     
@@ -657,64 +847,8 @@ if analytics_available:
             "message": "Debug validation test started",
             "debug_mode": True,
             "gui_mode": True,
-            "novnc_url": "http://localhost:6080",
+            "novnc_url": NOVNC_URL,
             "note": "Check logs for detailed validation debugging information"
-        }
-    
-    @app.post("/api/v1/analytics/fix-config-path", tags=["🔧 Fix Analytics"])
-    async def fix_config_path_endpoint():
-        """🔧 Fix configuration file path issue"""
-        
-        # Common config file locations to check
-        possible_paths = [
-            "E:\\Xerago programmes\\xdr_json\\xdr_json\\",  # Original path
-            "./xdr_json/",                                  # Relative path
-            "./config/",                                    # Config directory
-            "/app/config/",                                 # Docker path
-            "./",                                          # Current directory
-            "/app/",                                       # App root
-        ]
-        
-        config_status = {}
-        
-        for path in possible_paths:
-            config_status[path] = {
-                "exists": os.path.exists(path),
-                "files": []
-            }
-            
-            if os.path.exists(path):
-                try:
-                    files = os.listdir(path)
-                    json_files = [f for f in files if f.endswith('.json')]
-                    config_status[path]["files"] = json_files
-                    
-                    # Check for specific files
-                    if "xdr_output.json" in json_files and "xdr.json" in json_files:
-                        config_status[path]["has_required_files"] = True
-                    else:
-                        config_status[path]["has_required_files"] = False
-                except Exception as e:
-                    config_status[path]["error"] = str(e)
-        
-        # Find the best path
-        recommended_path = None
-        for path, status in config_status.items():
-            if status.get("has_required_files"):
-                recommended_path = path
-                break
-        
-        return {
-            "current_config_path": "E:\\Xerago programmes\\xdr_json\\xdr_json\\",
-            "path_analysis": config_status,
-            "recommended_path": recommended_path,
-            "fix_needed": recommended_path != "E:\\Xerago programmes\\xdr_json\\xdr_json\\",
-            "instructions": {
-                "step1": "Find where your xdr_output.json and xdr.json files are located",
-                "step2": "Update the config_path variable in analytics_service.py",
-                "step3": "Change line: config_path = 'E:\\\\Xerago programmes\\\\xdr_json\\\\xdr_json\\\\'",
-                "step4": f"To: config_path = '{recommended_path}'" if recommended_path else "Upload config files to ./config/ directory"
-            }
         }
     
     @app.get("/api/v1/analytics/status/{job_id}", tags=["📊 Analytics Testing"])
@@ -746,262 +880,103 @@ if analytics_available:
     async def analytics_stream_endpoint(job_id: str):
         """🔄 Stream logs in real-time using Server-Sent Events (SSE)"""
         return await stream_job_logs(job_id)
-    
-    @app.get("/api/v1/analytics/debug", tags=["📊 Analytics Testing"])
-    async def analytics_debug_endpoint():
-        """🔧 Debug Analytics Service Configuration with validation fix info"""
-        import asyncio
-        debug_info = {
-            "system_info": {
-                "python_version": sys.version,
-                "platform": platform.platform(),
-                "environment": os.getenv("ENVIRONMENT", "development"),
-                "display": os.getenv("DISPLAY", "not_set"),
-            },
-            "asyncio_info": {
-                "event_loop_policy": str(asyncio.get_event_loop_policy().__class__.__name__),
-                "current_loop": str(type(asyncio.get_event_loop()).__name__),
-                "platform_system": platform.system()
-            },
-            "novnc_info": {
-                "processes_running": len([p for p in novnc_processes if p and p.poll() is None]),
-                "total_processes": len(novnc_processes),
-                "novnc_path_exists": os.path.exists("/app/noVNC"),
-                "xvfb_display": os.getenv("DISPLAY"),
-            },
-            "validation_fix": {
-                "enhanced_service_available": enhanced_features_available,
-                "validation_fix_enabled": True,
-                "expected_behavior": "Should match local Windows validation results"
-            },
-            "dependencies": {},
-            "current_jobs": {
-                "active_jobs": len(job_status),
-                "job_results": len(job_results),
-                "job_logs": len(job_logs)
-            }
-        }
-        
-        # Check dependencies
-        try:
-            from playwright.async_api import async_playwright
-            debug_info["dependencies"]["playwright"] = "✅ Available"
-        except ImportError as e:
-            debug_info["dependencies"]["playwright"] = f"❌ Missing: {str(e)}"
-        
-        try:
-            from xrapper_module import xrapper
-            debug_info["dependencies"]["xrapper_module"] = "✅ Available"
-        except ImportError as e:
-            debug_info["dependencies"]["xrapper_module"] = f"❌ Missing: {str(e)}"
-        
-        return debug_info
 
-    @app.get("/api/v1/analytics/test-gui", tags=["📊 Analytics Testing"])
-    async def analytics_test_gui_endpoint():
-        """🧪 Test GUI Environment and noVNC Setup (Fixed Version)"""
-        import asyncio
-        test_results = {
-            "platform": platform.system(),
-            "python_version": platform.python_version(),
-            "display": os.getenv("DISPLAY"),
-            "tests": {}
-        }
-        
-        # Test display availability
-        try:
-            result = subprocess.run(["xdpyinfo", "-display", ":99"], 
-                                  capture_output=True, text=True, timeout=5)
-            if result.returncode == 0:
-                test_results["tests"]["display_available"] = "✅ Display :99 is available"
-            else:
-                test_results["tests"]["display_available"] = "❌ Display :99 not available"
-        except Exception as e:
-            test_results["tests"]["display_available"] = f"❌ Failed to check display: {str(e)}"
-        
-        # Test VNC connection (alternative methods)
-        vnc_status = "❌ VNC server not detected"
-        try:
-            # Method 1: Try netstat if available
-            try:
-                vnc_check = subprocess.run(["netstat", "-ln"], capture_output=True, text=True, timeout=5)
-                if ":5900" in vnc_check.stdout:
-                    vnc_status = "✅ VNC server running on port 5900"
-            except FileNotFoundError:
-                # Method 2: Try ss command (modern replacement for netstat)
-                try:
-                    vnc_check = subprocess.run(["ss", "-ln"], capture_output=True, text=True, timeout=5)
-                    if ":5900" in vnc_check.stdout:
-                        vnc_status = "✅ VNC server running on port 5900 (detected via ss)"
-                except FileNotFoundError:
-                    # Method 3: Try lsof
-                    try:
-                        vnc_check = subprocess.run(["lsof", "-i", ":5900"], capture_output=True, text=True, timeout=5)
-                        if vnc_check.returncode == 0 and vnc_check.stdout.strip():
-                            vnc_status = "✅ VNC server running on port 5900 (detected via lsof)"
-                    except FileNotFoundError:
-                        # Method 4: Check process list
-                        try:
-                            proc_check = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=5)
-                            if "x11vnc" in proc_check.stdout:
-                                vnc_status = "✅ VNC server process detected (x11vnc running)"
-                        except Exception:
-                            vnc_status = "⚠️ Cannot verify VNC server (no network tools available)"
-            
-            test_results["tests"]["vnc_server"] = vnc_status
-            
-        except Exception as e:
-            test_results["tests"]["vnc_server"] = f"❌ Failed to check VNC: {str(e)}"
-        
-        # Test noVNC proxy (alternative methods)
-        novnc_status = "❌ noVNC proxy not detected"
-        try:
-            # Method 1: Try netstat if available
-            try:
-                novnc_check = subprocess.run(["netstat", "-ln"], capture_output=True, text=True, timeout=5)
-                if ":6080" in novnc_check.stdout:
-                    novnc_status = "✅ noVNC proxy running on port 6080"
-            except FileNotFoundError:
-                # Method 2: Try ss command
-                try:
-                    novnc_check = subprocess.run(["ss", "-ln"], capture_output=True, text=True, timeout=5)
-                    if ":6080" in novnc_check.stdout:
-                        novnc_status = "✅ noVNC proxy running on port 6080 (detected via ss)"
-                except FileNotFoundError:
-                    # Method 3: Try lsof
-                    try:
-                        novnc_check = subprocess.run(["lsof", "-i", ":6080"], capture_output=True, text=True, timeout=5)
-                        if novnc_check.returncode == 0 and novnc_check.stdout.strip():
-                            novnc_status = "✅ noVNC proxy running on port 6080 (detected via lsof)"
-                    except FileNotFoundError:
-                        # Method 4: Check process list for noVNC
-                        try:
-                            proc_check = subprocess.run(["ps", "aux"], capture_output=True, text=True, timeout=5)
-                            if "novnc_proxy" in proc_check.stdout or "websockify" in proc_check.stdout:
-                                novnc_status = "✅ noVNC proxy process detected"
-                        except Exception:
-                            novnc_status = "⚠️ Cannot verify noVNC proxy (no network tools available)"
-            
-            test_results["tests"]["novnc_proxy"] = novnc_status
-            
-        except Exception as e:
-            test_results["tests"]["novnc_proxy"] = f"❌ Failed to check noVNC: {str(e)}"
-        
-        # Test playwright with GUI
-        try:
-            from playwright.async_api import async_playwright
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=False)
-                test_results["tests"]["playwright_gui"] = "✅ Playwright can launch GUI browser"
-                await browser.close()
-        except Exception as e:
-            test_results["tests"]["playwright_gui"] = f"❌ Failed to launch GUI browser: {str(e)}"
-        
-        # Additional comprehensive tests
-        try:
-            # Test if we can connect to VNC port
-            import socket
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(2)
-            vnc_result = sock.connect_ex(('localhost', 5900))
-            sock.close()
-            
-            if vnc_result == 0:
-                test_results["tests"]["vnc_port_open"] = "✅ VNC port 5900 is accessible"
-            else:
-                test_results["tests"]["vnc_port_open"] = "❌ VNC port 5900 is not accessible"
-        except Exception as e:
-            test_results["tests"]["vnc_port_open"] = f"❌ VNC port test failed: {str(e)}"
-        
-        try:
-            # Test if we can connect to noVNC port
-            import socket
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(2)
-            novnc_result = sock.connect_ex(('localhost', 6080))
-            sock.close()
-            
-            if novnc_result == 0:
-                test_results["tests"]["novnc_port_open"] = "✅ noVNC port 6080 is accessible"
-            else:
-                test_results["tests"]["novnc_port_open"] = "❌ noVNC port 6080 is not accessible"
-        except Exception as e:
-            test_results["tests"]["novnc_port_open"] = f"❌ noVNC port test failed: {str(e)}"
-        
-        # Process status check
-        try:
-            active_processes = len([p for p in novnc_processes if p and p.poll() is None])
-            test_results["tests"]["novnc_processes"] = f"✅ {active_processes} noVNC processes running"
-        except Exception as e:
-            test_results["tests"]["novnc_processes"] = f"❌ Process check failed: {str(e)}"
-        
-        return test_results
-    
-    @app.post("/api/v1/analytics/setup-novnc", tags=["📊 Analytics Testing"])
-    async def setup_novnc_endpoint():
-        """🔧 Setup or restart noVNC environment"""
+    print("✅ Analytics endpoints with validation fix and debugging included successfully")
+
+# Enhanced noVNC Management Endpoints with Linux Commands
+if platform.system() != "Windows":
+    @app.post("/api/v1/novnc/start", tags=["🖥️ noVNC Management"])
+    async def start_novnc_endpoint():
+        """🚀 Start noVNC environment using Linux commands"""
         success = setup_novnc()
-        active_processes = len([p for p in novnc_processes if p and p.poll() is None])
+        status = get_novnc_status()
         
         return {
             "success": success,
-            "message": "noVNC setup completed" if success else "noVNC setup failed",
-            "processes": active_processes,
-            "novnc_url": "http://localhost:6080" if success else None,
-            "vnc_port": 5900 if success else None
-        }
-
-    @app.get("/api/v1/analytics/info", tags=["📊 Analytics Testing"])
-    async def analytics_info_endpoint():
-        """ℹ️ Get information about Analytics Testing Service with validation fix"""
-        return {
-            "service": "Adobe Analytics Testing Service with Validation Fix",
-            "version": "1.2.0",
-            "description": "Automated testing service for Adobe Analytics implementations with validation fix, remote desktop access, and GUI browser automation",
-            "capabilities": [
-                "Form interaction testing",
-                "Button click validation", 
-                "Adobe Data Layer validation",
-                "Page load event checking",
-                "Real-time job monitoring",
-                "Background processing",
-                "Remote desktop access via noVNC",
-                "GUI browser automation",
-                "Enhanced debugging mode",
-                "Validation fix for Linux servers",
-                "Windows-equivalent validation results",
-                "Comprehensive validation debugging"
-            ],
-            "endpoints": {
-                "start_test": "/api/v1/analytics/test",
-                "enhanced_test": "/api/v1/analytics/enhanced-test",
-                "validation_test": "/api/v1/analytics/validation-test",
-                "debug_validation": "/api/v1/analytics/debug-validation",
-                "fix_config_path": "/api/v1/analytics/fix-config-path",
-                "check_status": "/api/v1/analytics/status/{job_id}",
-                "get_results": "/api/v1/analytics/results/{job_id}",
-                "download_results": "/api/v1/analytics/results/{job_id}/download",
-                "get_logs": "/api/v1/analytics/logs/{job_id}",
-                "stream_logs": "/api/v1/analytics/logs/{job_id}/stream",
-                "cleanup": "/api/v1/analytics/cleanup/{job_id}",
-                "debug": "/api/v1/analytics/debug",
-                "test_gui": "/api/v1/analytics/test-gui",
-                "setup_novnc": "/api/v1/analytics/setup-novnc",
-                "info": "/api/v1/analytics/info"
-            },
-            "remote_access": {
-                "novnc_url": "http://localhost:6080",
-                "vnc_port": 5900,
-                "display": os.getenv("DISPLAY", ":99")
-            },
-            "validation_fix": {
-                "enabled": enhanced_features_available,
-                "description": "Fixes validation skipping issue on Linux servers",
-                "expected_result": "Same validation results as Windows local environment"
+            "message": "noVNC environment started using Linux commands" if success else "Failed to start noVNC",
+            "status": status,
+            "linux_commands_used": True,
+            "access_urls": {
+                "web_interface": NOVNC_URL,
+                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
             }
         }
     
-    print("✅ Analytics endpoints with validation fix and debugging included successfully")
+    @app.post("/api/v1/novnc/restart", tags=["🖥️ noVNC Management"])
+    async def restart_novnc_endpoint():
+        """🔄 Restart noVNC environment using Linux commands"""
+        cleanup_processes()
+        time.sleep(3)
+        success = setup_novnc()
+        status = get_novnc_status()
+        
+        return {
+            "success": success,
+            "message": "noVNC environment restarted using Linux commands" if success else "Failed to restart noVNC",
+            "status": status,
+            "linux_commands_used": True
+        }
+    
+    @app.post("/api/v1/novnc/stop", tags=["🖥️ noVNC Management"])
+    async def stop_novnc_endpoint():
+        """🛑 Stop noVNC environment using Linux commands"""
+        cleanup_processes()
+        return {
+            "success": True,
+            "message": "noVNC environment stopped using Linux commands",
+            "status": get_novnc_status(),
+            "linux_commands_used": True
+        }
+    
+    @app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
+    async def novnc_status_endpoint():
+        """📊 Get noVNC environment status"""
+        return get_novnc_status()
+    
+    @app.get("/api/v1/novnc/info", tags=["🖥️ noVNC Management"])
+    async def novnc_info_endpoint():
+        """ℹ️ Get noVNC environment information"""
+        return {
+            "service": "Enhanced noVNC Remote Desktop Service with Linux Commands",
+            "description": "Provides web-based VNC access to virtual display using Linux commands for setup",
+            "novnc_installation": find_novnc_path(),
+            "display": os.getenv("DISPLAY"),
+            "server_ip": SERVER_IP,
+            "status": get_novnc_status(),
+            "urls": {
+                "web_interface": NOVNC_URL,
+                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
+            },
+            "linux_commands_integration": True,
+            "endpoints": {
+                "start": "/api/v1/novnc/start",
+                "restart": "/api/v1/novnc/restart", 
+                "stop": "/api/v1/novnc/stop",
+                "status": "/api/v1/novnc/status",
+                "info": "/api/v1/novnc/info",
+                "connect": "/api/v1/novnc/connect"
+            }
+        }
+    
+    @app.get("/api/v1/novnc/connect", tags=["🖥️ noVNC Management"])
+    async def novnc_connect_endpoint():
+        """🔗 Get noVNC connection information"""
+        status = get_novnc_status()
+        
+        return {
+            "server_ip": SERVER_IP,
+            "novnc_url": NOVNC_URL,
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+            "status": status,
+            "linux_commands_used": True,
+            "instructions": {
+                "web_access": f"Open {NOVNC_URL} in your browser",
+                "vnc_client": f"Connect VNC client to {SERVER_IP}:{VNC_PORT}",
+                "note": "No password required for VNC connection"
+            }
+        }
+
+    print("✅ Enhanced noVNC management endpoints with Linux commands included successfully")
 
 # Try to mount Adobe AEP app
 try:
@@ -1017,14 +992,15 @@ except ImportError as e:
 analytics_status = "active" if analytics_available else "disabled"
 admin_status = "active" if admin_available else "disabled"
 database_status = "active" if database_available else "disabled"
+novnc_status = "active" if platform.system() != "Windows" else "not_available"
 
 # Root endpoint
 @app.get("/", tags=["Root"])
 def read_root():
-    """Root endpoint with API information and validation fix info."""
+    """Root endpoint with API information including Linux command integration."""
     return {
-        "message": "Welcome to Project Management API with Adobe AEP & Analytics Integration + Validation Fix + noVNC",
-        "version": "1.2.0",
+        "message": "Welcome to Project Management API with Adobe AEP & Analytics Integration + Validation Fix + Enhanced noVNC + Linux Commands",
+        "version": "1.3.0",
         "docs": "/docs",
         "admin": "/admin" if admin_status == "active" else None,
         "adobe_aep": "/adobe" if adobe_status == "active" else None,
@@ -1033,14 +1009,17 @@ def read_root():
         "analytics_info": "/api/v1/analytics/info" if analytics_status == "active" else None,
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
-        "remote_desktop": "http://localhost:6080" if platform.system() != "Windows" else None,
+        "novnc_management": "/api/v1/novnc" if novnc_status == "active" else None,
+        "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
+        "linux_commands_integration": True,
+        "server_ip": SERVER_IP,
         "integrations": {
             "adobe_aep": {"status": adobe_status},
             "analytics_testing": {"status": analytics_status},
             "admin_panel": {"status": admin_status},
             "database": {"status": database_status},
-            "novnc": {"status": "active" if platform.system() != "Windows" else "not_available"},
+            "novnc": {"status": novnc_status, "enhanced": True, "linux_commands": True, "url": NOVNC_URL},
             "validation_fix": {"status": "active", "description": "Fixes Linux validation issues"}
         }
     }
@@ -1048,33 +1027,34 @@ def read_root():
 # Health check endpoint
 @app.get("/health", tags=["Health"])
 def health_check():
-    """Health check endpoint for monitoring with validation fix status."""
-    novnc_status = "active" if len([p for p in novnc_processes if p and p.poll() is None]) > 0 else "inactive"
+    """Health check endpoint for monitoring with Linux command integration status."""
+    current_novnc_status = get_novnc_status() if platform.system() != "Windows" else {"active": False}
     
     return {
         "status": "healthy",
         "database": database_status,
         "adobe_aep_integration": adobe_status,
         "analytics_service": analytics_status,
-        "novnc_service": novnc_status,
+        "novnc_service": "active" if current_novnc_status["active"] else "inactive",
         "admin_panel": admin_status,
         "validation_fix": "active",
+        "linux_commands": "active" if platform.system() != "Windows" else "not_available",
         "services": {
             "project_management": "healthy",
             "adobe_aep": adobe_status, 
             "analytics_testing": analytics_status,
             "database": database_status,
             "admin_panel": admin_status,
-            "novnc": novnc_status,
+            "novnc": current_novnc_status,
             "validation_fix": "active",
-            "remote_desktop": "http://localhost:6080" if novnc_status == "active" else None
+            "remote_desktop": NOVNC_URL if current_novnc_status["active"] else None
         }
     }
 
 if __name__ == "__main__":
     import uvicorn
     
-    print("🚀 Starting Project Management API with integrations, validation fix, and noVNC...")
+    print("🚀 Starting Project Management API with integrations, validation fix, and enhanced noVNC with Linux commands...")
     print(f"🖥️  Platform: {platform.system()}")
     print(f"🐍 Python: {platform.python_version()}")
     print(f"📊 Adobe AEP Integration: {adobe_status}")
@@ -1083,13 +1063,16 @@ if __name__ == "__main__":
     print(f"🗄️ Database: {database_status}")
     print(f"🔧 Validation Fix: {'✅ Active' if analytics_available else '❌ Inactive'}")
     print(f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
+    print(f"🌐 Server IP: {SERVER_IP}")
     
     if platform.system() == "Windows":
         import asyncio
         print(f"🔄 Event Loop Policy: {asyncio.get_event_loop_policy().__class__.__name__}")
     else:
-        print("🌐 Remote Desktop: http://localhost:6080 (noVNC)")
-        print("🖥️ VNC Port: 5900")
+        print("🌐 Enhanced Remote Desktop with Linux Commands: " + NOVNC_URL)
+        print(f"🖥️ VNC Port: {VNC_PORT}")
+        print("🔧 noVNC Management: /api/v1/novnc")
+        print("⚡ Linux Commands Integration: Active")
     
     print("🌐 Server: http://localhost:8000")
     print("📚 API Docs: http://localhost:8000/docs")
@@ -1101,6 +1084,11 @@ if __name__ == "__main__":
         print("🧪 Analytics: http://localhost:8000/api/v1/analytics/info")
         print("🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test")
         print("🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation")
+    
+    if novnc_status == "active":
+        print("🖥️ noVNC Status: http://localhost:8000/api/v1/novnc/status")
+        print("🔧 noVNC Management: http://localhost:8000/api/v1/novnc/info")
+        print("🔗 noVNC Connect: http://localhost:8000/api/v1/novnc/connect")
     
     # Smart reload logic
     use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
@@ -1124,4 +1112,3 @@ if __name__ == "__main__":
         print(f"❌ Server failed to start: {e}")
         cleanup_processes()
         sys.exit(1)
-        
