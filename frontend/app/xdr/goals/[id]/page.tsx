@@ -661,9 +661,28 @@ export default function GoalDefinition() {
   }, [selectedKpis, kpiRelationships]);
 
   const handleGoalChange = (goalId: number, checked: boolean) => {
-    setSelectedGoals((prev) =>
-      checked ? [...prev, goalId] : prev.filter((id) => id !== goalId)
-    );
+    if (!checked) {
+      // Find all KPI category IDs for this goal
+      const categoryIdsForGoal = kpiCategories
+        .filter(cat => cat.associated_goal_id === goalId)
+        .map(cat => cat.kpi_category_id);
+      // Find all KPI IDs for this goal
+      const kpiIdsForGoal = kpis
+        .filter(kpi => categoryIdsForGoal.includes(kpi.kpi_category_id))
+        .map(kpi => kpi.kpi_id);
+  
+      setKpiRelationships(prev => {
+        const updated = { ...prev };
+        kpiIdsForGoal.forEach(kpiId => {
+          delete updated[kpiId];
+        });
+        return updated;
+      });
+      setSelectedKpis(prev => prev.filter(kpiId => !kpiIdsForGoal.includes(kpiId)));
+      setSelectedGoals(prev => prev.filter(gid => gid !== goalId));
+    } else {
+      setSelectedGoals((prev) => [...prev, goalId]);
+    }
   };
 
   const handleKpiCategoryChange = (mappingId: number, checked: boolean) => {
@@ -1071,18 +1090,18 @@ export default function GoalDefinition() {
       zip.file(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, techSpecBlob);
 
       // 4. Generate Datalayer JSON file
-      const datalayerJsonData = generateDatalayerJson(data);
-      const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
-        type: "application/json",
-      });
-      zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
+      // const datalayerJsonData = generateDatalayerJson(data);
+      // const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
+      //   type: "application/json",
+      // });
+      // zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
 
       // 5. Generate Excel JSON file
-      const excelJsonData = generateExcelJson(data);
-      const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
-        type: "application/json",
-      });
-      zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
+      // const excelJsonData = generateExcelJson(data);
+      // const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
+      //   type: "application/json",
+      // });
+      // zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
 
       // 6. Update project with xrapper data
       try {
@@ -1399,7 +1418,10 @@ export default function GoalDefinition() {
   const handleGlobalUpdate = (
     updatedRelationships: Record<number, KpiRelationshipData>
   ) => {
-    setKpiRelationships(updatedRelationships);
+    setKpiRelationships(prev => ({
+      ...prev,
+      ...updatedRelationships
+    }));
   };
 
   const handleOpenAutoTagModal = async () => {
@@ -2103,9 +2125,12 @@ export default function GoalDefinition() {
             </AlertDialogContent>
           </AlertDialog>
 
-          <Button variant="outline" onClick={handleSave} disabled={isSaving}>
-            {isSaving ? "Saving..." : "Save My Goal"}
-          </Button>
+          {/* Save My Goal button only shows in Step 2 (Preview) */}
+          {currentStep === 2 && (
+            <Button variant="outline" onClick={handleSave} disabled={isSaving}>
+              {isSaving ? "Saving..." : "Save My Goal"}
+            </Button>
+          )}
         </div>
 
         <div className="space-x-2">
@@ -2349,12 +2374,14 @@ function EditItemModal({
 
   const handleSave = () => {
     if (listData) {
+      // Apply local changes first
       onSave(listData);
-
-       // Apply pending global updates only when saving
-       if (pendingGlobalUpdates) {
+      
+      // Then apply cross-KPI swaps (only other KPIs)
+      if (pendingGlobalUpdates) {
         onGlobalUpdate(pendingGlobalUpdates);
       }
+      
       onClose();
     }
   };
@@ -2552,61 +2579,39 @@ function EditItemModal({
       setListData(updatedListData);
     }
 
-    // Update global state for cross-KPI smart swap
+    // Handle cross-KPI conflict resolution (remove duplicate from other KPI)
     if (
       isAlreadyUsed &&
       newValue !== previousValueInSlot &&
       usedByKpiId &&
-      !isSameKpiSwap
+      !isSameKpiSwap &&
+      usedByMetric
     ) {
-      const updatedRelationships = { ...allKpiRelationships };
-
-      // Update the current KPI's metrics
-      if (
-        updatedRelationships[item.kpiId] &&
-        updatedRelationships[item.kpiId].metrics
-      ) {
-        updatedRelationships[item.kpiId].metrics = updatedRelationships[
-          item.kpiId
-        ].metrics.map((metric) => {
-          if (metric.metric_id === itemToEdit.metric_id) {
-            return { ...metric, events: newEvents };
-          }
-          return metric;
-        });
+      const swapUpdates: Record<number, KpiRelationshipData> = {};
+      if (allKpiRelationships[usedByKpiId]) {
+        swapUpdates[usedByKpiId] = {
+          ...allKpiRelationships[usedByKpiId],
+          metrics: allKpiRelationships[usedByKpiId].metrics.map((metric) => {
+            if (metric.metric_id === usedByMetric.metric_id && metric.events) {
+              // Find the slot where the event is used in the other metric
+              const swappedEvents = metric.events.map((e: any) => {
+                if (e.id === newValue) {
+                  // Swap in the previous value from the current metric
+                  const prevItem = availableEvents.find((ae) => ae.id === previousValueInSlot);
+                  return prevItem ? { ...prevItem } : { ...e, id: undefined, name: '' };
+                }
+                return e;
+              });
+              return {
+                ...metric,
+                events: swappedEvents,
+              };
+            }
+            return metric;
+          }),
+        };
       }
-
-      // Update the other KPI's metrics (swap)
-      if (
-        updatedRelationships[usedByKpiId] &&
-        updatedRelationships[usedByKpiId].metrics
-      ) {
-        const previousItem = availableEvents.find(
-          (ae) => ae.id === previousValueInSlot
-        );
-        updatedRelationships[usedByKpiId].metrics = updatedRelationships[
-          usedByKpiId
-        ].metrics.map((metric) => {
-          if (metric.events) {
-            return {
-              ...metric,
-              events: metric.events.map((e: any) =>
-                e.id === newValue
-                  ? {
-                      ...e,
-                      id: previousItem?.id,
-                      name: previousItem?.name || "",
-                    }
-                  : e
-              ),
-            };
-          }
-          return metric;
-        });
-      }
-
-      // Call the global update function
-      onGlobalUpdate(updatedRelationships);
+      setPendingGlobalUpdates(swapUpdates);
     }
   };
 
@@ -2669,6 +2674,7 @@ function EditItemModal({
       }
     } else {
       setShowSwapMessage(false);
+      setPendingGlobalUpdates(null);
     }
 
     newEVars[evarIndex] = {
@@ -2710,61 +2716,39 @@ function EditItemModal({
       setListData(updatedListData);
     }
 
-    // Update global state for cross-KPI smart swap
+    // Handle cross-KPI conflict resolution (remove duplicate from other KPI)
     if (
       isAlreadyUsed &&
       newValue !== previousValueInSlot &&
       usedByKpiId &&
-      !isSameKpiSwap
+      !isSameKpiSwap &&
+      usedByDimension
     ) {
-      const updatedRelationships = { ...allKpiRelationships };
-
-      // Update the current KPI's dimensions
-      if (
-        updatedRelationships[item.kpiId] &&
-        updatedRelationships[item.kpiId].dimensions
-      ) {
-        updatedRelationships[item.kpiId].dimensions = updatedRelationships[
-          item.kpiId
-        ].dimensions.map((dimension) => {
-          if (dimension.dimension_id === itemToEdit.dimension_id) {
-            return { ...dimension, evars: newEVars };
-          }
-          return dimension;
-        });
+      const swapUpdates: Record<number, KpiRelationshipData> = {};
+      if (allKpiRelationships[usedByKpiId]) {
+        swapUpdates[usedByKpiId] = {
+          ...allKpiRelationships[usedByKpiId],
+          dimensions: allKpiRelationships[usedByKpiId].dimensions.map((dimension) => {
+            if (dimension.dimension_id === usedByDimension.dimension_id && dimension.evars) {
+              // Find the slot where the eVar is used in the other dimension
+              const swappedEVars = dimension.evars.map((e: any) => {
+                if (e.id === newValue) {
+                  // Swap in the previous value from the current dimension
+                  const prevItem = availableEVars.find((av) => av.id === previousValueInSlot);
+                  return prevItem ? { ...prevItem } : { ...e, id: undefined, name: '' };
+                }
+                return e;
+              });
+              return {
+                ...dimension,
+                evars: swappedEVars,
+              };
+            }
+            return dimension;
+          }),
+        };
       }
-
-      // Update the other KPI's dimensions (swap)
-      if (
-        updatedRelationships[usedByKpiId] &&
-        updatedRelationships[usedByKpiId].dimensions
-      ) {
-        const previousItem = availableEVars.find(
-          (av) => av.id === previousValueInSlot
-        );
-        updatedRelationships[usedByKpiId].dimensions = updatedRelationships[
-          usedByKpiId
-        ].dimensions.map((dimension) => {
-          if (dimension.evars) {
-            return {
-              ...dimension,
-              evars: dimension.evars.map((e: any) =>
-                e.id === newValue
-                  ? {
-                      ...e,
-                      id: previousItem?.id,
-                      name: previousItem?.name || "",
-                    }
-                  : e
-              ),
-            };
-          }
-          return dimension;
-        });
-      }
-
-      // Call the global update function
-      onGlobalUpdate(updatedRelationships);
+      setPendingGlobalUpdates(swapUpdates);
     }
   };
 

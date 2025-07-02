@@ -153,7 +153,7 @@ export default function XrapperPage() {
   }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
 
   // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry))], [projects])
+  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry).filter((industry): industry is string => Boolean(industry)))], [projects])
   const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
@@ -164,10 +164,18 @@ export default function XrapperPage() {
 
   const handleProceedXrapper = () => {
     if (defaultProjectId) {
-      // In a real application, you would send dataLayerFile and domainInput to a server action
-      // For now, we just navigate.
+      // Store the uploaded data layer file and domain in session storage
+      if (dataLayerFile) {
+        sessionStorage.setItem(`xrapper_dataLayer_${defaultProjectId}`, dataLayerFile.name)
+      }
+      if (domainInput) {
+        sessionStorage.setItem(`xrapper_domain_${defaultProjectId}`, domainInput)
+      }
+      
       console.log("Data Layer File:", dataLayerFile?.name)
       console.log("Domain:", domainInput)
+      console.log("Starting analytics process for project:", defaultProjectId)
+      
       setIsRunXrapperModalOpen(false) // Close the dialog
       router.push(`/xrapper/process/${defaultProjectId}`) // Navigate to the process page
     }
@@ -399,7 +407,7 @@ export default function XrapperPage() {
               <DropdownMenuContent align="end" className="w-[180px]">
                 <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup value={sortOrder} onValueChange={setSortOrder}>
+                <DropdownMenuRadioGroup value={sortOrder} onValueChange={(value) => setSortOrder(value as "newest" | "oldest" | "")}>
                   <DropdownMenuRadioItem value="newest">Newest First</DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="oldest">Oldest First</DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
@@ -433,8 +441,8 @@ export default function XrapperPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <Progress value={project.progress} className="w-16" />
-                      <span className="text-xs text-muted-foreground">{project.progress}%</span>
+                      <Progress value={project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25} className="w-16" />
+                      <span className="text-xs text-muted-foreground">{project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25}%</span>
                     </div>
                   </TableCell>
                   <TableCell>{project.createdDate}</TableCell>
