@@ -1090,17 +1090,17 @@ export default function GoalDefinition() {
       zip.file(`${baseFileName}_Adobe_Analytics_Tech_Spec.docx`, techSpecBlob);
 
       // 4. Generate Datalayer JSON file
-      // const datalayerJsonData = generateDatalayerJson(data);
-      // const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
-      //   type: "application/json",
-      // });
+      const datalayerJsonData = generateDatalayerJson(data);
+      const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
+        type: "application/json",
+      });
       // zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
 
       // 5. Generate Excel JSON file
-      // const excelJsonData = generateExcelJson(data);
-      // const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
-      //   type: "application/json",
-      // });
+      const excelJsonData = generateExcelJson(data);
+      const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
+        type: "application/json",
+      });
       // zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
 
       // 6. Update project with xrapper data
@@ -1123,11 +1123,25 @@ export default function GoalDefinition() {
         );
         console.log("✓ Project updated with xrapper data successfully");
 
-        // Call the new Xrapper GET API to get project ID and website URL
+        // Call the new Xrapper GET API to get project ID, website URL and stored data
         try {
           const xrapperData = await ProjectsApi.getXrapperData();
           console.log("✓ Xrapper data retrieved successfully:", xrapperData);
           console.log(`Project ID: ${xrapperData.project_id}, Website URL: ${xrapperData.website_url}`);
+          
+          // Log the Excel and datalayer data if available
+          if (xrapperData.xdr_excel_json) {
+            console.log("✓ XDR Excel JSON data available:", {
+              goals_count: xrapperData.xdr_excel_json.goals?.length || 0,
+              project_title: xrapperData.xdr_excel_json.project_title
+            });
+          }
+          
+          if (xrapperData.datalayer_json) {
+            console.log("✓ Datalayer JSON data available:", {
+              events_count: xrapperData.datalayer_json.events?.length || 0
+            });
+          }
         } catch (xrapperError) {
           console.error("Error retrieving xrapper data:", xrapperError);
           // Don't fail the entire download process if xrapper GET fails
@@ -4239,7 +4253,11 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
     kpiData.metrics.forEach((metric) => {
       if (!metric.metric_name) return;
 
-      const eventName = toCamelCase(metric.metric_name);
+      // Get datalayer event name from database, fallback to generated camelCase
+      const firstEventForDatalayer = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+      const eventName = firstEventForDatalayer && firstEventForDatalayer.datalayer_event_name 
+        ? firstEventForDatalayer.datalayer_event_name
+        : toCamelCase(metric.metric_name);
       const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
 
       if (processedEvents.has(eventKey)) return;
@@ -4298,22 +4316,22 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
           if (processedItems.has(itemKey)) return;
           processedItems.add(itemKey);
 
-          // Generate event name in camelCase
-          const eventName = metric.metric_name
-            .toLowerCase()
-            .replace(/[^a-zA-Z0-9\s]/g, "")
-            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-            .replace(/^\w/, (char) => char.toLowerCase());
-
-          // Get eVar info
-          const firstEVar = dimension.evars && dimension.evars.length > 0 ? dimension.evars[0] : null;
-          const evarId = firstEVar ? firstEVar.id : "";
-          const evarName = `eVar${evarId}`;
-
-          // Get event info  
+          // Get event info - use the actual name from database, not just ID
           const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
-          const eventId = firstEvent ? firstEvent.id : "";
-          const eventCode = `event${eventId}`;
+          const eventCode = firstEvent ? firstEvent.name : "";
+
+          // Get datalayer event name from database, fallback to generated camelCase
+          const eventName = firstEvent && firstEvent.datalayer_event_name 
+            ? firstEvent.datalayer_event_name
+            : metric.metric_name
+                .toLowerCase()
+                .replace(/[^a-zA-Z0-9\s]/g, "")
+                .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+                .replace(/^\w/, (char) => char.toLowerCase());
+
+          // Get eVar info - use the actual name from database, not just ID
+          const firstEVar = dimension.evars && dimension.evars.length > 0 ? dimension.evars[0] : null;
+          const evarName = firstEVar ? firstEVar.name : "";
 
           const excelRow = {
             "Goal": kpiData.goalName || "",
@@ -4350,15 +4368,16 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
         if (!processedItems.has(itemKey)) {
           processedItems.add(itemKey);
 
-          const eventName = metric.metric_name
-            .toLowerCase()
-            .replace(/[^a-zA-Z0-9\s]/g, "")
-            .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-            .replace(/^\w/, (char) => char.toLowerCase());
-
           const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
-          const eventId = firstEvent ? firstEvent.id : "";
-          const eventCode = `event${eventId}`;
+          const eventCode = firstEvent ? firstEvent.name : "";
+          
+          const eventName = firstEvent && firstEvent.datalayer_event_name 
+            ? firstEvent.datalayer_event_name
+            : metric.metric_name
+                .toLowerCase()
+                .replace(/[^a-zA-Z0-9\s]/g, "")
+                .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+                .replace(/^\w/, (char) => char.toLowerCase());
 
           const excelRow = {
             "Goal": kpiData.goalName || "",

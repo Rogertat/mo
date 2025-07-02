@@ -707,11 +707,28 @@ class XrapperUpdateResponse(BaseModel):
 class XrapperGetResponse(BaseModel):
     project_id: int = Field(..., description="Project ID")
     website_url: str = Field(..., description="Target website URL for Xrapper processing")
+    xdr_excel_json: Optional[Dict] = Field(None, description="XDR Excel JSON data")
+    datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
         schema_extra = {
             "example": {
                 "project_id": 1,
-                "website_url": "https://xerabank.xerago.com/"
+                "website_url": "https://xerabank.xerago.com/",
+                "xdr_excel_json": {
+                    "goals": [
+                        {
+                            "goal_id": 1,
+                            "goal_name": "Sample Goal",
+                            "kpi_categories": []
+                        }
+                    ],
+                    "project_title": "Sample Project"
+                },
+                "datalayer_json": {
+                    "events": [],
+                    "variables": [],
+                    "context": {}
+                }
             }
         }
