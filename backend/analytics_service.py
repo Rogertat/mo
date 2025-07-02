@@ -7,6 +7,9 @@ import uuid
 import logging
 from collections import deque, defaultdict
 import threading
+import subprocess
+import json
+import traceback
 
 # Windows-specific asyncio fix
 if platform.system() == "Windows":
@@ -18,15 +21,20 @@ if platform.system() == "Windows":
             # Fallback for older Python versions
             pass
 
-# Environment-based configuration
+# Environment-based configuration with GUI support for validation fix
 IS_DEVELOPMENT = os.getenv("ENVIRONMENT", "development").lower() == "development"
 DEFAULT_HEADLESS = not IS_DEVELOPMENT  # False for dev, True for production
+
+# Set display for GUI operations (critical for validation fix)
+if not os.getenv("DISPLAY") and platform.system() == "Linux":
+    os.environ["DISPLAY"] = ":99"
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Dict, List, Optional
-import json
+import time as t
+from urllib.parse import urlparse, parse_qs
 
 # CRITICAL: Check for dependencies availability - MUST be defined before any functions use them
 try:
@@ -44,9 +52,6 @@ try:
 except ImportError as e:
     PLAYWRIGHT_AVAILABLE = False
     print(f"⚠️ playwright not available: {e}")
-
-import time as t
-from urllib.parse import urlparse, parse_qs
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -77,6 +82,17 @@ class AnalyticsTestRequest(BaseModel):
     entry_url: str = "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/index.html"
     headless: Optional[bool] = None  # None means use environment default
 
+# Enhanced request model for validation fix
+class EnhancedAnalyticsTestRequest(BaseModel):
+    url: str
+    test_type: str = "full_test"
+    headless: bool = True
+    debug_mode: bool = False
+    enable_screenshots: bool = False
+    force_gui: bool = False
+    timeout: int = 30
+    enhanced_validation: bool = True
+
 class JobStatusResponse(BaseModel):
     job_id: str
     status: str  # "running", "completed", "failed"
@@ -96,19 +112,63 @@ class LogResponse(BaseModel):
     total_logs: int
     last_updated: str
 
-# Async version of xrapper module with Windows compatibility
+# Enhanced browser setup for validation fix
+def get_browser_args(use_gui: bool = False):
+    """Get browser arguments optimized for validation"""
+    base_args = [
+        "--no-sandbox",
+        "--disable-setuid-sandbox", 
+        "--disable-dev-shm-usage",
+        "--disable-web-security",
+        "--disable-features=VizDisplayCompositor",
+        "--disable-blink-features=AutomationControlled",
+        "--allow-running-insecure-content"
+    ]
+    
+    if use_gui:
+        # GUI mode args for better validation
+        base_args.extend([
+            "--start-maximized",
+            "--enable-automation",
+            "--disable-popup-blocking",
+            "--enable-accelerated-2d-canvas",
+            "--enable-gpu",
+            "--enable-webgl"
+        ])
+    else:
+        # Headless mode args
+        base_args.extend([
+            "--disable-accelerated-2d-canvas",
+            "--no-first-run",
+            "--no-zygote",
+            "--disable-gpu"
+        ])
+    
+    # Windows-specific args
+    if platform.system() == "Windows":
+        base_args.extend([
+            "--disable-features=TranslateUI",
+            "--disable-ipc-flooding-protection"
+        ])
+    
+    return base_args
+
+# Async version of xrapper module with validation fix
 class AsyncXrapper:
     def __init__(self, base_url):
         self.base_url = base_url
         self.collected_urls = []
 
-    async def extract_links(self, entry_url, headless=None):
+    async def extract_links(self, entry_url, headless=None, force_gui=False):
         if not PLAYWRIGHT_AVAILABLE:
             raise Exception("Playwright is not available. Please install it with: pip install playwright && playwright install")
             
         if headless is None:
             headless = DEFAULT_HEADLESS
-            
+        
+        # Force GUI mode for better link extraction if requested
+        use_gui = force_gui or not headless
+        
         urls = []
         try:
             # Import here to ensure it's available
@@ -116,34 +176,27 @@ class AsyncXrapper:
             
             async with async_playwright() as p:
                 try:
-                    # Use chromium with specific launch options for Windows compatibility
+                    # Use enhanced browser configuration
                     launch_options = {
-                        "headless": headless,
-                        "args": [
-                            "--no-sandbox",
-                            "--disable-setuid-sandbox",
-                            "--disable-dev-shm-usage",
-                            "--disable-accelerated-2d-canvas",
-                            "--no-first-run",
-                            "--no-zygote",
-                            "--disable-gpu"
-                        ]
+                        "headless": not use_gui,
+                        "args": get_browser_args(use_gui)
                     }
                     
-                    # On Windows, add specific args
-                    if platform.system() == "Windows":
-                        launch_options["args"].extend([
-                            "--disable-features=TranslateUI",
-                            "--disable-ipc-flooding-protection"
-                        ])
-                    
                     browser = await p.chromium.launch(**launch_options)
-                    context = await browser.new_context()
+                    
+                    # Enhanced context for validation
+                    context = await browser.new_context(
+                        viewport={'width': 1366, 'height': 768},
+                        user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                    )
                     page = await context.new_page()
                     
                     # Add timeout and error handling
                     await page.goto(entry_url, timeout=30000)
                     await page.wait_for_load_state("load", timeout=10000)
+                    
+                    # Additional wait for dynamic content
+                    await page.wait_for_timeout(2000)
                     
                     url_count = await page.locator("a").count()
                     for i in range(url_count):
@@ -173,17 +226,112 @@ class AsyncXrapper:
         self.collected_urls = list(set(urls))  
         return self.collected_urls
 
-    async def run(self, entry_url, headless=None):
-        urls = await self.extract_links(entry_url, headless)
+    async def run(self, entry_url, headless=None, force_gui=False):
+        urls = await self.extract_links(entry_url, headless, force_gui)
         return urls
 
-# Your existing data collection logic wrapped in an async class
+# Enhanced analytics collector with validation fix
 class AsyncAnalyticsCollector:
-    def __init__(self, job_id=None):
+    def __init__(self, job_id=None, force_gui=False, debug_mode=False):
         self.console = []
         self.url_url = ""
         self.job_id = job_id
+        self.force_gui = force_gui
+        self.debug_mode = debug_mode
+        self.screenshots = []
     
+    async def inject_validation_fixes(self, page):
+        """Inject JavaScript fixes for better validation"""
+        if self.debug_mode and self.job_id:
+            add_job_log(self.job_id, "INFO", "🔧 Injecting validation fixes...")
+        
+        # Fix 1: Ensure screen object exists
+        await page.add_init_script("""
+            if (!window.screen) {
+                Object.defineProperty(window, 'screen', {
+                    value: {
+                        width: 1366,
+                        height: 768,
+                        availWidth: 1366,
+                        availHeight: 728,
+                        colorDepth: 24,
+                        pixelDepth: 24
+                    },
+                    writable: false
+                });
+            }
+        """)
+        
+        # Fix 2: Hide automation flags
+        await page.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', {
+                get: () => undefined,
+            });
+            delete window.callPhantom;
+            delete window._phantom;
+            delete window.phantom;
+        """)
+        
+        # Fix 3: Ensure localStorage exists
+        await page.add_init_script("""
+            if (!window.localStorage) {
+                window.localStorage = {
+                    getItem: (key) => null,
+                    setItem: (key, value) => {},
+                    removeItem: (key) => {},
+                    clear: () => {},
+                    length: 0
+                };
+            }
+        """)
+        
+        # Fix 4: Enhanced error handling
+        await page.add_init_script("""
+            window._validationEnhanced = true;
+            window.addEventListener('error', (e) => {
+                console.log('Validation Error Caught:', e.message);
+            });
+        """)
+    
+    async def wait_for_analytics_initialization(self, page, timeout=10000):
+        """Wait for analytics to properly load"""
+        if self.debug_mode and self.job_id:
+            add_job_log(self.job_id, "INFO", "⏳ Waiting for analytics initialization...")
+        
+        try:
+            # Wait for common analytics objects
+            await page.wait_for_function(
+                """
+                window.s || 
+                (window.dataLayer && window.dataLayer.length > 0) || 
+                window.adobe || 
+                window.gtag || 
+                window.ga ||
+                window.adobeDataLayer
+                """,
+                timeout=timeout
+            )
+            if self.debug_mode and self.job_id:
+                add_job_log(self.job_id, "INFO", "✅ Analytics objects detected")
+            return True
+        except Exception as e:
+            if self.debug_mode and self.job_id:
+                add_job_log(self.job_id, "WARNING", f"Analytics wait timeout: {str(e)}")
+            return False
+    
+    async def take_screenshot(self, page, step: str):
+        """Take screenshot for debugging"""
+        if self.job_id:
+            try:
+                screenshot_path = f"/tmp/screenshot_{self.job_id}_{step}_{datetime.now().strftime('%H%M%S')}.png"
+                await page.screenshot(path=screenshot_path, full_page=True)
+                self.screenshots.append(screenshot_path)
+                if self.debug_mode:
+                    add_job_log(self.job_id, "INFO", f"📸 Screenshot saved: {screenshot_path}")
+            except Exception as e:
+                if self.debug_mode:
+                    add_job_log(self.job_id, "WARNING", f"Screenshot failed: {str(e)}")
+
     async def intraction_click(self, intraction_element, context):
         def capture_request(request):
             self.capture_adobe_request_sync(request)
@@ -205,21 +353,30 @@ class AsyncAnalyticsCollector:
 
     async def interaction(self, page, button_count, context):
         for i in range(1, button_count):
-            intraction_element = page.locator("button,a").nth(i)
-            href = await intraction_element.get_attribute("href")
-            if href is not None and href != "#":
-                if all(x not in str(href) for x in ["facebook", "instagram", "youtube", "twitter", "x"]):
-                    if await intraction_element.is_visible() and await intraction_element.is_enabled():
-                        logs = await self.intraction_click(intraction_element, context)
-                        if logs:
-                            if "Internal Campaign Clicks" in str(logs):
-                                for log in logs:
-                                    if log["event"] == "Internal Campaign Clicks":
-                                        data = {"url": self.url_url, "button_clicks": {"data": log, "href": href}}
-                                        self.console.append(data)
-                            else:
-                                data = {"url": self.url_url, "button_clicks": {"data": "No interaction event", "href": href}}
-                                self.console.append(data)
+            try:
+                intraction_element = page.locator("button,a").nth(i)
+                href = await intraction_element.get_attribute("href")
+                if href is not None and href != "#":
+                    if all(x not in str(href) for x in ["facebook", "instagram", "youtube", "twitter", "x"]):
+                        if await intraction_element.is_visible() and await intraction_element.is_enabled():
+                            # Enhanced interaction with hover
+                            await intraction_element.hover()
+                            await page.wait_for_timeout(300)
+                            
+                            logs = await self.intraction_click(intraction_element, context)
+                            if logs:
+                                if "Internal Campaign Clicks" in str(logs):
+                                    for log in logs:
+                                        if log["event"] == "Internal Campaign Clicks":
+                                            data = {"url": self.url_url, "button_clicks": {"data": log, "href": href}}
+                                            self.console.append(data)
+                                else:
+                                    data = {"url": self.url_url, "button_clicks": {"data": "No interaction event", "href": href}}
+                                    self.console.append(data)
+            except Exception as e:
+                if self.debug_mode and self.job_id:
+                    add_job_log(self.job_id, "WARNING", f"Button interaction failed: {str(e)}")
+                continue
 
     def log_adobe_request_sync(self, request):
         url1 = request.url
@@ -264,10 +421,31 @@ class AsyncAnalyticsCollector:
         context.on("request", capture_request)
         
         for i in range(form_count):
-            await asyncio.sleep(3)
-            form_tag = page.locator("input").nth(i)
-            if await form_tag.is_visible():
-                await form_tag.click()
+            try:
+                await asyncio.sleep(1)  # Reduced wait time
+                form_tag = page.locator("input").nth(i)
+                if await form_tag.is_visible():
+                    # Enhanced form interaction
+                    await form_tag.click()
+                    await page.wait_for_timeout(300)
+                    
+                    # Fill with realistic data
+                    input_type = await form_tag.get_attribute("type") or "text"
+                    if input_type == "email":
+                        await form_tag.fill("test@example.com")
+                    elif input_type == "tel":
+                        await form_tag.fill("+1234567890")
+                    elif input_type in ["text", "search"]:
+                        await form_tag.fill("test input")
+                    
+                    # Trigger events
+                    await form_tag.dispatch_event("input")
+                    await form_tag.dispatch_event("change")
+                    await form_tag.dispatch_event("blur")
+            except Exception as e:
+                if self.debug_mode and self.job_id:
+                    add_job_log(self.job_id, "WARNING", f"Form input {i} failed: {str(e)}")
+                continue
 
     async def collect_analytics_data(self, base_url: str, entry_url: str, headless: bool = None):
         if not PLAYWRIGHT_AVAILABLE:
@@ -275,15 +453,38 @@ class AsyncAnalyticsCollector:
             
         if headless is None:
             headless = DEFAULT_HEADLESS
+        
+        # Determine if we should use GUI mode for validation fix
+        use_gui = self.force_gui or not headless
+        
+        if use_gui and platform.system() == "Linux":
+            # Verify display is available
+            try:
+                result = subprocess.run(["xdpyinfo", "-display", ":99"], 
+                                      capture_output=True, timeout=5)
+                if result.returncode == 0:
+                    if self.job_id:
+                        add_job_log(self.job_id, "INFO", "✅ GUI mode available - Display :99 ready")
+                    os.environ["DISPLAY"] = ":99"
+                else:
+                    if self.job_id:
+                        add_job_log(self.job_id, "WARNING", "⚠️ GUI mode requested but display not available, using headless")
+                    use_gui = False
+            except Exception as e:
+                if self.job_id:
+                    add_job_log(self.job_id, "WARNING", f"Display check failed: {str(e)}, using headless")
+                use_gui = False
             
         self.console = []  # Reset console for each run
         
         try:
             if self.job_id:
                 add_job_log(self.job_id, "INFO", "Initializing URL extraction...")
+                if use_gui:
+                    add_job_log(self.job_id, "INFO", "🖥️ Using GUI mode for better validation")
             
             xr = AsyncXrapper(base_url=base_url)
-            url_list = await xr.run(entry_url, headless)
+            url_list = await xr.run(entry_url, not use_gui, self.force_gui)  # Pass force_gui
             
             if self.job_id:
                 add_job_log(self.job_id, "INFO", f"Found {len(url_list)} URLs to test: {url_list}")
@@ -303,30 +504,27 @@ class AsyncAnalyticsCollector:
                 self.url_url = url
                 async with async_playwright() as p:
                     try:
-                        # Use the same launch options as AsyncXrapper
+                        # Use enhanced browser configuration
                         launch_options = {
-                            "headless": headless,
-                            "args": [
-                                "--no-sandbox",
-                                "--disable-setuid-sandbox",
-                                "--disable-dev-shm-usage",
-                                "--disable-accelerated-2d-canvas",
-                                "--no-first-run",
-                                "--no-zygote",
-                                "--disable-gpu"
-                            ]
+                            "headless": not use_gui,
+                            "args": get_browser_args(use_gui)
                         }
                         
-                        # On Windows, add specific args
-                        if platform.system() == "Windows":
-                            launch_options["args"].extend([
-                                "--disable-features=TranslateUI",
-                                "--disable-ipc-flooding-protection"
-                            ])
-                        
                         browser = await p.chromium.launch(**launch_options)
-                        context = await browser.new_context()
+                        
+                        # Enhanced context for validation
+                        context = await browser.new_context(
+                            viewport={'width': 1366, 'height': 768},
+                            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                            permissions=['geolocation', 'notifications'],
+                            locale='en-US',
+                            timezone_id='America/New_York',
+                            java_script_enabled=True
+                        )
                         page = await context.new_page()
+                        
+                        # Inject validation fixes
+                        await self.inject_validation_fixes(page)
                         
                         # Set up request listener
                         def handle_request(request):
@@ -340,7 +538,16 @@ class AsyncAnalyticsCollector:
                         await page.goto(url, timeout=30000)  # 30 second timeout
                         await page.wait_for_load_state("load", timeout=10000)
                         
-                        # Test forms
+                        # Take initial screenshot
+                        await self.take_screenshot(page, f"initial_load_{idx}")
+                        
+                        # Wait for analytics initialization
+                        await self.wait_for_analytics_initialization(page)
+                        
+                        # Additional wait for analytics to fully load
+                        await page.wait_for_timeout(5000)
+                        
+                        # Test forms with enhanced interaction
                         inputs = page.locator("input")
                         form_count = await inputs.count()
                         input_count = 0
@@ -356,18 +563,24 @@ class AsyncAnalyticsCollector:
                             await self.form_validation(page, input_count, context)
                             data = {"url": url, "formtype": {"Form": "Yes"}}
                             self.console.append(data)
+                            
+                            # Take screenshot after form interaction
+                            await self.take_screenshot(page, f"form_filled_{idx}")
                         else:
                             data = {"url": url, "formtype": {"Form": "No"}}
                             self.console.append(data)
 
-                        # Test button interactions
+                        # Test button interactions with enhanced approach
                         button_count = await page.locator("button,a").count()    
                         if button_count != 0:
                             if self.job_id:
                                 add_job_log(self.job_id, "INFO", f"Testing {button_count} button interactions")
                             await self.interaction(page, button_count, context)
+                            
+                            # Take screenshot after button interactions
+                            await self.take_screenshot(page, f"buttons_clicked_{idx}")
                         
-                        # Get Adobe Data Layer
+                        # Get Adobe Data Layer with better error handling
                         try:
                             demo = await page.evaluate("window.adobeDataLayer")
                             data = {"url": url, "console_data": demo if demo else []}  
@@ -377,6 +590,9 @@ class AsyncAnalyticsCollector:
                                 add_job_log(self.job_id, "WARNING", f"Could not get adobeDataLayer: {str(e)}")
                             data = {"url": url, "console_data": []}
                             self.console.append(data)
+                        
+                        # Take final screenshot
+                        await self.take_screenshot(page, f"final_state_{idx}")
                         
                         await browser.close()
                         
@@ -439,7 +655,7 @@ class AsyncAnalyticsCollector:
         
         return {url: dict(grouped[url]) for url in grouped}
 
-# Validation logic
+# Enhanced validation logic with better error handling
 class AnalyticsValidator:
     def __init__(self):
         self.load_config_files()
@@ -479,62 +695,76 @@ class AnalyticsValidator:
             raise HTTPException(status_code=500, detail=f"Error loading configuration files: {e}")
     
     def validate_analytics_data(self, web_data_layers: Dict):
+        """Enhanced validation with better error handling"""
         negative_log = []
         
-        for key, value in web_data_layers.items():
-            # Form validation logic
-            if value.get("formtype", [{}])[0].get("Form") == "Yes":
-                if "form load" in str(value.get("console_data", [])).lower():
-                    for console_data_value in value.get("console_data", []):
-                        if console_data_value.get("event") == "Form Load":
-                            if "form load" in str(self.xdr_datas_layer).lower():
-                                for xdr_data_vaue in self.xdr_datas_layer:
-                                    if xdr_data_vaue.get("label") == console_data_value["event"]:
-                                        form_load_dimension = xdr_data_vaue.get("form", {})
-                                        
-                                        if all(str(k).lower() in str(form_load_dimension).lower() 
-                                              for k in console_data_value.get("form", {}).keys()):
-                                            if all(str(v).strip() != "" 
-                                                  for v in console_data_value.get("form", {}).values()):
-                                                for xdr_coredb_value in self.xdr_coredbs:
-                                                    if xdr_coredb_value.get("Datalayer Trigger") == "Form Load":
-                                                        if xdr_coredb_value.get("Event") not in value.get("event_name_tracking", []):
-                                                            data = {"url": key, "issue": f"Event name is missing for {console_data_value['event']}"}
-                                                            negative_log.append(data)
+        try:
+            for key, value in web_data_layers.items():
+                # Form validation logic
+                if value.get("formtype", [{}])[0].get("Form") == "Yes":
+                    if "form load" in str(value.get("console_data", [])).lower():
+                        for console_data_value in value.get("console_data", []):
+                            if console_data_value.get("event") == "Form Load":
+                                if "form load" in str(self.xdr_datas_layer).lower():
+                                    for xdr_data_vaue in self.xdr_datas_layer:
+                                        if xdr_data_vaue.get("label") == console_data_value["event"]:
+                                            form_load_dimension = xdr_data_vaue.get("form", {})
+                                            
+                                            if all(str(k).lower() in str(form_load_dimension).lower() 
+                                                  for k in console_data_value.get("form", {}).keys()):
+                                                if all(str(v).strip() != "" 
+                                                      for v in console_data_value.get("form", {}).values()):
+                                                    for xdr_coredb_value in self.xdr_coredbs:
+                                                        if xdr_coredb_value.get("Datalayer Trigger") == "Form Load":
+                                                            if xdr_coredb_value.get("Event") not in value.get("event_name_tracking", []):
+                                                                data = {"url": key, "issue": f"Event name is missing for {console_data_value['event']}"}
+                                                                negative_log.append(data)
+                                                else:
+                                                    data = {"url": key, "issue": f"Dimension values is missing for {console_data_value['event']}"}
+                                                    negative_log.append(data)
                                             else:
-                                                data = {"url": key, "issue": f"Dimension values is missing for {console_data_value['event']}"}
+                                                data = {"url": key, "issue": f"Dimension is missing in {console_data_value['event']}"}
                                                 negative_log.append(data)
-                                        else:
-                                            data = {"url": key, "issue": f"Dimension is missing in {console_data_value['event']}"}
-                                            negative_log.append(data)
-                else:
-                    data = {"url": key, "issue": "Formload is missing since it is form page"}
+                    else:
+                        data = {"url": key, "issue": "Formload is missing since it is form page"}
+                        negative_log.append(data)
+                    
+                    # Form Start validation
+                    if "form start" not in str(value.get("console_data", [])).lower():
+                        data = {"url": key, "issue": "Formstart is missing since it is form page"}
+                        negative_log.append(data)
+                
+                # Page Load validation
+                if "page load" not in str(value.get("console_data", [])).lower():
+                    data = {"url": key, "issue": "Page Load is missing"}
                     negative_log.append(data)
                 
-                # Form Start validation
-                if "form start" not in str(value.get("console_data", [])).lower():
-                    data = {"url": key, "issue": "Formstart is missing since it is form page"}
+                # Button interaction validation
+                if "no_interaction_clicks" in value:
+                    href = [click.get("href") for click in value["no_interaction_clicks"]]
+                    data = {"url": key, "issue": f"No Button interaction for these links {list(set(href))} from the url"}
                     negative_log.append(data)
             
-            # Page Load validation
-            if "page load" not in str(value.get("console_data", [])).lower():
-                data = {"url": key, "issue": "Page Load is missing"}
-                negative_log.append(data)
+            # Group by URL
+            grouped_data = defaultdict(list)
+            for item in negative_log:
+                grouped_data[item['url']].append({'issue': item['issue']})
             
-            # Button interaction validation
-            if "no_interaction_clicks" in value:
-                href = [click.get("href") for click in value["no_interaction_clicks"]]
-                data = {"url": key, "issue": f"No Button interaction for these links {list(set(href))} from the url"}
-                negative_log.append(data)
-        
-        # Group by URL
-        grouped_data = defaultdict(list)
-        for item in negative_log:
-            grouped_data[item['url']].append({'issue': item['issue']})
-        
-        return dict(grouped_data)
+            return dict(grouped_data)
+            
+        except Exception as e:
+            # Return detailed error instead of empty result
+            logger.error(f"Validation error: {str(e)}")
+            return {
+                "validation_failed": [{
+                    "issue": f"Validation failed due to error: {str(e)}",
+                    "error_type": type(e).__name__,
+                    "traceback": traceback.format_exc()
+                }]
+            }
 
-async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headless: bool):
+# Enhanced run_analytics_test function
+async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headless: bool, enhanced_request=None):
     try:
         job_status[job_id] = {
             "status": "running",
@@ -547,6 +777,14 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         add_job_log(job_id, "INFO", f"Entry URL: {entry_url}")
         add_job_log(job_id, "INFO", f"Headless mode: {headless}")
         add_job_log(job_id, "INFO", f"Platform: {platform.system()}")
+        
+        # Enhanced mode detection
+        force_gui = False
+        debug_mode = False
+        if enhanced_request:
+            force_gui = enhanced_request.force_gui or not enhanced_request.headless
+            debug_mode = enhanced_request.debug_mode
+            add_job_log(job_id, "INFO", f"Enhanced mode: GUI={force_gui}, Debug={debug_mode}")
         
         # Force set Windows event loop policy if needed
         if platform.system() == "Windows":
@@ -608,8 +846,8 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
             else:
                 raise Exception(f"Playwright initialization failed: {str(e)}")
         
-        # Collect analytics data
-        collector = AsyncAnalyticsCollector(job_id=job_id)
+        # Collect analytics data with enhancements
+        collector = AsyncAnalyticsCollector(job_id=job_id, force_gui=force_gui, debug_mode=debug_mode)
         add_job_log(job_id, "INFO", "Starting data collection process...")
         
         raw_data = await collector.collect_analytics_data(base_url, entry_url, headless)
@@ -618,22 +856,41 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         job_status[job_id]["message"] = "Validating collected data..."
         add_job_log(job_id, "INFO", "Starting data validation against expected configuration...")
         
-        # Validate data
+        # Enhanced validation with better error handling
         try:
             validator = AnalyticsValidator()
             validation_errors = validator.validate_analytics_data(raw_data)
-            add_job_log(job_id, "INFO", "✅ Data validation completed")
+            
+            # Check if validation actually worked
+            if "validation_failed" in validation_errors:
+                add_job_log(job_id, "WARNING", f"Validation failed: {validation_errors['validation_failed'][0]['issue']}")
+                add_job_log(job_id, "INFO", "Proceeding without validation...")
+            else:
+                add_job_log(job_id, "INFO", "✅ Data validation completed")
+                
         except Exception as e:
             add_job_log(job_id, "WARNING", f"Validation failed: {str(e)}")
             add_job_log(job_id, "INFO", "Proceeding without validation...")
-            validation_errors = {"validation_skipped": [{"issue": f"Validation skipped due to error: {str(e)}"}]}
+            validation_errors = {
+                "validation_skipped": [{
+                    "issue": f"Validation skipped due to error: {str(e)}",
+                    "error_type": type(e).__name__,
+                    "suggestions": [
+                        "Try using GUI mode (headless=false) for better validation",
+                        "Ensure all configuration files are accessible",
+                        "Check if analytics scripts are loading properly"
+                    ]
+                }]
+            }
         
         # Generate summary
         summary = {
             "total_pages_tested": len(raw_data),
             "pages_with_errors": len(validation_errors),
             "total_errors": sum(len(errors) for errors in validation_errors.values()),
-            "pages_tested": list(raw_data.keys())
+            "pages_tested": list(raw_data.keys()),
+            "gui_mode_used": force_gui,
+            "platform": platform.system()
         }
         
         add_job_log(job_id, "INFO", f"Validation completed: {summary['total_pages_tested']} pages tested, {summary['pages_with_errors']} pages with errors")
@@ -642,7 +899,8 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         job_results[job_id] = {
             "raw_data": raw_data,
             "validation_errors": validation_errors,
-            "summary": summary
+            "summary": summary,
+            "screenshots": getattr(collector, 'screenshots', [])
         }
         
         job_status[job_id].update({
@@ -676,16 +934,10 @@ async def run_analytics_test(job_id: str, base_url: str, entry_url: str, headles
         logger.error(f"Error: {error_message}")
         logger.error(f"Traceback: {error_details}")
 
-# Individual endpoint functions that can be imported
+# Enhanced start_analytics_test function with validation fix
 async def start_analytics_test(request: AnalyticsTestRequest, background_tasks: BackgroundTasks):
     """
-    Start Adobe Analytics testing for a website.
-    This endpoint runs the same process as your main.py script.
-    
-    headless parameter:
-    - null/not provided: Uses environment default (False for dev, True for production)
-    - true: Forces headless mode (no browser window)
-    - false: Forces GUI mode (shows browser window) - only works in development
+    Start Adobe Analytics testing with enhanced validation fix.
     """
     job_id = str(uuid.uuid4())
     
@@ -693,6 +945,20 @@ async def start_analytics_test(request: AnalyticsTestRequest, background_tasks: 
     headless_mode = request.headless
     if headless_mode is None:
         headless_mode = DEFAULT_HEADLESS
+    
+    # For validation fix, convert to enhanced request
+    enhanced_request = None
+    if hasattr(request, 'url'):
+        # If it's already an enhanced request
+        enhanced_request = request
+    else:
+        # Convert basic request to enhanced for better validation
+        enhanced_request = type('EnhancedRequest', (), {
+            'force_gui': not headless_mode,  # Use GUI mode for better validation
+            'debug_mode': True,
+            'headless': headless_mode,
+            'enhanced_validation': True
+        })()
     
     # Warning if trying to use GUI mode in production
     if not headless_mode and not IS_DEVELOPMENT:
@@ -702,39 +968,38 @@ async def start_analytics_test(request: AnalyticsTestRequest, background_tasks: 
             "current_environment": os.getenv("ENVIRONMENT", "development")
         }
     
-    # Start background task
+    # Start background task with enhancement
     background_tasks.add_task(
         run_analytics_test,
         job_id,
-        request.base_url,
-        request.entry_url,
-        headless_mode
+        request.base_url if hasattr(request, 'base_url') else request.url,
+        request.entry_url if hasattr(request, 'entry_url') else request.url,
+        headless_mode,
+        enhanced_request
     )
     
     return {
         "job_id": job_id,
         "status": "started",
         "headless_mode": headless_mode,
+        "validation_fix_enabled": True,
+        "gui_mode": not headless_mode,
         "environment": os.getenv("ENVIRONMENT", "development"),
-        "message": "Analytics testing started. Use the job_id to check status and results.",
+        "message": "Analytics testing started with validation fix. Use the job_id to check status and results.",
         "check_status_url": f"/api/v1/analytics/status/{job_id}",
         "get_results_url": f"/api/v1/analytics/results/{job_id}"
     }
 
+# Keep all your existing endpoint functions (get_job_status, get_job_results, etc.)
 async def get_job_status(job_id: str):
-    """
-    Check the status of a running analytics test job.
-    """
+    """Check the status of a running analytics test job."""
     if job_id not in job_status:
         raise HTTPException(status_code=404, detail="Job not found")
     
     return job_status[job_id]
 
 async def get_job_results(job_id: str):
-    """
-    Get the results of a completed analytics test job.
-    Returns the same data as your xdr_grouped_output.json and Error_log1.json files.
-    """
+    """Get the results of a completed analytics test job."""
     if job_id not in job_status:
         raise HTTPException(status_code=404, detail="Job not found")
     
@@ -755,9 +1020,7 @@ async def get_job_results(job_id: str):
     }
 
 async def download_results(job_id: str):
-    """
-    Download results as JSON files (similar to your original output files).
-    """
+    """Download results as JSON files."""
     if job_id not in job_results:
         raise HTTPException(status_code=404, detail="Results not found")
     
@@ -774,9 +1037,7 @@ async def download_results(job_id: str):
     )
 
 async def cleanup_job(job_id: str):
-    """
-    Clean up job data to free memory.
-    """
+    """Clean up job data to free memory."""
     if job_id in job_status:
         del job_status[job_id]
     if job_id in job_results:
@@ -787,10 +1048,7 @@ async def cleanup_job(job_id: str):
     return {"message": f"Job {job_id} cleaned up successfully"}
 
 async def get_job_logs(job_id: str, limit: int = 100):
-    """
-    Get logs for a specific job in the format:
-    [1:45:22 PM] INFO: Initializing Xrapper for project...
-    """
+    """Get logs for a specific job."""
     if job_id not in job_logs and job_id not in job_status:
         raise HTTPException(status_code=404, detail="Job not found")
     
@@ -807,9 +1065,7 @@ async def get_job_logs(job_id: str, limit: int = 100):
     }
 
 async def stream_job_logs(job_id: str):
-    """
-    Stream logs in real-time using Server-Sent Events (SSE)
-    """
+    """Stream logs in real-time using Server-Sent Events (SSE)"""
     if job_id not in job_status:
         raise HTTPException(status_code=404, detail="Job not found")
     
@@ -845,20 +1101,47 @@ async def stream_job_logs(job_id: str):
         }
     )
 
+# Enhanced analytics test function for main.py integration
+async def enhanced_analytics_test_with_validation_fix(request: EnhancedAnalyticsTestRequest, job_id: str):
+    """Enhanced analytics test specifically for validation fix"""
+    
+    # Convert enhanced request to basic format for compatibility
+    basic_request = AnalyticsTestRequest(
+        base_url=request.url.rsplit('/', 1)[0] + '/',  # Extract base URL
+        entry_url=request.url,
+        headless=request.headless
+    )
+    
+    # Run enhanced test
+    await run_analytics_test(
+        job_id=job_id,
+        base_url=basic_request.base_url,
+        entry_url=basic_request.entry_url,
+        headless=request.headless,
+        enhanced_request=request
+    )
+    
+    # Return results
+    if job_id in job_results:
+        return job_results[job_id]
+    else:
+        return {"error": "Test failed", "job_id": job_id}
+
 # Create FastAPI app for analytics service (standalone mode)
 def create_analytics_app():
     app = FastAPI(
-        title="Adobe Analytics Testing Service",
-        description="Automated testing service for Adobe Analytics implementations",
-        version="1.0.0"
+        title="Adobe Analytics Testing Service with Validation Fix",
+        description="Automated testing service for Adobe Analytics implementations with enhanced validation",
+        version="1.1.0"
     )
     
     # API Endpoints using the individual functions
     @app.get("/")
     async def root():
         return {
-            "message": "Adobe Analytics Testing Service",
-            "version": "1.0.0",
+            "message": "Adobe Analytics Testing Service with Validation Fix",
+            "version": "1.1.0",
+            "validation_fix": "Enabled",
             "endpoints": {
                 "start_test": "/api/v1/analytics/test",
                 "check_status": "/api/v1/analytics/status/{job_id}",
