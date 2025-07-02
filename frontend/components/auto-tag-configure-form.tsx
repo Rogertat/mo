@@ -110,6 +110,9 @@ export function AutoTagConfigureForm({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
 
+  // Add new state for the floating step tip
+  const [showStepTip, setShowStepTip] = useState(true);
+
   // Initialize form and clean up old data
   useEffect(() => {
     const initializeForm = async () => {
@@ -603,312 +606,332 @@ export function AutoTagConfigureForm({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto">
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Project Summary */}
-          {project && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Project Summary</CardTitle>
-                <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Project Name</p>
-                    <p className="font-medium">{project.name}</p>
+    <div className="relative">
+      <div className="w-full max-w-5xl mx-auto">
+        {loading ? (
+          <div className="flex items-center justify-center h-64">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-6">
+            {/* Project Summary */}
+            {project && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Project Summary</CardTitle>
+                  <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                    <div>
+                      <p className="text-sm text-muted-foreground">Project Name</p>
+                      <p className="font-medium">{project.name}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Website Domain</p>
+                      <p className="font-medium">{project.domain || "Not specified"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Analytics Tool</p>
+                      <p className="font-medium">{project.analyticsTool}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Platform</p>
+                      <p className="font-medium">{project.platform}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Industry</p>
+                      <p className="font-medium">{project.industry || "N/A"}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Website Domain</p>
-                    <p className="font-medium">{project.domain || "Not specified"}</p>
+                  <div className="mt-4">
+                    <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
+                    <span className="ml-2 text-sm text-muted-foreground">Created: {project.createdDate}</span>
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
-                    <p className="font-medium">{project.analyticsTool}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Platform</p>
-                    <p className="font-medium">{project.platform}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Industry</p>
-                    <p className="font-medium">{project.industry || "N/A"}</p>
-                  </div>
-                </div>
-                <div className="mt-4">
-                  <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
-                  <span className="ml-2 text-sm text-muted-foreground">Created: {project.createdDate}</span>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Step 1: Adobe Analytics Credentials */}
-          {step === 1 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Adobe Analytics Credentials</CardTitle>
-                <CardDescription>
-                  Enter your Adobe Analytics API credentials to authenticate with Adobe IMS.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="clientId">Client ID</Label>
-                  <Input
-                    id="clientId"
-                    name="clientId"
-                    placeholder="Enter your Adobe Client ID"
-                    value={clientId}
-                    onChange={(e) => setClientId(e.target.value)}
-                    required
-                    onBlur={handleClientIdBlur}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="clientSecret">Client Secret</Label>
-                  <Input
-                    id="clientSecret"
-                    name="clientSecret"
-                    type="password"
-                    placeholder="Enter your Adobe Client Secret"
-                    value={clientSecret}
-                    onChange={(e) => setClientSecret(e.target.value)}
-                    required
-                    onBlur={handleClientSecretBlur}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="scope">Scope</Label>
-                  <Input
-                    id="scope"
-                    name="scope"
-                    placeholder="Enter API scope"
-                    value={scope}
-                    onChange={(e) => setScope(e.target.value)}
-                    required
-                    onBlur={handleScopeBlur}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Step 2: Tag Configuration */}
-          {step === 2 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Tag Configuration</CardTitle>
-                <CardDescription>
-                  Configure the Adobe Launch tag properties and report suites.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="organizationId">Organization ID</Label>
-                  <Input
-                    id="organizationId"
-                    name="organizationId"
-                    placeholder="Enter your Adobe Organization ID"
-                    value={organizationId}
-                    onChange={(e) => setOrganizationId(e.target.value)}
-                    required
-                    onBlur={handleOrganizationIdBlur}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="companyId">Company ID</Label>
-                  <Input
-                    id="companyId"
-                    name="companyId"
-                    placeholder="Enter your Adobe Company ID"
-                    value={companyId}
-                    onChange={(e) => setCompanyId(e.target.value)}
-                    required
-                    onBlur={handleCompanyIdBlur}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="propertyName">Property Name</Label>
-                  <Input
-                    id="propertyName"
-                    name="propertyName"
-                    placeholder="Auto-generated property name"
-                    value={propertyName}
-                    onChange={(e) => setPropertyName(e.target.value)}
-                    required
-                    className="bg-gray-50"
-                    onBlur={handlePropertyNameBlur}
-                  />
-                  <p className="text-sm text-muted-foreground">
-                    Property name is auto-generated using the format: 01|domain|platform from your project data.
-                  </p>
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="domain">Website Domain</Label>
-                  <Input
-                    id="domain"
-                    name="domain"
-                    placeholder="e.g., demo.xerago.com"
-                    value={domain}
-                    onChange={(e) => setDomain(e.target.value)}
-                    required
-                    disabled={true}
-                    className="bg-gray-50"
-                  />
-                  {project?.domain && (
-                    <p className="text-sm text-muted-foreground">
-                      Domain automatically extracted from project data: {project.domain}
-                    </p>
-                  )}
-                  {!project?.domain && (
-                    <p className="text-sm text-muted-foreground">
-                      Domain will be extracted from project data when available.
-                    </p>
-                  )}
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteDev">Development Report Suite</Label>
-                  <Input
-                    id="reportSuiteDev"
-                    name="reportSuiteDev"
-                    placeholder="Enter development report suite ID"
-                    value={reportSuiteName1}
-                    onChange={(e) => setReportSuiteName1(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteDevBlur}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteStaging">Staging Report Suite</Label>
-                  <Input
-                    id="reportSuiteStaging"
-                    name="reportSuiteStaging"
-                    placeholder="Enter staging report suite ID"
-                    value={reportSuiteName2}
-                    onChange={(e) => setReportSuiteName2(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteStagingBlur}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label htmlFor="reportSuiteProd">Production Report Suite</Label>
-                  <Input
-                    id="reportSuiteProd"
-                    name="reportSuiteProd"
-                    placeholder="Enter production report suite ID"
-                    value={reportSuiteName3}
-                    onChange={(e) => setReportSuiteName3(e.target.value)}
-                    required
-                    onBlur={handleReportSuiteProdBlur}
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Configuration Saved Success Indicator */}
-          {configSaved && (
-            <Card className="border-green-200 bg-green-50">
-              <CardContent className="pt-6">
-                <div className="flex items-center space-x-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <p className="text-sm text-green-700 font-medium">
-                    ✅ Configuration saved successfully! You can now implement auto-tag.
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Actions */}
-          <div className="flex justify-between mt-6">
-            {step > 1 && (
-              <Button 
-                type="button" 
-                variant="outline" 
-                onClick={() => setStep(step - 1)}
-              >
-                Back
-              </Button>
+                </CardContent>
+              </Card>
             )}
-            
-            <div className="ml-auto space-x-2">
-              {step === 1 ? (
+
+            {/* Step 1: Adobe Analytics Credentials */}
+            {step === 1 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Adobe Analytics Credentials</CardTitle>
+                  <CardDescription>
+                    Enter your Adobe Analytics API credentials to authenticate with Adobe IMS.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="clientId">Client ID</Label>
+                    <Input
+                      id="clientId"
+                      name="clientId"
+                      placeholder="Enter your Adobe Client ID"
+                      value={clientId}
+                      onChange={(e) => setClientId(e.target.value)}
+                      required
+                      onBlur={handleClientIdBlur}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="clientSecret">Client Secret</Label>
+                    <Input
+                      id="clientSecret"
+                      name="clientSecret"
+                      type="password"
+                      placeholder="Enter your Adobe Client Secret"
+                      value={clientSecret}
+                      onChange={(e) => setClientSecret(e.target.value)}
+                      required
+                      onBlur={handleClientSecretBlur}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="scope">Scope</Label>
+                    <Input
+                      id="scope"
+                      name="scope"
+                      placeholder="Enter API scope"
+                      value={scope}
+                      onChange={(e) => setScope(e.target.value)}
+                      required
+                      onBlur={handleScopeBlur}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Step 2: Tag Configuration */}
+            {step === 2 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Tag Configuration</CardTitle>
+                  <CardDescription>
+                    Configure the Adobe Launch tag properties and report suites.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="organizationId">Organization ID</Label>
+                    <Input
+                      id="organizationId"
+                      name="organizationId"
+                      placeholder="Enter your Adobe Organization ID"
+                      value={organizationId}
+                      onChange={(e) => setOrganizationId(e.target.value)}
+                      required
+                      onBlur={handleOrganizationIdBlur}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="companyId">Company ID</Label>
+                    <Input
+                      id="companyId"
+                      name="companyId"
+                      placeholder="Enter your Adobe Company ID"
+                      value={companyId}
+                      onChange={(e) => setCompanyId(e.target.value)}
+                      required
+                      onBlur={handleCompanyIdBlur}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="propertyName">Property Name</Label>
+                    <Input
+                      id="propertyName"
+                      name="propertyName"
+                      placeholder="Auto-generated property name"
+                      value={propertyName}
+                      onChange={(e) => setPropertyName(e.target.value)}
+                      required
+                      className="bg-gray-50"
+                      onBlur={handlePropertyNameBlur}
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      Property name is auto-generated using the format: 01|domain|platform from your project data.
+                    </p>
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="domain">Website Domain</Label>
+                    <Input
+                      id="domain"
+                      name="domain"
+                      placeholder="e.g., demo.xerago.com"
+                      value={domain}
+                      onChange={(e) => setDomain(e.target.value)}
+                      required
+                      disabled={true}
+                      className="bg-gray-50"
+                    />
+                    {project?.domain && (
+                      <p className="text-sm text-muted-foreground break-all whitespace-normal">
+                        Domain automatically extracted from project data: {project.domain}
+                      </p>
+                    )}
+                    {!project?.domain && (
+                      <p className="text-sm text-muted-foreground break-all whitespace-normal">
+                        Domain will be extracted from project data when available.
+                      </p>
+                    )}
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="reportSuiteDev">Development Report Suite</Label>
+                    <Input
+                      id="reportSuiteDev"
+                      name="reportSuiteDev"
+                      placeholder="Enter development report suite ID"
+                      value={reportSuiteName1}
+                      onChange={(e) => setReportSuiteName1(e.target.value)}
+                      required
+                      onBlur={handleReportSuiteDevBlur}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="reportSuiteStaging">Staging Report Suite</Label>
+                    <Input
+                      id="reportSuiteStaging"
+                      name="reportSuiteStaging"
+                      placeholder="Enter staging report suite ID"
+                      value={reportSuiteName2}
+                      onChange={(e) => setReportSuiteName2(e.target.value)}
+                      required
+                      onBlur={handleReportSuiteStagingBlur}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <Label htmlFor="reportSuiteProd">Production Report Suite</Label>
+                    <Input
+                      id="reportSuiteProd"
+                      name="reportSuiteProd"
+                      placeholder="Enter production report suite ID"
+                      value={reportSuiteName3}
+                      onChange={(e) => setReportSuiteName3(e.target.value)}
+                      required
+                      onBlur={handleReportSuiteProdBlur}
+                    />
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Configuration Saved Success Indicator */}
+            {configSaved && (
+              <Card className="border-green-200 bg-green-50">
+                <CardContent className="pt-6">
+                  <div className="flex items-center space-x-2">
+                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                    <p className="text-sm text-green-700 font-medium">
+                      ✅ Configuration saved successfully! You can now implement auto-tag.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Actions */}
+            <div className="flex justify-between mt-6">
+              {step > 1 && (
                 <Button 
                   type="button" 
-                  onClick={handleNextStep}
-                  disabled={isSubmitting}
+                  variant="outline" 
+                  onClick={() => setStep(step - 1)}
                 >
-                  {isSubmitting ? "Authenticating..." : "Next"}
-                  <ArrowRight className="w-4 h-4 ml-2" />
+                  Back
                 </Button>
-              ) : (
-                <>
-                  {!configSaved && (
-                    <Button 
-                      type="button" 
-                      variant="outline"
-                      onClick={handleSaveConfiguration}
-                      disabled={isSavingConfig}
-                    >
-                      {isSavingConfig ? "Saving..." : "Save Configuration"}
-                      <Database className="w-4 h-4 ml-2" />
-                    </Button>
-                  )}
-                  {configSaved && (
-                    <Button 
-                      type="button"
-                      onClick={handleProcessConfiguration}
-                      disabled={isProcessing}
-                    >
-                      {isProcessing ? "Processing..." : "Implement Auto-Tag"}
-                      <Settings className="w-4 h-4 ml-2" />
-                    </Button>
-                  )}
-                </>
               )}
-            </div>
-          </div>
-
-          {/* Progress indicator */}
-          <div className="flex items-center justify-center mt-8">
-            <div className="flex items-center space-x-4">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                step >= 1 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
-              }`}>
-                1
+              
+              <div className="ml-auto space-x-2">
+                {step === 1 ? (
+                  <Button 
+                    type="button" 
+                    onClick={handleNextStep}
+                    disabled={isSubmitting}
+                  >
+                    {isSubmitting ? "Authenticating..." : "Next"}
+                    <ArrowRight className="w-4 h-4 ml-2" />
+                  </Button>
+                ) : (
+                  <>
+                    {!configSaved && (
+                      <Button 
+                        type="button" 
+                        variant="outline"
+                        onClick={handleSaveConfiguration}
+                        disabled={isSavingConfig}
+                      >
+                        {isSavingConfig ? "Saving..." : "Save Configuration"}
+                        <Database className="w-4 h-4 ml-2" />
+                      </Button>
+                    )}
+                    {configSaved && (
+                      <Button 
+                        type="button"
+                        onClick={handleProcessConfiguration}
+                        disabled={isProcessing}
+                      >
+                        {isProcessing ? "Processing..." : "Implement Auto-Tag"}
+                        <Settings className="w-4 h-4 ml-2" />
+                      </Button>
+                    )}
+                  </>
+                )}
               </div>
-              <div className={`w-16 h-1 ${step > 1 ? 'bg-blue-600' : 'bg-gray-200'}`}></div>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                step >= 2 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
-              }`}>
-                2
+            </div>
+
+            {/* Progress indicator */}
+            <div className="flex items-center justify-center mt-8">
+              <div className="flex items-center space-x-4">
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
+                  step >= 1 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
+                }`}>
+                  1
+                </div>
+                <div className={`w-16 h-1 ${step > 1 ? 'bg-blue-600' : 'bg-gray-200'}`}></div>
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
+                  step >= 2 ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'
+                }`}>
+                  2
+                </div>
               </div>
             </div>
-          </div>
-          
-          <div className="flex items-center justify-center mt-2">
-            <div className="flex space-x-4 text-sm text-gray-600">
-              <span className={step >= 1 ? 'text-blue-600 font-medium' : ''}>Credentials</span>
-              <span className={step >= 2 ? 'text-blue-600 font-medium' : ''}>Configuration</span>
+            
+            <div className="flex items-center justify-center mt-2">
+              <div className="flex space-x-4 text-sm text-gray-600">
+                <span className={step >= 1 ? 'text-blue-600 font-medium' : ''}>Credentials</span>
+                <span className={step >= 2 ? 'text-blue-600 font-medium' : ''}>Configuration</span>
+              </div>
             </div>
-          </div>
 
-        </form>
+          </form>
+        )}
+      </div>
+
+      {/* Floating Step 2 Tip Card */}
+      {showStepTip && (
+        <div
+          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
+        >
+          <button
+            onClick={() => setShowStepTip(false)}
+            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
+            aria-label="Close tip"
+            style={{ lineHeight: 0 }}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+          <div className="font-bold text-base mb-1">Step 2: Set up integration & tagging</div>
+          <div className="text-sm">Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.</div>
+        </div>
       )}
     </div>
   );
