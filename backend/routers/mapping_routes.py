@@ -2702,7 +2702,7 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
 @router.get("/xrapper", response_model=XrapperGetResponse, tags=["Xrapper"])
 def get_xrapper_data(db: Session = Depends(get_db)):
     """
-    Get project ID and website URL for Xrapper processing
+    Get project ID, website URL and stored Excel/datalayer data for Xrapper processing
     """
     try:
         # Find the most recently created project that has xrapper data
@@ -2717,6 +2717,8 @@ def get_xrapper_data(db: Session = Depends(get_db)):
         
         if recent_project:
             project_id = recent_project.id
+            xdr_excel_json = recent_project.xdr_excel_json
+            datalayer_json = recent_project.datalayer_json
         else:
             # Fallback: if no project with xrapper data exists, use the most recent active project
             fallback_statement = select(ProjectDB).where(
@@ -2725,10 +2727,16 @@ def get_xrapper_data(db: Session = Depends(get_db)):
             
             fallback_project = db.exec(fallback_statement).first()
             project_id = fallback_project.id if fallback_project else 163  # Ultimate fallback
+            
+            # For fallback projects, set data to None since they don't have xrapper data
+            xdr_excel_json = fallback_project.xdr_excel_json if fallback_project else None
+            datalayer_json = fallback_project.datalayer_json if fallback_project else None
         
         return XrapperGetResponse(
             project_id=project_id,
-            website_url="https://xerabank.xerago.com/"
+            website_url="https://xerabank.xerago.com/",
+            xdr_excel_json=xdr_excel_json,
+            datalayer_json=datalayer_json
         )
         
     except Exception as e:

@@ -186,8 +186,18 @@ export class ProjectsApi {
   }
 
   // Xrapper API - Get project data for xrapper processing
-  static async getXrapperData(): Promise<{ project_id: number; website_url: string }> {
-    const response = await ApiClient.get<{ project_id: number; website_url: string }>('/xrapper');
+  static async getXrapperData(): Promise<{ 
+    project_id: number; 
+    website_url: string; 
+    xdr_excel_json?: any; 
+    datalayer_json?: any; 
+  }> {
+    const response = await ApiClient.get<{ 
+      project_id: number; 
+      website_url: string; 
+      xdr_excel_json?: any; 
+      datalayer_json?: any; 
+    }>('/xrapper');
     return response;
   }
 
