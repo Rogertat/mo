@@ -76,9 +76,9 @@ except ImportError:
     models_available = False
 
 # Server-specific configuration
-SERVER_IP = "10.100.21.224"
-NOVNC_PORT = 6080
-VNC_PORT = 5900
+SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
+NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
+VNC_PORT = int(os.getenv('VNC_PORT', '5900'))
 NOVNC_URL = f"http://{SERVER_IP}:{NOVNC_PORT}/vnc.html"
 
 # Global variables for process management
@@ -1054,6 +1054,9 @@ def health_check():
 if __name__ == "__main__":
     import uvicorn
     
+    # Get port from environment variable
+    PORT = int(os.getenv('PORT', '8000'))
+    
     print("🚀 Starting Project Management API with integrations, validation fix, and enhanced noVNC with Linux commands...")
     print(f"🖥️  Platform: {platform.system()}")
     print(f"🐍 Python: {platform.python_version()}")
@@ -1074,21 +1077,21 @@ if __name__ == "__main__":
         print("🔧 noVNC Management: /api/v1/novnc")
         print("⚡ Linux Commands Integration: Active")
     
-    print("🌐 Server: http://localhost:8000")
-    print("📚 API Docs: http://localhost:8000/docs")
+    print(f"🌐 Server: http://localhost:{PORT}")
+    print(f"📚 API Docs: http://localhost:{PORT}/docs")
     
     if admin_status == "active":
-        print("⚙️ Admin Panel: http://localhost:8000/admin")
+        print(f"⚙️ Admin Panel: http://localhost:{PORT}/admin")
     
     if analytics_status == "active":
-        print("🧪 Analytics: http://localhost:8000/api/v1/analytics/info")
-        print("🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test")
-        print("🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation")
+        print(f"🧪 Analytics: http://localhost:{PORT}/api/v1/analytics/info")
+        print(f"🎯 Validation Test: http://localhost:{PORT}/api/v1/analytics/validation-test")
+        print(f"🔍 Debug Validation: http://localhost:{PORT}/api/v1/analytics/debug-validation")
     
     if novnc_status == "active":
-        print("🖥️ noVNC Status: http://localhost:8000/api/v1/novnc/status")
-        print("🔧 noVNC Management: http://localhost:8000/api/v1/novnc/info")
-        print("🔗 noVNC Connect: http://localhost:8000/api/v1/novnc/connect")
+        print(f"🖥️ noVNC Status: http://localhost:{PORT}/api/v1/novnc/status")
+        print(f"🔧 noVNC Management: http://localhost:{PORT}/api/v1/novnc/info")
+        print(f"🔗 noVNC Connect: http://localhost:{PORT}/api/v1/novnc/connect")
     
     # Smart reload logic
     use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
@@ -1100,7 +1103,7 @@ if __name__ == "__main__":
         uvicorn.run(
             "main:app", 
             host="0.0.0.0", 
-            port=8000, 
+            port=PORT, 
             reload=use_reload,
             reload_dirs=["./"] if use_reload else None,
             log_level="info"

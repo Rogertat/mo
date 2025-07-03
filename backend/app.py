@@ -1287,4 +1287,11 @@ async def root():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    import os
+    
+    # Get port from environment variable
+    PORT = int(os.getenv('PORT', '8000'))
+    
+    print(f"🚀 Starting Adobe AEP Integration Service on port {PORT}...")
+    
+    uvicorn.run(app, host="0.0.0.0", port=PORT)

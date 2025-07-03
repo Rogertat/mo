@@ -56,33 +56,57 @@ const Login = () => {
       
       // Static login check - in a real app, this would be an API call
       if (formData.email === 'sdr@xerago.com' && formData.password === '123456') {
-        // Store auth in localStorage
-        localStorage.setItem('authToken', 'demo-token-123456');
-        localStorage.setItem('user', JSON.stringify({
+        // Store auth in sessionStorage for security
+        const sessionToken = `demo-token-${Date.now()}`;
+        sessionStorage.setItem('authToken', sessionToken);
+        sessionStorage.setItem('user', JSON.stringify({
           name: 'Admin',
           email: formData.email,
           role: 'admin'
         }));
+        sessionStorage.setItem('loginTime', new Date().toISOString());
         
-        // Store in sessionStorage if not "remember me"
-        if (!formData.rememberMe) {
-          sessionStorage.setItem('authToken', 'demo-token-123456');
+        // Set session expiry (8 hours)
+        const expiryTime = new Date();
+        expiryTime.setHours(expiryTime.getHours() + 8);
+        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+        
+        // Only use localStorage if "remember me" is checked
+        if (formData.rememberMe) {
+          localStorage.setItem('authToken', sessionToken);
+          localStorage.setItem('user', JSON.stringify({
+            name: 'Admin',
+            email: formData.email,
+            role: 'admin'
+          }));
         }
         
         // Redirect to dashboard
         router.push('/');
       } else if (formData.email === 'francis@xerago.com' && formData.password === 'Francis@123') {
-        // Store auth in localStorage
-        localStorage.setItem('authToken', 'demo-token-789012');
-        localStorage.setItem('user', JSON.stringify({
+        // Store auth in sessionStorage for security
+        const sessionToken = `demo-token-${Date.now()}`;
+        sessionStorage.setItem('authToken', sessionToken);
+        sessionStorage.setItem('user', JSON.stringify({
           name: 'Francis',
           email: formData.email,
           role: 'user'
         }));
+        sessionStorage.setItem('loginTime', new Date().toISOString());
         
-        // Store in sessionStorage if not "remember me"
-        if (!formData.rememberMe) {
-          sessionStorage.setItem('authToken', 'demo-token-789012');
+        // Set session expiry (8 hours)
+        const expiryTime = new Date();
+        expiryTime.setHours(expiryTime.getHours() + 8);
+        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+        
+        // Only use localStorage if "remember me" is checked
+        if (formData.rememberMe) {
+          localStorage.setItem('authToken', sessionToken);
+          localStorage.setItem('user', JSON.stringify({
+            name: 'Francis',
+            email: formData.email,
+            role: 'user'
+          }));
         }
         
         // Redirect to dashboard

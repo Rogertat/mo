@@ -12,17 +12,46 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
-    // Check for auth token in localStorage
-    const authToken = localStorage.getItem('authToken');
-    
-    if (!authToken) {
-      // No token found, redirect to login
-      router.push('/login');
-      setIsAuthenticated(false);
-    } else {
-      // Token found, user is authenticated
+    const checkAuth = () => {
+      // Check sessionStorage first (more secure)
+      let authToken = sessionStorage.getItem('authToken');
+      let user = sessionStorage.getItem('user');
+      let sessionExpiry = sessionStorage.getItem('sessionExpiry');
+      
+      // If no session, check localStorage (remember me)
+      if (!authToken) {
+        authToken = localStorage.getItem('authToken');
+        user = localStorage.getItem('user');
+      }
+      
+      if (!authToken) {
+        // No token found, redirect to login
+        router.push('/login');
+        setIsAuthenticated(false);
+        return;
+      }
+      
+      // Check session expiry if available
+      if (sessionExpiry) {
+        const expiryTime = new Date(sessionExpiry);
+        const currentTime = new Date();
+        
+        if (currentTime > expiryTime) {
+          // Session expired, clear storage and redirect
+          sessionStorage.clear();
+          localStorage.removeItem('authToken');
+          localStorage.removeItem('user');
+          router.push('/login');
+          setIsAuthenticated(false);
+          return;
+        }
+      }
+      
+      // Token found and valid, user is authenticated
       setIsAuthenticated(true);
-    }
+    };
+
+    checkAuth();
   }, [router]);
 
   // Show loading or nothing while checking authentication

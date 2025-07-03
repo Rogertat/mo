@@ -1679,62 +1679,18 @@ async def general_exception_handler(request, exc):
 
 if __name__ == "__main__":
     import uvicorn
-    import sys
-    import asyncio
+    import os
     
-    # If 'auto' is passed as an argument, run implementation automatically
-    if len(sys.argv) > 1 and sys.argv[1] == "auto":
-        print("[Auto Mode] Running implementation with config_example.py...")
-        from config_example import SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS
-        
-        # Prepare ImplementationRequest
-        creds = AdobeCredentials(**SAMPLE_CREDENTIALS)
-        req = ImplementationRequest(xdr_config=SAMPLE_XDR_CONFIG, credentials=creds)
-        
-        # Create a unique implementation_id and steps
-        implementation_id = str(uuid.uuid4())
-        steps = [
-            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS"),
-            ImplementationStep(id="property", name="Create Property", description="Create Adobe Launch property"),
-            ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
-            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
-            ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
-            ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
-        ]
-        implementations[implementation_id] = ImplementationProgress(
-            implementation_id=implementation_id,
-            status=StepStatus.PENDING,
-            current_step=0,
-            total_steps=len(steps),
-            steps=steps,
-            started_at=datetime.now()
-        )
-        
-        async def run_auto():
-            await execute_implementation(implementation_id, req)
-            progress = implementations[implementation_id]
-            print("\n[Auto Mode] Implementation Results:")
-            print(json.dumps(progress.results, indent=2, default=str))
-            print("\n[Auto Mode] Step Progress:")
-            for idx, step in enumerate(progress.steps):
-                print(f"Step {idx+1}/{progress.total_steps}: {step.name}")
-                print(f"  Status: {step.status}")
-                print(f"  Started: {step.started_at}")
-                print(f"  Completed: {step.completed_at}")
-                if step.error:
-                    print(f"  Error: {step.error}")
-                print()
-            if progress.status == StepStatus.ERROR:
-                print("[Auto Mode] Error:", progress.steps[progress.current_step].error)
-            else:
-                print("[Auto Mode] Implementation completed successfully.")
-        
-        asyncio.run(run_auto())
-    else:
-        uvicorn.run(
-            app, 
-            host="0.0.0.0", 
-            port=8000,
-            log_level="info",
-            access_log=True
-        )
+    # Get port from environment variable
+    PORT = int(os.getenv('PORT', '8000'))
+    
+    print("🚀 Starting Auto-Tag Implementation Service...")
+    print(f"🌐 Server: http://localhost:{PORT}")
+    print("📚 API Docs: http://localhost:8000/docs")
+    
+    uvicorn.run(
+        "autotag_main:app", 
+        host="0.0.0.0", 
+        port=PORT,
+        reload=True
+    )
