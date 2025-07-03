@@ -76,6 +76,9 @@ const generatePropertyName = (domain: string, platform: string): string => {
   return `01|${cleanDomain}|${platform}`;
 };
 
+// Default scope for Adobe API
+const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -109,6 +112,9 @@ export function AutoTagConfigureForm({
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
+
+  // Add new state for the floating step tip
+  const [showStepTip, setShowStepTip] = useState(true);
 
   // Initialize form and clean up old data
   useEffect(() => {
@@ -309,7 +315,30 @@ export function AutoTagConfigureForm({
 
   // Clear session data
   const clearSessionData = () => {
-    clearAutotagSessionData();
+    // Clear all autotag session data
+    const autotagKeys = [
+      'autotag_complete_session_data',
+      'autotag_property_id',
+      'autotag_report_suite_dev',
+      'autotag_report_suite_staging',
+      'autotag_report_suite_prod',
+      'autotag_project_id',
+      'autotag_config_id',
+      'autotag_access_token',
+      'autotag_client_id',
+      'autotag_organization_id',
+      'autotag_company_id',
+      'autotag_step1_clientId',
+      'autotag_step1_clientSecret',
+      'autotag_step1_scope',
+      'autotag_step1_organizationId',
+      'autotag_step1_companyId',
+      'autotag_property_name',
+      'autotag_step1_token'
+    ];
+    
+    autotagKeys.forEach(key => sessionStorage.removeItem(key));
+    
     toast({
       title: "Session Data Cleared",
       description: "All autotag session data has been cleared",
@@ -603,13 +632,14 @@ export function AutoTagConfigureForm({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto">
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
+    <div className="relative">
+      <div className="w-full max-w-5xl mx-auto">
+        {loading ? (
+          <div className="flex items-center justify-center h-64">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-6">
           {/* Project Summary */}
           {project && (
             <Card>
@@ -909,6 +939,25 @@ export function AutoTagConfigureForm({
           </div>
 
         </form>
+      )}
+      </div>
+      
+      {/* Floating Step 2 Tip Card */}
+      {showStepTip && (
+        <div
+          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
+        >
+          <button
+            onClick={() => setShowStepTip(false)}
+            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
+            aria-label="Close tip"
+            style={{ lineHeight: 0 }}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+          <div className="font-bold text-base mb-1">Step 2: Set up integration & tagging</div>
+          <div className="text-sm">Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.</div>
+        </div>
       )}
     </div>
   );

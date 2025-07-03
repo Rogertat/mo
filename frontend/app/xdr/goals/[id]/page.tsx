@@ -250,6 +250,7 @@ export default function GoalDefinition() {
   const [selectionError, setSelectionError] = useState<string | null>(null);
 
   const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
+  const [showStepTip, setShowStepTip] = useState(true); // Step 1 tip card state
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
@@ -2224,6 +2225,24 @@ export default function GoalDefinition() {
         allKpiRelationships={kpiRelationships}
         onGlobalUpdate={handleGlobalUpdate} // Add this prop
       />
+      
+      {/* Floating Step 1 Tip Card */}
+      {showStepTip && (
+        <div
+          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
+        >
+          <button
+            onClick={() => setShowStepTip(false)}
+            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
+            aria-label="Close tip"
+            style={{ lineHeight: 0 }}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+          <div className="font-bold text-base mb-1">Step 1: Define your goals</div>
+          <div className="text-sm">Define what success looks like! Choose your primary goals, pick relevant KPIs, and select the metrics and dimensions you want to track. This forms the base of your analytics journey.</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -3769,14 +3788,14 @@ const generateDatalayerDoc = async (
       else if (dimensionName.includes('search keyword')) {
         propertyKey = 'keyword';
       }
-      // Default: convert to camelCase (only for property keys, not event names)
-      else {
-        propertyKey = dimension.dimension_name
-          .toLowerCase()
-          .replace(/[^a-zA-Z0-9\s]/g, "")
-          .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-          .replace(/^\w/, (char) => char.toLowerCase());
-      }
+              // Default: convert to camelCase (only for property keys, not event names)
+        else {
+          propertyKey = dimension.dimension_name
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, "")
+            .replace(/\s+(.)/g, (match: string, char: string) => char.toUpperCase())
+            .replace(/^\w/, (char: string) => char.toLowerCase());
+        }
 
       const propertyValue = `<${dimension.dimension_name}>`;
       
