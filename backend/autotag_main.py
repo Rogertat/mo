@@ -642,6 +642,14 @@ class AutotagService:
                          property_id: str, extension_ids: Dict[str, str],
                          rules: List[Dict[str, Any]], domain: str) -> List[Dict[str, Any]]:
         """Create rules with components including global Page View rule"""
+        
+        # Add a check to ensure the required client-data-layer extension is present
+        if 'client-data-layer' not in extension_ids:
+            logger.error("Create Rules failed: 'client-data-layer' extension ID not found in extension_ids.")
+            raise ValueError("Cannot create rules without the 'client-data-layer' extension.")
+
+        client_data_id = extension_ids['client-data-layer']
+        
         rule_url = f"{self.base_url}/properties/{property_id}/rules"
         component_url = f"{self.base_url}/properties/{property_id}/rule_components"
         
