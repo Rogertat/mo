@@ -23,13 +23,23 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
-import { getImplementationStatus } from "@/lib/api/autotag-api";
+import {
+  getImplementationStatus,
+  ImplementationStatus,
+  ImplementationStep,
+} from "@/lib/api/autotag-api";
 import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
 import { Label } from "@/components/ui/label";
 
 interface ProcessStatus {
-  status: "pending" | "running" | "completed" | "error";
+  status:
+    | "pending"
+    | "running"
+    | "completed"
+    | "error"
+    | "building"
+    | "validating";
   progress: number;
   steps: {
     property_created: boolean;
@@ -44,28 +54,6 @@ interface Log {
   timestamp: string;
   level: string;
   message: string;
-}
-
-interface ImplementationStep {
-  id: string;
-  name: string;
-  description: string;
-  status: "pending" | "running" | "completed" | "error";
-  started_at?: string;
-  completed_at?: string;
-  result?: any;
-  error?: string;
-}
-
-interface ImplementationStatus {
-  implementation_id: string;
-  status: "pending" | "running" | "completed" | "error";
-  current_step: number;
-  total_steps: number;
-  steps: ImplementationStep[];
-  started_at: string;
-  completed_at?: string;
-  results?: any;
 }
 
 export default function AutoTagProcessPage() {
@@ -129,28 +117,44 @@ export default function AutoTagProcessPage() {
       // Reset retry count on successful fetch
       setRetryCount(0);
 
+      // Guard against missing progress details during initialization
+      const progressDetails = status.progress_details || {};
+      const steps = progressDetails.steps || [];
+
       // Update process status based on implementation status
       const newStatus: ProcessStatus = {
         status: status.status,
-        progress: Math.round((status.current_step / status.total_steps) * 100),
+        progress: Math.round(
+          ((progressDetails.current_step || 0) /
+            (progressDetails.total_steps || 1)) *
+            100
+        ),
         steps: {
-          property_created: status.steps.some(
+          property_created: steps.some(
             (step: ImplementationStep) =>
+              step &&
+              step.name &&
               step.name.toLowerCase().includes("property") &&
               step.status === "completed"
           ),
-          extension_created: status.steps.some(
+          extension_created: steps.some(
             (step: ImplementationStep) =>
+              step &&
+              step.name &&
               step.name.toLowerCase().includes("extension") &&
               step.status === "completed"
           ),
-          data_element_created: status.steps.some(
+          data_element_created: steps.some(
             (step: ImplementationStep) =>
+              step &&
+              step.name &&
               step.name.toLowerCase().includes("data element") &&
               step.status === "completed"
           ),
-          rules_created: status.steps.some(
+          rules_created: steps.some(
             (step: ImplementationStep) =>
+              step &&
+              step.name &&
               step.name.toLowerCase().includes("rule") &&
               step.status === "completed"
           ),
@@ -161,69 +165,104 @@ export default function AutoTagProcessPage() {
       setStatus(newStatus);
 
       // Add logs for completed steps
-      status.steps.forEach((step: ImplementationStep) => {
-        if (step.status === "completed" && step.completed_at) {
-          addLog("SUCCESS", `✅ ${step.name} completed`);
-          if (step.result) {
-            // Add detailed results
-            if (step.result.count) {
-              addLog(
-                "INFO",
-                `📊 Created ${step.result.count} ${step.name.toLowerCase()}`
-              );
+      steps.forEach((step: ImplementationStep) => {
+        if (step && step.name) {
+          if (step.status === "completed" && step.completed_at) {
+            addLog("SUCCESS", `✅ ${step.name} completed`);
+            if (step.result) {
+              // Add detailed results
+              if (step.result.count) {
+                addLog(
+                  "INFO",
+                  `📊 Created ${step.result.count} ${step.name.toLowerCase()}`
+                );
+              }
+              if (step.result.extension_ids) {
+                addLog(
+                  "INFO",
+                  `🔧 Extensions installed: ${Object.keys(
+                    step.result.extension_ids
+                  ).join(", ")}`
+                );
+              }
             }
-            if (step.result.extension_ids) {
-              addLog(
-                "INFO",
-                `🔧 Extensions installed: ${Object.keys(
-                  step.result.extension_ids
-                ).join(", ")}`
-              );
-            }
+          } else if (step.status === "error" && step.error) {
+            addLog("ERROR", `❌ ${step.name} failed: ${step.error}`);
+            setError(step.error);
+          } else if (step.status === "running") {
+            addLog("INFO", `⏳ ${step.name} in progress...`);
+          } else if (step.status === "building") {
+            addLog("INFO", `🏗️ ${step.name} is building...`);
+          } else if (step.status === "validating") {
+            addLog("INFO", `🔎 ${step.name} is validating...`);
           }
-        } else if (step.status === "error" && step.error) {
-          addLog("ERROR", `❌ ${step.name} failed: ${step.error}`);
-          setError(step.error);
-        } else if (step.status === "running") {
-          addLog("INFO", `⏳ ${step.name} in progress...`);
-        } else if (step.status === "building") {
-          addLog("INFO", `🏗️ ${step.name} is building...`);
-        } else if (step.status === "validating") {
-          addLog("INFO", `🔎 ${step.name} is validating...`);
         }
       });
 
       // If completed, show results and stop monitoring
-      if (status.status === "completed" && status.results) {
+      if (status.status === "completed" && progressDetails.results) {
         addLog("SUCCESS", "🎉 Auto-tag implementation completed successfully!");
         addLog(
           "INFO",
-          `📄 Property: ${status.results.property_name} (${status.results.property_id})`
-        );
-        addLog("INFO", `🔧 Extensions: ${status.results.extensions_count}`);
-        addLog(
-          "INFO",
-          `📊 Data Elements: ${status.results.data_elements_count}`
+          `📄 Property: ${progressDetails.results.property_name} (${progressDetails.results.property_id})`
         );
         addLog(
           "INFO",
-          `📝 Rules: ${status.results.rules_count} (including global rule)`
+          `🔧 Extensions: ${progressDetails.results.extensions_count}`
         );
-        addLog("INFO", `🌍 Environments: ${status.results.environments_count}`);
+        addLog(
+          "INFO",
+          `📊 Data Elements: ${progressDetails.results.data_elements_count}`
+        );
+        addLog(
+          "INFO",
+          `📝 Rules: ${progressDetails.results.rules_count} (including global rule)`
+        );
+        addLog(
+          "INFO",
+          `🌍 Environments: ${progressDetails.results.environments_count}`
+        );
 
         // Add environment details with report suite info
-        if (status.results.environment_list) {
-          status.results.environment_list.forEach((env: any) => {
+        if (progressDetails.results.environment_list) {
+          progressDetails.results.environment_list.forEach((env: any) => {
             addLog("INFO", `🌐 ${env.stage} environment: ${env.report_suite}`);
           });
         }
 
-        if (status.results.library_url) {
+        if (progressDetails.results.library_url) {
           addLog(
             "SUCCESS",
-            `✅ Library ready at: ${status.results.library_url}`
+            `✅ Library ready at: ${progressDetails.results.library_url}`
           );
-          setEmbedCode(status.results.head_tag_scripts?.development || "");
+          setEmbedCode(
+            progressDetails.results.head_tag_scripts?.development || ""
+          );
+        }
+
+        setIsCompleted(true);
+        setIsMonitoring(false);
+        return;
+      }
+
+      // If failed, show error and stop monitoring
+      if (status.status === "error") {
+        addLog("ERROR", "❌ Auto-tag implementation failed!");
+
+        // If there's an error details field, parse and show it
+        if (status.error_details) {
+          const errorMsg =
+            typeof status.error_details === "string"
+              ? status.error_details
+              : JSON.stringify(status.error_details);
+          addLog("ERROR", `🔍 Error details: ${errorMsg}`);
+          setError(errorMsg);
+        } else {
+          // Generic error message
+          const genericError =
+            "Implementation encountered an error. Please check the logs for details.";
+          addLog("ERROR", `🔍 ${genericError}`);
+          setError(genericError);
         }
 
         setIsCompleted(true);
@@ -383,9 +422,9 @@ export default function AutoTagProcessPage() {
 
   // Function to render success screen
   const renderSuccessScreen = () => {
-    if (!implementationStatus?.results) return null;
+    if (!implementationStatus?.progress_details?.results) return null;
     const { data_elements_count, rules_count, environment_list } =
-      implementationStatus.results;
+      implementationStatus.progress_details.results;
     const devEnvironment = environment_list?.find(
       (env: any) => env.stage.toLowerCase() === "development"
     );
