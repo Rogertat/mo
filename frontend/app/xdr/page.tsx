@@ -69,6 +69,8 @@ const getStageColor = (stage: ProjectStage) => {
 export default function XDRPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
+  const [showTipsCard, setShowTipsCard] = useState(false); // Tips card state
+  const [showStepTip, setShowStepTip] = useState(true); // Step 1 tip card state
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
@@ -103,6 +105,10 @@ export default function XDRPage() {
       console.log("XDR Dashboard Counts API response:", fetchedCounts);
     };
     fetchData();
+  }, []);
+
+  useEffect(() => {
+    setShowTipsCard(true); // Show tips card on initial load
   }, []);
 
   // ADD THIS NEW useEffect for auto-refresh
@@ -236,7 +242,7 @@ const fetchDashboardData = async () => {
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
+      <div className="flex items-center justify-between space-y-2 relative">
         <div className="flex items-center space-x-2">
           <h2 className="text-3xl font-bold tracking-tight">XDR Dashboard</h2>
         </div>
@@ -256,6 +262,20 @@ const fetchDashboardData = async () => {
                 <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
+          {showTipsCard && (
+            <Card className="absolute top-full right-0 mt-2 w-96 z-10 shadow-lg">
+              <CardHeader className="pb-2 flex flex-row items-center justify-between">
+                <CardTitle className="text-base">Didn't create a project earlier? You can still do it now.</CardTitle>
+                <Button variant="ghost" size="icon" onClick={() => setShowTipsCard(false)} className="h-6 w-6">
+                  <span className="sr-only">Close tips</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                </Button>
+              </CardHeader>
+              <CardContent className="text-sm text-muted-foreground">
+              If you missed creating a project earlier, now's the time. Create your XDR project right here and move directly into defining your goals and KPIs. 
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
 
@@ -304,7 +324,7 @@ const fetchDashboardData = async () => {
       </div>
 
       {/* Projects List */}
-      <div className="space-y-4">
+      <div className="space-y-4 relative">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-2xl font-semibold tracking-tight">XDR Projects</h3>
@@ -478,6 +498,23 @@ const fetchDashboardData = async () => {
             setCurrentPage(1); // Reset to first page on page size change
           }}
         />
+        {/* Floating Step 1 Tip Card */}
+        {showStepTip && (
+          <div
+            className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
+          >
+            <button
+              onClick={() => setShowStepTip(false)}
+              className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
+              aria-label="Close tip"
+              style={{ lineHeight: 0 }}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <div className="font-bold text-base mb-1">Step 1: Define your goals</div>
+            <div className="text-sm">Define what success looks like! Choose your primary goals, pick relevant KPIs, and select the metrics and dimensions you want to track. This forms the base of your analytics journey.</div>
+          </div>
+        )}
       </div>
     </div>
   )
