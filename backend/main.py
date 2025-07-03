@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Complete main.py with validation fix integration, comprehensive debugging, and Linux command integration
+Complete main.py with validation fix integration, comprehensive debugging, Linux command integration,
+and XRapper Analytics Validation Integration
 """
 
 import sys
@@ -74,6 +75,15 @@ try:
     models_available = True
 except ImportError:
     models_available = False
+
+# Import XRapper Analytics Validation
+try:
+    from validation_endpoints import router as validation_router
+    validation_available = True
+    print("✅ XRapper Analytics Validation module imported successfully")
+except ImportError as e:
+    validation_available = False
+    print(f"⚠️ XRapper Analytics Validation import failed: {e}")
 
 # Server-specific configuration
 SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
@@ -563,9 +573,9 @@ except ImportError as e:
 
 # Create FastAPI app
 app = FastAPI(
-    title="Project Management API with Adobe AEP & Analytics Integration + Validation Fix + Enhanced noVNC",
-    description="A comprehensive project management system with KPI tracking, analytics, Adobe AEP integration, Adobe Analytics testing with validation fix, and enhanced noVNC support with Linux command integration",
-    version="1.3.0",
+    title="Project Management API with Adobe AEP Integration + Enhanced noVNC + XRapper Analytics",
+    description="A comprehensive project management system with KPI tracking, Adobe AEP integration, enhanced noVNC support, XRapper Analytics Validation, and analytics testing with validation fix",
+    version="1.4.0",
     docs_url="/docs",
     redoc_url="/redoc"
 )
@@ -603,6 +613,10 @@ async def startup_event():
             else:
                 print("⚠️ noVNC setup failed, analytics may run in headless mode only")
         
+        # Initialize XRapper Analytics Validation
+        if validation_available:
+            print("🔍 XRapper Analytics Validation service initialized")
+        
     except Exception as e:
         print(f"❌ Error during startup: {str(e)}")
 
@@ -626,6 +640,11 @@ if routers_available:
 if adobe_router_available:
     app.include_router(adobe_aep_routes.router)
     print("✅ Adobe AEP Router included successfully")
+
+# Include XRapper Analytics Validation Router
+if validation_available:
+    app.include_router(validation_router)
+    print("✅ XRapper Analytics Validation Router included successfully")
 
 # Enhanced analytics test function for compatibility
 async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id: str):
@@ -993,14 +1012,15 @@ analytics_status = "active" if analytics_available else "disabled"
 admin_status = "active" if admin_available else "disabled"
 database_status = "active" if database_available else "disabled"
 novnc_status = "active" if platform.system() != "Windows" else "not_available"
+validation_status = "active" if validation_available else "disabled"
 
 # Root endpoint
 @app.get("/", tags=["Root"])
 def read_root():
-    """Root endpoint with API information including Linux command integration."""
+    """Root endpoint with API information including all integrations."""
     return {
-        "message": "Welcome to Project Management API with Adobe AEP & Analytics Integration + Validation Fix + Enhanced noVNC + Linux Commands",
-        "version": "1.3.0",
+        "message": "Welcome to Project Management API with Adobe AEP Integration + Enhanced noVNC + Linux Commands + XRapper Analytics + Validation Fix",
+        "version": "1.4.0",
         "docs": "/docs",
         "admin": "/admin" if admin_status == "active" else None,
         "adobe_aep": "/adobe" if adobe_status == "active" else None,
@@ -1009,6 +1029,7 @@ def read_root():
         "analytics_info": "/api/v1/analytics/info" if analytics_status == "active" else None,
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
+        "xrapper_validation": "/api/validation" if validation_status == "active" else None,
         "novnc_management": "/api/v1/novnc" if novnc_status == "active" else None,
         "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
@@ -1016,18 +1037,28 @@ def read_root():
         "server_ip": SERVER_IP,
         "integrations": {
             "adobe_aep": {"status": adobe_status},
-            "analytics_testing": {"status": analytics_status},
+            "analytics_testing": {"status": analytics_status, "validation_fix": enhanced_features_available},
             "admin_panel": {"status": admin_status},
             "database": {"status": database_status},
             "novnc": {"status": novnc_status, "enhanced": True, "linux_commands": True, "url": NOVNC_URL},
-            "validation_fix": {"status": "active", "description": "Fixes Linux validation issues"}
+            "xrapper_analytics": {"status": validation_status, "endpoint": "/api/validation"},
+            "validation_fix": {"status": "active" if enhanced_features_available else "partial", "description": "Fixes Linux validation issues"}
+        },
+        "key_endpoints": {
+            "analytics_validation": "/api/validation/validate-sync",
+            "analytics_logs": "/api/validation/logs",
+            "analytics_results": "/api/validation/results",
+            "analytics_enhanced": "/api/v1/analytics/enhanced-test",
+            "analytics_debug": "/api/v1/analytics/debug-validation",
+            "novnc_control": "/api/v1/novnc/status",
+            "health_check": "/health"
         }
     }
 
 # Health check endpoint
 @app.get("/health", tags=["Health"])
 def health_check():
-    """Health check endpoint for monitoring with Linux command integration status."""
+    """Health check endpoint for monitoring with all integration statuses."""
     current_novnc_status = get_novnc_status() if platform.system() != "Windows" else {"active": False}
     
     return {
@@ -1037,7 +1068,8 @@ def health_check():
         "analytics_service": analytics_status,
         "novnc_service": "active" if current_novnc_status["active"] else "inactive",
         "admin_panel": admin_status,
-        "validation_fix": "active",
+        "xrapper_analytics": validation_status,
+        "validation_fix": "active" if enhanced_features_available else "partial",
         "linux_commands": "active" if platform.system() != "Windows" else "not_available",
         "services": {
             "project_management": "healthy",
@@ -1046,9 +1078,18 @@ def health_check():
             "database": database_status,
             "admin_panel": admin_status,
             "novnc": current_novnc_status,
-            "validation_fix": "active",
+            "xrapper_analytics": validation_status,
+            "validation_fix": "active" if enhanced_features_available else "partial",
             "remote_desktop": NOVNC_URL if current_novnc_status["active"] else None
-        }
+        },
+        "analytics_endpoints": {
+            "validate": "/api/validation/validate-sync",
+            "logs": "/api/validation/logs", 
+            "results": "/api/validation/results",
+            "status": "/api/validation/status",
+            "enhanced": "/api/v1/analytics/enhanced-test",
+            "debug": "/api/v1/analytics/debug-validation"
+        } if validation_status == "active" or analytics_status == "active" else None
     }
 
 if __name__ == "__main__":
@@ -1057,14 +1098,15 @@ if __name__ == "__main__":
     # Get port from environment variable
     PORT = int(os.getenv('PORT', '8000'))
     
-    print("🚀 Starting Project Management API with integrations, validation fix, and enhanced noVNC with Linux commands...")
+    print("🚀 Starting Project Management API with all integrations...")
     print(f"🖥️  Platform: {platform.system()}")
     print(f"🐍 Python: {platform.python_version()}")
     print(f"📊 Adobe AEP Integration: {adobe_status}")
     print(f"🔍 Analytics Service: {analytics_status}")
     print(f"⚙️ Admin Panel: {admin_status}")
     print(f"🗄️ Database: {database_status}")
-    print(f"🔧 Validation Fix: {'✅ Active' if analytics_available else '❌ Inactive'}")
+    print(f"🔧 Validation Fix: {'✅ Active' if enhanced_features_available else '⚠️ Partial'}")
+    print(f"🔍 XRapper Analytics: {validation_status}")
     print(f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     print(f"🌐 Server IP: {SERVER_IP}")
     
@@ -1077,16 +1119,22 @@ if __name__ == "__main__":
         print("🔧 noVNC Management: /api/v1/novnc")
         print("⚡ Linux Commands Integration: Active")
     
+    if analytics_status == "active":
+        print(f"🧪 Analytics: http://localhost:{PORT}/api/v1/analytics/info")
+        print(f"🎯 Validation Test: http://localhost:{PORT}/api/v1/analytics/validation-test")
+        print(f"🔍 Debug Validation: http://localhost:{PORT}/api/v1/analytics/debug-validation")
+    
+    if validation_status == "active":
+        print("🔍 XRapper Analytics Validation: /api/validation")
+        print("📊 Analytics Validation: /api/validation/validate-sync")
+        print("📋 Analytics Logs: /api/validation/logs")
+        print("📈 Analytics Results: /api/validation/results")
+    
     print(f"🌐 Server: http://localhost:{PORT}")
     print(f"📚 API Docs: http://localhost:{PORT}/docs")
     
     if admin_status == "active":
         print(f"⚙️ Admin Panel: http://localhost:{PORT}/admin")
-    
-    if analytics_status == "active":
-        print(f"🧪 Analytics: http://localhost:{PORT}/api/v1/analytics/info")
-        print(f"🎯 Validation Test: http://localhost:{PORT}/api/v1/analytics/validation-test")
-        print(f"🔍 Debug Validation: http://localhost:{PORT}/api/v1/analytics/debug-validation")
     
     if novnc_status == "active":
         print(f"🖥️ noVNC Status: http://localhost:{PORT}/api/v1/novnc/status")
