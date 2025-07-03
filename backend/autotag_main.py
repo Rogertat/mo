@@ -1254,23 +1254,26 @@ def validate_xdr_structure(xdr_config: Dict[str, Any]) -> List[str]:
 # BACKGROUND TASK FUNCTIONS
 # ===========================
 
-async def update_step_status(implementation_id: str, step_index: int, status: StepStatus, result: Any = None, error: str = None):
-    """Update step status"""
-    progress = implementations[implementation_id]
-    progress.current_step = step_index
-    
-    if step_index < len(progress.steps):
+async def update_step_status(implementation_id: str, step_index: int, status: StepStatus, result: Optional[Dict[str, Any]] = None, error: Optional[str] = None):
+    """Update the status of an implementation step"""
+    progress = implementations.get(implementation_id)
+    if progress and step_index < len(progress.steps):
         step = progress.steps[step_index]
         step.status = status
         
         if status == StepStatus.RUNNING:
-            step.started_at = datetime.now()
+            step.started_at = datetime.utcnow()
+            progress.current_step = step_index
         elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-            step.completed_at = datetime.now()
-            if result:
-                step.result = result
-            if error:
-                step.error = error
+            step.completed_at = datetime.utcnow()
+        
+        if result:
+            step.result = result
+        if error:
+            step.error = error
+            progress.status = StepStatus.ERROR # Mark entire process as failed
+            
+        logger.info(f"Updated step {step_index} ('{step.name}') to {status} for implementation {implementation_id}")
 
 async def execute_implementation(implementation_id: str, request: ImplementationRequest):
     """Execute the implementation process with improved error handling"""
@@ -1415,7 +1418,7 @@ async def execute_implementation(implementation_id: str, request: Implementation
         
         # Mark as completed
         progress.status = StepStatus.COMPLETED
-        progress.completed_at = datetime.now()
+        progress.completed_at = datetime.utcnow()
         
         # Handle nested structure for platform access
         config_data = autotag_service._get_config_data(request.xdr_config)
@@ -1425,7 +1428,7 @@ async def execute_implementation(implementation_id: str, request: Implementation
             "property_name": property_name,
             "extensions_count": len(extensions_result),
             "data_elements_count": len(data_elements_result),
-            "rules_count": len(rules_result),  # This includes the global rule + XDR rules
+            "rules_count": len(rules_result),
             "global_rule_created": True,
             "xdr_rules_count": len(rules),
             "environments_count": len(environments_result),
@@ -1434,10 +1437,10 @@ async def execute_implementation(implementation_id: str, request: Implementation
             "head_tag_scripts": environment_details["head_tag_scripts"],
             "domain": domain,
             "platform": config_data.get("project_platform", "web"),
-            "extension_ids": extension_ids
+            "extension_ids": extension_ids,
         }
         
-        logger.info(f"🎉 Implementation {implementation_id} completed successfully")
+        logger.info(f"🎉 Implementation {implementation_id} completed successfully after environment creation.")
         
     except Exception as e:
         logger.error(f"❌ Implementation failed: {str(e)}", exc_info=True)
@@ -1466,7 +1469,9 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
         ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
         ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
         ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
-        ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
+        ImplementationStep(id="environments", name="Setup Environments", description="Create environments"),
+        ImplementationStep(id="library", name="Create Library", description="Create an Adobe Launch library"),
+        ImplementationStep(id="validate", name="Validate Build", description="Validate that the library build is accessible"),
     ]
     
     implementations[implementation_id] = ImplementationProgress(

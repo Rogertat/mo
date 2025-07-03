@@ -1,4 +1,4 @@
-import { API_CONFIG } from '@/lib/api-config';
+import { API_CONFIG } from "@/lib/api-config";
 
 /**
  * Interface for autotag process status
@@ -6,7 +6,7 @@ import { API_CONFIG } from '@/lib/api-config';
 export interface AutotagProcessStatus {
   autotag_id: number;
   project_id: number;
-  status: 'in_progress' | 'completed' | 'failed';
+  status: "in_progress" | "completed" | "failed";
   progress: number;
   steps: {
     property_created: boolean;
@@ -60,7 +60,13 @@ export interface ExtensionCreateRequest {
  */
 export interface ImplementationStatus {
   implementation_id: string;
-  status: 'pending' | 'running' | 'completed' | 'error';
+  status:
+    | "pending"
+    | "running"
+    | "completed"
+    | "error"
+    | "building"
+    | "validating";
   current_step: number;
   total_steps: number;
   steps: ImplementationStep[];
@@ -76,7 +82,13 @@ export interface ImplementationStep {
   id: string;
   name: string;
   description: string;
-  status: 'pending' | 'running' | 'completed' | 'error';
+  status:
+    | "pending"
+    | "running"
+    | "completed"
+    | "error"
+    | "building"
+    | "validating";
   started_at?: string;
   completed_at?: string;
   result?: any;
@@ -89,10 +101,12 @@ export interface ImplementationStep {
  */
 export function getAutotagSessionData(): any {
   try {
-    const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
+    const sessionDataStr = sessionStorage.getItem(
+      "autotag_complete_session_data"
+    );
     return sessionDataStr ? JSON.parse(sessionDataStr) : null;
   } catch (error) {
-    console.error('Error parsing session data:', error);
+    console.error("Error parsing session data:", error);
     return null;
   }
 }
@@ -104,34 +118,34 @@ export function clearAutotagSessionData(): void {
   try {
     // Clear all autotag-related session storage keys
     const keysToRemove = [
-      'autotag_complete_session_data',
-      'autotag_step1_clientId',
-      'autotag_step1_clientSecret',
-      'autotag_step1_scope',
-      'autotag_step1_organizationId',
-      'autotag_step1_companyId',
-      'autotag_step1_token',
-      'autotag_property_id',
-      'autotag_report_suite_dev',
-      'autotag_report_suite_staging',
-      'autotag_report_suite_prod',
-      'autotag_project_id',
-      'autotag_config_id',
-      'autotag_access_token',
-      'autotag_client_id',
-      'autotag_organization_id',
-      'autotag_company_id',
-      'last_implementation_status',
-      'extension_progress',
-      'analytics_extension_id',
-      'plugins_extension_id',
-      'datalayer_extension_id'
+      "autotag_complete_session_data",
+      "autotag_step1_clientId",
+      "autotag_step1_clientSecret",
+      "autotag_step1_scope",
+      "autotag_step1_organizationId",
+      "autotag_step1_companyId",
+      "autotag_step1_token",
+      "autotag_property_id",
+      "autotag_report_suite_dev",
+      "autotag_report_suite_staging",
+      "autotag_report_suite_prod",
+      "autotag_project_id",
+      "autotag_config_id",
+      "autotag_access_token",
+      "autotag_client_id",
+      "autotag_organization_id",
+      "autotag_company_id",
+      "last_implementation_status",
+      "extension_progress",
+      "analytics_extension_id",
+      "plugins_extension_id",
+      "datalayer_extension_id",
     ];
-    
-    keysToRemove.forEach(key => sessionStorage.removeItem(key));
-    console.log('🧹 All autotag session data cleared');
+
+    keysToRemove.forEach((key) => sessionStorage.removeItem(key));
+    console.log("🧹 All autotag session data cleared");
   } catch (error) {
-    console.error('❌ Error clearing session data:', error);
+    console.error("❌ Error clearing session data:", error);
   }
 }
 
@@ -141,10 +155,13 @@ export function clearAutotagSessionData(): void {
  */
 export function storeAutotagSessionData(data: any): void {
   try {
-    sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(data));
-    console.log('Autotag session data stored');
+    sessionStorage.setItem(
+      "autotag_complete_session_data",
+      JSON.stringify(data)
+    );
+    console.log("Autotag session data stored");
   } catch (error) {
-    console.error('Error storing session data:', error);
+    console.error("Error storing session data:", error);
   }
 }
 
@@ -153,10 +170,14 @@ export function storeAutotagSessionData(data: any): void {
  * @param implementationId The implementation ID to check
  * @returns Promise<ImplementationStatus>
  */
-export async function getImplementationStatus(implementationId: string): Promise<ImplementationStatus> {
+export async function getImplementationStatus(
+  implementationId: string
+): Promise<ImplementationStatus> {
   // Ensure this only runs on the client side
-  if (typeof window === 'undefined') {
-    throw new Error('Implementation status can only be checked on the client side');
+  if (typeof window === "undefined") {
+    throw new Error(
+      "Implementation status can only be checked on the client side"
+    );
   }
 
   const maxRetries = 3;
@@ -165,92 +186,117 @@ export async function getImplementationStatus(implementationId: string): Promise
 
   const tryGetStatus = async (): Promise<ImplementationStatus> => {
     try {
-      console.log(`🔍 Checking implementation status for: ${implementationId} (Attempt ${retryCount + 1}/${maxRetries + 1})`);
+      console.log(
+        `🔍 Checking implementation status for: ${implementationId} (Attempt ${
+          retryCount + 1
+        }/${maxRetries + 1})`
+      );
       console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
-      
+
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
-      
+
       const url = `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`;
       console.log(`📡 Making request to: ${url}`);
-      
+
       const response = await fetch(url, {
-        method: 'GET',
+        method: "GET",
         headers: {
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
-        signal: controller.signal
+        signal: controller.signal,
       });
 
       clearTimeout(timeoutId);
-      console.log("🔍 Implementation Status Response:", response.status, response.statusText);
-      
+      console.log(
+        "🔍 Implementation Status Response:",
+        response.status,
+        response.statusText
+      );
+
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        
+
         // If implementation not found, don't retry
         if (response.status === 404) {
-          throw new Error(errorData.detail || 'Implementation not found');
+          throw new Error(errorData.detail || "Implementation not found");
         }
-        
+
         // For other errors, throw with details
-        throw new Error(errorData.detail || `Failed to get implementation status: ${response.status} ${response.statusText}`);
+        throw new Error(
+          errorData.detail ||
+            `Failed to get implementation status: ${response.status} ${response.statusText}`
+        );
       }
 
       const status: ImplementationStatus = await response.json();
-      
+
       console.log("📊 Implementation Status:", {
         id: status.implementation_id,
         status: status.status,
         step: `${status.current_step}/${status.total_steps}`,
-        completed: status.completed_at ? new Date(status.completed_at).toLocaleString() : 'Not completed'
+        completed: status.completed_at
+          ? new Date(status.completed_at).toLocaleString()
+          : "Not completed",
       });
 
       // Store implementation status in session storage for recovery
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('last_implementation_status', JSON.stringify({
-          ...status,
-          lastUpdated: new Date().toISOString()
-        }));
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(
+          "last_implementation_status",
+          JSON.stringify({
+            ...status,
+            lastUpdated: new Date().toISOString(),
+          })
+        );
       }
-      
+
       return status;
     } catch (error) {
-      console.error('❌ Error getting implementation status:', error);
-      
+      console.error("❌ Error getting implementation status:", error);
+
       // Handle timeout or network errors
-      if (error instanceof Error && 
-          (error.name === 'AbortError' || 
-           error.name === 'TimeoutError' || 
-           error.message.includes('network') || 
-           error.message.includes('failed to fetch'))) {
-        
+      if (
+        error instanceof Error &&
+        (error.name === "AbortError" ||
+          error.name === "TimeoutError" ||
+          error.message.includes("network") ||
+          error.message.includes("failed to fetch"))
+      ) {
         if (retryCount < maxRetries) {
           retryCount++;
           const delay = baseDelay * retryCount; // Exponential backoff
-          console.log(`⚠️ Request failed, retrying in ${delay/1000} seconds... (Attempt ${retryCount + 1}/${maxRetries + 1})`);
-          await new Promise(resolve => setTimeout(resolve, delay));
+          console.log(
+            `⚠️ Request failed, retrying in ${
+              delay / 1000
+            } seconds... (Attempt ${retryCount + 1}/${maxRetries + 1})`
+          );
+          await new Promise((resolve) => setTimeout(resolve, delay));
           return tryGetStatus();
         }
       }
-      
+
       // For 404 or other errors, try to recover from session storage
-      if (typeof sessionStorage !== 'undefined') {
-        const lastStatusStr = sessionStorage.getItem('last_implementation_status');
-        
+      if (typeof sessionStorage !== "undefined") {
+        const lastStatusStr = sessionStorage.getItem(
+          "last_implementation_status"
+        );
+
         if (lastStatusStr) {
           const lastStatus = JSON.parse(lastStatusStr);
           const lastUpdated = new Date(lastStatus.lastUpdated);
           const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-          
+
           // Only use cached status if it's less than 5 minutes old
           if (lastUpdated > fiveMinutesAgo) {
-            console.log('📦 Recovered last known status from session storage (less than 5 minutes old)');
+            console.log(
+              "📦 Recovered last known status from session storage (less than 5 minutes old)"
+            );
             return lastStatus;
           }
         }
       }
-      
+
       throw error;
     }
   };
@@ -270,21 +316,23 @@ export async function triggerDynamicImplementation(request: {
   credentials_structure?: string;
 }): Promise<any> {
   // Ensure this only runs on the client side
-  if (typeof window === 'undefined') {
-    throw new Error('Dynamic implementation can only be triggered on the client side');
+  if (typeof window === "undefined") {
+    throw new Error(
+      "Dynamic implementation can only be triggered on the client side"
+    );
   }
 
   try {
-    console.log('🚀 Triggering dynamic implementation...');
+    console.log("🚀 Triggering dynamic implementation...");
     console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
-    
+
     const url = `${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`;
     console.log(`📡 Making request to: ${url}`);
-    
+
     const response = await fetch(url, {
-      method: 'POST',
+      method: "POST",
       headers: {
-        'Content-Type': 'application/json',
+        "Content-Type": "application/json",
       },
       body: JSON.stringify(request),
     });
@@ -293,15 +341,18 @@ export async function triggerDynamicImplementation(request: {
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to trigger dynamic implementation: ${response.status}`);
+      throw new Error(
+        errorData.detail ||
+          `Failed to trigger dynamic implementation: ${response.status}`
+      );
     }
 
     const result = await response.json();
-    console.log('✅ Dynamic implementation triggered successfully:', result);
-    
+    console.log("✅ Dynamic implementation triggered successfully:", result);
+
     return result;
   } catch (error) {
-    console.error('❌ Error triggering dynamic implementation:', error);
+    console.error("❌ Error triggering dynamic implementation:", error);
     throw error;
   }
 }
@@ -313,20 +364,25 @@ export async function triggerDynamicImplementation(request: {
  */
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
     if (!response.ok) {
-      throw new Error(`Failed to get autotag configuration: ${response.status} ${response.statusText}`);
+      throw new Error(
+        `Failed to get autotag configuration: ${response.status} ${response.statusText}`
+      );
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error getting autotag configuration:', error);
+    console.error("Error getting autotag configuration:", error);
     throw error;
   }
 }
@@ -341,22 +397,27 @@ export async function updateConfigDirect(request: {
   xdr_config: any;
 }): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/update-config-direct`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-    });
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/update-config-direct`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(request),
+      }
+    );
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to update config: ${response.status}`);
+      throw new Error(
+        errorData.detail || `Failed to update config: ${response.status}`
+      );
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error updating config:', error);
+    console.error("Error updating config:", error);
     throw error;
   }
 }
@@ -373,21 +434,23 @@ export async function saveAutotagConfiguration(request: {
 }): Promise<any> {
   try {
     const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/configure`, {
-      method: 'POST',
+      method: "POST",
       headers: {
-        'Content-Type': 'application/json',
+        "Content-Type": "application/json",
       },
       body: JSON.stringify(request),
     });
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to save configuration: ${response.status}`);
+      throw new Error(
+        errorData.detail || `Failed to save configuration: ${response.status}`
+      );
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error saving autotag configuration:', error);
+    console.error("Error saving autotag configuration:", error);
     throw error;
   }
 }
@@ -397,22 +460,29 @@ export async function saveAutotagConfiguration(request: {
  * @param autotagId The autotag ID
  * @returns Promise<AutotagProcessStatus>
  */
-export async function getAutotagProcessStatus(autotagId: number): Promise<AutotagProcessStatus> {
+export async function getAutotagProcessStatus(
+  autotagId: number
+): Promise<AutotagProcessStatus> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/autotag/${autotagId}/status`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/autotag/${autotagId}/status`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
     if (!response.ok) {
-      throw new Error(`Failed to get process status: ${response.status} ${response.statusText}`);
+      throw new Error(
+        `Failed to get process status: ${response.status} ${response.statusText}`
+      );
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error getting process status:', error);
+    console.error("Error getting process status:", error);
     throw error;
   }
 }
@@ -423,34 +493,42 @@ export async function getAutotagProcessStatus(autotagId: number): Promise<Autota
  * @param processData The process data
  * @returns Promise<any>
  */
-export async function startAutotagProcess(autotagId: number, processData: {
-  property_id: string;
-  report_suites: {
-    development: string;
-    staging: string;
-    production: string;
-  };
-  analytics_extension_id?: string;
-  plugins_extension_id?: string;
-  datalayer_extension_id?: string;
-}): Promise<any> {
+export async function startAutotagProcess(
+  autotagId: number,
+  processData: {
+    property_id: string;
+    report_suites: {
+      development: string;
+      staging: string;
+      production: string;
+    };
+    analytics_extension_id?: string;
+    plugins_extension_id?: string;
+    datalayer_extension_id?: string;
+  }
+): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(processData),
-    });
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(processData),
+      }
+    );
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to start process: ${response.status}`);
+      throw new Error(
+        errorData.detail || `Failed to start process: ${response.status}`
+      );
     }
 
     return await response.json();
   } catch (error) {
-    console.error('Error starting autotag process:', error);
+    console.error("Error starting autotag process:", error);
     throw error;
   }
 }
@@ -459,35 +537,42 @@ export async function startAutotagProcess(autotagId: number, processData: {
  * Prepare for new autotag project by cleaning up previous data
  * @param projectId The new project ID
  */
-export async function prepareNewAutotagProject(projectId: number): Promise<void> {
+export async function prepareNewAutotagProject(
+  projectId: number
+): Promise<void> {
   try {
     console.log(`🔄 Preparing for new autotag project: ${projectId}`);
-    
+
     // 1. Clear all session storage data
     clearAutotagSessionData();
-    
+
     // 2. Verify and clean up any existing configurations
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `Failed to verify project: ${response.status}`);
+      throw new Error(
+        errorData.detail || `Failed to verify project: ${response.status}`
+      );
     }
 
     const result = await response.json();
-    console.log('✅ Project verification result:', result);
-    
+    console.log("✅ Project verification result:", result);
+
     // Store clean project ID
-    sessionStorage.setItem('autotag_project_id', projectId.toString());
-    
+    sessionStorage.setItem("autotag_project_id", projectId.toString());
+
     return result;
   } catch (error) {
-    console.error('❌ Error preparing new autotag project:', error);
+    console.error("❌ Error preparing new autotag project:", error);
     throw error;
   }
-} 
+}

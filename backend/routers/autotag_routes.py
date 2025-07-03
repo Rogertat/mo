@@ -1531,122 +1531,97 @@ async def create_single_extension(
                 "status_code": response.status_code
             }
 
-async def process_extensions_background(
-    task_id: str,
-    request_data: BackgroundExtensionRequest,
-    db: Session
-):
-    """Process extension creation in background with progress tracking"""
-    
-    logger.info(f"🚀 Starting background extension processing for task: {task_id}")
-    
-    # Initialize progress tracking
-    background_tasks_progress[task_id] = {
-        "current_step": 0,
-        "total_steps": 3,
-        "current_extension": "Initializing...",
-        "status": "creating",
-        "analytics_extension_id": None,
-        "plugins_extension_id": None,
-        "datalayer_extension_id": None,
-        "error_message": None,
-        "start_time": datetime.now().isoformat()
-    }
-    
-    try:
-        report_suites = {
-            "production": request_data.report_suite_prod,
-            "development": request_data.report_suite_dev,
-            "staging": request_data.report_suite_staging
-        }
-        
-        # Create all extensions in parallel using asyncio.gather
-        extensions_to_create = [
-            ("adobe_analytics", request_data, report_suites),
-            ("common_analytics_plugins", request_data, None),
-            ("adobe_client_data_layer", request_data, None)
-        ]
-        
-        results = {}
-        successful_count = 0
-        
-        # Process extensions sequentially for better progress tracking
-        for i, (ext_type, req_data, suites) in enumerate(extensions_to_create, 1):
-            # Update progress
-            background_tasks_progress[task_id].update({
-                "current_step": i,
-                "current_extension": EXTENSION_CONFIGS[ext_type]["name"]
-            })
-            
-            try:
-                result = await create_single_extension(
-                    req_data.property_id,
-                    ext_type,
-                    req_data.access_token,
-                    req_data.client_id,
-                    req_data.organization_id,
-                    suites
-                )
-                
-                results[ext_type] = result
-                
-                if result["success"]:
-                    successful_count += 1
-                    # Store extension ID in progress
-                    field_map = {
-                        "adobe_analytics": "analytics_extension_id",
-                        "common_analytics_plugins": "plugins_extension_id", 
-                        "adobe_client_data_layer": "datalayer_extension_id"
-                    }
-                    background_tasks_progress[task_id][field_map[ext_type]] = result["extension_id"]
-                    
-            except Exception as e:
-                logger.error(f"❌ Error creating {ext_type}: {str(e)}")
-                results[ext_type] = {
-                    "success": False,
-                    "error_message": str(e)
+@router.post("/dynamic-implementations", response_model=Dict[str, Any])
+async def trigger_dynamic_autotag_implementation(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    request: DynamicImplementationRequest = Body(..., 
+        examples={
+            "default": {
+                "summary": "Dynamic implementation request",
+                "value": {
+                    "xdr_config": {
+                        "project_title": "Test Project",
+                        "project_domain": "example.com",
+                        "project_platform": "web",
+                        "goals": []
+                    },
+                    "credentials": {
+                        "client_secret": "your_client_secret",
+                        "api_key": "your_api_key",
+                        "ims_org": "your_org_id",
+                        "technical_account_id": "your_account_id",
+                        "company_id": "your_company_id"
+                    },
+                    "config_structure": "auto",
+                    "credentials_structure": "auto"
                 }
+            }
+        }
+    )
+):
+    """
+    Triggers a dynamic, multi-step auto-tag implementation process.
+    This endpoint normalizes input, saves a configuration record, and
+    starts the implementation in a background task.
+    """
+    try:
+        # Normalize the incoming data using the data processor
+        xdr_config = data_processor.normalize_xdr_config(request.xdr_config)
+        credentials = data_processor.normalize_credentials(request.credentials)
+
+        # Create a new configuration in the database, ensuring dicts are serialized
+        db_config = AutotagConfigureDB(
+            name=xdr_config.get("project_title", f"Dynamic Config {int(time.time())}"),
+            project_id=xdr_config.get("project_id"),
+            xdr_config=json.dumps(xdr_config),
+            adobe_credentials=json.dumps(credentials.dict()),
+            status="pending",
+        )
+        db.add(db_config)
+        db.commit()
+        db.refresh(db_config)
         
-        # Update database if autotag_id provided
-        if request_data.autotag_id:
-            try:
-                autotag = db.get(AutotagDB, request_data.autotag_id)
-                if autotag:
-                    autotag.analytics_extension_id = background_tasks_progress[task_id]["analytics_extension_id"]
-                    autotag.plugins_extension_id = background_tasks_progress[task_id]["plugins_extension_id"]
-                    autotag.datalayer_extension_id = background_tasks_progress[task_id]["datalayer_extension_id"]
-                    autotag.updated_at = datetime.utcnow()
-                    db.commit()
-                    logger.info(f"💾 Database updated for autotag ID: {request_data.autotag_id}")
-            except Exception as e:
-                logger.error(f"❌ Error updating database: {str(e)}")
-        
-        # Determine final status
-        if successful_count == 3:
-            final_status = "completed"
-        elif successful_count > 0:
-            final_status = "partial_success"
-        else:
-            final_status = "failed"
-        
-        # Update final progress
-        background_tasks_progress[task_id].update({
-            "status": final_status,
-            "end_time": datetime.now().isoformat()
-        })
-        
-        logger.info(f"🏁 Background processing completed for task: {task_id}")
-        logger.info(f"📊 Status: {final_status}, Successful: {successful_count}/3")
-        
+        implementation_id = f"dynamic_impl_{db_config.id}_{uuid.uuid4().hex[:8]}"
+
+        # Prepare standard request for implementation service
+        standard_request = ImplementationRequest(xdr_config=xdr_config, credentials=credentials)
+
+        # Initialize in-memory progress tracking for the implementation
+        from autotag_main import implementations, ImplementationProgress, ImplementationStep, StepStatus
+        steps = [
+            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS to get an access token."),
+            ImplementationStep(id="property", name="Create Property", description="Create a new Adobe Launch property for the implementation."),
+            ImplementationStep(id="extensions", name="Create Extensions", description="Install required Adobe Launch extensions (Analytics, Data Layer, etc.)."),
+            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements based on the XDR configuration."),
+            ImplementationStep(id="rules", name="Create Rules", description="Create rules to trigger analytics tracking based on events."),
+            ImplementationStep(id="environments", name="Create Environments", description="Set up development, staging, and production environments."),
+        ]
+        implementations[implementation_id] = ImplementationProgress(
+            implementation_id=implementation_id,
+            status=StepStatus.PENDING,
+            current_step=0,
+            total_steps=len(steps),
+            steps=steps,
+            started_at=datetime.utcnow(),
+        )
+
+        # Start implementation in background using the database-aware function
+        background_tasks.add_task(
+            execute_autotag_implementation_with_db_update,
+            implementation_id=implementation_id,
+            implementation_request=standard_request,
+            config_id=db_config.id,
+            db=db
+        )
+
+        return {"message": "Dynamic autotag implementation triggered successfully", "implementation_id": implementation_id, "config_id": db_config.id}
+
+    except HTTPException as http_exc:
+        raise http_exc
     except Exception as e:
-        logger.error(f"💥 Background processing failed for task: {task_id}")
-        logger.error(f"❌ Error: {str(e)}")
-        
-        background_tasks_progress[task_id].update({
-            "status": "failed",
-            "error_message": str(e),
-            "end_time": datetime.now().isoformat()
-        })
+        logger.error(f"Error triggering dynamic autotag implementation: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to trigger implementation: {str(e)}")
 
 @router.post("/extensions/create-background", response_model=BackgroundExtensionResponse)
 async def create_extensions_background(
@@ -2255,24 +2230,48 @@ async def execute_autotag_implementation_with_db_update(
 ):
     """Execute auto-tag implementation and update database with results"""
     try:
-        # Import the autotag service
         from autotag_main import autotag_service, execute_implementation
         
+        # Initialize in-memory progress tracking if not present (e.g., for direct trigger)
+        from autotag_main import implementations, ImplementationProgress, ImplementationStep, StepStatus
+        if implementation_id not in implementations:
+            steps = [
+                ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS to get an access token."),
+                ImplementationStep(id="property", name="Create Property", description="Create a new Adobe Launch property for the implementation."),
+                ImplementationStep(id="extensions", name="Create Extensions", description="Install required Adobe Launch extensions (Analytics, Data Layer, etc.)."),
+                ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements based on the XDR configuration."),
+                ImplementationStep(id="rules", name="Create Rules", description="Create rules to trigger analytics tracking based on events."),
+                ImplementationStep(id="environments", name="Create Environments", description="Set up development, staging, and production environments."),
+            ]
+            implementations[implementation_id] = ImplementationProgress(
+                implementation_id=implementation_id,
+                status=StepStatus.PENDING,
+                current_step=0,
+                total_steps=len(steps),
+                steps=steps,
+                started_at=datetime.utcnow(),
+            )
+            
         # Execute the implementation
         await execute_implementation(implementation_id, implementation_request)
         
         # Get the updated progress
-        from autotag_main import implementations
-        progress = implementations[implementation_id]
-        
+        progress = implementations.get(implementation_id)
+        if not progress:
+            logger.error(f"Implementation progress not found for {implementation_id} after execution.")
+            return
+
         # Update database with results
         config = db.get(AutotagConfigureDB, config_id)
         if config:
-            config.auto_tag_status = progress.status
+            config.auto_tag_status = progress.status.value
             config.implementation_results = json.dumps(progress.results)
+            config.library_id = progress.results.get("library_id")
+            config.build_id = progress.results.get("build_id")
+            config.library_url = progress.results.get("library_url")
             config.updated_at = datetime.utcnow()
             
-            if progress.status == "error" and progress.current_step < len(progress.steps):
+            if progress.status == StepStatus.ERROR and progress.current_step < len(progress.steps):
                 error_step = progress.steps[progress.current_step]
                 error_details = {
                     "step": error_step.name,
@@ -2285,25 +2284,16 @@ async def execute_autotag_implementation_with_db_update(
             db.commit()
             
             logger.info(f"✅ Database updated with implementation results for config {config_id}")
-        
+            
     except Exception as e:
-        logger.error(f"❌ Error in background implementation execution: {str(e)}")
-        
-        # Update database with error
-        try:
-            config = db.get(AutotagConfigureDB, config_id)
-            if config:
-                config.auto_tag_status = "failed"
-                config.error_details = json.dumps({
-                    "error": str(e),
-                    "timestamp": datetime.utcnow().isoformat()
-                })
-                config.updated_at = datetime.utcnow()
-                
-                db.add(config)
-                db.commit()
-        except Exception as db_error:
-            logger.error(f"❌ Error updating database with error: {str(db_error)}")
+        logger.error(f"Error during autotag implementation DB update for {implementation_id}: {str(e)}", exc_info=True)
+        # Also update the DB with the error state
+        config = db.get(AutotagConfigureDB, config_id)
+        if config:
+            config.auto_tag_status = "error"
+            config.error_details = json.dumps({"error": f"Outer scope exception: {str(e)}"})
+            db.add(config)
+            db.commit()
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -2588,120 +2578,18 @@ async def get_implementation_status(
             "results": None
         }
 
-@router.post("/dynamic-implementations", response_model=Dict[str, Any])
-async def trigger_dynamic_autotag_implementation(
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    request: DynamicImplementationRequest = Body(..., 
-        examples={
-            "default": {
-                "summary": "Dynamic implementation request",
-                "value": {
-                    "xdr_config": {
-                        "project_title": "Test Project",
-                        "project_domain": "example.com",
-                        "project_platform": "web",
-                        "goals": []
-                    },
-                    "credentials": {
-                        "client_secret": "your_client_secret",
-                        "api_key": "your_api_key",
-                        "ims_org": "your_org_id",
-                        "technical_account_id": "your_account_id",
-                        "company_id": "your_company_id"
-                    },
-                    "config_structure": "auto",
-                    "credentials_structure": "auto"
-                }
-            }
-        }
-    )
-):
-    """Trigger dynamic autotag implementation with flexible data structures"""
-    try:
-        # Log the incoming request for debugging
-        logger.info(f"Dynamic implementation request received")
-        logger.info(f"XDR config keys: {list(request.xdr_config.keys())}")
-        logger.info(f"Credentials keys: {list(request.credentials.keys())}")
-        
-        # Validate required fields
-        required_credential_fields = ['client_secret', 'api_key', 'ims_org', 'technical_account_id', 'company_id']
-        missing_credentials = [field for field in required_credential_fields if not request.credentials.get(field)]
-        
-        if missing_credentials:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Missing required credential fields: {missing_credentials}"
-            )
-        
-        # Validate XDR config
-        required_xdr_fields = ['project_title', 'project_domain', 'project_platform']
-        missing_xdr_fields = [field for field in required_xdr_fields if not request.xdr_config.get(field)]
-        
-        if missing_xdr_fields:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Missing required XDR config fields: {missing_xdr_fields}"
-            )
-        
-        # Normalize the dynamic data structures
-        normalized_xdr = data_processor.normalize_xdr_config(request.xdr_config)
-        normalized_credentials = data_processor.normalize_credentials(request.credentials)
-        
-        # Log normalized data
-        logger.info(f"Normalized XDR config: {normalized_xdr.get('project_title')} - {normalized_xdr.get('project_domain')}")
-        logger.info(f"Normalized credentials - Company ID: {normalized_credentials.company_id}")
-        logger.info(f"Normalized credentials - IMS Org: {normalized_credentials.ims_org}")
-        
-        # Create standard implementation request
-        standard_request = ImplementationRequest(
-            xdr_config=normalized_xdr,
-            credentials=normalized_credentials
-        )
-        
-        # Generate implementation ID
-        implementation_id = f"dynamic_impl_{int(datetime.utcnow().timestamp())}"
-        
-        # Start implementation in background using autotag_main
-        from autotag_main import execute_implementation, implementations, ImplementationProgress, ImplementationStep, StepStatus
-        
-        # Initialize implementation progress
-        steps = [
-            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS"),
-            ImplementationStep(id="property", name="Create Property", description="Create Adobe Launch property"),
-            ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
-            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
-            ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
-            ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
-        ]
-        
-        implementations[implementation_id] = ImplementationProgress(
-            implementation_id=implementation_id,
-            status=StepStatus.PENDING,
-            current_step=0,
-            total_steps=len(steps),
-            steps=steps,
-            started_at=datetime.utcnow()
-        )
-        
-        # Start implementation in background
-        background_tasks.add_task(execute_implementation, implementation_id, standard_request)
-        
-        logger.info(f"✅ Dynamic autotag implementation triggered with ID {implementation_id}")
-        
+@router.get("/extension-task-status/{task_id}", response_model=Dict)
+def get_extension_task_status(task_id: str):
+    """Get the status of a background extension creation task"""
+    progress = background_tasks_progress.get(task_id)
+    if progress:
         return {
-            "implementation_id": implementation_id,
-            "status": "started",
-            "message": "Dynamic implementation started successfully",
-            "normalized_config": True,
-            "config_structure": data_processor.detect_structure_type(request.xdr_config),
-            "credentials_structure": "standard",
-            "project_title": normalized_xdr.get('project_title'),
-            "project_domain": normalized_xdr.get('project_domain')
+            "task_id": task_id,
+            "status": progress["status"],
+            "message": progress["message"],
+            "progress": progress["progress"],
+            "steps": progress["steps"],
+            "logs": progress["logs"]
         }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error triggering dynamic autotag implementation: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error triggering dynamic autotag implementation: {str(e)}")
+    else:
+        raise HTTPException(status_code=404, detail="Task not found")

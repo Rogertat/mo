@@ -605,6 +605,11 @@ class AutotagConfigureDB(SQLModel, table=True):
     implementation_results: Optional[str] = Field(default=None)  # JSON string
     error_details: Optional[str] = Field(default=None)  # JSON string
     adobe_credentials: Optional[str] = Field(default=None)  # JSON string
+    library_id: Optional[str] = Field(default=None)
+    build_id: Optional[str] = Field(default=None)
+    build_status: str = Field(default="pending")
+    deployment_status: str = Field(default="pending")
+    library_url: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
