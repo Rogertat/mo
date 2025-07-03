@@ -48,7 +48,7 @@ function Start-Backend {
         
         # Start the FastAPI server
         Write-Host "🚀 Launching uvicorn server..." -ForegroundColor Green
-        uvicorn app:app --host 0.0.0.0 --port 8000 --reload
+        uvicorn app:app --host 0.0.0.0 --port 8000
     }
     catch {
         Write-Host "❌ Error starting backend: $($_.Exception.Message)" -ForegroundColor Red
@@ -112,7 +112,7 @@ switch ($choice) {
         Write-Host ""
         
         # Start backend in new PowerShell window
-        Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; Write-Host '🔧 Backend Server Starting...' -ForegroundColor Blue; cd backend; if (Test-Path 'venv\Scripts\activate.ps1') { .\venv\Scripts\activate.ps1 } elseif (Test-Path '.venv\Scripts\activate.ps1') { .\.venv\Scripts\activate.ps1 }; uvicorn app:app --host 0.0.0.0 --port 8000 --reload"
+        Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd '$PWD'; Write-Host '🔧 Backend Server Starting...' -ForegroundColor Blue; cd backend; if (Test-Path 'venv\Scripts\activate.ps1') { .\venv\Scripts\activate.ps1 } elseif (Test-Path '.venv\Scripts\activate.ps1') { .\.venv\Scripts\activate.ps1 }; uvicorn app:app --host 0.0.0.0 --port 8000"
         
         # Wait a moment for backend to start
         Start-Sleep -Seconds 3
@@ -139,7 +139,7 @@ switch ($choice) {
         Write-Host "3. Activate virtual environment (if you have one):" -ForegroundColor White
         Write-Host "   .\venv\Scripts\activate (Windows)" -ForegroundColor Gray
         Write-Host "   source venv/bin/activate (Linux/Mac)" -ForegroundColor Gray
-        Write-Host "4. uvicorn app:app --host 0.0.0.0 --port 8000 --reload" -ForegroundColor Gray
+        Write-Host "4. uvicorn app:app --host 0.0.0.0 --port 8000" -ForegroundColor Gray
         Write-Host ""
         Write-Host "⚛️  Frontend (Next.js):" -ForegroundColor Blue
         Write-Host "1. Open another terminal" -ForegroundColor White
