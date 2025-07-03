@@ -7,20 +7,23 @@ const getBaseUrl = (): string => {
     return envApiUrl;
   }
   
+  // Get port from environment variable or default to 8000
+  const apiPort = process.env.NEXT_PUBLIC_API_PORT || '8000';
+  
   // Only run fallback detection on client side
   if (typeof window === 'undefined') {
     // Server-side: return default fallback
-    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+    return process.env.NEXT_PUBLIC_API_URL || `http://localhost:${apiPort}/api`;
   }
   
   // Client-side fallback: detect from current hostname
   const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
   
   if (isLocalhost) {
-    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+    return process.env.NEXT_PUBLIC_API_URL || `http://localhost:${apiPort}/api`;
   } else {
-    // Production fallback: same server, port 8000
-    return `${window.location.protocol}//${window.location.hostname}:8000`;
+    // Production fallback: same server, configured port
+    return `${window.location.protocol}//${window.location.hostname}:${apiPort}/api`;
   }
 };
 

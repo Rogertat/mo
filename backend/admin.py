@@ -17,6 +17,8 @@ from schemas import (
     MapGoalKpiCategoryKpiUpdate
 )
 
+import os
+
 GOAL_NAME = "goal.name"
 KPI_CATEGORY_NAME = "kpi_category.name"
 KPI_NAME = "kpi.name"
@@ -35,8 +37,11 @@ class AdminAuth(AuthenticationBackend):
         username = form.get("username")
         password = form.get("password")
         
-        # You can modify these credentials as needed
-        if username == "admin" and password == "admin":
+        # Use environment variables for admin credentials
+        admin_username = os.getenv('ADMIN_USERNAME', 'admin')
+        admin_password = os.getenv('ADMIN_PASSWORD', 'admin123')
+        
+        if username == admin_username and password == admin_password:
             request.session.update({"token": "..."})
             return True
         return False

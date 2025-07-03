@@ -9,14 +9,13 @@ import sys
 from pathlib import Path
 
 def get_db_config():
-    """Get database configuration"""
-    # You may need to adjust these settings based on your database configuration
+    """Get database configuration from environment variables"""
     return {
-        'host': 'localhost',
-        'database': 'acc_xdr',  # Based on your phpMyAdmin URL
-        'user': 'root',  # Adjust as needed
-        'password': '',  # Adjust as needed
-        'port': 3306
+        'host': os.getenv('DB_HOST', 'localhost'),
+        'database': os.getenv('DB_NAME', 'acc_xdr'),
+        'user': os.getenv('DB_USER', 'root'),
+        'password': os.getenv('DB_PASSWORD', ''),
+        'port': int(os.getenv('DB_PORT', '3306'))
     }
 
 def run_migration():

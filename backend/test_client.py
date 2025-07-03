@@ -2,10 +2,16 @@ import httpx
 import asyncio
 import json
 import time
+import os
 from config_example import SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS
 
 class AutotagTestClient:
-    def __init__(self, base_url: str = "http://localhost:8000"):
+    def __init__(self, base_url: str = None):
+        if base_url is None:
+            # Use environment variable or default
+            host = os.getenv('API_HOST', 'localhost')
+            port = os.getenv('API_PORT', '8000')
+            base_url = f"http://{host}:{port}"
         self.base_url = base_url
     
     def _get_config_data(self, xdr_config: dict) -> dict:
@@ -273,7 +279,7 @@ class AutotagTestClient:
     
     def print_preview_results(self, preview: dict):
         """Print API preview results"""
-        print(f"\n📄 Property: {preview['property']['name']}")
+        print(f"\n�� Property: {preview['property']['name']}")
         print(f"🌐 Domain: {preview['property']['domain']}")
         print(f"💻 Platform: {preview['property']['platform']}")
         

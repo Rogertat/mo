@@ -14,15 +14,19 @@ warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # MySQL Configuration - Single database setup
 MYSQL_CONFIG = {
-     'host': os.getenv('DB_HOST'),
-     'user': os.getenv('DB_USER'),
-     'password': os.getenv('DB_PASSWORD'),  # Update this with your actual MySQL password
-     'database': os.getenv('DB_NAME'),
-     'port': os.getenv('DB_PORT')
+     'host': os.getenv('DB_HOST', 'localhost'),
+     'user': os.getenv('DB_USER', 'root'),
+     'password': os.getenv('DB_PASSWORD', ''),  # Update this with your actual MySQL password
+     'database': os.getenv('DB_NAME', 'acc_xdr'),
+     'port': os.getenv('DB_PORT', '3306')
 }
 
 def create_connection_string():
     """Create a properly formatted MySQL connection string."""
+    # Check if we should use SQLite for development
+    if os.getenv('USE_SQLITE', 'false').lower() == 'true':
+        return "sqlite:///./projects.db"
+    
     # URL encode the password to handle special characters safely
     encoded_password = urllib.parse.quote_plus(MYSQL_CONFIG['password']) if MYSQL_CONFIG['password'] else ''
     
@@ -38,10 +42,6 @@ def create_connection_string():
 # Create the connection string
 SQLALCHEMY_DATABASE_URL = create_connection_string()
 
-# Debug: Print the connection string (hide password)
-debug_url = SQLALCHEMY_DATABASE_URL.replace(MYSQL_CONFIG['password'], '****') if MYSQL_CONFIG['password'] else SQLALCHEMY_DATABASE_URL
-print(f"🔗 Database URL: {debug_url}")
-
 # Create engine with proper configuration
 try:
     engine = create_engine(
@@ -56,8 +56,8 @@ try:
             "connect_timeout": 30,  # Connection timeout increased
             "charset": "utf8mb4",   # Support full UTF-8
             "read_timeout": 60,     # Read timeout in seconds
-            "write_timeout": 60,    # Write timeout in seconds
-        }
+            "write_timeout": 60,    # Write timeout in seconds,
+        } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
     )
     print("✅ Database engine created successfully")
 except Exception as e:
