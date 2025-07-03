@@ -67,6 +67,14 @@ export interface ImplementationStatus {
     | "error"
     | "building"
     | "validating";
+  progress_details: ImplementationProgressDetails;
+  error_details?: any; // Error details when status is "error"
+}
+
+/**
+ * Interface for the nested progress details
+ */
+export interface ImplementationProgressDetails {
   current_step: number;
   total_steps: number;
   steps: ImplementationStep[];
@@ -234,9 +242,9 @@ export async function getImplementationStatus(
       console.log("📊 Implementation Status:", {
         id: status.implementation_id,
         status: status.status,
-        step: `${status.current_step}/${status.total_steps}`,
-        completed: status.completed_at
-          ? new Date(status.completed_at).toLocaleString()
+        step: `${status.progress_details.current_step}/${status.progress_details.total_steps}`,
+        completed: status.progress_details.completed_at
+          ? new Date(status.progress_details.completed_at).toLocaleString()
           : "Not completed",
       });
 

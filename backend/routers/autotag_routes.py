@@ -1127,14 +1127,9 @@ def verify_autotag_config(
             response_data["message"].append(f"Found and archived {len(configure_entries) - 1} old configure entries")
         
         # Clean up in-memory implementation data
-        from autotag_main import implementations
         cleaned_impls = []
-        for impl_id in list(implementations.keys()):
-            impl = implementations[impl_id]
-            # Clean up old implementations for this project
-            if impl.status in ["completed", "error"] or (datetime.now() - impl.started_at).total_seconds() > 3600:
-                cleaned_impls.append(impl_id)
-                del implementations[impl_id]
+        # NOTE: In-memory implementations have been replaced with database-based state management
+        # No cleanup needed as all state is now persisted in the database
         
         if cleaned_impls:
             response_data["message"].append(f"Cleaned up {len(cleaned_impls)} old implementation(s)")
@@ -1561,16 +1556,19 @@ async def trigger_dynamic_autotag_implementation(
     )
 ):
     """
-    Triggers a dynamic, multi-step auto-tag implementation process.
-    This endpoint normalizes input, saves a configuration record, and
-    starts the implementation in a background task.
+    Triggers a dynamic autotag implementation based on provided XDR config and credentials.
+    This is the primary entry point for new, on-the-fly implementations.
     """
     try:
+        logger.info("🚀 Received request for dynamic autotag implementation")
+
         # Normalize the incoming data using the data processor
         xdr_config = data_processor.normalize_xdr_config(request.xdr_config)
         credentials = data_processor.normalize_credentials(request.credentials)
 
-        # Create a new configuration in the database, ensuring dicts are serialized
+        logger.info(f"Normalized XDR config for project: {xdr_config.get('project_title')}")
+        
+        # Create a new configuration record in the database
         db_config = AutotagConfigureDB(
             name=xdr_config.get("project_title", f"Dynamic Config {int(time.time())}"),
             project_id=xdr_config.get("project_id"),
@@ -1584,35 +1582,21 @@ async def trigger_dynamic_autotag_implementation(
         
         implementation_id = f"dynamic_impl_{db_config.id}_{uuid.uuid4().hex[:8]}"
 
+        # Update the database config with the implementation_id
+        db_config.implementation_id = implementation_id
+        db.commit()
+        db.refresh(db_config)
+
         # Prepare standard request for implementation service
         standard_request = ImplementationRequest(xdr_config=xdr_config, credentials=credentials)
 
-        # Initialize in-memory progress tracking for the implementation
-        from autotag_main import implementations, ImplementationProgress, ImplementationStep, StepStatus
-        steps = [
-            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS to get an access token."),
-            ImplementationStep(id="property", name="Create Property", description="Create a new Adobe Launch property for the implementation."),
-            ImplementationStep(id="extensions", name="Create Extensions", description="Install required Adobe Launch extensions (Analytics, Data Layer, etc.)."),
-            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements based on the XDR configuration."),
-            ImplementationStep(id="rules", name="Create Rules", description="Create rules to trigger analytics tracking based on events."),
-            ImplementationStep(id="environments", name="Create Environments", description="Set up development, staging, and production environments."),
-        ]
-        implementations[implementation_id] = ImplementationProgress(
-            implementation_id=implementation_id,
-            status=StepStatus.PENDING,
-            current_step=0,
-            total_steps=len(steps),
-            steps=steps,
-            started_at=datetime.utcnow(),
-        )
-
         # Start implementation in background using the database-aware function
+        # Note: Don't pass the db session to background task, it will create its own
         background_tasks.add_task(
             execute_autotag_implementation_with_db_update,
             implementation_id=implementation_id,
             implementation_request=standard_request,
-            config_id=db_config.id,
-            db=db
+            config_id=db_config.id
         )
 
         return {"message": "Dynamic autotag implementation triggered successfully", "implementation_id": implementation_id, "config_id": db_config.id}
@@ -2225,75 +2209,46 @@ async def verify_project_endpoint(
 async def execute_autotag_implementation_with_db_update(
     implementation_id: str,
     implementation_request: ImplementationRequest,
-    config_id: int,
-    db: Session
+    config_id: int
 ):
     """Execute auto-tag implementation and update database with results"""
+    # Create a new database session for the background task
+    from database import get_db
+    db = next(get_db())
+    
     try:
         from autotag_main import autotag_service, execute_implementation
         
-        # Initialize in-memory progress tracking if not present (e.g., for direct trigger)
-        from autotag_main import implementations, ImplementationProgress, ImplementationStep, StepStatus
-        if implementation_id not in implementations:
-            steps = [
-                ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS to get an access token."),
-                ImplementationStep(id="property", name="Create Property", description="Create a new Adobe Launch property for the implementation."),
-                ImplementationStep(id="extensions", name="Create Extensions", description="Install required Adobe Launch extensions (Analytics, Data Layer, etc.)."),
-                ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements based on the XDR configuration."),
-                ImplementationStep(id="rules", name="Create Rules", description="Create rules to trigger analytics tracking based on events."),
-                ImplementationStep(id="environments", name="Create Environments", description="Set up development, staging, and production environments."),
-            ]
-            implementations[implementation_id] = ImplementationProgress(
-                implementation_id=implementation_id,
-                status=StepStatus.PENDING,
-                current_step=0,
-                total_steps=len(steps),
-                steps=steps,
-                started_at=datetime.utcnow(),
-            )
-            
-        # Execute the implementation
-        await execute_implementation(implementation_id, implementation_request)
+        # Initialize progress tracking in database
+        # The execute_implementation function now handles all progress tracking via database
+        # No need for in-memory progress initialization
         
-        # Get the updated progress
-        progress = implementations.get(implementation_id)
-        if not progress:
-            logger.error(f"Implementation progress not found for {implementation_id} after execution.")
-            return
+        # Execute the implementation
+        await execute_implementation(implementation_id, implementation_request, db, config_id)
 
-        # Update database with results
-        config = db.get(AutotagConfigureDB, config_id)
-        if config:
-            config.auto_tag_status = progress.status.value
-            config.implementation_results = json.dumps(progress.results)
-            config.library_id = progress.results.get("library_id")
-            config.build_id = progress.results.get("build_id")
-            config.library_url = progress.results.get("library_url")
-            config.updated_at = datetime.utcnow()
-            
-            if progress.status == StepStatus.ERROR and progress.current_step < len(progress.steps):
-                error_step = progress.steps[progress.current_step]
-                error_details = {
-                    "step": error_step.name,
-                    "error": error_step.error,
-                    "step_index": progress.current_step
-                }
-                config.error_details = json.dumps(error_details)
-            
-            db.add(config)
-            db.commit()
-            
-            logger.info(f"✅ Database updated with implementation results for config {config_id}")
-            
+        # Progress and results are now managed entirely by the database
+        # The execute_implementation function updates the database directly
+        logger.info(f"✅ Implementation {implementation_id} completed successfully for config {config_id}")
+        
     except Exception as e:
-        logger.error(f"Error during autotag implementation DB update for {implementation_id}: {str(e)}", exc_info=True)
-        # Also update the DB with the error state
-        config = db.get(AutotagConfigureDB, config_id)
-        if config:
-            config.auto_tag_status = "error"
-            config.error_details = json.dumps({"error": f"Outer scope exception: {str(e)}"})
-            db.add(config)
-            db.commit()
+        # Update the database record with the error
+        try:
+            config_to_update = db.get(AutotagConfigureDB, config_id)
+            if config_to_update:
+                config_to_update.auto_tag_status = "failed"
+                config_to_update.error_details = json.dumps({
+                    "error": "Critical execution failure",
+                    "details": str(e)
+                })
+                config_to_update.updated_at = datetime.utcnow()
+                db.add(config_to_update)
+                db.commit()
+                logger.error(f"Updated config {config_id} with critical failure state.", exc_info=True)
+        except Exception as db_error:
+            logger.error(f"Failed to update database with critical failure for config {config_id}: {db_error}", exc_info=True)
+    finally:
+        # Close the database session
+        db.close()
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -2441,8 +2396,7 @@ async def trigger_autotag_implementation(
             execute_autotag_implementation_with_db_update,
             implementation_id,
             implementation_request,
-            config_id,
-            db
+            config_id
         )
         
         logger.info(f"✅ Autotag implementation triggered for config {config_id} with ID {implementation_id}")
@@ -2466,117 +2420,45 @@ async def get_implementation_status(
     implementation_id: str,
     db: Session = Depends(get_db)
 ):
-    """Get the status of an implementation with proper persistence"""
+    """
+    Retrieves the status of a specific implementation from the database.
+    This provides a reliable way to track progress across multiple server workers.
+    """
+    logger.info(f"🔎 Checking status for implementation ID: {implementation_id}")
+
     try:
-        # First, check if implementation exists in memory
-        from autotag_main import implementations
+        # Query the database for the configuration record using the implementation_id
+        config = db.exec(
+            select(AutotagConfigureDB).where(AutotagConfigureDB.implementation_id == implementation_id)
+        ).first()
         
-        if implementation_id in implementations:
-            implementation = implementations[implementation_id]
-            
-            # Return in-memory status immediately
-            return {
-                "implementation_id": implementation_id,
-                "status": implementation.status,
-                "current_step": implementation.current_step,
-                "total_steps": implementation.total_steps,
-                "steps": [
-                    {
-                        "id": step.id,
-                        "name": step.name,
-                        "description": step.description,
-                        "status": step.status,
-                        "started_at": step.started_at.isoformat() if step.started_at else None,
-                        "completed_at": step.completed_at.isoformat() if step.completed_at else None,
-                        "result": step.result,
-                        "error": step.error
-                    }
-                    for step in implementation.steps
-                ],
-                "started_at": implementation.started_at.isoformat(),
-                "completed_at": implementation.completed_at.isoformat() if implementation.completed_at else None,
-                "results": implementation.results
-            }
-        
-        # If not in memory, check the autotag_configure table first
-        try:
-            config = db.exec(
-                select(AutotagConfigureDB)
-                .where(AutotagConfigureDB.implementation_id == implementation_id)
-            ).first()
-            
-            if config:
-                return {
-                    "implementation_id": implementation_id,
-                    "status": "completed" if config.auto_tag_status else "error",
-                    "current_step": 5,
-                    "total_steps": 5,
-                    "steps": [],
-                    "started_at": config.created_at.isoformat(),
-                    "completed_at": config.updated_at.isoformat(),
-                    "results": {
-                        "config_id": config.id,
-                        "project_id": config.project_id,
-                        "auto_tag_status": config.auto_tag_status
-                    }
-                }
-        except Exception as e:
-            logger.warning(f"Error checking autotag_configure table: {str(e)}")
-            # Continue to next check if this fails
-        
-        # Finally, try the implementation_status table if it exists
-        try:
-            # Check if table exists first
-            table_exists = False
+        if not config:
+            logger.warning(f"Implementation ID {implementation_id} not found in the database.")
+            raise HTTPException(status_code=404, detail="Implementation not found")
+
+        # The progress details are stored as a JSON string in 'implementation_results'
+        progress_data = {}
+        if config.implementation_results:
             try:
-                db.execute(text("SELECT 1 FROM implementation_status LIMIT 1"))
-                table_exists = True
-            except Exception:
-                logger.warning("implementation_status table does not exist")
-            
-            if table_exists:
-                result = db.execute(
-                    text("SELECT * FROM implementation_status WHERE implementation_id = :implementation_id"),
-                    {"implementation_id": implementation_id}
-                ).fetchone()
-                
-                if result:
-                    return {
-                        "implementation_id": result.implementation_id,
-                        "status": result.status,
-                        "current_step": result.current_step,
-                        "total_steps": result.total_steps,
-                        "started_at": result.started_at.isoformat(),
-                        "completed_at": result.completed_at.isoformat() if result.completed_at else None,
-                        "results": json.loads(result.results) if result.results else None,
-                        "error": result.error
-                    }
-        except Exception as e:
-            logger.warning(f"Error checking implementation_status table: {str(e)}")
-            # Continue to 404 if this fails
-        
-        # If not found anywhere, raise 404
-        raise HTTPException(
-            status_code=404,
-            detail=f"Implementation {implementation_id} not found"
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error getting implementation status: {str(e)}")
-        # Return a more graceful error response
-        return {
-            "implementation_id": implementation_id,
-            "status": "error",
-            "error": "Internal server error while fetching implementation status",
-            "current_step": 0,
-            "total_steps": 5,
-            "steps": [],
-            "started_at": datetime.utcnow().isoformat(),
-            "completed_at": None,
-            "results": None
+                progress_data = json.loads(config.implementation_results)
+            except json.JSONDecodeError:
+                logger.error(f"Failed to decode implementation_results for config {config.id}")
+                # Return the latest status from the main column if JSON is corrupt
+                return {"status": config.auto_tag_status, "error": "Failed to parse progress details"}
+
+        # Combine the main status with the detailed progress
+        response = {
+            "implementation_id": config.implementation_id,
+            "status": config.auto_tag_status,
+            "progress_details": progress_data
         }
+
+        return response
+
+    except Exception as e:
+        logger.error(f"Error retrieving status for {implementation_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve implementation status")
+
 
 @router.get("/extension-task-status/{task_id}", response_model=Dict)
 def get_extension_task_status(task_id: str):
