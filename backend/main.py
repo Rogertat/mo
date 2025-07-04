@@ -1096,9 +1096,7 @@ if __name__ == "__main__":
             "main:app", 
             host="0.0.0.0", 
             port=PORT, 
-            # reload=use_reload,
-            # reload_dirs=["./"] if use_reload else None,
-            log_level="info"
+            log_level="debug"
         )
     except KeyboardInterrupt:
         print("\n🛑 Server stopped by user")
