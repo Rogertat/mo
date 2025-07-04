@@ -46,6 +46,8 @@ import Link from "next/link"
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ProjectsApi } from '@/lib/api/projects-api'
 import { ProjectPagination } from "@/components/project-pagination";
+import { useTips } from '@/context/tips-context'
+import { TipCard } from '@/components/ui/tip-card'
 
 interface Project {
   id: number
@@ -133,7 +135,6 @@ export default function Dashboard() {
   const [detailsError, setDetailsError] = useState<string | null>(null)
 
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
-  const [showTipsCard, setShowTipsCard] = useState(false)
   const [hasShownWelcome, setHasShownWelcome] = useState(false)
 
   const [dashboardCounts, setDashboardCounts] = useState({
@@ -218,9 +219,11 @@ export default function Dashboard() {
     }
   }
 
+  const { enableTips } = useTips()
+
   const handleGetStarted = () => {
     setIsWelcomeModalOpen(false);
-    setShowTipsCard(true);
+    enableTips();
     localStorage.setItem('xelera:welcome_shown', 'true');
   }
 
@@ -337,21 +340,17 @@ const handleConfirmDelete = () => {
                 <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
-          {showTipsCard && (
-            <Card className="absolute top-full right-0 mt-2 w-96 z-10 shadow-lg">
-              {" "}
-              {/* Positioned the card */}
-              <CardHeader className="pb-2 flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Create your first or next project with ease</CardTitle>
-                <Button variant="ghost" size="icon" onClick={() => setShowTipsCard(false)} className="h-6 w-6">
-                  <X className="h-4 w-4" />
-                  <span className="sr-only">Close tips</span>
-                </Button>
-              </CardHeader>
-              <CardContent className="text-sm text-muted-foreground">
-              <li>Whether this is your first time or you're setting up a new site, begin by entering a project name, selecting the platform you use, and connecting your domain.</li> <li>Once saved, your project will appear at the top of the list below, ready for integration, tracking, and validation.</li> </CardContent>
-            </Card>
-          )}
+          <TipCard
+            id="dashboard-create-project"
+            title="Create your first or next project with ease"
+            position="top-right"
+            showDontShowAgain={true}
+          >
+            <ul className="space-y-2">
+              <li>Whether this is your first time or you're setting up a new site, begin by entering a project name, selecting the platform you use, and connecting your domain.</li>
+              <li>Once saved, your project will appear at the top of the list below, ready for integration, tracking, and validation.</li>
+            </ul>
+          </TipCard>
         </div>
       </div>
 

@@ -17,6 +17,8 @@ import { Save, ArrowRight, Database, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
 import { API_CONFIG } from "@/lib/api-config";
+import { useTips } from '@/context/tips-context'
+import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
   updateConfigDirect, 
@@ -113,8 +115,7 @@ export function AutoTagConfigureForm({
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
 
-  // Add new state for the floating step tip
-  const [showStepTip, setShowStepTip] = useState(true);
+  // Tips are now managed by the TipsProvider
 
   // Initialize form and clean up old data
   useEffect(() => {
@@ -954,22 +955,14 @@ export function AutoTagConfigureForm({
       </div>
       
       {/* Floating Step 2 Tip Card */}
-      {showStepTip && (
-        <div
-          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
-        >
-          <button
-            onClick={() => setShowStepTip(false)}
-            className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
-            aria-label="Close tip"
-            style={{ lineHeight: 0 }}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-          </button>
-          <div className="font-bold text-base mb-1">Step 2: Set up integration & tagging</div>
-          <div className="text-sm">Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.</div>
-        </div>
-      )}
+      <TipCard
+        id="autotag-step-2-integration"
+        title="Step 2: Set up integration & tagging"
+        position="floating"
+        showDontShowAgain={true}
+      >
+        Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
+      </TipCard>
     </div>
   );
 }
