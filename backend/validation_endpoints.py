@@ -19,6 +19,27 @@ from core_services import (
     log_capture
 )
 
+def normalize_website_url(url: str) -> str:
+    """
+    Normalize website URL to ensure it has proper protocol and format
+    
+    Examples:
+    - "xerabank.xerago.com" → "https://xerabank.xerago.com"
+    - "http://example.com" → "http://example.com" (unchanged)
+    - "https://example.com/" → "https://example.com" (trailing slash removed)
+    """
+    if not url:
+        return url
+    
+    # Strip whitespace and trailing slashes
+    url = url.strip().rstrip('/')
+    
+    # Add https:// if no protocol specified
+    if not url.startswith(('http://', 'https://')):
+        url = f"https://{url}"
+    
+    return url
+
 # Create router
 router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
 
@@ -73,12 +94,12 @@ async def validate_synchronous(request: ValidationRequest):
                 
             xdr_res = response.json()
             project_id = xdr_res['project_id']
-            url = xdr_res['website_url']
+            url = normalize_website_url(xdr_res['website_url'])
             print(f"INFO: Project ID: {project_id}")
             print(f"INFO: Website URL: {url}")
         else:
             project_id = request.project_id
-            url = request.website_url
+            url = normalize_website_url(request.website_url)
         
         # Log headless mode
         headless_mode = getattr(request, 'headless', True)
@@ -208,7 +229,7 @@ async def validate_custom_config(
     """
     request = ValidationRequest(
         project_id=project_id,
-        website_url=website_url,
+        website_url=normalize_website_url(website_url),
         headless=headless
     )
     
@@ -250,7 +271,7 @@ async def validate_batch(
         try:
             request = ValidationRequest(
                 project_id=project_id,
-                website_url=url,
+                website_url=normalize_website_url(url),
                 headless=headless
             )
             
