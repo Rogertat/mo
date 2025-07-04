@@ -356,7 +356,7 @@ class AutotagService:
             "scope": credentials.scopes
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(auth_url, data=data)
             
             if response.status_code != 200:
@@ -395,7 +395,7 @@ class AutotagService:
         logger.info(f"IMS Org: {credentials.ims_org}")
         logger.info(f"API Key: {credentials.api_key[:10]}...")
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             try:
                 response = await client.post(url, json=payload, headers=headers)
                 
@@ -517,7 +517,7 @@ class AutotagService:
                 }
             }
             
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(url, json=payload, headers=headers)
                 
                 if response.status_code not in [200, 201]:
@@ -540,7 +540,7 @@ class AutotagService:
             "X-Gw-Ims-Org-Id": credentials.ims_org
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(url, headers=headers)
             
             if response.status_code == 200:
@@ -586,7 +586,7 @@ class AutotagService:
             }
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, json=payload, headers=headers)
             
             if response.status_code in [200, 201]:
@@ -630,7 +630,7 @@ class AutotagService:
                 }
             }
             
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(url, json=payload, headers=headers)
                 
                 if response.status_code not in [200, 201]:
@@ -679,7 +679,7 @@ class AutotagService:
         
         created_rules = []
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             # First, create the global Page View rule
             global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key)
             if global_rule:
@@ -1123,7 +1123,7 @@ class AutotagService:
             }
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             host_response = await client.post(host_url, json=host_payload, headers=headers)
             
             if host_response.status_code not in [200, 201]:
@@ -1687,5 +1687,5 @@ if __name__ == "__main__":
         "autotag_main:app", 
         host="0.0.0.0", 
         port=PORT,
-        # reload=True
+        log_level="debug"
     )
