@@ -40,6 +40,8 @@ const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800"
+    case "Completed":
+      return "bg-green-100 text-green-800"
     case "In Progress":
       return "bg-blue-100 text-blue-800"
     case "Warning":
@@ -88,13 +90,55 @@ export default function AutoTagPage() {
 
   useEffect(() => {
     const fetchProjects = async () => {
+      console.log('🔄 Fetching projects for Auto-Tag dashboard...');
       const fetchedProjects = await getProjects()
-      setAllProjects(fetchedProjects)
+      console.log('📋 All fetched projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+      
+      // Filter projects to show only those where XDR is complete (xdr_status >= 100)
+      const autoTagEligibleProjects = fetchedProjects.filter(project => {
+        const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+        console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+        return isEligible;
+      });
+      
+      console.log('✅ Auto-Tag eligible projects:', autoTagEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+      setAllProjects(autoTagEligibleProjects)
     }
     fetchProjects()
     setCurrentMainStep("auto-tag")
     setCurrentSubStep("configure")
   }, [])
+
+  // Listen for project status updates
+  useEffect(() => {
+    const channel = new BroadcastChannel('project-updates');
+    channel.onmessage = (event) => {
+      console.log('📡 Auto-Tag dashboard received broadcast:', event.data);
+      if (event.data.type === 'PROJECT_STATUS_UPDATED') {
+        console.log('🔄 Refreshing Auto-Tag dashboard due to status update...');
+        // Refresh the projects list when status is updated
+        const fetchProjects = async () => {
+          const fetchedProjects = await getProjects()
+          console.log('📋 Refreshed projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+          
+          // Filter projects to show only those where XDR is complete (xdr_status >= 100)
+          const autoTagEligibleProjects = fetchedProjects.filter(project => {
+            const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+            console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+            return isEligible;
+          });
+          
+          console.log('✅ Updated Auto-Tag eligible projects:', autoTagEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+          setAllProjects(autoTagEligibleProjects)
+        }
+        fetchProjects()
+      }
+    };
+
+    return () => {
+      channel.close();
+    };
+  }, []);
 
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...allProjects]

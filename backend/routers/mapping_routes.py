@@ -1963,12 +1963,20 @@ def create_or_update_project_complete_details(
             )
             db.add(new_details)
         
+        # Update project status to indicate XDR goals are saved
+        print(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
+        project.xdr_status = 100
+        db.add(project)
+        
         # Commit changes
         db.commit()
+        db.refresh(project)
+        print(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
         
         return {
             "message": "Project complete details saved successfully",
-            "project_id": project_id
+            "project_id": project_id,
+            "xdr_status_updated": True
         }
     
     except Exception as e:

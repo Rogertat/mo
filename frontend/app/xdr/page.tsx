@@ -40,6 +40,8 @@ const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800"
+    case "Completed":
+      return "bg-green-100 text-green-800"
     case "In Progress":
       return "bg-blue-100 text-blue-800"
     case "Warning":
@@ -126,10 +128,10 @@ useEffect(() => {
   };
 
 
-  // Listen for project creation broadcasts
+  // Listen for project creation and status updates broadcasts
   const channel = new BroadcastChannel('project-updates');
   channel.onmessage = (event) => {
-    if (event.data.type === 'PROJECT_CREATED') {
+    if (event.data.type === 'PROJECT_CREATED' || event.data.type === 'PROJECT_STATUS_UPDATED') {
       fetchDashboardData();
     }
   };

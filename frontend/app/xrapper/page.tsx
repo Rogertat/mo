@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState, useMemo } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus } from "@/app/actions"
+import { getProjects, type Project, type ProjectStage, type ProjectStatus, updateProjectStatus } from "@/app/actions"
 import {
   Dialog,
   DialogContent,
@@ -41,10 +41,14 @@ const getStatusIcon = (status: string) => {
   switch (status) {
     case "Validated":
       return <CheckCircle className="h-4 w-4 text-green-500" />
+    case "Completed":
+      return <CheckCircle className="h-4 w-4 text-green-500" />
+    case "In Progress":
+      return <Clock className="h-4 w-4 text-blue-500" />
+    case "Warning":
+      return <AlertTriangle className="h-4 w-4 text-yellow-500" />
     case "Issue":
       return <XCircle className="h-4 w-4 text-red-500" />
-    case "Pending":
-      return <Clock className="h-4 w-4 text-yellow-500" />
     default:
       return <AlertTriangle className="h-4 w-4 text-gray-500" />
   }
@@ -53,6 +57,8 @@ const getStatusIcon = (status: string) => {
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
+      return "bg-green-100 text-green-800"
+    case "Completed":
       return "bg-green-100 text-green-800"
     case "In Progress":
       return "bg-blue-100 text-blue-800"
@@ -104,13 +110,55 @@ export default function XrapperPage() {
 
   useEffect(() => {
     const fetchProjects = async () => {
+      console.log('🔄 Fetching projects for Xrapper dashboard...');
       const fetchedProjects = await getProjects()
-      setProjects(fetchedProjects)
+      console.log('📋 All fetched projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+      
+      // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
+      const xrapperEligibleProjects = fetchedProjects.filter(project => {
+        const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+        console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+        return isEligible;
+      });
+      
+      console.log('✅ Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+      setProjects(xrapperEligibleProjects)
     }
     fetchProjects()
     setCurrentMainStep("xrapper")
     setCurrentSubStep("run-xrapper")
   }, [])
+
+  // Listen for project status updates
+  useEffect(() => {
+    const channel = new BroadcastChannel('project-updates');
+    channel.onmessage = (event) => {
+      console.log('📡 Xrapper dashboard received broadcast:', event.data);
+      if (event.data.type === 'PROJECT_STATUS_UPDATED') {
+        console.log('🔄 Refreshing Xrapper dashboard due to status update...');
+        // Refresh the projects list when status is updated
+        const fetchProjects = async () => {
+          const fetchedProjects = await getProjects()
+          console.log('📋 Refreshed projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+          
+          // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
+          const xrapperEligibleProjects = fetchedProjects.filter(project => {
+            const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+            console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+            return isEligible;
+          });
+          
+          console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+          setProjects(xrapperEligibleProjects)
+        }
+        fetchProjects()
+      }
+    };
+
+    return () => {
+      channel.close();
+    };
+  }, []);
 
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...projects]
@@ -162,22 +210,39 @@ export default function XrapperPage() {
   // Find a project to use for the "Run Xrapper" button, e.g., the first one
   const defaultProjectId = projects.length > 0 ? projects[0].id : null
 
-  const handleProceedXrapper = () => {
+  const handleProceedXrapper = async () => {
     if (defaultProjectId) {
-      // Store the uploaded data layer file and domain in session storage
-      if (dataLayerFile) {
-        sessionStorage.setItem(`xrapper_dataLayer_${defaultProjectId}`, dataLayerFile.name)
+      try {
+        console.log('🚀 Proceeding with Xrapper for project:', defaultProjectId);
+        
+        // Update project status to indicate Xrapper process has started
+        const statusResult = await updateProjectStatus(defaultProjectId, { tagxpert_status: 100 });
+        if (statusResult.success) {
+          console.log('✅ Project status updated successfully for Xrapper');
+        } else {
+          console.error('❌ Failed to update project status:', statusResult.message);
+        }
+        
+        // Store the uploaded data layer file and domain in session storage
+        if (dataLayerFile) {
+          sessionStorage.setItem(`xrapper_dataLayer_${defaultProjectId}`, dataLayerFile.name)
+        }
+        if (domainInput) {
+          sessionStorage.setItem(`xrapper_domain_${defaultProjectId}`, domainInput)
+        }
+        
+        console.log("Data Layer File:", dataLayerFile?.name)
+        console.log("Domain:", domainInput)
+        console.log("Starting analytics process for project:", defaultProjectId)
+        
+        setIsRunXrapperModalOpen(false) // Close the dialog
+        router.push(`/xrapper/process/${defaultProjectId}`) // Navigate to the process page
+      } catch (error) {
+        console.error('❌ Error proceeding with Xrapper:', error);
+        // Still proceed with navigation even if status update fails
+        setIsRunXrapperModalOpen(false);
+        router.push(`/xrapper/process/${defaultProjectId}`);
       }
-      if (domainInput) {
-        sessionStorage.setItem(`xrapper_domain_${defaultProjectId}`, domainInput)
-      }
-      
-      console.log("Data Layer File:", dataLayerFile?.name)
-      console.log("Domain:", domainInput)
-      console.log("Starting analytics process for project:", defaultProjectId)
-      
-      setIsRunXrapperModalOpen(false) // Close the dialog
-      router.push(`/xrapper/process/${defaultProjectId}`) // Navigate to the process page
     }
   }
 

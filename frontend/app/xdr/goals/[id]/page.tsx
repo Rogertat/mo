@@ -48,6 +48,7 @@ import {
   getEvents,
   getEVars,
   resetProjectAction,
+  updateProjectStatus,
 } from "@/app/actions";
 import {
   KpiApi,
@@ -814,6 +815,16 @@ export default function GoalDefinition() {
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
+        console.log('✅ Project complete details saved, updating XDR status...');
+        
+        // Update project status to indicate XDR goals are saved
+        const statusResult = await updateProjectStatus(projectId, { xdr_status: 100 });
+        if (statusResult.success) {
+          console.log('✅ XDR status updated successfully');
+        } else {
+          console.error('❌ Failed to update XDR status:', statusResult.message);
+        }
+        
         setIsGoalSaved(true); // ENABLE AUTO-TAG BUTTON ON SUCCESS
         toast({
           title: "✅ Goals Saved Successfully!",
@@ -1442,6 +1453,16 @@ export default function GoalDefinition() {
   const handleOpenAutoTagModal = async () => {
     if (!project) return;
     try {
+      console.log('🚀 Opening Auto-Tag modal, updating TagXpert status...');
+      
+      // Update project status to indicate Auto-Tag stage has started
+      const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 25 });
+      if (statusResult.success) {
+        console.log('✅ TagXpert status updated successfully');
+      } else {
+        console.error('❌ Failed to update TagXpert status:', statusResult.message);
+      }
+      
       // Fetch project complete details and store in sessionStorage
       const result = await getProjectCompleteDetailsAction(project.id);
       if (result.success && result.data) {

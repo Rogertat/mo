@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef } from "react"
 import { useParams, useRouter } from "next/navigation"
-import { getProjectById, type Project } from "@/app/actions"
+import { getProjectById, type Project, updateProjectStatus } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ArrowLeft, Download, Info, RotateCcw, Play, CheckCircle, XCircle } from "lucide-react"
@@ -94,6 +94,9 @@ export default function XrapperProcessPage() {
       // Start the analytics test
       const testResponse = await AnalyticsApi.startAnalyticsTest(payload)
       const newJobId = testResponse.job_id
+
+      // Project status is already set to 100 when "Proceed Xrapper" was clicked
+      // No need to update status here as it's already in the correct state
 
       // Store job_id in session storage
       sessionStorage.setItem(`analytics_job_id_${projectId}`, newJobId)
@@ -188,16 +191,27 @@ export default function XrapperProcessPage() {
       const results = await AnalyticsApi.getJobResults(jobId)
       setJobResults(results)
       
-                    // Update project status based on results
-       const hasErrors = Object.values(results.validation_errors).some(errors => errors.length > 0)
-       
-       setProject(prevProject => {
-         if (!prevProject) return null
-         return {
-           ...prevProject,
-           status: hasErrors ? "In Progress" : "Validated"
-         }
-       })
+      // Update project status based on results
+      const hasErrors = Object.values(results.validation_errors).some(errors => errors.length > 0)
+      
+      // Update project status to indicate Xrapper process is complete
+      try {
+        const statusResult = await updateProjectStatus(projectId, { tagxpert_status: hasErrors ? 90 : 100 });
+        if (!statusResult.success) {
+          console.warn("⚠️ Project status update failed:", statusResult.message);
+        }
+      } catch (statusError) {
+        console.warn("⚠️ Project status update failed:", statusError);
+        // Continue with the process even if status update fails
+      }
+      
+      setProject(prevProject => {
+        if (!prevProject) return null
+        return {
+          ...prevProject,
+          status: hasErrors ? "In Progress" : "Validated"
+        }
+      })
     } catch (error) {
       console.error("Error fetching job results:", error)
     }

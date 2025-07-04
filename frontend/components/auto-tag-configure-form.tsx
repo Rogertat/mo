@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getProjectById, type Project } from "@/app/actions";
+import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
   CardContent,
@@ -280,6 +280,17 @@ export function AutoTagConfigureForm({
       sessionStorage.setItem('autotag_company_id', companyId);
 
       console.log('✅ Session data stored:', autotagSessionData);
+
+      // Update project status to indicate Auto-Tag configuration is complete
+      try {
+        const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 100 });
+        if (!statusResult.success) {
+          console.warn("⚠️ Project status update failed:", statusResult.message);
+        }
+      } catch (statusError) {
+        console.warn("⚠️ Project status update failed:", statusError);
+        // Continue with the process even if status update fails
+      }
 
       toast({
         title: "Configuration Stored",

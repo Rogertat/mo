@@ -543,6 +543,8 @@ def get_projects(
             industry_name = None
             if project.project_industry_id and project.project_industry_id in industry_lookup:
                 industry_name = industry_lookup[project.project_industry_id]
+            
+            print(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
                 
             project_dict = {
                 'id': project.id,
@@ -724,6 +726,42 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
             status_code=500,
             detail=f"Internal server error while deleting project: {str(e)}"
         )
+
+@router.put("/api/projects/{project_id}/status", response_model=Dict, tags=["Projects"])
+def update_project_status(project_id: int, status_update: Dict[str, Any], db: Session = Depends(get_db)):
+    """Update project status and stage based on completion milestones"""
+    db_project = db.get(ProjectDB, project_id)
+    if db_project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    try:
+        # Update XDR status when goals are saved
+        if "xdr_status" in status_update:
+            db_project.xdr_status = status_update["xdr_status"]
+            print(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
+        
+        # Update Auto-Tag status when Auto-Tag button is clicked
+        if "tagxpert_status" in status_update:
+            db_project.tagxpert_status = status_update["tagxpert_status"]
+            print(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
+        
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
+        
+        print(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
+        
+        return {
+            'id': db_project.id,
+            'title': db_project.title,
+            'xdr_status': db_project.xdr_status,
+            'tagxpert_status': db_project.tagxpert_status,
+            'message': 'Project status updated successfully'
+        }
+    except Exception as e:
+        db.rollback()
+        print(f"Error updating project status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
 @router.post("/api/register", response_model=User, tags=["Users"])
