@@ -48,6 +48,7 @@ interface ProcessStatus {
     rules_created: boolean;
   };
   logs: Log[];
+  error?: string;
 }
 
 interface Log {
@@ -84,14 +85,14 @@ export default function AutoTagProcessPage() {
   const maxRetries = 3;
   const [embedCode, setEmbedCode] = useState<string>("");
 
-  // Add log entry with timestamp
+  // Function to add logs
   const addLog = (level: string, message: string) => {
     const newLog: Log = {
       timestamp: new Date().toISOString(),
       level,
       message,
     };
-    setLogs((prev) => [...prev, newLog]);
+    setLogs((prevLogs) => [...prevLogs, newLog]);
   };
 
   // Monitor implementation progress
@@ -111,228 +112,94 @@ export default function AutoTagProcessPage() {
 
     setIsMonitoring(true);
     try {
-      const status = await getImplementationStatus(implementationId);
-      setImplementationStatus(status);
+      const response = await getImplementationStatus(implementationId);
+      console.log("Implementation status response:", response); // Debug log
+
+      // Update implementation status
+      setImplementationStatus(response);
 
       // Reset retry count on successful fetch
       setRetryCount(0);
 
-      // Guard against missing progress details during initialization
-      const progressDetails = status.progress_details || {};
-      const steps = progressDetails.steps || [];
+      // Update logs if they exist
+      if (response.logs && Array.isArray(response.logs)) {
+        setLogs(response.logs);
+      }
 
-      // Update process status based on implementation status
+      // Update process status
       const newStatus: ProcessStatus = {
-        status: status.status,
-        progress: Math.round(
-          ((progressDetails.current_step || 0) /
-            (progressDetails.total_steps || 1)) *
-            100
-        ),
+        status: response.status,
+        error: response.error || "",
+        progress: response.progress || 0,
         steps: {
-          property_created: steps.some(
-            (step: ImplementationStep) =>
-              step &&
-              step.name &&
-              step.name.toLowerCase().includes("property") &&
-              step.status === "completed"
-          ),
-          extension_created: steps.some(
-            (step: ImplementationStep) =>
-              step &&
-              step.name &&
-              step.name.toLowerCase().includes("extension") &&
-              step.status === "completed"
-          ),
-          data_element_created: steps.some(
-            (step: ImplementationStep) =>
-              step &&
-              step.name &&
-              step.name.toLowerCase().includes("data element") &&
-              step.status === "completed"
-          ),
-          rules_created: steps.some(
-            (step: ImplementationStep) =>
-              step &&
-              step.name &&
-              step.name.toLowerCase().includes("rule") &&
-              step.status === "completed"
-          ),
+          property_created:
+            response.steps?.some(
+              (step) =>
+                step.name.toLowerCase().includes("property") &&
+                step.status === "completed"
+            ) || false,
+          extension_created:
+            response.steps?.some(
+              (step) =>
+                step.name.toLowerCase().includes("extension") &&
+                step.status === "completed"
+            ) || false,
+          data_element_created:
+            response.steps?.some(
+              (step) =>
+                step.name.toLowerCase().includes("data element") &&
+                step.status === "completed"
+            ) || false,
+          rules_created:
+            response.steps?.some(
+              (step) =>
+                step.name.toLowerCase().includes("rule") &&
+                step.status === "completed"
+            ) || false,
         },
-        logs: logs,
+        logs: response.logs || [],
       };
-
       setStatus(newStatus);
 
-      // Add logs for completed steps
-      steps.forEach((step: ImplementationStep) => {
-        if (step && step.name) {
-          if (step.status === "completed" && step.completed_at) {
-            addLog("SUCCESS", `✅ ${step.name} completed`);
-            if (step.result) {
-              // Add detailed results
-              if (step.result.count) {
-                addLog(
-                  "INFO",
-                  `📊 Created ${step.result.count} ${step.name.toLowerCase()}`
-                );
-              }
-              if (step.result.extension_ids) {
-                addLog(
-                  "INFO",
-                  `🔧 Extensions installed: ${Object.keys(
-                    step.result.extension_ids
-                  ).join(", ")}`
-                );
-              }
-            }
-          } else if (step.status === "error" && step.error) {
-            addLog("ERROR", `❌ ${step.name} failed: ${step.error}`);
-            setError(step.error);
-          } else if (step.status === "running") {
-            addLog("INFO", `⏳ ${step.name} in progress...`);
-          } else if (step.status === "building") {
-            addLog("INFO", `🏗️ ${step.name} is building...`);
-          } else if (step.status === "validating") {
-            addLog("INFO", `🔎 ${step.name} is validating...`);
-          }
-        }
-      });
-
-      // If completed, show results and stop monitoring
-      if (status.status === "completed" && progressDetails.results) {
-        addLog("SUCCESS", "🎉 Auto-tag implementation completed successfully!");
-        addLog(
-          "INFO",
-          `📄 Property: ${progressDetails.results.property_name} (${progressDetails.results.property_id})`
-        );
-        addLog(
-          "INFO",
-          `🔧 Extensions: ${progressDetails.results.extensions_count}`
-        );
-        addLog(
-          "INFO",
-          `📊 Data Elements: ${progressDetails.results.data_elements_count}`
-        );
-        addLog(
-          "INFO",
-          `📝 Rules: ${progressDetails.results.rules_count} (including global rule)`
-        );
-        addLog(
-          "INFO",
-          `🌍 Environments: ${progressDetails.results.environments_count}`
-        );
-
-        // Add environment details with report suite info
-        if (progressDetails.results.environment_list) {
-          progressDetails.results.environment_list.forEach((env: any) => {
-            addLog("INFO", `🌐 ${env.stage} environment: ${env.report_suite}`);
-          });
-        }
-
-        if (progressDetails.results.library_url) {
-          addLog(
-            "SUCCESS",
-            `✅ Library ready at: ${progressDetails.results.library_url}`
-          );
-          setEmbedCode(
-            progressDetails.results.head_tag_scripts?.development || ""
-          );
-        }
-
+      // Check if process is completed
+      if (response.status === "completed") {
         setIsCompleted(true);
         setIsMonitoring(false);
-        return;
-      }
-
-      // If failed, show error and stop monitoring
-      if (status.status === "error") {
-        addLog("ERROR", "❌ Auto-tag implementation failed!");
-
-        // If there's an error details field, parse and show it
-        if (status.error_details) {
-          const errorMsg =
-            typeof status.error_details === "string"
-              ? status.error_details
-              : JSON.stringify(status.error_details);
-          addLog("ERROR", `🔍 Error details: ${errorMsg}`);
-          setError(errorMsg);
-        } else {
-          // Generic error message
-          const genericError =
-            "Implementation encountered an error. Please check the logs for details.";
-          addLog("ERROR", `🔍 ${genericError}`);
-          setError(genericError);
-        }
-
-        setIsCompleted(true);
+      } else if (response.status === "error") {
+        setError(response.error || "An error occurred during implementation");
         setIsMonitoring(false);
-        return;
       }
-    } catch (error) {
-      console.error("Error monitoring implementation:", error);
+    } catch (err) {
+      console.error("Error monitoring implementation:", err);
 
-      // Increment retry count and handle retries
+      // Increment retry count
       const newRetryCount = retryCount + 1;
       setRetryCount(newRetryCount);
 
-      if (newRetryCount <= maxRetries) {
-        addLog(
-          "WARNING",
-          `⚠️ Retry ${newRetryCount}/${maxRetries}: Connection issue, retrying...`
-        );
-        // Wait longer between retries
-        await new Promise((resolve) =>
-          setTimeout(resolve, newRetryCount * 2000)
-        );
-      } else {
-        addLog(
-          "ERROR",
-          `❌ Failed to get implementation status after ${maxRetries} retries: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
+      // Calculate backoff time (min 3s, max 30s)
+      const backoffTime = Math.min(3000 * Math.pow(2, newRetryCount), 30000);
+
+      // Set error state after max retries
+      if (newRetryCount >= 5) {
         setError(
-          `Failed to monitor implementation after ${maxRetries} retries. Please refresh the page or contact support.`
+          "Failed to monitor implementation status after multiple attempts"
         );
+        setIsMonitoring(false);
       }
+
+      // Wait for backoff time before next attempt
+      await new Promise((resolve) => setTimeout(resolve, backoffTime));
     } finally {
       setIsMonitoring(false);
     }
   };
 
-  // Start monitoring if we have an implementation ID
+  // Poll for implementation status
   useEffect(() => {
-    // Ensure this only runs on the client side
-    if (typeof window === "undefined") {
-      return;
-    }
+    if (!implementationId || isCompleted || error) return;
 
-    if (implementationId && !isCompleted && !error) {
-      console.log(
-        "🔍 Starting client-side monitoring for implementation:",
-        implementationId
-      );
-      addLog("INFO", `🔍 Monitoring implementation: ${implementationId}`);
-
-      // Start initial monitoring
-      monitorImplementation();
-
-      // Set up polling every 3 seconds
-      const interval = setInterval(() => {
-        if (isCompleted || error) {
-          console.log("🛑 Stopping monitoring interval");
-          clearInterval(interval);
-        } else {
-          monitorImplementation();
-        }
-      }, 3000);
-
-      return () => {
-        console.log("🧹 Cleaning up monitoring interval");
-        clearInterval(interval);
-      };
-    }
+    const pollInterval = setInterval(monitorImplementation, 3000);
+    return () => clearInterval(pollInterval);
   }, [implementationId, isCompleted, error]);
 
   // Initialize the process
@@ -350,12 +217,12 @@ export default function AutoTagProcessPage() {
           addLog("INFO", "🚀 Starting simulated Auto-Tag process...");
 
           // Simulate property creation
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+          await new Promise((resolve) => setTimeout(resolve, 3000));
           addLog("SUCCESS", "✅ Property configuration ready (simulated)");
 
           // Simulate extension creation process
           addLog("INFO", "🔧 Simulating extension creation...");
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+          await new Promise((resolve) => setTimeout(resolve, 3000));
           addLog("SUCCESS", "✅ Adobe Analytics Extension created (simulated)");
           addLog(
             "SUCCESS",
@@ -368,12 +235,12 @@ export default function AutoTagProcessPage() {
 
           // Simulate data elements creation
           addLog("INFO", "📊 Simulating data elements creation...");
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          await new Promise((resolve) => setTimeout(resolve, 3000));
           addLog("SUCCESS", "✅ Data elements created (simulated)");
 
           // Simulate rules creation
           addLog("INFO", "📋 Simulating rules creation...");
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 3000));
           addLog("SUCCESS", "✅ Rules created (simulated)");
 
           // Mark process as completed
@@ -422,11 +289,11 @@ export default function AutoTagProcessPage() {
 
   // Function to render success screen
   const renderSuccessScreen = () => {
-    if (!implementationStatus?.progress_details?.results) return null;
+    if (!implementationStatus?.results) return null;
     const { data_elements_count, rules_count, environment_list } =
-      implementationStatus.progress_details.results;
+      implementationStatus.results;
     const devEnvironment = environment_list?.find(
-      (env: any) => env.stage.toLowerCase() === "development"
+      (env) => env.stage.toLowerCase() === "development"
     );
 
     return (
