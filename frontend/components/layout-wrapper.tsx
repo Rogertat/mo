@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
+import { TipsProvider } from "@/context/tips-context"
 
 interface LayoutWrapperProps {
   children: React.ReactNode
@@ -17,9 +18,11 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   }
 
   return (
-    <SidebarProvider>
-      <AppSidebar />
-      <main className="flex-1">{children}</main>
-    </SidebarProvider>
+    <TipsProvider>
+      <SidebarProvider>
+        <AppSidebar />
+        <main className="flex-1">{children}</main>
+      </SidebarProvider>
+    </TipsProvider>
   )
 }
