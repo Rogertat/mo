@@ -534,40 +534,40 @@ app.add_middleware(
 )
 
 # Startup event
-@app.on_event("startup")
-async def startup_event():
-    try:
-        if database_available:
-            print("🔧 Creating database tables...")
-            create_db_and_tables()
-            print("✅ Database tables created successfully!")
+# @app.on_event("startup")
+# async def startup_event():
+#     try:
+#         if database_available:
+#             print("🔧 Creating database tables...")
+#             create_db_and_tables()
+#             print("✅ Database tables created successfully!")
             
-            if routers_available:
-                print("📊 Initializing sample data...")
-                db = next(get_db())
-                base_routes.init_sample_data(db)
-                print("✅ Sample data initialized successfully!")
+#             if routers_available:
+#                 print("📊 Initializing sample data...")
+#                 db = next(get_db())
+#                 base_routes.init_sample_data(db)
+#                 print("✅ Sample data initialized successfully!")
         
-        # Setup noVNC using Linux commands
-        if platform.system() != "Windows":
-            print("🚀 Setting up noVNC environment using Linux commands...")
-            setup_success = setup_novnc()
-            if setup_success:
-                print("✅ noVNC setup completed successfully with Linux commands")
-            else:
-                print("⚠️ noVNC setup failed, analytics may run in headless mode only")
+#         # Setup noVNC using Linux commands
+#         if platform.system() != "Windows":
+#             print("🚀 Setting up noVNC environment using Linux commands...")
+#             setup_success = setup_novnc()
+#             if setup_success:
+#                 print("✅ noVNC setup completed successfully with Linux commands")
+#             else:
+#                 print("⚠️ noVNC setup failed, analytics may run in headless mode only")
         
-        # Initialize XRapper Analytics Validation
-        if validation_available:
-            print("🔍 XRapper Analytics Validation service initialized")
+#         # Initialize XRapper Analytics Validation
+#         if validation_available:
+#             print("🔍 XRapper Analytics Validation service initialized")
         
-    except Exception as e:
-        print(f"❌ Error during startup: {str(e)}")
+#     except Exception as e:
+#         print(f"❌ Error during startup: {str(e)}")
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    print("🛑 Application shutting down...")
-    cleanup_processes()
+# @app.on_event("shutdown")
+# async def shutdown_event():
+#     print("🛑 Application shutting down...")
+#     cleanup_processes()
 
 # Setup admin if available
 if admin_available:
