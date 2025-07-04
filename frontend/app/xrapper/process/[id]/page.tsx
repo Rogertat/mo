@@ -10,6 +10,7 @@ import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AnalyticsApi, type AnalyticsTestRequest, type AnalyticsJobStatus, type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
+import { ValidationApi } from "@/lib/api/validation-api"
 
 export default function XrapperProcessPage() {
   const params = useParams()
@@ -26,6 +27,7 @@ export default function XrapperProcessPage() {
   const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
   const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
+  const [results, setResults] = useState<any | null>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(false)
   const [showCTAs, setShowCTAs] = useState(false)
   const [liveViewCountdown, setLiveViewCountdown] = useState(0)
@@ -43,17 +45,7 @@ export default function XrapperProcessPage() {
         const fetchedProject = await getProjectById(projectId)
         if (fetchedProject) {
           setProject(fetchedProject)
-          
-          // Check if there's a job_id in session storage for this project
-          const storedJobId = sessionStorage.getItem(`analytics_job_id_${projectId}`)
-          if (storedJobId) {
-            setJobId(storedJobId)
-            // Check status of existing job
-            await checkJobStatus(storedJobId)
-          } else {
-            // Automatically start the analytics process when project loads
-            await startAnalyticsProcess()
-          }
+          await fetchLogsAndResults()
         } else {
           setProjectError("Project not found.")
         }
@@ -64,18 +56,39 @@ export default function XrapperProcessPage() {
         setLoadingProject(false)
       }
     }
-
-    if (projectId) {
-      fetchProject()
-    }
-
-    return () => {
-      // Cleanup on unmount
-      if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
-      if (logsIntervalRef.current) clearInterval(logsIntervalRef.current)
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current)
-    }
+    if (projectId) fetchProject()
   }, [projectId])
+
+  const fetchLogsAndResults = async () => {
+    setIsProcessRunning(true)
+    try {
+      // Fetch logs
+      const logsResponse = await ValidationApi.getLogs()
+      setLogs(logsResponse.logs || [])
+      // Fetch results
+      const resultsResponse = await ValidationApi.getResults()
+      // Map backend response to UI structure
+      const summary = resultsResponse.results?.summary || {}
+      const errors = resultsResponse.results?.errors || {}
+      // Example mapping, adjust as needed based on your backend
+      setResults({
+        status: summary.total_errors === 0 ? 'Validated' : 'Issues Found',
+        totalLogs: logsResponse.total_logs || 0,
+        errorsFound: summary.total_errors || 0,
+        tags: summary.tags || [], // Adjust if your backend uses a different structure
+        domain: summary.domain || project?.domain || '',
+        raw: resultsResponse.results
+      })
+      setIsProcessRunning(false)
+      setShowCTAs(true)
+    } catch (error) {
+      setIsProcessRunning(false)
+      setShowCTAs(false)
+      setResults(null)
+      setLogs([])
+      console.error('Failed to fetch logs/results:', error)
+    }
+  }
 
   const startAnalyticsProcess = async () => {
     try {
@@ -453,7 +466,7 @@ export default function XrapperProcessPage() {
       </div>
 
       {/* Action CTAs */}
-      <div className="flex justify-end space-x-2 mt-4">
+      {/* <div className="flex justify-end space-x-2 mt-4">
         {(showCTAs || !isProcessRunning) && (
           <>
             <Button variant="outline" onClick={handleDownloadData} disabled={!jobResults}>
@@ -470,7 +483,7 @@ export default function XrapperProcessPage() {
             </Button>
           </>
         )}
-      </div>
+      </div> */}
     </div>
   )
 }
