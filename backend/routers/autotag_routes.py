@@ -2420,45 +2420,78 @@ async def get_implementation_status(
     implementation_id: str,
     db: Session = Depends(get_db)
 ):
-    """
-    Retrieves the status of a specific implementation from the database.
-    This provides a reliable way to track progress across multiple server workers.
-    """
-    logger.info(f"🔎 Checking status for implementation ID: {implementation_id}")
-
+    """Get the current status of an implementation"""
     try:
-        # Query the database for the configuration record using the implementation_id
-        config = db.exec(
-            select(AutotagConfigureDB).where(AutotagConfigureDB.implementation_id == implementation_id)
+        # Get the latest configuration with this implementation ID
+        config = db.query(AutotagConfigureDB).filter(
+            AutotagConfigureDB.implementation_id == implementation_id
         ).first()
         
         if not config:
-            logger.warning(f"Implementation ID {implementation_id} not found in the database.")
             raise HTTPException(status_code=404, detail="Implementation not found")
-
-        # The progress details are stored as a JSON string in 'implementation_results'
-        progress_data = {}
-        if config.implementation_results:
+            
+        # Parse implementation results from JSON string
+        try:
+            implementation_results = json.loads(config.implementation_results) if config.implementation_results else {}
+        except (json.JSONDecodeError, TypeError):
+            implementation_results = {}
+            
+        # Extract status information
+        current_step = implementation_results.get("current_step", 0)
+        total_steps = implementation_results.get("total_steps", 0)
+        steps = implementation_results.get("steps", [])
+        status = implementation_results.get("status", "pending")
+        
+        # Calculate progress
+        progress = (current_step / total_steps * 100) if total_steps > 0 else 0
+        
+        # Format steps for frontend
+        formatted_steps = []
+        for step in steps:
+            if step:  # Guard against None values
+                formatted_step = {
+                    "id": step.get("id", str(uuid.uuid4())),
+                    "name": step.get("name", "Unknown Step"),
+                    "description": step.get("description", ""),
+                    "status": step.get("status", "pending"),
+                    "started_at": step.get("started_at"),
+                    "completed_at": step.get("completed_at"),
+                    "result": step.get("result", {}),
+                    "error": step.get("error")
+                }
+                formatted_steps.append(formatted_step)
+        
+        # Get logs from the database
+        logs = []
+        if config.implementation_logs:
             try:
-                progress_data = json.loads(config.implementation_results)
+                logs = json.loads(config.implementation_logs)
             except json.JSONDecodeError:
-                logger.error(f"Failed to decode implementation_results for config {config.id}")
-                # Return the latest status from the main column if JSON is corrupt
-                return {"status": config.auto_tag_status, "error": "Failed to parse progress details"}
-
-        # Combine the main status with the detailed progress
+                logs = []
+        
+        # Prepare response
         response = {
-            "implementation_id": config.implementation_id,
-            "status": config.auto_tag_status,
-            "progress_details": progress_data
+            "implementation_id": implementation_id,
+            "status": status,
+            "progress": progress,
+            "current_step": current_step,
+            "total_steps": total_steps,
+            "steps": formatted_steps,
+            "started_at": config.created_at.isoformat() if config.created_at else None,
+            "completed_at": config.updated_at.isoformat() if status in ["completed", "error"] else None,
+            "error": implementation_results.get("error"),
+            "results": implementation_results.get("results", {}),
+            "logs": logs
         }
-
+        
         return response
-
+        
     except Exception as e:
-        logger.error(f"Error retrieving status for {implementation_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to retrieve implementation status")
-
+        logger.error(f"Error getting implementation status: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error getting implementation status: {str(e)}"
+        )
 
 @router.get("/extension-task-status/{task_id}", response_model=Dict)
 def get_extension_task_status(task_id: str):

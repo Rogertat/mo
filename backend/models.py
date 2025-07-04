@@ -603,6 +603,7 @@ class AutotagConfigureDB(SQLModel, table=True):
     auto_tag_status: str = Field(default="pending")  # pending, running, completed, failed
     implementation_id: Optional[str] = Field(default=None)
     implementation_results: Optional[str] = Field(default=None)  # JSON string
+    implementation_logs: Optional[str] = Field(default="[]")  # JSON string for log entries
     error_details: Optional[str] = Field(default=None)  # JSON string
     adobe_credentials: Optional[str] = Field(default=None)  # JSON string
     library_id: Optional[str] = Field(default=None)
@@ -620,7 +621,7 @@ class AutotagConfigureDB(SQLModel, table=True):
         from_attributes = True
     
     def __repr__(self) -> str:
-        return f"<AutotagConfigureDB(id={self.id}, project_id={self.project_id}, status='{self.auto_tag_status}')>"
+        return f"<AutotagConfigureDB(id={self.id}, project_id={self.project_id}, status={self.auto_tag_status})>"
     
     def __str__(self):
-        return f"Autotag Configure {self.id} for Project {self.project_id}"
+        return f"AutotagConfigure {self.id} for Project {self.project_id}"

@@ -1288,63 +1288,80 @@ async def update_step_status(
     error: Optional[str] = None,
     initial_steps: Optional[List[ImplementationStep]] = None
 ):
-    """
-    Updates the status of an implementation step directly in the database.
-    """
+    """Update the status of a specific implementation step in the database."""
     try:
         config = db.get(AutotagConfigureDB, config_id)
         if not config:
-            logger.error(f"Config ID {config_id} not found in database for status update.")
+            logger.error(f"❌ Configuration {config_id} not found")
             return
 
-        # The progress details are stored as a JSON string in 'implementation_results'
-        progress = {}
-        if config.implementation_results:
-            try:
-                progress = json.loads(config.implementation_results)
-            except json.JSONDecodeError:
-                logger.warning(f"Could not decode implementation_results for config {config.id}. Starting fresh.")
+        # Initialize or parse implementation_results
+        try:
+            implementation_results = json.loads(config.implementation_results) if config.implementation_results else {}
+        except (json.JSONDecodeError, TypeError):
+            implementation_results = {}
         
-        # Initialize progress structure if it's empty or we're explicitly told to
-        if step_index == -1 and initial_steps:
-            progress = {
-                "implementation_id": implementation_id,
-                "status": "pending",
-                "current_step": -1,
-                "total_steps": len(initial_steps),
-                "steps": [step.dict() for step in initial_steps],
-                "results": {}
-            }
+        # If initial_steps provided, initialize the steps array
+        if initial_steps:
+            implementation_results["steps"] = [step.dict() for step in initial_steps]
+            implementation_results["total_steps"] = len(initial_steps)
+            implementation_results["current_step"] = 0
+            implementation_results["status"] = "pending"
+            
+            # Initialize logs array if not exists
+            if not config.implementation_logs:
+                config.implementation_logs = json.dumps([])
         
-        if 0 <= step_index < len(progress["steps"]):
-            step_progress = progress["steps"][step_index]
-            step_progress["status"] = status.value
-            if status == StepStatus.RUNNING:
-                step_progress["started_at"] = datetime.utcnow().isoformat()
-            elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-                step_progress["completed_at"] = datetime.utcnow().isoformat()
-            
-            if result:
-                step_progress["result"] = result
-                # Merge step results into the main results dictionary
-                progress["results"].update(result)
-            if error:
-                step_progress["error"] = error
-
-            progress["current_step"] = step_index
-            progress["status"] = status.value if status == StepStatus.ERROR else "running"
-
-            # Update the main database record
-            config.auto_tag_status = progress["status"]
-            config.implementation_results = json.dumps(progress, default=str)
-            config.updated_at = datetime.utcnow()
-            
-            db.add(config)
-            db.commit()
-            logger.info(f"Updated status for step {step_index} to {status.value} in DB for config {config_id}")
-
+        # Update step status
+        if step_index >= 0 and "steps" in implementation_results:
+            steps = implementation_results["steps"]
+            if step_index < len(steps):
+                step = steps[step_index]
+                step["status"] = status.value
+                
+                if status == StepStatus.RUNNING:
+                    step["started_at"] = datetime.utcnow().isoformat()
+                elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
+                    step["completed_at"] = datetime.utcnow().isoformat()
+                
+                if result:
+                    step["result"] = result
+                if error:
+                    step["error"] = error
+                
+                # Update current step and overall status
+                implementation_results["current_step"] = step_index + 1
+                implementation_results["status"] = status.value
+                
+                # Add log entry
+                log_entry = {
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "level": "ERROR" if error else "INFO",
+                    "message": f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
+                }
+                
+                try:
+                    current_logs = json.loads(config.implementation_logs)
+                    current_logs.append(log_entry)
+                    config.implementation_logs = json.dumps(current_logs)
+                except (json.JSONDecodeError, TypeError):
+                    config.implementation_logs = json.dumps([log_entry])
+        
+        # Convert implementation_results to JSON string before storing
+        config.implementation_results = json.dumps(implementation_results)
+        config.updated_at = datetime.utcnow()
+        
+        # Commit changes
+        db.add(config)
+        db.commit()
+        db.refresh(config)
+        
+        logger.info(f"✅ Updated step {step_index} status to {status.value} for implementation {implementation_id}")
+        
     except Exception as e:
-        logger.error(f"Failed to update database for step {step_index} of config {config_id}: {e}", exc_info=True)
+        logger.error(f"Error updating step status: {str(e)}")
+        db.rollback()
+        raise
 
 
 async def execute_implementation(

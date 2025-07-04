@@ -58,49 +58,58 @@ export interface ExtensionCreateRequest {
 /**
  * Interface for implementation status
  */
-export interface ImplementationStatus {
-  implementation_id: string;
-  status:
-    | "pending"
-    | "running"
-    | "completed"
-    | "error"
-    | "building"
-    | "validating";
-  progress_details: ImplementationProgressDetails;
-  error_details?: any; // Error details when status is "error"
+export interface Log {
+  timestamp: string;
+  level: string;
+  message: string;
 }
 
-/**
- * Interface for the nested progress details
- */
-export interface ImplementationProgressDetails {
-  current_step: number;
-  total_steps: number;
-  steps: ImplementationStep[];
-  started_at: string;
-  completed_at?: string;
-  results?: any;
-}
-
-/**
- * Interface for implementation step
- */
 export interface ImplementationStep {
   id: string;
   name: string;
   description: string;
-  status:
-    | "pending"
-    | "running"
-    | "completed"
-    | "error"
-    | "building"
-    | "validating";
-  started_at?: string;
-  completed_at?: string;
-  result?: any;
-  error?: string;
+  status: "pending" | "running" | "completed" | "error";
+  started_at: string | null;
+  completed_at: string | null;
+  result?: {
+    count?: number;
+    extension_ids?: Record<string, string>;
+    property_id?: string;
+    environments_created?: number;
+    environment_details?: any;
+  };
+  error?: string | null;
+}
+
+export interface ImplementationStatus {
+  implementation_id: string;
+  status: "pending" | "running" | "completed" | "error";
+  progress: number;
+  current_step: number;
+  total_steps: number;
+  steps: ImplementationStep[];
+  started_at: string | null;
+  completed_at: string | null;
+  error?: string | null;
+  results?: {
+    property_name?: string;
+    property_id?: string;
+    extensions_count?: number;
+    data_elements_count?: number;
+    rules_count?: number;
+    environments_count?: number;
+    environment_list?: Array<{
+      stage: string;
+      report_suite: string;
+    }>;
+    library_url?: string;
+    head_tag_scripts?: {
+      development?: string;
+      staging?: string;
+      production?: string;
+    };
+  };
+  logs: Log[];
 }
 
 /**
@@ -181,135 +190,30 @@ export function storeAutotagSessionData(data: any): void {
 export async function getImplementationStatus(
   implementationId: string
 ): Promise<ImplementationStatus> {
-  // Ensure this only runs on the client side
-  if (typeof window === "undefined") {
-    throw new Error(
-      "Implementation status can only be checked on the client side"
-    );
-  }
-
-  const maxRetries = 3;
-  const baseDelay = 2000; // 2 seconds
-  let retryCount = 0;
-
-  const tryGetStatus = async (): Promise<ImplementationStatus> => {
-    try {
-      console.log(
-        `🔍 Checking implementation status for: ${implementationId} (Attempt ${
-          retryCount + 1
-        }/${maxRetries + 1})`
-      );
-      console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
-
-      const url = `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`;
-      console.log(`📡 Making request to: ${url}`);
-
-      const response = await fetch(url, {
+  try {
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`,
+      {
         method: "GET",
         headers: {
-          "Content-Type": "application/json",
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache",
         },
-        signal: controller.signal,
-      });
+      }
+    );
 
-      clearTimeout(timeoutId);
-      console.log(
-        "🔍 Implementation Status Response:",
-        response.status,
-        response.statusText
+    if (!response.ok) {
+      throw new Error(
+        `Failed to get implementation status: ${response.statusText}`
       );
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-
-        // If implementation not found, don't retry
-        if (response.status === 404) {
-          throw new Error(errorData.detail || "Implementation not found");
-        }
-
-        // For other errors, throw with details
-        throw new Error(
-          errorData.detail ||
-            `Failed to get implementation status: ${response.status} ${response.statusText}`
-        );
-      }
-
-      const status: ImplementationStatus = await response.json();
-
-      console.log("📊 Implementation Status:", {
-        id: status.implementation_id,
-        status: status.status,
-        step: `${status.progress_details.current_step}/${status.progress_details.total_steps}`,
-        completed: status.progress_details.completed_at
-          ? new Date(status.progress_details.completed_at).toLocaleString()
-          : "Not completed",
-      });
-
-      // Store implementation status in session storage for recovery
-      if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem(
-          "last_implementation_status",
-          JSON.stringify({
-            ...status,
-            lastUpdated: new Date().toISOString(),
-          })
-        );
-      }
-
-      return status;
-    } catch (error) {
-      console.error("❌ Error getting implementation status:", error);
-
-      // Handle timeout or network errors
-      if (
-        error instanceof Error &&
-        (error.name === "AbortError" ||
-          error.name === "TimeoutError" ||
-          error.message.includes("network") ||
-          error.message.includes("failed to fetch"))
-      ) {
-        if (retryCount < maxRetries) {
-          retryCount++;
-          const delay = baseDelay * retryCount; // Exponential backoff
-          console.log(
-            `⚠️ Request failed, retrying in ${
-              delay / 1000
-            } seconds... (Attempt ${retryCount + 1}/${maxRetries + 1})`
-          );
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          return tryGetStatus();
-        }
-      }
-
-      // For 404 or other errors, try to recover from session storage
-      if (typeof sessionStorage !== "undefined") {
-        const lastStatusStr = sessionStorage.getItem(
-          "last_implementation_status"
-        );
-
-        if (lastStatusStr) {
-          const lastStatus = JSON.parse(lastStatusStr);
-          const lastUpdated = new Date(lastStatus.lastUpdated);
-          const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-
-          // Only use cached status if it's less than 5 minutes old
-          if (lastUpdated > fiveMinutesAgo) {
-            console.log(
-              "📦 Recovered last known status from session storage (less than 5 minutes old)"
-            );
-            return lastStatus;
-          }
-        }
-      }
-
-      throw error;
     }
-  };
 
-  return tryGetStatus();
+    const data = await response.json();
+    return data as ImplementationStatus;
+  } catch (error) {
+    console.error("Error fetching implementation status:", error);
+    throw error;
+  }
 }
 
 /**
