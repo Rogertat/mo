@@ -96,21 +96,37 @@ novnc_processes = []
 vnc_server_running = False
 
 def cleanup_processes():
-    """Enhanced cleanup function using Linux commands"""
-    print("🧹 Cleaning up noVNC processes using Linux commands...")
+    """Enhanced cleanup function using platform-specific commands"""
+    print("🧹 Cleaning up noVNC processes...")
     
-    # Kill processes using Linux commands (same as your bash script)
-    cleanup_commands = [
-        "pkill -f Xvfb",
-        "pkill -f x11vnc",
-        "pkill -f fluxbox", 
-        "pkill -f novnc_proxy",
-        "pkill -f websockify"
-    ]
+    if platform.system() == "Windows":
+        # Windows-specific cleanup using taskkill
+        cleanup_commands = [
+            "taskkill /F /IM Xvfb.exe /T 2>NUL",
+            "taskkill /F /IM x11vnc.exe /T 2>NUL",
+            "taskkill /F /IM fluxbox.exe /T 2>NUL",
+            "taskkill /F /IM novnc_proxy.exe /T 2>NUL",
+            "taskkill /F /IM websockify.exe /T 2>NUL"
+        ]
+    else:
+        # Linux-specific cleanup using pkill
+        cleanup_commands = [
+            "pkill -f Xvfb",
+            "pkill -f x11vnc",
+            "pkill -f fluxbox", 
+            "pkill -f novnc_proxy",
+            "pkill -f websockify"
+        ]
     
     for cmd in cleanup_commands:
         try:
-            result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
+            if platform.system() == "Windows":
+                # Use shell=True for Windows commands
+                result = subprocess.run(cmd, shell=True, check=False, timeout=10, capture_output=True)
+            else:
+                # Use split() for Linux commands
+                result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
+                
             if result.returncode == 0:
                 print(f"✅ Executed: {cmd}")
             else:
@@ -213,8 +229,8 @@ def find_novnc_path():
     return None
 
 def execute_bash_commands():
-    """Execute the Linux commands as provided in your requirements"""
-    print("🚀 Executing Linux commands for noVNC setup...")
+    """Execute platform-specific commands for noVNC setup"""
+    print("🚀 Executing commands for noVNC setup...")
     
     # Get current directory for the script execution
     current_dir = os.getcwd()
@@ -230,109 +246,37 @@ def execute_bash_commands():
         if not os.path.exists(novnc_dir):
             novnc_dir = "/usr/share/novnc"
     
-    # Prepare the bash commands (exactly as you provided)
-    bash_commands = f"""
-# Kill existing processes
-pkill -f Xvfb 2>/dev/null || true
-pkill -f x11vnc 2>/dev/null || true
-pkill -f fluxbox 2>/dev/null || true
-pkill -f novnc_proxy 2>/dev/null || true
-pkill -f websockify 2>/dev/null || true
-
-# Wait for processes to terminate
-sleep 2
-
-# Start Xvfb
-echo "Starting Xvfb..."
-Xvfb :99 -screen 0 1366x768x24 -ac +extension GLX +render -noreset &
-XVFB_PID=$!
-
-# Set display
-export DISPLAY=:99
-
-# Wait for Xvfb to start
-sleep 3
-
-# Verify Xvfb is running
-if xdpyinfo -display :99 >/dev/null 2>&1; then
-    echo "✅ Xvfb started successfully"
-else
-    echo "❌ Xvfb failed to start"
-    exit 1
-fi
-
-# Start window manager
-echo "Starting Fluxbox..."
-fluxbox &
-FLUXBOX_PID=$!
-
-# Wait for window manager
-sleep 2
-
-# Start VNC server
-echo "Starting x11vnc server..."
-x11vnc -display :99 -nopw -forever -shared -xdamage -quiet &
-VNC_PID=$!
-
-# Wait for VNC server
-sleep 3
-
-# Start noVNC proxy if available
-if [ -d "{novnc_dir}" ]; then
-    echo "Starting noVNC proxy..."
-    cd "{novnc_dir}"
-    if [ -f "./utils/novnc_proxy" ]; then
-        ./utils/novnc_proxy --vnc localhost:5900 --listen 6080 &
-        NOVNC_PID=$!
-        echo "✅ noVNC proxy started"
-    elif [ -f "./utils/websockify" ]; then
-        ./utils/websockify 6080 localhost:5900 &
-        NOVNC_PID=$!
-        echo "✅ Websockify started"
-    else
-        echo "⚠️ noVNC proxy not found"
-    fi
-    cd "{current_dir}"
-else
-    echo "⚠️ noVNC directory not found: {novnc_dir}"
-fi
-
-echo "✅ noVNC environment setup completed"
-echo "🖥️ VNC Server: localhost:5900"
-echo "🌐 noVNC Web Interface: http://{SERVER_IP}:6080/vnc.html"
-"""
+    # Platform-specific cleanup
+    if platform.system() == "Windows":
+        cleanup_commands = [
+            "taskkill /F /IM Xvfb.exe /T 2>NUL",
+            "taskkill /F /IM x11vnc.exe /T 2>NUL",
+            "taskkill /F /IM fluxbox.exe /T 2>NUL",
+            "taskkill /F /IM novnc_proxy.exe /T 2>NUL",
+            "taskkill /F /IM websockify.exe /T 2>NUL"
+        ]
+        for cmd in cleanup_commands:
+            try:
+                subprocess.run(cmd, shell=True, check=False)
+            except Exception:
+                pass
+    else:
+        # Linux cleanup
+        cleanup_commands = [
+            "pkill -f Xvfb 2>/dev/null || true",
+            "pkill -f x11vnc 2>/dev/null || true",
+            "pkill -f fluxbox 2>/dev/null || true",
+            "pkill -f novnc_proxy 2>/dev/null || true",
+            "pkill -f websockify 2>/dev/null || true"
+        ]
+        for cmd in cleanup_commands:
+            try:
+                subprocess.run(cmd, shell=True, check=False)
+            except Exception:
+                pass
     
-    try:
-        # Execute the bash commands
-        result = subprocess.run(
-            ["bash", "-c", bash_commands],
-            capture_output=True,
-            text=True,
-            timeout=60
-        )
-        
-        if result.returncode == 0:
-            print("✅ Bash commands executed successfully")
-            print("📋 Output:")
-            if result.stdout:
-                print(result.stdout)
-            return True
-        else:
-            print(f"❌ Bash commands failed with return code: {result.returncode}")
-            print("📋 Output:")
-            if result.stdout:
-                print(result.stdout)
-            if result.stderr:
-                print("❌ Errors:")
-                print(result.stderr)
-            return False
-            
-    except subprocess.TimeoutExpired:
-        print("⚠️ Bash commands timed out")
-        return False
-    except Exception as e:
-        print(f"❌ Failed to execute bash commands: {e}")
-        return False
+    # Wait for processes to terminate
+    time.sleep(2)
 
 def setup_novnc():
     """Enhanced noVNC setup using Linux commands (as requested)"""
