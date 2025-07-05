@@ -1433,16 +1433,68 @@ async def execute_implementation(
         await update_step_status(db, config_id, implementation_id, 5, StepStatus.RUNNING)
         environments_result = await autotag_service.create_environments(access_token, request.credentials, property_id)
         environment_details = autotag_service.generate_environment_details(environments_result, property_id)
-        await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details})
+        await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
-        # Final step: Mark implementation as complete
+        # Extract script data from environments
+        try:
+            head_tag_scripts = {}
+            env_details = {}
+            
+            for env in environments_result:
+                env_data = env.get("data", {})
+                stage = env_data.get("attributes", {}).get("stage", "")
+                env_id = env_data.get("id", "")
+                env_name = env_data.get("attributes", {}).get("name", "")
+                
+                # Extract library URL from links
+                library_url = ""
+                if "links" in env_data and "library_download" in env_data["links"]:
+                    library_url = env_data["links"]["library_download"]
+                
+                # Store environment details
+                env_details[stage] = {
+                    "environment_id": env_id,
+                    "environment_name": env_name,
+                    "library_url": library_url
+                }
+                
+                # Generate head tag script
+                if library_url:
+                    head_tag_scripts[stage] = f'<script src="{library_url}" async></script>'
+            
+            logger.info(f"📋 Script data extracted: {len(head_tag_scripts)} environments with scripts")
+            
+        except Exception as script_error:
+            logger.warning(f"⚠️ Could not extract script data: {str(script_error)}")
+            head_tag_scripts = {}
+            env_details = {}
+
+        # Final step: Mark implementation as complete and store all data
         config = db.get(AutotagConfigureDB, config_id)
         if config:
             config.auto_tag_status = StepStatus.COMPLETED.value
+            config.data_elements_count = len(data_element_results)
+            config.rules_count = len(rules_results)
+            config.extensions_count = len(extension_ids)
+            config.environments_created = len(environments_result)
+            config.environment_details = env_details
+            config.head_tag_scripts = head_tag_scripts
+            config.script_data = {
+                "environments": env_details,
+                "scripts": head_tag_scripts
+            }
+            config.completion_details = {
+                "property_id": property_id,
+                "extension_ids": extension_ids,
+                "data_elements_created": len(data_element_results),
+                "rules_created": len(rules_results),
+                "environments_created": len(environments_result),
+                "implementation_completed_at": datetime.utcnow().isoformat()
+            }
             config.updated_at = datetime.utcnow()
             db.add(config)
             db.commit()
-        logger.info(f"🚀 Implementation {implementation_id} completed successfully.")
+        logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")
         
     except Exception as e:
         logger.error(f"❌ Critical error in implementation {implementation_id}: {e}", exc_info=True)

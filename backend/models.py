@@ -575,6 +575,18 @@ class AutotagDB(SQLModel, table=True):
     rules_created: bool = Field(default=False)
     logs: Optional[str] = Field(default=None)  # JSON string for log entries
     
+    # New fields for script data and implementation statistics
+    environment_id: Optional[str] = Field(default=None, max_length=255)
+    environment_name: Optional[str] = Field(default=None, max_length=255)
+    environment_stage: Optional[str] = Field(default=None, max_length=50)
+    library_url: Optional[str] = Field(default=None)
+    head_tag_script: Optional[str] = Field(default=None)
+    data_elements_count: int = Field(default=0)
+    rules_count: int = Field(default=0)
+    script_async: bool = Field(default=True)
+    implementation_completed_at: Optional[datetime] = Field(default=None)
+    script_extracted: bool = Field(default=False)
+    
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -611,6 +623,17 @@ class AutotagConfigureDB(SQLModel, table=True):
     build_status: str = Field(default="pending")
     deployment_status: str = Field(default="pending")
     library_url: Optional[str] = Field(default=None)
+    
+    # New fields for script data and implementation statistics
+    environment_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    head_tag_scripts: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    data_elements_count: int = Field(default=0)
+    rules_count: int = Field(default=0)
+    extensions_count: int = Field(default=0)
+    environments_created: int = Field(default=0)
+    script_data: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    completion_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
