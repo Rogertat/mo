@@ -502,7 +502,7 @@ except ImportError as e:
     # Define minimal models for compatibility
     class AnalyticsTestRequest(BaseModel):
         base_url: str = "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/"
-        entry_url: str = "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/index.html"
+        entry_url: str = "https://xerabank.xerago.com/"
         headless: Optional[bool] = None
     
     class EnhancedAnalyticsTestRequest(BaseModel):

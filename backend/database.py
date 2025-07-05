@@ -92,8 +92,10 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
             traceback.print_exc()
             raise
 
-# Replace the old get_db with the new retry version
-get_db = get_db_with_retry
+# Create a proper dependency function that doesn't expose parameters
+def get_db():
+    """Get database session with retry mechanism for FastAPI dependency."""
+    yield from get_db_with_retry()
 
 # Function to create all tables
 def create_db_and_tables():
