@@ -2649,7 +2649,7 @@ async def get_autotag_completion_status(
         )
         
     except Exception as e:
-        logger.error(f"❌ Error getting completion status: {str(e)}")
+        logger.error(f"❌ Error getting completion status for autotag_id {autotag_id}: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error getting completion status: {str(e)}")
 
 @router.post("/poll-implementation-status/{implementation_id}", response_model=Dict[str, Any])
@@ -2756,5 +2756,5 @@ async def poll_implementation_status_with_script_extraction(
         return response
         
     except Exception as e:
-        logger.error(f"❌ Error polling implementation status: {str(e)}")
+        logger.error(f"❌ Error polling implementation status for implementation_id {implementation_id}: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error polling status: {str(e)}")
