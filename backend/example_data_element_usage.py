@@ -13,10 +13,13 @@ Based on your cURL examples:
 
 import requests
 import json
+import os
 from typing import List, Dict, Any
 
 # Configuration
-BASE_URL = "http://localhost:8000/api/adobe"
+host = os.getenv('API_HOST', 'localhost')
+port = os.getenv('API_PORT', '8000')
+BASE_URL = f"http://{host}:{port}/api/adobe"
 PROPERTY_ID = "PR36f1d508309b43f685c1b71cea5a22eb"  # From your cURL
 AUTOTAG_CONFIG_ID = 1  # Replace with your actual autotag config ID
 

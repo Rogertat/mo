@@ -21,6 +21,84 @@ export interface AnalyticsProp {
   is_active: boolean;
 }
 
+export interface AnalyticsTestRequest {
+  base_url: string;
+  entry_url: string;
+  headless: boolean;
+}
+
+export interface AnalyticsTestResponse {
+  job_id: string;
+  status: string;
+  headless_mode: boolean;
+  validation_fix_enabled: boolean;
+  gui_mode: boolean;
+  environment: string;
+  message: string;
+  check_status_url: string;
+  get_results_url: string;
+}
+
+export interface AnalyticsJobStatus {
+  status: string;
+  message: string;
+  started_at: string;
+  completed_at: string;
+}
+
+export interface AnalyticsResults {
+  job_id: string;
+  raw_data: {
+    [url: string]: {
+      event_name_tracking: string[];
+      formtype: Array<{
+        Form: string;
+      }>;
+      internal_campaign_clicks: Array<{
+        name: string;
+        category: string;
+        title: string;
+        slot: string;
+        href: string;
+      }>;
+      console_data: Array<{
+        event: string;
+        pageInfo?: {
+          name: string;
+          url: string;
+          applicationStatus: string;
+        };
+        form?: {
+          name: string;
+          category: string;
+          applicationStatus: string;
+        };
+      }>;
+    };
+  };
+  validation_errors: {
+    [url: string]: Array<{
+      issue: string;
+    }>;
+  };
+  summary: {
+    total_pages_tested: number;
+    pages_with_errors: number;
+    total_errors: number;
+    pages_tested: string[];
+    gui_mode_used: boolean;
+    platform: string;
+    config_path_used: string;
+  };
+}
+
+export interface AnalyticsLogs {
+  job_id: string;
+  logs: string[];
+  total_logs: number;
+  last_updated: string;
+}
+
 export class AnalyticsApi {
   // Fetch events
   static async getEvents(): Promise<AnalyticsEvent[]> {
@@ -95,5 +173,30 @@ export class AnalyticsApi {
       console.error("Error fetching props:", error);
       return [];
     }
+  }
+
+  // Start analytics test
+  static async startAnalyticsTest(payload: AnalyticsTestRequest): Promise<AnalyticsTestResponse> {
+    const response = await ApiClient.post<AnalyticsTestResponse>('/api/v1/analytics/test', payload);
+    return response;
+  }
+
+  // Get job status
+  static async getJobStatus(jobId: string): Promise<AnalyticsJobStatus> {
+    const response = await ApiClient.get<AnalyticsJobStatus>(`/api/v1/analytics/status/${jobId}`);
+    return response;
+  }
+
+  // Get job results
+  static async getJobResults(jobId: string): Promise<AnalyticsResults> {
+    const response = await ApiClient.get<AnalyticsResults>(`/api/v1/analytics/results/${jobId}`);
+    return response;
+  }
+
+  // Get job logs
+  static async getJobLogs(jobId: string, limit?: number): Promise<AnalyticsLogs> {
+    const url = `/api/v1/analytics/logs/${jobId}${limit ? `?limit=${limit}` : ''}`;
+    const response = await ApiClient.get<AnalyticsLogs>(url);
+    return response;
   }
 } 

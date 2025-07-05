@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
+import { useTips } from '@/context/tips-context'
+import { TipCard } from '@/components/ui/tip-card'
 
 
 // Removed the hardcoded 'projects' array as it will be fetched dynamically
@@ -39,6 +41,8 @@ import { ProjectPagination } from "@/components/project-pagination"
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
+      return "bg-green-100 text-green-800"
+    case "Completed":
       return "bg-green-100 text-green-800"
     case "In Progress":
       return "bg-blue-100 text-blue-800"
@@ -69,6 +73,7 @@ const getStageColor = (stage: ProjectStage) => {
 export default function XDRPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
+  const { tipsEnabled } = useTips()
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
@@ -105,6 +110,8 @@ export default function XDRPage() {
     fetchData();
   }, []);
 
+  // Tips are now managed by the TipsProvider
+
   // ADD THIS NEW useEffect for auto-refresh
 useEffect(() => {
   const handleVisibilityChange = () => {
@@ -120,10 +127,10 @@ useEffect(() => {
   };
 
 
-  // Listen for project creation broadcasts
+  // Listen for project creation and status updates broadcasts
   const channel = new BroadcastChannel('project-updates');
   channel.onmessage = (event) => {
-    if (event.data.type === 'PROJECT_CREATED') {
+    if (event.data.type === 'PROJECT_CREATED' || event.data.type === 'PROJECT_STATUS_UPDATED') {
       fetchDashboardData();
     }
   };
@@ -236,7 +243,7 @@ const fetchDashboardData = async () => {
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2">
+      <div className="flex items-center justify-between space-y-2 relative">
         <div className="flex items-center space-x-2">
           <h2 className="text-3xl font-bold tracking-tight">XDR Dashboard</h2>
         </div>
@@ -256,6 +263,14 @@ const fetchDashboardData = async () => {
                 <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
+          <TipCard
+            id="xdr-create-project"
+            title="Didn't create a project earlier? You can still do it now."
+            position="top-right"
+            showDontShowAgain={true}
+          >
+            If you missed creating a project earlier, now's the time. Create your XDR project right here and move directly into defining your goals and KPIs.
+          </TipCard>
         </div>
       </div>
 
@@ -304,7 +319,7 @@ const fetchDashboardData = async () => {
       </div>
 
       {/* Projects List */}
-      <div className="space-y-4">
+      <div className="space-y-4 relative">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-2xl font-semibold tracking-tight">XDR Projects</h3>
@@ -478,6 +493,15 @@ const fetchDashboardData = async () => {
             setCurrentPage(1); // Reset to first page on page size change
           }}
         />
+        {/* Floating Step 1 Tip Card */}
+        <TipCard
+          id="xdr-step-1-goals"
+          title="Step 1: Define your goals"
+          position="floating"
+          showDontShowAgain={true}
+        >
+          Define what success looks like! Choose your primary goals, pick relevant KPIs, and select the metrics and dimensions you want to track. This forms the base of your analytics journey.
+        </TipCard>
       </div>
     </div>
   )

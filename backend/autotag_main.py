@@ -18,6 +18,9 @@ import uuid
 import os
 from urllib.parse import quote
 
+from sqlmodel import Session
+from models import AutotagConfigureDB
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -80,8 +83,8 @@ class ImplementationProgress(BaseModel):
     completed_at: Optional[datetime] = None
     results: Dict[str, Any] = {}
 
-# In-memory storage for implementation progress
-implementations: Dict[str, ImplementationProgress] = {}
+# The in-memory storage will be removed as it's the source of the multi-worker issue.
+# implementations: Dict[str, ImplementationProgress] = {}
 
 # ===========================
 # AUTOTAG SERVICE CLASS
@@ -353,7 +356,7 @@ class AutotagService:
             "scope": credentials.scopes
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(auth_url, data=data)
             
             if response.status_code != 200:
@@ -392,7 +395,7 @@ class AutotagService:
         logger.info(f"IMS Org: {credentials.ims_org}")
         logger.info(f"API Key: {credentials.api_key[:10]}...")
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             try:
                 response = await client.post(url, json=payload, headers=headers)
                 
@@ -514,7 +517,7 @@ class AutotagService:
                 }
             }
             
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(url, json=payload, headers=headers)
                 
                 if response.status_code not in [200, 201]:
@@ -537,7 +540,7 @@ class AutotagService:
             "X-Gw-Ims-Org-Id": credentials.ims_org
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(url, headers=headers)
             
             if response.status_code == 200:
@@ -583,7 +586,7 @@ class AutotagService:
             }
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, json=payload, headers=headers)
             
             if response.status_code in [200, 201]:
@@ -627,7 +630,7 @@ class AutotagService:
                 }
             }
             
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(url, json=payload, headers=headers)
                 
                 if response.status_code not in [200, 201]:
@@ -642,6 +645,27 @@ class AutotagService:
                          property_id: str, extension_ids: Dict[str, str],
                          rules: List[Dict[str, Any]], domain: str) -> List[Dict[str, Any]]:
         """Create rules with components including global Page View rule"""
+        
+        # Add a check to ensure the required client-data-layer extension is present
+        # Adobe may return different names for the client data layer extension
+        client_data_layer_names = ['client-data-layer', 'Adobe Client Data Layer', 'Client Data Layer', 'gcoe-adobe-client-data-layer']
+        client_data_layer_key = None
+        
+        for possible_name in client_data_layer_names:
+            if possible_name in extension_ids:
+                client_data_layer_key = possible_name
+                break
+        
+        if not client_data_layer_key:
+            available_extensions = list(extension_ids.keys())
+            logger.error(f"Create Rules failed: No client-data-layer extension found in extension_ids.")
+            logger.error(f"Available extension names: {available_extensions}")
+            logger.error(f"Checked for these possible names: {client_data_layer_names}")
+            raise ValueError(f"Cannot create rules without the 'client-data-layer' extension. Available extensions: {available_extensions}")
+
+        client_data_id = extension_ids[client_data_layer_key]
+        logger.info(f"✅ Found client data layer extension with name: '{client_data_layer_key}' and ID: {client_data_id}")
+        
         rule_url = f"{self.base_url}/properties/{property_id}/rules"
         component_url = f"{self.base_url}/properties/{property_id}/rule_components"
         
@@ -655,9 +679,9 @@ class AutotagService:
         
         created_rules = []
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             # First, create the global Page View rule
-            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids)
+            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key)
             if global_rule:
                 created_rules.append(global_rule)
             
@@ -684,7 +708,7 @@ class AutotagService:
                 rule_id = rule_data["data"]["id"]
                 
                 # Create rule components (event, conditions, actions) with domain
-                await self.create_rule_components(client, component_url, headers, rule, rule_id, extension_ids, domain)
+                await self.create_rule_components(client, component_url, headers, rule, rule_id, extension_ids, domain, client_data_layer_key)
                 
                 created_rules.append(rule_data)
         
@@ -692,7 +716,7 @@ class AutotagService:
     
     async def create_rule_components(self, client: httpx.AsyncClient, url: str, headers: Dict[str, str],
                                    rule: Dict[str, Any], rule_id: str, extension_ids: Dict[str, str],
-                                   domain: str = "demo.xerago.com"):
+                                   domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer"):
         """Create rule components (events, conditions, actions) with proper order"""
         
         # Create event component based on trigger type
@@ -712,7 +736,7 @@ class AutotagService:
                     "relationships": {
                         "extension": {
                             "data": {
-                                "id": extension_ids["client-data-layer"],
+                                "id": extension_ids[client_data_layer_key],
                                 "type": "extensions"
                             }
                         },
@@ -739,7 +763,7 @@ class AutotagService:
                     "relationships": {
                         "extension": {
                             "data": {
-                                "id": extension_ids["client-data-layer"],
+                                "id": extension_ids[client_data_layer_key],
                                 "type": "extensions"
                             }
                         },
@@ -937,7 +961,7 @@ class AutotagService:
     
     async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str, 
                                          component_url: str, headers: Dict[str, str], 
-                                         extension_ids: Dict[str, str]) -> Dict[str, Any]:
+                                         extension_ids: Dict[str, str], client_data_layer_key: str) -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
         
@@ -979,7 +1003,7 @@ class AutotagService:
                 "relationships": {
                     "extension": {
                         "data": {
-                            "id": extension_ids["client-data-layer"],
+                            "id": extension_ids[client_data_layer_key],
                             "type": "extensions"
                         }
                     },
@@ -1099,7 +1123,7 @@ class AutotagService:
             }
         }
         
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             host_response = await client.post(host_url, json=host_payload, headers=headers)
             
             if host_response.status_code not in [200, 201]:
@@ -1251,203 +1275,189 @@ def validate_xdr_structure(xdr_config: Dict[str, Any]) -> List[str]:
     return issues
 
 # ===========================
-# BACKGROUND TASK FUNCTIONS
+# IMPLEMENTATION HELPERS
 # ===========================
 
-async def update_step_status(implementation_id: str, step_index: int, status: StepStatus, result: Any = None, error: str = None):
-    """Update step status"""
-    progress = implementations[implementation_id]
-    progress.current_step = step_index
-    
-    if step_index < len(progress.steps):
-        step = progress.steps[step_index]
-        step.status = status
-        
-        if status == StepStatus.RUNNING:
-            step.started_at = datetime.now()
-        elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-            step.completed_at = datetime.now()
-            if result:
-                step.result = result
-            if error:
-                step.error = error
-
-async def execute_implementation(implementation_id: str, request: ImplementationRequest):
-    """Execute the implementation process with improved error handling"""
-    progress = implementations[implementation_id]
-    progress.status = StepStatus.RUNNING
-    
+async def update_step_status(
+    db: Session,
+    config_id: int,
+    implementation_id: str,
+    step_index: int,
+    status: StepStatus,
+    result: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+    initial_steps: Optional[List[ImplementationStep]] = None
+):
+    """Update the status of a specific implementation step in the database."""
     try:
-        # Log the incoming request data for debugging
-        logger.info(f"Starting implementation {implementation_id}")
-        logger.info(f"XDR config keys: {list(request.xdr_config.keys()) if request.xdr_config else 'None'}")
-        logger.info(f"XDR config sample: {str(request.xdr_config)[:200]}...")
-        
-        # Step 1: Authentication
-        await update_step_status(implementation_id, 0, StepStatus.RUNNING)
-        logger.info("🔑 Starting OAuth authentication...")
-        access_token = await autotag_service.authenticate(request.credentials)
-        logger.info("✅ OAuth authentication successful")
-        await update_step_status(implementation_id, 0, StepStatus.COMPLETED, {"access_token": "***"})
-        
-        # Step 2: Create Property
-        await update_step_status(implementation_id, 1, StepStatus.RUNNING)
-        property_name = autotag_service.generate_property_name(request.xdr_config)
-        logger.info(f"🏗️ Creating property: {property_name}")
-        
-        # Handle nested structure for domain access
-        config_data = autotag_service._get_config_data(request.xdr_config)
-        logger.info(f"Config data keys: {list(config_data.keys()) if config_data else 'None'}")
-        
-        domain = config_data.get("project_domain", "demo.xerago.com")
-        if domain:
-            domain = domain.replace("www.", "")
-        else:
-            domain = "demo.xerago.com"
-        
-        logger.info(f"🌐 Using domain: {domain}")
-        
-        property_result = await autotag_service.create_property(access_token, request.credentials, property_name, domain)
-        property_id = property_result["data"]["id"]
-        logger.info(f"✅ Property created with ID: {property_id}")
-        await update_step_status(implementation_id, 1, StepStatus.COMPLETED, property_result)
-        
-        # Step 3: Create Extensions
-        await update_step_status(implementation_id, 2, StepStatus.RUNNING)
-        logger.info("🔧 Creating extensions...")
-        extensions_result = await autotag_service.create_extensions(access_token, request.credentials, property_id)
-        
-        # Get core extension ID (usually installed by default)
-        logger.info("🔍 Getting core extension...")
-        core_extension = await autotag_service.get_core_extension(access_token, request.credentials, property_id)
-        
-        # Build extension IDs mapping with proper error handling
-        extension_ids = {}
-        
-        # Map created extensions
-        for ext in extensions_result:
-            ext_name = ext["data"]["attributes"]["name"]
-            ext_id = ext["data"]["id"]
-            logger.info(f"✅ Extension created: {ext_name} (ID: {ext_id})")
-            
-            if "adobe-analytics" in ext_name.lower():
-                extension_ids["adobe-analytics"] = ext_id
-            elif "client-data-layer" in ext_name.lower():
-                extension_ids["client-data-layer"] = ext_id
-            elif "common-analytics" in ext_name.lower():
-                extension_ids["common-analytics"] = ext_id
-        
-        # Add core extension ID
-        if core_extension:
-            extension_ids["core"] = core_extension.get("id")
-            logger.info(f"✅ Core extension found: {extension_ids['core']}")
-        
-        # Verify all required extensions are available
-        required_extensions = ["adobe-analytics", "client-data-layer", "core"]
-        missing_extensions = [ext for ext in required_extensions if not extension_ids.get(ext)]
-        
-        if missing_extensions:
-            error_msg = f"Missing required extensions: {missing_extensions}"
-            logger.error(error_msg)
-            await update_step_status(implementation_id, 2, StepStatus.ERROR, error=error_msg)
+        config = db.get(AutotagConfigureDB, config_id)
+        if not config:
+            logger.error(f"❌ Configuration {config_id} not found")
             return
+
+        # Initialize or parse implementation_results
+        try:
+            implementation_results = json.loads(config.implementation_results) if config.implementation_results else {}
+        except (json.JSONDecodeError, TypeError):
+            implementation_results = {}
+        
+        # If initial_steps provided, initialize the steps array
+        if initial_steps:
+            implementation_results["steps"] = [step.dict() for step in initial_steps]
+            implementation_results["total_steps"] = len(initial_steps)
+            implementation_results["current_step"] = 0
+            implementation_results["status"] = "pending"
             
-        logger.info(f"🔧 Extension IDs mapping: {extension_ids}")
-        await update_step_status(implementation_id, 2, StepStatus.COMPLETED, {
-            "extensions": extensions_result,
-            "extension_ids": extension_ids,
-            "count": len(extensions_result)
-        })
+            # Initialize logs array if not exists
+            if not config.implementation_logs:
+                config.implementation_logs = json.dumps([])
         
-        # Step 4: Create Data Elements
-        await update_step_status(implementation_id, 3, StepStatus.RUNNING)
-        logger.info("📊 Extracting data elements from XDR config...")
-        data_elements = autotag_service.extract_data_elements(request.xdr_config)
-        logger.info(f"Found {len(data_elements)} data elements to create")
+        # Update step status
+        if step_index >= 0 and "steps" in implementation_results:
+            steps = implementation_results["steps"]
+            if step_index < len(steps):
+                step = steps[step_index]
+                step["status"] = status.value
+                
+                if status == StepStatus.RUNNING:
+                    step["started_at"] = datetime.utcnow().isoformat()
+                elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
+                    step["completed_at"] = datetime.utcnow().isoformat()
+                
+                if result:
+                    step["result"] = result
+                if error:
+                    step["error"] = error
+                
+                # Update current step and overall status
+                implementation_results["current_step"] = step_index + 1
+                implementation_results["status"] = status.value
+                
+                # Add log entry
+                log_entry = {
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "level": "ERROR" if error else "INFO",
+                    "message": f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
+                }
+                
+                try:
+                    current_logs = json.loads(config.implementation_logs)
+                    current_logs.append(log_entry)
+                    config.implementation_logs = json.dumps(current_logs)
+                except (json.JSONDecodeError, TypeError):
+                    config.implementation_logs = json.dumps([log_entry])
         
-        if not extension_ids.get("client-data-layer"):
-            error_msg = "Client Data Layer extension not found, cannot create data elements"
-            logger.error(error_msg)
-            await update_step_status(implementation_id, 3, StepStatus.ERROR, error=error_msg)
-            return
-            
-        logger.info("🔨 Creating data elements...")
-        data_elements_result = await autotag_service.create_data_elements(
-            access_token, request.credentials, property_id, extension_ids["client-data-layer"], data_elements
-        )
-        logger.info(f"✅ Created {len(data_elements_result)} data elements")
-        await update_step_status(implementation_id, 3, StepStatus.COMPLETED, {
-            "data_elements": data_elements_result,
-            "count": len(data_elements_result)
-        })
+        # Convert implementation_results to JSON string before storing
+        config.implementation_results = json.dumps(implementation_results)
+        config.updated_at = datetime.utcnow()
         
-        # Step 5: Create Rules (including global Page View rule)
-        await update_step_status(implementation_id, 4, StepStatus.RUNNING)
-        logger.info("📋 Extracting rules from XDR config...")
-        rules = autotag_service.extract_rules(request.xdr_config)
+        # Commit changes
+        db.add(config)
+        db.commit()
+        db.refresh(config)
         
-        logger.info(f"🔨 Creating {len(rules)} XDR rules + 1 global rule with extension IDs: {extension_ids}")
-        
-        rules_result = await autotag_service.create_rules(
-            access_token, request.credentials, property_id, extension_ids, rules, domain
-        )
-        logger.info(f"✅ Created {len(rules_result)} rules (including global rule)")
-        await update_step_status(implementation_id, 4, StepStatus.COMPLETED, {
-            "rules": rules_result,
-            "count": len(rules_result),
-            "includes_global_rule": True
-        })
-        
-        # Step 6: Create Environments
-        await update_step_status(implementation_id, 5, StepStatus.RUNNING)
-        logger.info("🌐 Creating environments...")
-        environments_result = await autotag_service.create_environments(access_token, request.credentials, property_id)
-        
-        # Generate environment details including head tag scripts
-        environment_details = autotag_service.generate_environment_details(environments_result, property_id)
-        logger.info(f"✅ Created {len(environments_result)} environments")
-        
-        await update_step_status(implementation_id, 5, StepStatus.COMPLETED, {
-            "environments": environments_result,
-            "count": len(environments_result),
-            "environment_details": environment_details
-        })
-        
-        # Mark as completed
-        progress.status = StepStatus.COMPLETED
-        progress.completed_at = datetime.now()
-        
-        # Handle nested structure for platform access
-        config_data = autotag_service._get_config_data(request.xdr_config)
-        
-        progress.results = {
-            "property_id": property_id,
-            "property_name": property_name,
-            "extensions_count": len(extensions_result),
-            "data_elements_count": len(data_elements_result),
-            "rules_count": len(rules_result),  # This includes the global rule + XDR rules
-            "global_rule_created": True,
-            "xdr_rules_count": len(rules),
-            "environments_count": len(environments_result),
-            "environment_list": environment_details["environments"],
-            "environment_ids": {env["stage"]: env["id"] for env in environment_details["environments"]},
-            "head_tag_scripts": environment_details["head_tag_scripts"],
-            "domain": domain,
-            "platform": config_data.get("project_platform", "web"),
-            "extension_ids": extension_ids
-        }
-        
-        logger.info(f"🎉 Implementation {implementation_id} completed successfully")
+        logger.info(f"✅ Updated step {step_index} status to {status.value} for implementation {implementation_id}")
         
     except Exception as e:
-        logger.error(f"❌ Implementation failed: {str(e)}", exc_info=True)
-        progress.status = StepStatus.ERROR
-        if progress.current_step < len(progress.steps):
-            await update_step_status(implementation_id, progress.current_step, StepStatus.ERROR, error=str(e))
+        logger.error(f"Error updating step status: {str(e)}")
+        db.rollback()
+        raise
 
-# ===========================
-# API ENDPOINTS
-# ===========================
+
+async def execute_implementation(
+    implementation_id: str,
+    request: ImplementationRequest,
+    db: Session,
+    config_id: int
+):
+    """Main execution flow for an implementation request, using the database for state."""
+
+    autotag_service = AutotagService()
+
+    # Define the full sequence of steps for this implementation
+    implementation_steps = [
+        ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+        ImplementationStep(id="property", name="Property Creation", description="Create a new Adobe Launch property for the project."),
+        ImplementationStep(id="extensions", name="Extension Installation", description="Install required Adobe Launch extensions (Analytics, Plugins, Data Layer)."),
+        ImplementationStep(id="data_elements", name="Data Element Creation", description="Create data elements based on the XDR configuration."),
+        ImplementationStep(id="rules", name="Rule Creation", description="Create tracking rules and components from XDR business goals."),
+        ImplementationStep(id="environments", name="Environment Setup", description="Set up development, staging, and production environments."),
+    ]
+
+    try:
+        # Initialize the progress in the database with all step definitions
+        await update_step_status(db, config_id, implementation_id, -1, StepStatus.PENDING, initial_steps=implementation_steps)
+
+        # Step 1: Authentication
+        await update_step_status(db, config_id, implementation_id, 0, StepStatus.RUNNING)
+        access_token = await autotag_service.authenticate(request.credentials)
+        await update_step_status(db, config_id, implementation_id, 0, StepStatus.COMPLETED, {"access_token_retrieved": True})
+
+        # Step 2: Property Creation
+        await update_step_status(db, config_id, implementation_id, 1, StepStatus.RUNNING)
+        property_name = autotag_service.generate_property_name(request.xdr_config)
+        domain = autotag_service._get_config_data(request.xdr_config).get("project_domain", "example.com")
+        property_result = await autotag_service.create_property(access_token, request.credentials, property_name, domain)
+        property_id = property_result["data"]["id"]
+        await update_step_status(db, config_id, implementation_id, 1, StepStatus.COMPLETED, {"property_id": property_id})
+        
+        # Step 3: Extension Creation
+        await update_step_status(db, config_id, implementation_id, 2, StepStatus.RUNNING)
+        extensions_result = await autotag_service.create_extensions(access_token, request.credentials, property_id)
+        extension_ids = {ext['data']['attributes']['name']: ext['data']['id'] for ext in extensions_result}
+        
+        # Debug logging: show what extension names were actually created
+        logger.info(f"🔧 Extensions created with names: {list(extension_ids.keys())}")
+        logger.info(f"🔧 Extension IDs mapping: {extension_ids}")
+        
+        core_extension = await autotag_service.get_core_extension(access_token, request.credentials, property_id)
+        if core_extension:
+            extension_ids['core'] = core_extension['id']
+            
+        await update_step_status(db, config_id, implementation_id, 2, StepStatus.COMPLETED, {"extensions_created": len(extensions_result), "core_found": bool(core_extension), "extension_ids": extension_ids})
+
+        # Step 4: Data Element Creation
+        await update_step_status(db, config_id, implementation_id, 3, StepStatus.RUNNING)
+        data_elements_to_create = autotag_service.extract_data_elements(request.xdr_config)
+        client_data_layer_id = next((ext['data']['id'] for ext in extensions_result if 'client-data-layer' in ext['data']['attributes']['name']), None)
+        data_element_results = await autotag_service.create_data_elements(access_token, request.credentials, property_id, client_data_layer_id, data_elements_to_create)
+        await update_step_status(db, config_id, implementation_id, 3, StepStatus.COMPLETED, {"data_elements_created": len(data_element_results)})
+
+        # Step 5: Rule Creation
+        await update_step_status(db, config_id, implementation_id, 4, StepStatus.RUNNING)
+        rules_to_create = autotag_service.extract_rules(request.xdr_config)
+        rules_results = await autotag_service.create_rules(access_token, request.credentials, property_id, extension_ids, rules_to_create, domain)
+        await update_step_status(db, config_id, implementation_id, 4, StepStatus.COMPLETED, {"rules_created": len(rules_results)})
+        
+        # Step 6: Create Environments
+        await update_step_status(db, config_id, implementation_id, 5, StepStatus.RUNNING)
+        environments_result = await autotag_service.create_environments(access_token, request.credentials, property_id)
+        environment_details = autotag_service.generate_environment_details(environments_result, property_id)
+        await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details})
+
+        # Final step: Mark implementation as complete
+        config = db.get(AutotagConfigureDB, config_id)
+        if config:
+            config.auto_tag_status = StepStatus.COMPLETED.value
+            config.updated_at = datetime.utcnow()
+            db.add(config)
+            db.commit()
+        logger.info(f"🚀 Implementation {implementation_id} completed successfully.")
+        
+    except Exception as e:
+        logger.error(f"❌ Critical error in implementation {implementation_id}: {e}", exc_info=True)
+        # Find the current running step and mark it as error
+        # This part requires getting the current state from DB, which is complex here.
+        # The trigger route should handle final error state updates.
+        # For now, we ensure the error is logged.
+        config = db.get(AutotagConfigureDB, config_id)
+        if config:
+            config.auto_tag_status = StepStatus.ERROR.value
+            config.error_details = json.dumps({"error": str(e)}, default=str)
+            config.updated_at = datetime.utcnow()
+            db.add(config)
+            db.commit()
+
 
 @app.post("/implementations", response_model=Dict[str, str])
 async def start_implementation(request: ImplementationRequest, background_tasks: BackgroundTasks):
@@ -1466,35 +1476,27 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
         ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
         ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
         ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
-        ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
+        ImplementationStep(id="environments", name="Setup Environments", description="Create environments"),
+        ImplementationStep(id="library", name="Create Library", description="Create an Adobe Launch library"),
+        ImplementationStep(id="validate", name="Validate Build", description="Validate that the library build is accessible"),
     ]
     
-    implementations[implementation_id] = ImplementationProgress(
-        implementation_id=implementation_id,
-        status=StepStatus.PENDING,
-        current_step=0,
-        total_steps=len(steps),
-        steps=steps,
-        started_at=datetime.now()
-    )
-    
     # Start background task
-    background_tasks.add_task(execute_implementation, implementation_id, request)
+    background_tasks.add_task(execute_implementation, implementation_id, request, db, config_id)
     
     return {"implementation_id": implementation_id, "status": "started"}
 
 @app.get("/implementations/{implementation_id}", response_model=ImplementationProgress)
 async def get_implementation_progress(implementation_id: str):
     """Get implementation progress"""
-    if implementation_id not in implementations:
-        raise HTTPException(status_code=404, detail="Implementation not found")
-    
-    return implementations[implementation_id]
+    # This endpoint is no longer used as progress is handled by the database
+    raise HTTPException(status_code=404, detail="Implementation progress is no longer available")
 
 @app.get("/implementations")
 async def list_implementations():
     """List all implementations"""
-    return list(implementations.values())
+    # This endpoint is no longer used as implementations are handled by the database
+    raise HTTPException(status_code=404, detail="Implementations are no longer available")
 
 @app.post("/validate-config")
 async def validate_xdr_config(xdr_config: Dict[str, Any]):
@@ -1537,11 +1539,8 @@ async def validate_xdr_config(xdr_config: Dict[str, Any]):
 @app.delete("/implementations/{implementation_id}")
 async def delete_implementation(implementation_id: str):
     """Delete implementation from memory"""
-    if implementation_id not in implementations:
-        raise HTTPException(status_code=404, detail="Implementation not found")
-    
-    del implementations[implementation_id]
-    return {"message": "Implementation deleted successfully"}
+    # This endpoint is no longer used as implementations are handled by the database
+    raise HTTPException(status_code=404, detail="Implementations are no longer available")
 
 @app.post("/preview-implementation")
 async def preview_implementation(xdr_config: Dict[str, Any]):
@@ -1601,12 +1600,8 @@ async def preview_implementation(xdr_config: Dict[str, Any]):
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
-    return {
-        "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
-        "active_implementations": len(implementations),
-        "service": "Adobe Launch Autotag Implementation Service"
-    }
+    # This endpoint is no longer used as implementations are handled by the database
+    raise HTTPException(status_code=404, detail="Implementations are no longer available")
 
 @app.get("/")
 async def root():
@@ -1646,10 +1641,10 @@ async def startup_event():
     logger.info("  POST /preview-implementation - Preview implementation")
     logger.info("  GET /docs - API documentation")
 
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Shutdown event handler"""
-    logger.info("Adobe Launch Autotag Implementation Service shutting down")
+# @app.on_event("shutdown")
+# async def shutdown_event():
+#     """Shutdown event handler"""
+#     logger.info("Adobe Launch Autotag Implementation Service shutting down")
 
 # ===========================
 # EXCEPTION HANDLERS
@@ -1679,62 +1674,18 @@ async def general_exception_handler(request, exc):
 
 if __name__ == "__main__":
     import uvicorn
-    import sys
-    import asyncio
+    import os
     
-    # If 'auto' is passed as an argument, run implementation automatically
-    if len(sys.argv) > 1 and sys.argv[1] == "auto":
-        print("[Auto Mode] Running implementation with config_example.py...")
-        from config_example import SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS
-        
-        # Prepare ImplementationRequest
-        creds = AdobeCredentials(**SAMPLE_CREDENTIALS)
-        req = ImplementationRequest(xdr_config=SAMPLE_XDR_CONFIG, credentials=creds)
-        
-        # Create a unique implementation_id and steps
-        implementation_id = str(uuid.uuid4())
-        steps = [
-            ImplementationStep(id="auth", name="OAuth Authentication", description="Authenticate with Adobe IMS"),
-            ImplementationStep(id="property", name="Create Property", description="Create Adobe Launch property"),
-            ImplementationStep(id="extensions", name="Install Extensions", description="Install required extensions"),
-            ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
-            ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
-            ImplementationStep(id="environments", name="Setup Environments", description="Create environments")
-        ]
-        implementations[implementation_id] = ImplementationProgress(
-            implementation_id=implementation_id,
-            status=StepStatus.PENDING,
-            current_step=0,
-            total_steps=len(steps),
-            steps=steps,
-            started_at=datetime.now()
-        )
-        
-        async def run_auto():
-            await execute_implementation(implementation_id, req)
-            progress = implementations[implementation_id]
-            print("\n[Auto Mode] Implementation Results:")
-            print(json.dumps(progress.results, indent=2, default=str))
-            print("\n[Auto Mode] Step Progress:")
-            for idx, step in enumerate(progress.steps):
-                print(f"Step {idx+1}/{progress.total_steps}: {step.name}")
-                print(f"  Status: {step.status}")
-                print(f"  Started: {step.started_at}")
-                print(f"  Completed: {step.completed_at}")
-                if step.error:
-                    print(f"  Error: {step.error}")
-                print()
-            if progress.status == StepStatus.ERROR:
-                print("[Auto Mode] Error:", progress.steps[progress.current_step].error)
-            else:
-                print("[Auto Mode] Implementation completed successfully.")
-        
-        asyncio.run(run_auto())
-    else:
-        uvicorn.run(
-            app, 
-            host="0.0.0.0", 
-            port=8000,
-            log_level="info",
-            access_log=True
-        )
+    # Get port from environment variable
+    PORT = int(os.getenv('PORT', '8000'))
+    
+    print("🚀 Starting Auto-Tag Implementation Service...")
+    print(f"🌐 Server: http://localhost:{PORT}")
+    print("📚 API Docs: http://localhost:8000/docs")
+    
+    uvicorn.run(
+        "autotag_main:app", 
+        host="0.0.0.0", 
+        port=PORT,
+        log_level="debug"
+    )

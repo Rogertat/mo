@@ -46,6 +46,8 @@ import Link from "next/link"
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ProjectsApi } from '@/lib/api/projects-api'
 import { ProjectPagination } from "@/components/project-pagination";
+import { useTips } from '@/context/tips-context'
+import { TipCard } from '@/components/ui/tip-card'
 
 interface Project {
   id: number
@@ -133,7 +135,6 @@ export default function Dashboard() {
   const [detailsError, setDetailsError] = useState<string | null>(null)
 
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
-  const [showTipsCard, setShowTipsCard] = useState(false)
   const [hasShownWelcome, setHasShownWelcome] = useState(false)
 
   const [dashboardCounts, setDashboardCounts] = useState({
@@ -218,9 +219,11 @@ export default function Dashboard() {
     }
   }
 
+  const { enableTips } = useTips()
+
   const handleGetStarted = () => {
     setIsWelcomeModalOpen(false);
-    setShowTipsCard(true);
+    enableTips();
     localStorage.setItem('xelera:welcome_shown', 'true');
   }
 
@@ -337,23 +340,17 @@ const handleConfirmDelete = () => {
                 <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
-          {showTipsCard && (
-            <Card className="absolute top-full right-0 mt-2 w-72 z-10 shadow-lg">
-              {" "}
-              {/* Positioned the card */}
-              <CardHeader className="pb-2 flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Set Up Your First Project</CardTitle>
-                <Button variant="ghost" size="icon" onClick={() => setShowTipsCard(false)} className="h-6 w-6">
-                  <X className="h-4 w-4" />
-                  <span className="sr-only">Close tips</span>
-                </Button>
-              </CardHeader>
-              <CardContent className="text-sm text-muted-foreground">
-                Define your project's name, industry, platform (Web/Mobile), environment, and analytics tool (GA4,
-                Adobe, or Matomo). This is the foundation for all automation workflows.
-              </CardContent>
-            </Card>
-          )}
+          <TipCard
+            id="dashboard-create-project"
+            title="Create your first or next project with ease"
+            position="top-right"
+            showDontShowAgain={true}
+          >
+            <ul className="space-y-2">
+              <li>Whether this is your first time or you're setting up a new site, begin by entering a project name, selecting the platform you use, and connecting your domain.</li>
+              <li>Once saved, your project will appear at the top of the list below, ready for integration, tracking, and validation.</li>
+            </ul>
+          </TipCard>
         </div>
       </div>
 
@@ -867,7 +864,7 @@ const handleConfirmDelete = () => {
               Welcome to Xelera
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
-              Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
+            Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
             </DialogDescription>
           </DialogHeader>
           
@@ -882,11 +879,9 @@ const handleConfirmDelete = () => {
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">Step 1: XDR</h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Define your Goals and KPIs, then download the XDR spec file.
+                Define your Goals and KPIs, then download the XDR spec file.
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  Once done, proceed to Step 2.
-                </p>
+                
               </div>
             </div>
 
@@ -900,11 +895,10 @@ const handleConfirmDelete = () => {
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">Step 2: Auto-Tag</h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Configure and generate tags automatically. Integrate them into your website using the provided code.
+                  Configure and generate tags automatically. <br/>
+                  Integrate them into your website using the provided code.
                 </p>
-                <p className="text-sm text-muted-foreground">
-                  Once done, proceed to Step 3.
-                </p>
+                
               </div>
             </div>
 
@@ -918,10 +912,8 @@ const handleConfirmDelete = () => {
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">Step 3: Run Xrapper</h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Validate your implementation with automated tag checks.
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Monitor real-time results, fix any issues, and finalize your setup.
+                Validate your implementation with automated tag checks. <br/>
+                Monitor real-time results, fix any issues, and finalize your setup.
                 </p>
               </div>
             </div>
@@ -930,6 +922,9 @@ const handleConfirmDelete = () => {
           <DialogFooter>
             <Button onClick={handleGetStarted}>
               Get Started
+            </Button>
+            <Button onClick={handleGetStarted}>
+            Don't Show Message Again
             </Button>
           </DialogFooter>
         </DialogContent>

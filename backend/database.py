@@ -14,15 +14,19 @@ warnings.filterwarnings("ignore", message="error reading bcrypt version")
 
 # MySQL Configuration - Single database setup
 MYSQL_CONFIG = {
-     'host': os.getenv('DB_HOST'),
-     'user': os.getenv('DB_USER'),
-     'password': os.getenv('DB_PASSWORD'),  # Update this with your actual MySQL password
-     'database': os.getenv('DB_NAME'),
-     'port': os.getenv('DB_PORT')
+     'host': os.getenv('DB_HOST', 'localhost'),
+     'user': os.getenv('DB_USER', 'root'),
+     'password': os.getenv('DB_PASSWORD', ''),  # Update this with your actual MySQL password
+     'database': os.getenv('DB_NAME', 'acc_xdr'),
+     'port': os.getenv('DB_PORT', '3306')
 }
 
 def create_connection_string():
     """Create a properly formatted MySQL connection string."""
+    # Check if we should use SQLite for development
+    if os.getenv('USE_SQLITE', 'false').lower() == 'true':
+        return "sqlite:///./projects.db"
+    
     # URL encode the password to handle special characters safely
     encoded_password = urllib.parse.quote_plus(MYSQL_CONFIG['password']) if MYSQL_CONFIG['password'] else ''
     
@@ -38,10 +42,6 @@ def create_connection_string():
 # Create the connection string
 SQLALCHEMY_DATABASE_URL = create_connection_string()
 
-# Debug: Print the connection string (hide password)
-debug_url = SQLALCHEMY_DATABASE_URL.replace(MYSQL_CONFIG['password'], '****') if MYSQL_CONFIG['password'] else SQLALCHEMY_DATABASE_URL
-print(f"🔗 Database URL: {debug_url}")
-
 # Create engine with proper configuration
 try:
     engine = create_engine(
@@ -56,8 +56,8 @@ try:
             "connect_timeout": 30,  # Connection timeout increased
             "charset": "utf8mb4",   # Support full UTF-8
             "read_timeout": 60,     # Read timeout in seconds
-            "write_timeout": 60,    # Write timeout in seconds
-        }
+            "write_timeout": 60,    # Write timeout in seconds,
+        } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
     )
     print("✅ Database engine created successfully")
 except Exception as e:
@@ -92,79 +92,77 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
             traceback.print_exc()
             raise
 
-# Replace the old get_db with the new retry version
-get_db = get_db_with_retry
+# Create a proper dependency function that doesn't expose parameters
+def get_db():
+    """Get database session with retry mechanism for FastAPI dependency."""
+    yield from get_db_with_retry()
 
 # Function to create all tables
 def create_db_and_tables():
     """
-    Create all database tables with error handling.
-    This function now dynamically imports all models from the `models` module
-    to ensure SQLModel's metadata is aware of all tables.
+    Enhanced database table creation with comprehensive error handling.
+    Includes timing for each step to diagnose performance issues.
     """
     try:
-        print("🔧 Testing database connection...")
+        print("🔧 Initializing Database Setup...")
+        start_time = time.time()
         
-        # Test the connection first
+        # Detailed connection information logging
+        print(f"📡 Connecting to: {MYSQL_CONFIG['host']}:{MYSQL_CONFIG['port']}")
+        print(f"👤 User: {MYSQL_CONFIG['user']}")
+        print(f"💾 Database: {MYSQL_CONFIG['database']}")
+        
+        # Test connection first
+        conn_test_start = time.time()
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-            print("✅ Database connection test successful!")
+            print(f"✅ Database server connection successful! (Took {time.time() - conn_test_start:.2f}s)")
         
-        # Dynamically import all models from the models module
-        # This ensures that all classes inheriting from SQLModel are registered
-        print("🔍 Importing all database models...")
-        import models  # Import the module
-        for name in dir(models):
-            obj = getattr(models, name)
-            if isinstance(obj, type) and issubclass(obj, SQLModel) and hasattr(obj, '__tablename__'):
-                print(f"  - Found model: {name}")
-
-        print("🏗️  Creating database tables...")
+        # Dynamically import and create tables
+        import_models_start = time.time()
+        print("🔍 Importing database models...")
+        import models
+        print(f"✅ Database models imported. (Took {time.time() - import_models_start:.2f}s)")
         
-        # Debug: Show which tables SQLModel knows about
-        table_names = sorted([table.name for table in SQLModel.metadata.tables.values()])
-        print(f"📊 SQLModel is aware of {len(table_names)} tables: {', '.join(table_names)}")
-        
+        create_tables_start = time.time()
+        print("🏗️ Creating database tables...")
         SQLModel.metadata.create_all(engine)
-        print("✅ All tables created successfully!")
+        print(f"✅ All tables created successfully! (Took {time.time() - create_tables_start:.2f}s)")
         
-        # Verify tables were created
+        # Verify table creation
+        verify_tables_start = time.time()
         with engine.connect() as connection:
             result = connection.execute(text("SHOW TABLES"))
             tables = sorted([row[0] for row in result.fetchall()])
-            print(f"📋 Found {len(tables)} tables in database: {', '.join(tables)}")
             
-            # Specifically check for autotag table
-            if 'autotag' in tables:
-                print("✅ Autotag table created successfully!")
-            else:
-                print("⚠️  Autotag table NOT found in database.")
-                print("   Registered SQLModel tables:", table_names)
+            print(f"📊 Database tables created: {len(tables)}")
+            print("Tables found:", ", ".join(tables))
+            print(f"✅ Table verification completed. (Took {time.time() - verify_tables_start:.2f}s)")
         
+        end_time = time.time()
+        print(f"✅ Database initialization completed successfully in {end_time - start_time:.2f} seconds!")
         return True
-        
+    
     except Exception as e:
-        print(f"❌ Error creating tables: {str(e)}")
-        print("📋 Full stack trace:")
-        traceback.print_exc()
+        print(f"❌ Database Initialization Error: {e}")
         
-        # Provide specific error messages
-        error_str = str(e)
-        if "2003" in error_str:
-            print("🔧 Connection refused - Is MySQL server running?")
-            print("   • Start MySQL service")
-            print("   • Check host and port settings")
-            print("   • Verify firewall settings")
-        elif "1045" in error_str:
-            print("🔧 Access denied - Check credentials:")
-            print(f"   • Host: {MYSQL_CONFIG['host']}")
-            print(f"   • Port: {MYSQL_CONFIG['port']}")
-            print(f"   • User: {MYSQL_CONFIG['user']}")
-            print(f"   • Database: {MYSQL_CONFIG['database']}")
-        elif "1049" in error_str:
-            print(f"🔧 Database '{MYSQL_CONFIG['database']}' doesn't exist")
-            print("   • Create the database first:")
-            print(f"   • CREATE DATABASE {MYSQL_CONFIG['database']};")
+        error_str = str(e).lower()
+        if "connection refused" in error_str:
+            print("🔧 Connection Refused Troubleshooting:")
+            print("   • Ensure MySQL server is running")
+            print("   • Check firewall settings")
+            print("   • Verify MySQL service is started")
+        
+        elif "access denied" in error_str:
+            print("🔐 Access Denied Troubleshooting:")
+            print(f"   • Verify credentials for user: {MYSQL_CONFIG['user']}")
+            print("   • Check MySQL user permissions")
+            print("   • Ensure correct password")
+        
+        elif "unknown database" in error_str:
+            print("💾 Database Not Found Troubleshooting:")
+            print(f"   • Create database: {MYSQL_CONFIG['database']}")
+            print("   • Run: CREATE DATABASE acc_xdr;")
         
         raise
 

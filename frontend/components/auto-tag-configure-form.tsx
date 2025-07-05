@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getProjectById, type Project } from "@/app/actions";
+import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
   CardContent,
@@ -17,6 +17,8 @@ import { Save, ArrowRight, Database, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
 import { API_CONFIG } from "@/lib/api-config";
+import { useTips } from '@/context/tips-context'
+import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
   updateConfigDirect, 
@@ -76,6 +78,9 @@ const generatePropertyName = (domain: string, platform: string): string => {
   return `01|${cleanDomain}|${platform}`;
 };
 
+// Default scope for Adobe API
+const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -109,6 +114,8 @@ export function AutoTagConfigureForm({
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
+
+  // Tips are now managed by the TipsProvider
 
   // Initialize form and clean up old data
   useEffect(() => {
@@ -275,6 +282,17 @@ export function AutoTagConfigureForm({
 
       console.log('✅ Session data stored:', autotagSessionData);
 
+      // Update project status to indicate Auto-Tag configuration is complete
+      try {
+        const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 100 });
+        if (!statusResult.success) {
+          console.warn("⚠️ Project status update failed:", statusResult.message);
+        }
+      } catch (statusError) {
+        console.warn("⚠️ Project status update failed:", statusError);
+        // Continue with the process even if status update fails
+      }
+
       toast({
         title: "Configuration Stored",
         description: "All form data stored in session. No API calls made.",
@@ -309,7 +327,30 @@ export function AutoTagConfigureForm({
 
   // Clear session data
   const clearSessionData = () => {
-    clearAutotagSessionData();
+    // Clear all autotag session data
+    const autotagKeys = [
+      'autotag_complete_session_data',
+      'autotag_property_id',
+      'autotag_report_suite_dev',
+      'autotag_report_suite_staging',
+      'autotag_report_suite_prod',
+      'autotag_project_id',
+      'autotag_config_id',
+      'autotag_access_token',
+      'autotag_client_id',
+      'autotag_organization_id',
+      'autotag_company_id',
+      'autotag_step1_clientId',
+      'autotag_step1_clientSecret',
+      'autotag_step1_scope',
+      'autotag_step1_organizationId',
+      'autotag_step1_companyId',
+      'autotag_property_name',
+      'autotag_step1_token'
+    ];
+    
+    autotagKeys.forEach(key => sessionStorage.removeItem(key));
+    
     toast({
       title: "Session Data Cleared",
       description: "All autotag session data has been cleared",
@@ -603,13 +644,14 @@ export function AutoTagConfigureForm({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto">
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
+    <div className="relative">
+      <div className="w-full max-w-5xl mx-auto">
+        {loading ? (
+          <div className="flex items-center justify-center h-64">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900"></div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-6">
           {/* Project Summary */}
           {project && (
             <Card>
@@ -910,6 +952,17 @@ export function AutoTagConfigureForm({
 
         </form>
       )}
+      </div>
+      
+      {/* Floating Step 2 Tip Card */}
+      <TipCard
+        id="autotag-step-2-integration"
+        title="Step 2: Set up integration & tagging"
+        position="floating"
+        showDontShowAgain={true}
+      >
+        Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
+      </TipCard>
     </div>
   );
 }

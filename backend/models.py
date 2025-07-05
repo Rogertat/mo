@@ -68,6 +68,11 @@ class ProjectDB(SQLModel, table=True):
     project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     is_active: bool = Field(default=True)
     
+    # New JSON columns for xrapper
+    xdr_excel_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    datalayer_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    
+    
     # Relationships
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
@@ -598,8 +603,14 @@ class AutotagConfigureDB(SQLModel, table=True):
     auto_tag_status: str = Field(default="pending")  # pending, running, completed, failed
     implementation_id: Optional[str] = Field(default=None)
     implementation_results: Optional[str] = Field(default=None)  # JSON string
+    implementation_logs: Optional[str] = Field(default="[]")  # JSON string for log entries
     error_details: Optional[str] = Field(default=None)  # JSON string
     adobe_credentials: Optional[str] = Field(default=None)  # JSON string
+    library_id: Optional[str] = Field(default=None)
+    build_id: Optional[str] = Field(default=None)
+    build_status: str = Field(default="pending")
+    deployment_status: str = Field(default="pending")
+    library_url: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -610,7 +621,7 @@ class AutotagConfigureDB(SQLModel, table=True):
         from_attributes = True
     
     def __repr__(self) -> str:
-        return f"<AutotagConfigureDB(id={self.id}, project_id={self.project_id}, status='{self.auto_tag_status}')>"
+        return f"<AutotagConfigureDB(id={self.id}, project_id={self.project_id}, status={self.auto_tag_status})>"
     
     def __str__(self):
-        return f"Autotag Configure {self.id} for Project {self.project_id}"
+        return f"AutotagConfigure {self.id} for Project {self.project_id}"
