@@ -621,6 +621,18 @@ class AutotagBase(BaseModel):
     analytics_extension_id: Optional[str] = None
     plugins_extension_id: Optional[str] = None
     datalayer_extension_id: Optional[str] = None
+    
+    # New fields for script data and implementation statistics
+    environment_id: Optional[str] = None
+    environment_name: Optional[str] = None
+    environment_stage: Optional[str] = None
+    library_url: Optional[str] = None
+    head_tag_script: Optional[str] = None
+    data_elements_count: Optional[int] = 0
+    rules_count: Optional[int] = 0
+    script_async: Optional[bool] = True
+    implementation_completed_at: Optional[datetime] = None
+    script_extracted: Optional[bool] = False
 
 class AutotagCreate(AutotagBase):
     pass
@@ -643,6 +655,18 @@ class AutotagUpdate(BaseModel):
     analytics_extension_id: Optional[str] = None
     plugins_extension_id: Optional[str] = None
     datalayer_extension_id: Optional[str] = None
+    
+    # New fields for script data and implementation statistics
+    environment_id: Optional[str] = None
+    environment_name: Optional[str] = None
+    environment_stage: Optional[str] = None
+    library_url: Optional[str] = None
+    head_tag_script: Optional[str] = None
+    data_elements_count: Optional[int] = None
+    rules_count: Optional[int] = None
+    script_async: Optional[bool] = None
+    implementation_completed_at: Optional[datetime] = None
+    script_extracted: Optional[bool] = None
 
 class Autotag(AutotagBase):
     id: int
@@ -689,6 +713,51 @@ class XrapperUpdateRequest(BaseModel):
                 }
             }
         }
+
+# Auto-tag completion and script management schemas
+class AutotagCompletionResponse(BaseModel):
+    """Response model for autotag completion status"""
+    id: int
+    status: str
+    environment_id: Optional[str] = None
+    environment_name: Optional[str] = None
+    environment_stage: Optional[str] = None
+    library_url: Optional[str] = None
+    head_tag_script: Optional[str] = None
+    data_elements_count: int = 0
+    rules_count: int = 0
+    script_async: bool = True
+    implementation_completed_at: Optional[datetime] = None
+    script_extracted: bool = False
+    
+    class Config:
+        from_attributes = True
+        schema_extra = {
+            "example": {
+                "id": 1,
+                "status": "completed",
+                "environment_id": "EN8e58983700f644e19bea25be6545ec55",
+                "environment_name": "Development",
+                "environment_stage": "development",
+                "library_url": "https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js",
+                "head_tag_script": '<script src="https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js" async></script>',
+                "data_elements_count": 100,
+                "rules_count": 50,
+                "script_async": True,
+                "implementation_completed_at": "2024-01-15T10:30:00Z",
+                "script_extracted": True
+            }
+        }
+
+class AutotagScriptResponse(BaseModel):
+    """Response model for autotag script data"""
+    environment_details: Optional[Dict] = None
+    head_tag_scripts: Optional[Dict] = None
+    script_data: Optional[Dict] = None
+    completion_details: Optional[Dict] = None
+    
+    class Config:
+        from_attributes = True
 
 class XrapperUpdateResponse(BaseModel):
     status: str = Field(..., description="Response status")

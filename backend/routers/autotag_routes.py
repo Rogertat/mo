@@ -3,7 +3,7 @@ from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db
 from models import AutotagDB, ProjectDB, AutotagConfigureDB
-from schemas import AutotagCreate, AutotagUpdate, Autotag
+from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
 from pydantic import BaseModel, Field
@@ -2508,3 +2508,253 @@ def get_extension_task_status(task_id: str):
         }
     else:
         raise HTTPException(status_code=404, detail="Task not found")
+
+# ===========================
+# NEW SCRIPT EXTRACTION AND COMPLETION ENDPOINTS
+# ===========================
+
+@router.post("/extract-script-data/{autotag_id}", response_model=Dict[str, Any])
+async def extract_and_store_script_data(
+    autotag_id: int,
+    environment_data: Dict[str, Any] = Body(..., 
+        examples={
+            "default": {
+                "summary": "Adobe environment response",
+                "value": {
+                    "environments": [
+                        {
+                            "data": {
+                                "id": "EN8e58983700f644e19bea25be6545ec55",
+                                "attributes": {
+                                    "name": "Development",
+                                    "stage": "development"
+                                },
+                                "links": {
+                                    "library_download": "https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js"
+                                }
+                            }
+                        }
+                    ],
+                    "data_elements_count": 100,
+                    "rules_count": 50,
+                    "extensions_count": 3
+                }
+            }
+        }
+    ),
+    db: Session = Depends(get_db)
+):
+    """Extract and store script data from Adobe environment response"""
+    try:
+        # Get autotag configuration
+        autotag = db.get(AutotagDB, autotag_id)
+        if not autotag:
+            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        
+        # Extract environment data from the response
+        environments = environment_data.get("environments", [])
+        if not environments:
+            raise HTTPException(status_code=400, detail="No environment data found")
+        
+        # Use the first environment (usually development)
+        primary_env = environments[0]["data"]
+        env_id = primary_env["id"]
+        env_name = primary_env["attributes"]["name"]
+        env_stage = primary_env["attributes"]["stage"]
+        
+        # Extract library URL
+        library_url = ""
+        if "links" in primary_env and "library_download" in primary_env["links"]:
+            library_url = primary_env["links"]["library_download"]
+        elif autotag.property_id:
+            # Fallback: construct URL from property ID
+            library_url = f"https://assets.adobedtm.com/{autotag.property_id}/build/{env_stage}/libraries/{env_id}.min.js"
+        
+        # Generate head tag script
+        script_async = environment_data.get("script_async", True)
+        async_attr = " async" if script_async else ""
+        head_tag_script = f'<script src="{library_url}"{async_attr}></script>'
+        
+        # Update autotag with extracted data
+        autotag.environment_id = env_id
+        autotag.environment_name = env_name
+        autotag.environment_stage = env_stage
+        autotag.library_url = library_url
+        autotag.head_tag_script = head_tag_script
+        autotag.script_async = script_async
+        autotag.script_extracted = True
+        
+        # Update implementation statistics if provided
+        if "data_elements_count" in environment_data:
+            autotag.data_elements_count = environment_data["data_elements_count"]
+        if "rules_count" in environment_data:
+            autotag.rules_count = environment_data["rules_count"]
+        
+        # Mark implementation as completed
+        if autotag.status == "running":
+            autotag.status = "completed"
+            autotag.implementation_completed_at = datetime.utcnow()
+        
+        autotag.updated_at = datetime.utcnow()
+        
+        # Commit changes
+        db.add(autotag)
+        db.commit()
+        db.refresh(autotag)
+        
+        logger.info(f"✅ Script data extracted and stored for autotag {autotag_id}")
+        
+        return {
+            "success": True,
+            "message": "Script data extracted and stored successfully",
+            "autotag_id": autotag_id,
+            "environment_id": env_id,
+            "library_url": library_url,
+            "head_tag_script": head_tag_script,
+            "data_elements_count": autotag.data_elements_count,
+            "rules_count": autotag.rules_count
+        }
+        
+    except Exception as e:
+        logger.error(f"❌ Error extracting script data: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error extracting script data: {str(e)}")
+
+@router.get("/completion-status/{autotag_id}", response_model=AutotagCompletionResponse)
+async def get_autotag_completion_status(
+    autotag_id: int,
+    db: Session = Depends(get_db)
+):
+    """Get autotag completion status with script data for the completion page"""
+    try:
+        # Get autotag configuration
+        autotag = db.get(AutotagDB, autotag_id)
+        if not autotag:
+            raise HTTPException(status_code=404, detail="Autotag configuration not found")
+        
+        # Return completion status
+        return AutotagCompletionResponse(
+            id=autotag.id,
+            status=autotag.status,
+            environment_id=autotag.environment_id,
+            environment_name=autotag.environment_name,
+            environment_stage=autotag.environment_stage,
+            library_url=autotag.library_url,
+            head_tag_script=autotag.head_tag_script,
+            data_elements_count=autotag.data_elements_count,
+            rules_count=autotag.rules_count,
+            script_async=autotag.script_async,
+            implementation_completed_at=autotag.implementation_completed_at,
+            script_extracted=autotag.script_extracted
+        )
+        
+    except Exception as e:
+        logger.error(f"❌ Error getting completion status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting completion status: {str(e)}")
+
+@router.post("/poll-implementation-status/{implementation_id}", response_model=Dict[str, Any])
+async def poll_implementation_status_with_script_extraction(
+    implementation_id: str,
+    db: Session = Depends(get_db)
+):
+    """Poll implementation status and extract script data when completed"""
+    try:
+        # Get implementation from autotag_configure table
+        statement = select(AutotagConfigureDB).where(AutotagConfigureDB.implementation_id == implementation_id)
+        result = db.exec(statement)
+        config = result.first()
+        
+        if not config:
+            raise HTTPException(status_code=404, detail="Implementation not found")
+        
+        # Parse implementation results
+        implementation_results = {}
+        if config.implementation_results:
+            try:
+                implementation_results = json.loads(config.implementation_results)
+            except (json.JSONDecodeError, TypeError):
+                implementation_results = {}
+        
+        status = implementation_results.get("status", config.auto_tag_status)
+        
+        # If completed and script not extracted yet, try to extract script data
+        if status == "completed" and not config.script_data:
+            try:
+                # Look for environment data in implementation results
+                steps = implementation_results.get("steps", [])
+                environment_step = None
+                
+                for step in steps:
+                    if step.get("id") == "create_environments" and step.get("result"):
+                        environment_step = step["result"]
+                        break
+                
+                if environment_step and "environments" in environment_step:
+                    # Extract script data from environment step
+                    environments = environment_step["environments"]
+                    if environments:
+                        env_details = {}
+                        head_tag_scripts = {}
+                        
+                        for env in environments:
+                            env_data = env.get("data", {})
+                            env_id = env_data.get("id", "")
+                            env_stage = env_data.get("attributes", {}).get("stage", "")
+                            env_name = env_data.get("attributes", {}).get("name", "")
+                            
+                            # Extract library URL
+                            library_url = ""
+                            if "links" in env_data and "library_download" in env_data["links"]:
+                                library_url = env_data["links"]["library_download"]
+                            
+                            env_details[env_stage] = {
+                                "environment_id": env_id,
+                                "environment_name": env_name,
+                                "library_url": library_url
+                            }
+                            
+                            # Generate head tag script
+                            if library_url:
+                                head_tag_scripts[env_stage] = f'<script src="{library_url}" async></script>'
+                        
+                        # Update config with extracted script data
+                        config.environment_details = env_details
+                        config.head_tag_scripts = head_tag_scripts
+                        config.script_data = {
+                            "environments": env_details,
+                            "scripts": head_tag_scripts
+                        }
+                        
+                        db.add(config)
+                        db.commit()
+                        db.refresh(config)
+                        
+                        logger.info(f"✅ Script data extracted for implementation {implementation_id}")
+                        
+            except Exception as extract_error:
+                logger.warning(f"⚠️ Could not extract script data: {str(extract_error)}")
+        
+        # Prepare response
+        response = {
+            "implementation_id": implementation_id,
+            "status": status,
+            "current_step": implementation_results.get("current_step", 0),
+            "total_steps": implementation_results.get("total_steps", 0),
+            "data_elements_count": config.data_elements_count,
+            "rules_count": config.rules_count,
+            "extensions_count": config.extensions_count,
+            "script_extracted": bool(config.script_data),
+            "environment_details": config.environment_details,
+            "head_tag_scripts": config.head_tag_scripts,
+            "completion_details": config.completion_details
+        }
+        
+        # Add steps if available
+        if "steps" in implementation_results:
+            response["steps"] = implementation_results["steps"]
+        
+        return response
+        
+    except Exception as e:
+        logger.error(f"❌ Error polling implementation status: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error polling status: {str(e)}")
