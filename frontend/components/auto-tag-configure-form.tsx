@@ -893,7 +893,7 @@ export function AutoTagConfigureForm({
                 <Button 
                   type="button" 
                   onClick={handleNextStep}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !clientId.trim() || !clientSecret.trim() || !scope.trim()}
                 >
                   {isSubmitting ? "Authenticating..." : "Next"}
                   <ArrowRight className="w-4 h-4 ml-2" />
@@ -905,7 +905,7 @@ export function AutoTagConfigureForm({
                       type="button" 
                       variant="outline"
                       onClick={handleSaveConfiguration}
-                      disabled={isSavingConfig}
+                      disabled={isSavingConfig || !organizationId.trim() || !companyId.trim() || !propertyName.trim() || !reportSuiteName1.trim() || !reportSuiteName2.trim() || !reportSuiteName3.trim()}
                     >
                       {isSavingConfig ? "Saving..." : "Save Configuration"}
                       <Database className="w-4 h-4 ml-2" />
