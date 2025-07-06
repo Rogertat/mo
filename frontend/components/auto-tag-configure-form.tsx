@@ -667,7 +667,7 @@ export function AutoTagConfigureForm({
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Website Domain</p>
-                    <p className="font-medium">{project.domain || "Not specified"}</p>
+                    <p className="font-medium break-all whitespace-normal">{project.domain || "Not specified"}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Analytics Tool</p>
