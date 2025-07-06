@@ -1,38 +1,160 @@
-// API configuration and base URL
-const getBaseUrl = (): string => {
-  // Always prioritize the environment variable
-  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
-  
-  if (envApiUrl) {
-    return envApiUrl;
-  }
-  
-  // Get port from environment variable or default to 8000
-  const apiPort = process.env.NEXT_PUBLIC_API_PORT || '8000';
-  
-  // Only run fallback detection on client side
-  if (typeof window === 'undefined') {
-    // Server-side: return default fallback
-    return process.env.NEXT_PUBLIC_API_URL || `http://localhost:${apiPort}/api`;
-  }
-  
-  // Client-side fallback: detect from current hostname
-  const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  
-  if (isLocalhost) {
-    return process.env.NEXT_PUBLIC_API_URL || `http://localhost:${apiPort}/api`;
-  } else {
-    // Production fallback: same server, configured port
-    return `${window.location.protocol}//${window.location.hostname}:${apiPort}/api`;
+// API configuration and base URL with environment-specific settings
+type Environment = 'local' | 'development' | 'test' | 'production';
+
+interface EnvironmentConfig {
+  apiUrl: string;
+  pythonApiUrl: string;
+  name: string;
+}
+
+// Environment-specific API endpoints
+const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
+  local: {
+    apiUrl: 'http://localhost:8000/api',
+    pythonApiUrl: 'http://localhost:8000',
+    name: 'Local Development'
+  },
+  development: {
+    apiUrl: 'https://devxelera-api.xerago.com/api',
+    pythonApiUrl: 'https://devxelera-api.xerago.com',
+    name: 'Development'
+  },
+  test: {
+    apiUrl: 'https://testxelera-api.xerago.com/api',
+    pythonApiUrl: 'https://testxelera-api.xerago.com',
+    name: 'Test'
+  },
+  production: {
+    apiUrl: 'https://xelera-api.xerago.com/api',
+    pythonApiUrl: 'https://xelera-api.xerago.com',
+    name: 'Production'
   }
 };
 
-export const API_CONFIG = {
+// Auto-detect environment based on hostname and environment variables
+const detectEnvironment = (): Environment => {
+  // First check explicit environment variable
+  const envVar = process.env.NEXT_PUBLIC_APP_ENVIRONMENT?.toLowerCase();
+  if (envVar && envVar in ENVIRONMENT_CONFIGS) {
+    console.log(`🏷️ Environment detected from NEXT_PUBLIC_APP_ENVIRONMENT: ${envVar}`);
+    return envVar as Environment;
+  }
+
+  // If running on client side, detect from hostname
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname.toLowerCase();
+    
+    console.log(`🌐 Detecting environment from hostname: ${hostname}`);
+    
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return 'local';
+    } else if (hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
+      return 'development';
+    } else if (hostname.includes('testxelera') || hostname.includes('test-xelera')) {
+      return 'test';
+    } else if (hostname.includes('xelera') && !hostname.includes('dev') && !hostname.includes('test')) {
+      return 'production';
+    }
+  }
+
+  // Default fallback to local for development
+  return 'local';
+};
+
+// Get environment configuration with safe fallbacks
+const getEnvironmentConfig = (): EnvironmentConfig => {
+  const environment = detectEnvironment();
+  const config = ENVIRONMENT_CONFIGS[environment];
+  
+  if (typeof window !== 'undefined') {
+    console.log(`🔧 Using ${config.name} environment configuration`);
+    console.log(`📡 API URL: ${config.apiUrl}`);
+    console.log(`🐍 Python API URL: ${config.pythonApiUrl}`);
+  }
+  
+  return config;
+};
+
+// Get base URL with environment-specific overrides and SSR safety
+const getBaseUrl = (): string => {
+  // Always prioritize explicit environment variable
+  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (envApiUrl) {
+    if (typeof window !== 'undefined') {
+      console.log(`🔧 Using explicit API URL from environment: ${envApiUrl}`);
+    }
+    return envApiUrl;
+  }
+  
+  // For server-side rendering, default to local development
+  if (typeof window === 'undefined') {
+    return 'http://localhost:8000/api';
+  }
+  
+  // Use environment-specific configuration for client-side
+  const config = getEnvironmentConfig();
+  return config.apiUrl;
+};
+
+// Get Python API URL with environment-specific overrides and SSR safety
+const getPythonApiUrl = (): string => {
+  // Always prioritize explicit environment variable
+  const envPythonApiUrl = process.env.NEXT_PUBLIC_PYTHON_API_URL;
+  if (envPythonApiUrl) {
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Using explicit Python API URL from environment: ${envPythonApiUrl}`);
+    }
+    return envPythonApiUrl;
+  }
+  
+  // For server-side rendering, default to local development
+  if (typeof window === 'undefined') {
+    return 'http://localhost:8000';
+  }
+  
+  // Use environment-specific configuration for client-side
+  const config = getEnvironmentConfig();
+  return config.pythonApiUrl;
+};
+
+// Create a function to get API config to avoid SSR issues
+const getApiConfig = () => ({
   BASE_URL: getBaseUrl(),
+  PYTHON_API_URL: getPythonApiUrl(),
+  ENVIRONMENT: detectEnvironment(),
   TIMEOUT: 10000,
   HEADERS: {
     'Content-Type': 'application/json',
   }
+});
+
+// Export API_CONFIG as a getter to ensure it's always fresh
+export const API_CONFIG = typeof window !== 'undefined' ? getApiConfig() : {
+  BASE_URL: 'http://localhost:8000/api',
+  PYTHON_API_URL: 'http://localhost:8000',
+  ENVIRONMENT: 'local' as Environment,
+  TIMEOUT: 10000,
+  HEADERS: {
+    'Content-Type': 'application/json',
+  }
+};
+
+// Export environment info for debugging
+export const getEnvironmentInfo = () => {
+  const environment = detectEnvironment();
+  const config = ENVIRONMENT_CONFIGS[environment];
+  
+  return {
+    environment,
+    config,
+    detectedFrom: typeof window !== 'undefined' ? 'hostname' : 'server-side',
+    hostname: typeof window !== 'undefined' ? window.location.hostname : 'N/A',
+    envVars: {
+      NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'not set',
+      NEXT_PUBLIC_PYTHON_API_URL: process.env.NEXT_PUBLIC_PYTHON_API_URL || 'not set',
+      NEXT_PUBLIC_APP_ENVIRONMENT: process.env.NEXT_PUBLIC_APP_ENVIRONMENT || 'not set'
+    }
+  };
 };
 
 // API response types
@@ -68,7 +190,7 @@ export class ApiClient {
     
     const url = `${API_CONFIG.BASE_URL}${endpoint}`;
     
-    console.log(`🌐 Making API request to: ${url}`);
+    console.log(`🌐 Making API request to: ${url} (${API_CONFIG.ENVIRONMENT} environment)`);
     
     const config: RequestInit = {
       headers: {
