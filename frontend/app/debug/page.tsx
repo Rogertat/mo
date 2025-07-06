@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { API_CONFIG } from "@/lib/api-config";
+import EnvironmentDebug from '@/components/environment-debug';
 
 export default function DebugPage() {
   const [sessionData, setSessionData] = useState<Record<string, any>>({});
@@ -127,7 +128,64 @@ export default function DebugPage() {
 
   return (
     <div className="container mx-auto py-8 space-y-6">
-      <h1 className="text-3xl font-bold mb-6">Debug Page</h1>
+      <div className="space-y-2">
+        <h1 className="text-3xl font-bold">🔧 Debug & Troubleshooting</h1>
+        <p className="text-muted-foreground">
+          Use this page to debug environment configuration and API connectivity issues.
+        </p>
+      </div>
+      
+      <EnvironmentDebug />
+      
+      <div className="bg-muted/50 border rounded-lg p-6 space-y-4">
+        <h2 className="text-xl font-semibold">💡 Quick Troubleshooting Guide</h2>
+        
+        <div className="space-y-4 text-sm">
+          <div>
+            <h3 className="font-medium text-base mb-2">🚨 "Python Validation Service Unavailable" Error</h3>
+            <ol className="list-decimal list-inside space-y-1 ml-4">
+              <li>Check that the backend server is running (see Environment Debug above)</li>
+              <li>Verify the correct API URLs are configured for your environment</li>
+              <li>For local development: run <code className="bg-muted px-1 rounded">cd backend && python start_backend.py</code></li>
+              <li>Check browser console for detailed error messages</li>
+            </ol>
+          </div>
+          
+          <div>
+            <h3 className="font-medium text-base mb-2">🌐 Environment Configuration</h3>
+            <ul className="list-disc list-inside space-y-1 ml-4">
+              <li><strong>Local:</strong> Copy <code className="bg-muted px-1 rounded">frontend/env.example</code> to <code className="bg-muted px-1 rounded">.env.local</code></li>
+              <li><strong>Development:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=development</code></li>
+              <li><strong>Test:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=test</code></li>
+              <li><strong>Production:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=production</code></li>
+            </ul>
+          </div>
+          
+          <div>
+            <h3 className="font-medium text-base mb-2">🔧 Backend Server Commands</h3>
+            <div className="space-y-2">
+              <div>
+                <span className="font-medium">Start server:</span>
+                <code className="ml-2 bg-muted px-2 py-1 rounded text-xs">python start_backend.py</code>
+              </div>
+              <div>
+                <span className="font-medium">Check configuration:</span>
+                <code className="ml-2 bg-muted px-2 py-1 rounded text-xs">python start_backend.py --check-only</code>
+              </div>
+              <div>
+                <span className="font-medium">Custom port:</span>
+                <code className="ml-2 bg-muted px-2 py-1 rounded text-xs">python start_backend.py --port 8001</code>
+              </div>
+            </div>
+          </div>
+          
+          <div>
+            <h3 className="font-medium text-base mb-2">🧪 Test All Environments</h3>
+            <p>Run the environment test script from the project root:</p>
+            <code className="block bg-muted px-3 py-2 rounded mt-2">node test-environments.js</code>
+          </div>
+        </div>
+      </div>
       
       <Card className="w-full">
         <CardHeader>
