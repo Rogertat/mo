@@ -1,0 +1,87 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { getEnvironmentInfo } from '@/lib/api-config';
+
+interface ApiConfig {
+  baseUrl: string;
+  pythonApiUrl: string;
+  environment: string;
+  isReady: boolean;
+}
+
+export function useApiConfig(): ApiConfig {
+  const [config, setConfig] = useState<ApiConfig>({
+    baseUrl: 'http://localhost:8000/api',
+    pythonApiUrl: 'http://localhost:8000',
+    environment: 'local',
+    isReady: false
+  });
+
+  useEffect(() => {
+    // Only run on client side
+    if (typeof window !== 'undefined') {
+      try {
+        const envInfo = getEnvironmentInfo();
+        
+        setConfig({
+          baseUrl: envInfo.config.apiUrl,
+          pythonApiUrl: envInfo.config.pythonApiUrl,
+          environment: envInfo.environment,
+          isReady: true
+        });
+        
+        console.log('🔧 API Config loaded:', {
+          baseUrl: envInfo.config.apiUrl,
+          pythonApiUrl: envInfo.config.pythonApiUrl,
+          environment: envInfo.environment
+        });
+      } catch (error) {
+        console.error('❌ Failed to load API config:', error);
+        // Keep default localhost config
+        setConfig(prev => ({ ...prev, isReady: true }));
+      }
+    }
+  }, []);
+
+  return config;
+}
+
+export function useValidationApi() {
+  const config = useApiConfig();
+  
+  const testConnection = async (): Promise<boolean> => {
+    if (!config.isReady) {
+      console.warn('⚠️ API config not ready yet');
+      return false;
+    }
+    
+    try {
+      console.log(`🔗 Testing connection to: ${config.pythonApiUrl}/api/validation/health`);
+      
+      const response = await fetch(`${config.pythonApiUrl}/api/validation/health`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        console.log('✅ Validation service connection successful:', data);
+        return true;
+      } else {
+        console.error('❌ Validation service connection failed:', response.status, response.statusText);
+        return false;
+      }
+    } catch (error) {
+      console.error('❌ Validation service connection error:', error);
+      return false;
+    }
+  };
+  
+  return {
+    ...config,
+    testConnection
+  };
+} 
