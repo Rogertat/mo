@@ -291,7 +291,7 @@ class AutotagService:
                             
                             # Create event key based on metric name for data layer events
                             if trigger_type.lower() == 'pageload':
-                                event_key = "Form Load"  # Fixed eventKey for page load rules
+                                event_key = event_name  # Use event_name for page load rules
                             else:
                                 event_key = metric_name.replace(" ", "")  # e.g., "FormStarted"
                             
@@ -681,7 +681,7 @@ class AutotagService:
         
         async with httpx.AsyncClient(timeout=60.0) as client:
             # First, create the global Page View rule
-            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key)
+            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key, "Global Page Load")
             if global_rule:
                 created_rules.append(global_rule)
             
@@ -726,11 +726,11 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": "Library Loaded (Page Top)",
+                        "name": rule["event_name"], # Use dynamic event_name for page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
-                            "eventKey": "Form Load"  # Based on your Postman collection
+                            "eventKey": rule["event_name"] # Use dynamic event_name for page load rules
                         })
                     },
                     "relationships": {
@@ -753,7 +753,7 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": f"{rule['metric_name']}",
+                        "name": rule["event_name"], # Use dynamic event_name for non-page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
@@ -812,53 +812,72 @@ class AutotagService:
                 logger.error(f"Failed to create domain condition for rule {rule['name']}: {condition_response.text}")
                 return
 
-        # Create action component
-        # Check if 'common-analytics-plugins' is available, fallback to 'adobe-analytics' if not.
-        # This handles cases where different analytics extensions might be used.
-        analytics_extension_key = None
-        common_analytics_names = ['common-analytics-plugins', 'common-analytics', 'Adobe Analytics', 'adobe-analytics']
-        for possible_name in common_analytics_names:
-            if possible_name in extension_ids:
-                analytics_extension_key = possible_name
-                break
+        # Create set variables action with proper eVars mapping
+        evar_settings = {}
         
-        if not analytics_extension_key:
-            logger.error(f"No suitable analytics extension found for rule {rule['name']}. Available extensions: {list(extension_ids.keys())}")
-            raise ValueError("No suitable analytics extension found for rule components")
-
-        analytics_extension_id = extension_ids[analytics_extension_key]
-        logger.info(f"Using analytics extension '{analytics_extension_key}' with ID: {analytics_extension_id}")
-
-        action_payload = {
+        # Map associated eVars for this rule
+        if rule.get("associated_evars"):
+            evars_list = []
+            
+            for evar_info in rule["associated_evars"]:
+                # Create data element reference for eVar using the simple dimension name
+                # Assuming data_layer_path is available and is a list of strings
+                dl_path = evar_info["data_layer_path"][0] if evar_info.get("data_layer_path") and isinstance(evar_info["data_layer_path"], list) else ""
+                
+                # Use %{data_element_name}% format for value
+                # Assuming evar_info["dimension_name"] is the data element name without prefix/scope
+                # The data element name from extract_data_elements is something like "01|Global|FormName"
+                # Need to use the "simple_name" if available, or generate it consistently.
+                # In extract_data_elements, I added "simple_name" for this purpose.
+                
+                # Find the corresponding data element's actual name to reference it correctly
+                # This assumes data elements are already created and their names are consistent.
+                
+                # For now, let's use the simple_name as the Postman collection uses something like %Form Name%
+                # The format is %{Data Element Name}% in Adobe Launch
+                # The data element will be created with the generated name like "01|Global|FormName"
+                # So we need to map back to the simplified name here for the reference in rule.
+                
+                # Re-evaluating based on Postman: "value":\"%Form Loadings%\"
+                # This suggests the value is a direct reference to a data element by its name.
+                # In `extract_data_elements`, I have `simple_name` for this.
+                
+                # Check if `simple_name` exists in `evar_info`. If not, try to derive from `dimension_name`
+                data_element_reference_name = evar_info.get("simple_name", evar_info.get("dimension_name", "").replace(" ", ""))
+                
+                if data_element_reference_name:
+                    evars_list.append({
+                        "name": evar_info["name"], # e.g., "eVar1"  -- FIX: Changed from evar_info["evar_name"]
+                        "type": "value",
+                        "value": f"%{data_element_reference_name}%" # e.g., "%FormName%"
+                    })
+            
+            if evars_list:
+                evar_settings["eVars"] = evars_list
+        
+        # Add events - use the specific event from the rule
+        if rule.get("event_name"):
+            evar_settings["events"] = [{"name": rule["event_name"]}]
+        
+        # Add page name for page load rules
+        if rule["trigger_type"] == "pageload":
+            evar_settings["pageName"] = f"{rule['metric_name']} Page"
+        
+        # Action payload for set variables action
+        set_vars_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::track", # Generic track action
-                    "name": f"Send {rule['event_name']}",
+                    "delegate_descriptor_id": "adobe-analytics::actions::set-variables", # Changed from track
+                    "name": f"Set Variables for {rule['name']}", # More descriptive name
+                    "order": 0,
                     "settings": json.dumps({
-                        "tracker": "_satellite.get</script>TrackerForRegisteredLibraryIds(['ADOBE_ANALYTICS'])",
-                        "data": {
-                            "variables": [
-                                {
-                                    "key": "vars",
-                                    "value": {
-                                        "eVar1": "test"
-                                    }
-                                },
-                                {
-                                    "key": "events",
-                                    "value": [
-                                        rule['event_name'] # Use the event name from the rule
-                                    ]
-                                }
-                            ]
-                        },
-                        "type": "track"
+                        "trackerProperties": evar_settings
                     })
                 },
                 "relationships": {
                     "extension": {
                         "data": {
-                            "id": analytics_extension_id,
+                            "id": extension_ids["adobe-analytics"],
                             "type": "extensions"
                         }
                     },
@@ -869,59 +888,107 @@ class AutotagService:
                 "type": "rule_components"
             }
         }
-
-        action_response = await client.post(url, json=action_payload, headers=headers)
-        if action_response.status_code not in [200, 201]:
-            logger.error(f"Failed to create action component for rule {rule['name']}: {action_response.text}")
-            return
         
-        # Add set variables action if dimensions are present
-        if rule["dimensions"]:
-            variables_to_set = []
-            for dim in rule["dimensions"]:
-                # Map evar_name to eVar key and datalayer_path to value
-                if "evar_name" in dim and "data_layer_path" in dim and dim["data_layer_path"]:
-                    # Assuming first path is the relevant one for now
-                    # This might need more complex logic based on how data_layer_path is structured
-                    dl_path = dim["data_layer_path"][0] if isinstance(dim["data_layer_path"], list) and dim["data_layer_path"] else ""
-                    variables_to_set.append({"key": dim["evar_name"], "value": f"%{{_satellite.getVar('{dl_path}')}}%"})
-                elif "evar_name" in dim:
-                    variables_to_set.append({"key": dim["evar_name"], "value": ""})
-
-            if variables_to_set:
-                set_variables_payload = {
-                    "data": {
-                        "attributes": {
-                            "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
-                            "name": f"Set Variables for {rule['name']}",
-                            "settings": json.dumps({
-                                "variables": variables_to_set
-                            })
-                        },
-                        "relationships": {
-                            "extension": {
-                                "data": {
-                                    "id": analytics_extension_id,
-                                    "type": "extensions"
-                                }
-                            },
-                            "rules": {
-                                "data": [{"id": rule_id, "type": "rules"}]
+        set_vars_response = await client.post(url, json=set_vars_payload, headers=headers)
+        if set_vars_response.status_code not in [200, 201]:
+            logger.error(f"Failed to create set variables action for rule {rule['name']}: {set_vars_response.text}")
+        
+        # For page load rules: Create append to list action (order 1)
+        if rule["trigger_type"] == "pageload":
+            append_list_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "common-analytics-plugins::actions::initialize-apl",
+                        "name": "appendtolist",
+                        "order": 1,
+                        "settings": json.dumps({})
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["common-analytics-plugins"],
+                                "type": "extensions"
                             }
                         },
-                        "type": "rule_components"
-                    }
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
                 }
-                set_variables_response = await client.post(url, json=set_variables_payload, headers=headers)
-                if set_variables_response.status_code not in [200, 201]:
-                    logger.error(f"Failed to create set variables action for rule {rule['name']}: {set_variables_response.text}")
-                    return
-
+            }
+            
+            append_response = await client.post(url, json=append_list_payload, headers=headers)
+            if append_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create append to list action for rule {rule['name']}: {append_response.text}")
+        
+        # For non-page load rules: Create send beacon and clear variables actions
+        if rule["trigger_type"] != "pageload":
+            # Create send beacon action (order 1 for non-page load)
+            beacon_settings = {"type": rule["beacon_type"]}
+            beacon_settings.update(rule.get("link_settings", {}))
+            
+            beacon_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                        "name": "send-beacon",
+                        "order": 1,
+                        "settings": json.dumps(beacon_settings)
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["adobe-analytics"],
+                                "type": "extensions"
+                            }
+                        },
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
+                }
+            }
+            
+            beacon_response = await client.post(url, json=beacon_payload, headers=headers)
+            if beacon_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create send beacon action for rule {rule['name']}: {beacon_response.text}")
+            
+            # Create clear variables action (order 2 for non-page load)
+            clear_vars_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                        "name": "clear-variables",
+                        "order": 2,
+                        "settings": json.dumps({})
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["adobe-analytics"],
+                                "type": "extensions"
+                            }
+                        },
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
+                }
+            }
+            
+            clear_response = await client.post(url, json=clear_vars_payload, headers=headers)
+            if clear_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create clear variables action for rule {rule['name']}: {clear_response.text}")
+        
         logger.info(f"Successfully created all components for rule: {rule['name']}")
     
     async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str, 
                                          component_url: str, headers: Dict[str, str], 
-                                         extension_ids: Dict[str, str], client_data_layer_key: str) -> Dict[str, Any]:
+                                         extension_ids: Dict[str, str], client_data_layer_key: str,
+                                         global_page_event_name: str = "Global Page Load") -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
         
@@ -953,11 +1020,11 @@ class AutotagService:
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                    "name": "Library Loaded (Page Top)",
+                    "name": global_page_event_name, # Use dynamic event name
                     "settings": json.dumps({
                         "scope": "all",
                         "method": "specificEvent",
-                        "eventKey": "Page Load"
+                        "eventKey": global_page_event_name # Use dynamic event key
                     })
                 },
                 "relationships": {
@@ -1481,6 +1548,15 @@ async def execute_implementation(
             db.add(config)
             db.commit()
 
+        # Verify all required extensions are available
+        required_extensions = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        missing_extensions = [ext for ext in required_extensions if not extension_ids.get(ext)]
+
+        if missing_extensions:
+            logger.error(f"❌ Missing required extensions: {', '.join(missing_extensions)}")
+            logger.error("Please ensure all required extensions are installed and configured correctly.")
+            logger.error("This is a critical error and the implementation cannot proceed.")
+            raise HTTPException(status_code=500, detail=f"Missing required extensions: {', '.join(missing_extensions)}")
 
 @app.post("/implementations", response_model=Dict[str, str])
 async def start_implementation(request: ImplementationRequest, background_tasks: BackgroundTasks):
