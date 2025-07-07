@@ -355,7 +355,7 @@ const handleConfirmDelete = () => {
       </div>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Websites</CardTitle>
@@ -381,15 +381,6 @@ const handleConfirmDelete = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_goals}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Tag Integrations</CardTitle>
-            <Tag className="w-7 h-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">8</div>
           </CardContent>
         </Card>
       </div>
@@ -545,8 +536,8 @@ const handleConfirmDelete = () => {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-2">
-                      <Button variant="ghost" size="sm" onClick={() => handleViewProject(project.id)}>
-                        <Eye className="mr-2 h-4 w-4" />
+                      <Button variant="ghost" className="hover:bg-blue-200 hover:text-blue-900" size="sm" onClick={() => handleViewProject(project.id)}>
+                        {/* <Eye className="mr-2 h-4 w-4" /> */}
                         View
                       </Button>
                       {/* <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
@@ -819,15 +810,11 @@ const handleConfirmDelete = () => {
                     </Link> */}
                   </>
                 )}
-                {selectedProject.stage === "Auto-Tag" && (
+                {selectedProject.stage === "Auto-Tag" && selectedProject.status !== "Completed" && (
                   <>
                     <Button variant="outline">
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit
-                    </Button>
-                    <Button variant="destructive">
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Delete
+                      <Download className="mr-2 h-4 w-4" />
+                      Download Logs
                     </Button>
                   </>
                 )}

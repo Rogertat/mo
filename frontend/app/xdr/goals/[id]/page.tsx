@@ -3695,138 +3695,155 @@ const generateDatalayerDoc = async (
     return heading;
   };
 
-  // Helper function to detect context wrapper name from dimensions
+  // Helper function to dynamically extract context wrapper from datalayer_path
+  const extractContextFromDatalayerPath = (metric: any): string => {
+    // Get all datalayer paths from events
+    const datalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    
+    console.log("Extracting context from paths:", datalayerPaths);
+    
+    // Count context occurrences
+    const contextCounts: Record<string, number> = {};
+    
+    datalayerPaths.forEach((path: string) => {
+      if (typeof path === 'string' && path.includes('.')) {
+        const contextPart = path.split('.')[0];
+        if (contextPart && contextPart.trim()) {
+          contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] || 0) + 1;
+        }
+      }
+    });
+    
+    // Return the most common context
+    if (Object.keys(contextCounts).length > 0) {
+      const mostCommonContext = Object.entries(contextCounts)
+        .sort(([,a], [,b]) => b - a)[0][0];
+      console.log("Most common context:", mostCommonContext);
+      return mostCommonContext;
+    }
+    
+    return "data"; // fallback
+  };
+
+  // Helper function to detect context wrapper name from dimensions and metric
   const detectContextWrapper = (
     dimensions: any[],
     metricName: string = "",
-    kpiCategoryName: string = ""
+    kpiCategoryName: string = "",
+    metric: any = null
   ): string => {
-    console.log("Detecting context for dimensions:", dimensions?.map((d) => d.dimension_name));
-    console.log("Metric name:", metricName, "Category:", kpiCategoryName);
-  
-    if (!dimensions || dimensions.length === 0) {
-      return "data";
+    // Always use dynamic context from datalayer_path, no hardcoded logic
+    if (metric) {
+      const dynamicContext = extractContextFromDatalayerPath(metric);
+      console.log("Using dynamic context from datalayer_path:", dynamicContext);
+      return dynamicContext;
     }
-  
-    const dimensionText = dimensions
-      .map((d) => d.dimension_name?.toLowerCase() || "")
-      .join(" ");
-  
-    const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${
-      kpiCategoryName?.toLowerCase() || ""
-    }`;
-    console.log("Analysis text:", allText);
-  
-    if (
-      allText.includes("form") ||
-      allText.includes("field") ||
-      allText.includes("submit") ||
-      allText.includes("application") ||
-      allText.includes("abandonment") ||
-      allText.includes("validation")
-    ) {
-      console.log("Detected context: form");
-      return "form";
+    return "data"; // fallback only
+  };
+
+  // Helper function to dynamically extract property keys from datalayer_path
+  const extractPropertyKeyFromDatalayerPath = (dimension: any, metric: any): string | null => {
+    console.log("Extracting property key for dimension:", dimension.dimension_name);
+    
+    // Get all datalayer paths from the metric's events
+    const eventDatalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    
+    // Get all datalayer paths from the dimension's evars
+    const evarDatalayerPaths = dimension.evars?.flatMap((evar: any) => evar.data_layer_path || []) || [];
+    
+    // Combine all paths
+    const allDatalayerPaths = [...eventDatalayerPaths, ...evarDatalayerPaths];
+    
+    console.log("All available datalayer paths:", allDatalayerPaths);
+    
+    if (allDatalayerPaths.length === 0) {
+      console.log("No datalayer paths found, using dimension name as fallback");
+      return dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || 'property';
     }
-  
-    if (
-      allText.includes("campaign") ||
-      allText.includes("banner") ||
-      allText.includes("promotion") ||
-      allText.includes("internal campaign") ||
-      allText.includes("internalCampaign")
-    ) {
-      console.log("Detected context: internalCampaign");
-      return "internalCampaign";  // FIXED: Changed to uppercase cta
+    
+    // Extract all property keys from all paths
+    const allPropertyKeys = allDatalayerPaths
+      .filter(path => typeof path === 'string' && path.includes('.'))
+      .map(path => {
+        const parts = path.split('.');
+        return parts[parts.length - 1]; // Get the last part (property name)
+      })
+      .filter(key => key && key.trim());
+    
+    console.log("Extracted property keys:", allPropertyKeys);
+    
+    // If we have property keys, try to find the best match for this dimension
+    if (allPropertyKeys.length > 0) {
+      const dimensionNameLower = dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || '';
+      
+      // Look for exact or partial matches
+      for (const propertyKey of allPropertyKeys) {
+        const propertyKeyLower = propertyKey.toLowerCase().replace(/\s+/g, '');
+        
+        // Try various matching strategies
+        if (
+          propertyKeyLower === dimensionNameLower ||
+          propertyKeyLower.includes(dimensionNameLower) ||
+          dimensionNameLower.includes(propertyKeyLower) ||
+          // Check for semantic matches (remove common words)
+          dimensionNameLower.replace(/form|field|error|name|with/g, '').includes(propertyKeyLower) ||
+          propertyKeyLower.replace(/form|field|error|name|with/g, '').includes(dimensionNameLower)
+        ) {
+          console.log(`Matched dimension "${dimension.dimension_name}" with property key "${propertyKey}"`);
+          return propertyKey;
+        }
+      }
+      
+      // If no specific match found, return the first property key
+      console.log(`No specific match found for "${dimension.dimension_name}", using first property key: "${allPropertyKeys[0]}"`);
+      return allPropertyKeys[0];
     }
-  
-    if (
-      allText.includes("search") ||
-      allText.includes("query") ||
-      allText.includes("keyword")
-    ) {
-      console.log("Detected context: search");
-      return "search";
-    }
-  
-    if (
-      allText.includes("page") ||
-      allText.includes("content") ||
-      allText.includes("navigation")
-    ) {
-      console.log("Detected context: page");
-      return "page";
-    }
-  
-    console.log("Detected context: data (default)");
-    return "data";
+    
+    // Final fallback: use dimension name
+    console.log("No property keys found, using dimension name as fallback");
+    return dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || 'property';
   };
 
   // Helper function to build dynamic properties from dimensions
-  const buildDynamicProperties = (dimensions: any[]): Record<string, string> => {
-    console.log("Building properties from dimensions:", dimensions?.map((d) => d.dimension_name));
-
+  const buildDynamicProperties = (dimensions: any[], metric: any): Record<string, string> => {
+    console.log("Building properties from dimensions for metric:", metric.metric_name);
+    
     const properties: Record<string, string> = {};
-
+  
     if (!dimensions || dimensions.length === 0) {
       console.log("No dimensions found, returning empty properties");
       return properties;
     }
-
-    dimensions.forEach((dimension, index) => {
-      console.log(`Processing dimension ${index}:`, dimension);
-
-      if (!dimension.dimension_name) {
-        console.log(`Dimension ${index} has no name, skipping`);
-        return;
-      }
-
-      // Map dimension names to proper property keys
-      const dimensionName = dimension.dimension_name.toLowerCase();
-      let propertyKey: string;
-      
-      // Form-related mappings
-      if (dimensionName.includes('form name')) {
-        propertyKey = 'name';
-      } else if (dimensionName.includes('form category')) {
-        propertyKey = 'category';
-      } else if (dimensionName.includes('validation error')) {
-        propertyKey = 'validationError';
-      } else if (dimensionName.includes('application status')) {
-        propertyKey = 'applicationStatus';
-      } else if (dimensionName.includes('field abandonment')) {
-        propertyKey = 'fieldAbandonment';
-      }
-      // Campaign-related mappings
-      else if (dimensionName.includes('campaign category')) {
-        propertyKey = 'category';
-      } else if (dimensionName.includes('campaign title')) {
-        propertyKey = 'title';
-      } else if (dimensionName.includes('cta text')) {
-        propertyKey = 'ctaText';
-      } else if (dimensionName.includes('campaign slot')) {
-        propertyKey = 'slot';
-      }
-      // Search-related mappings
-      else if (dimensionName.includes('search keyword')) {
-        propertyKey = 'keyword';
-      }
-              // Default: convert to camelCase (only for property keys, not event names)
-        else {
-          propertyKey = dimension.dimension_name
-            .toLowerCase()
-            .replace(/[^a-zA-Z0-9\s]/g, "")
-            .replace(/\s+(.)/g, (match: string, char: string) => char.toUpperCase())
-            .replace(/^\w/, (char: string) => char.toLowerCase());
+  
+    // Get the datalayer paths specifically for this metric
+    const metricDatalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    console.log("Metric datalayer paths:", metricDatalayerPaths);
+    
+    // Extract property keys that are available for this specific metric
+    const availablePropertyKeys: string[] = [];    metricDatalayerPaths.forEach((path: string) => {
+      if (typeof path === 'string' && path.includes('.')) {
+        const propertyKey = path.split('.')[1]; // Get the property part (after context)
+        if (propertyKey) {
+          availablePropertyKeys.push(propertyKey);
         }
-
-      const propertyValue = `<${dimension.dimension_name}>`;
-      
-      console.log(`Property ${index}: ${propertyKey} = ${propertyValue}`);
-      properties[propertyKey] = propertyValue;
+      }
     });
-
-    console.log("Final properties:", properties);
+    
+    console.log("Available property keys for this metric:", availablePropertyKeys);
+    
+    // For each available property key, assign it to the corresponding dimension
+    availablePropertyKeys.forEach((propertyKey, index) => {
+      // Simply use the dimension at the same index, or find any available dimension
+      const dimension = dimensions[index] || dimensions[0];
+      
+      if (dimension) {
+        const propertyValue = `<${dimension.dimension_name}>`;
+        console.log(`Property: ${propertyKey} = ${propertyValue}`);
+        properties[propertyKey] = propertyValue;
+      }
+    });
+  
+    console.log("Final properties for metric:", properties);
     return properties;
   };
 
@@ -3891,14 +3908,16 @@ const generateDatalayerDoc = async (
 
       // Build dynamic properties from actual dimensions
       const dynamicProperties = buildDynamicProperties(
-        kpiData.dimensions || []
+        kpiData.dimensions || [],
+        metric
       );
 
       // Detect context wrapper dynamically
       const contextWrapper = detectContextWrapper(
         kpiData.dimensions || [],
         metric.metric_name,
-        kpiData.kpiCategoryName
+        kpiData.kpiCategoryName,
+        metric
       );
 
       // Build the datalayer object dynamically
@@ -3909,19 +3928,33 @@ const generateDatalayerDoc = async (
       console.log("Context wrapper:", contextWrapper);
       console.log("Dynamic properties:", dynamicProperties);
 
+      const shouldFlattenContext = (contextWrapper: string, properties: Record<string, string>): boolean => {
+        // If there's only one property and it's a simple key like "keyword", flatten it
+        const propertyKeys = Object.keys(properties);
+        if (propertyKeys.length === 1) {
+          const singleKey = propertyKeys[0];
+          // Common single-property contexts that should be flattened
+          const flattenableKeys = ['keyword', 'query', 'term', 'value', 'result'];
+          return flattenableKeys.includes(singleKey.toLowerCase());
+        }
+        return false;
+      };
+
       // Add properties with dynamic wrapper or directly
       if (Object.keys(dynamicProperties).length > 0) {
-        if (contextWrapper === "internalCampaign") {  
-          dataLayerObj.internalCampaign = dynamicProperties; // FIXED: Uppercase key
-        } else if (contextWrapper === "search") {
-          dataLayerObj.search = dynamicProperties;
-        } else if (contextWrapper === "page") {
-          dataLayerObj.page = dynamicProperties;
-        } else if (contextWrapper === "form") {
-          dataLayerObj.form = dynamicProperties;
+        // Check if we should flatten the context for single properties
+        if (shouldFlattenContext(contextWrapper, dynamicProperties)) {
+          // Add properties directly to the main object
+          Object.assign(dataLayerObj, dynamicProperties);
+          console.log("Flattened properties directly to main object");
+        } else if (contextWrapper && contextWrapper !== "data") {
+          // Use the actual context wrapper from datalayer_path
+          dataLayerObj[contextWrapper] = dynamicProperties;
+          console.log(`Added properties under context wrapper: ${contextWrapper}`);
         } else {
           // Add properties directly to the main object
           Object.assign(dataLayerObj, dynamicProperties);
+          console.log("Added properties directly to main object");
         }
       }
 
@@ -4218,27 +4251,29 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   };
 
   // Helper function to detect context wrapper from dimensions
-  const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = ""): string => {
-    if (!dimensions || dimensions.length === 0) return "data";
-  
-    const dimensionText = dimensions.map(d => d.dimension_name?.toLowerCase() || "").join(" ");
-    const allText = `${dimensionText} ${metricName?.toLowerCase() || ""} ${kpiCategoryName?.toLowerCase() || ""}`;
-  
-    if (allText.includes("form") || allText.includes("field") || allText.includes("submit") || 
-        allText.includes("application") || allText.includes("abandonment") || allText.includes("validation")) {
-      return "form";
+  const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = "", metric: any = null): string => {
+    // Use dynamic context from datalayer_path if available
+    if (metric) {
+      const datalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+      const contextCounts: Record<string, number> = {};
+      
+      datalayerPaths.forEach((path: string) => {
+        if (typeof path === 'string' && path.includes('.')) {
+          const contextPart = path.split('.')[0];
+          if (contextPart && contextPart.trim()) {
+            contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] || 0) + 1;
+          }
+        }
+      });
+      
+      if (Object.keys(contextCounts).length > 0) {
+        const mostCommonContext = Object.entries(contextCounts)
+          .sort(([,a], [,b]) => b - a)[0][0];
+        console.log("Extracted context from datalayer_path:", mostCommonContext);
+        return mostCommonContext;
+      }
     }
-    if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
-        allText.includes("internal campaign") || allText.includes("internalCampaign")) {
-      return "internalCampaign";  
-    }
-    if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
-      return "search";
-    }
-    if (allText.includes("page") || allText.includes("content") || allText.includes("navigation")) {
-      return "page";
-    }
-    return "data";
+    return "data"; // fallback
   };
 
   // Helper function to build properties from dimensions
@@ -4248,39 +4283,11 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   
     dimensions.forEach((dimension) => {
       if (dimension.dimension_name) {
-        const dimensionName = dimension.dimension_name.toLowerCase();
-        let propertyKey: string;
-        
-        // Form-related mappings
-        if (dimensionName.includes('form name')) {
-          propertyKey = 'name';
-        } else if (dimensionName.includes('form category')) {
-          propertyKey = 'category';
-        } else if (dimensionName.includes('validation error')) {
-          propertyKey = 'validationError';
-        } else if (dimensionName.includes('application status')) {
-          propertyKey = 'applicationStatus';
-        } else if (dimensionName.includes('field abandonment')) {
-          propertyKey = 'fieldAbandonment';
-        }
-        // Campaign-related mappings
-        else if (dimensionName.includes('campaign category')) {
-          propertyKey = 'category';
-        } else if (dimensionName.includes('campaign title')) {
-          propertyKey = 'title';
-        } else if (dimensionName.includes('cta text')) {
-          propertyKey = 'ctaText';
-        } else if (dimensionName.includes('campaign slot')) {
-          propertyKey = 'slot';
-        }
-        // Search-related mappings
-        else if (dimensionName.includes('search keyword')) {
-          propertyKey = 'keyword';
-        }
-        // Default: convert to camelCase
-        else {
-          propertyKey = toCamelCase(dimension.dimension_name);
-        }
+        // Use simple property key based on dimension name
+        const propertyKey = dimension.dimension_name
+          .toLowerCase()
+          .replace(/[^a-zA-Z0-9\s]/g, "")
+          .replace(/\s+/g, "");
         
         properties[propertyKey] = `<${dimension.dimension_name}>`;
       }
@@ -4308,7 +4315,8 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       const contextWrapper = detectContextWrapper(
         kpiData.dimensions || [], 
         metric.metric_name, 
-        kpiData.kpiCategoryName
+        kpiData.kpiCategoryName,
+        metric  // Pass the metric object
       );
       const properties = buildProperties(kpiData.dimensions || []);
 
@@ -4319,15 +4327,11 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
 
       // Add properties with appropriate context wrapper
       if (Object.keys(properties).length > 0) {
-        if (contextWrapper === "form") {
-          datalayerEvent.form = properties;
-        } else if (contextWrapper === "internalCampaign") {  
-          datalayerEvent.internalCampaign = properties;
-        } else if (contextWrapper === "search") {
-          datalayerEvent.search = properties;
-        } else if (contextWrapper === "page") {
-          datalayerEvent.pageInfo = properties;
+        if (contextWrapper && contextWrapper !== "data") {
+          // Use the actual context wrapper from datalayer_path
+          datalayerEvent[contextWrapper] = properties;
         } else {
+          // Add properties directly to the main object
           Object.assign(datalayerEvent, properties);
         }
       }
