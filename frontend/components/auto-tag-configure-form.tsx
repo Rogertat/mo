@@ -667,7 +667,7 @@ export function AutoTagConfigureForm({
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Website Domain</p>
-                    <p className="font-medium">{project.domain || "Not specified"}</p>
+                    <p className="font-medium break-all whitespace-normal">{project.domain || "Not specified"}</p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Analytics Tool</p>
@@ -893,7 +893,7 @@ export function AutoTagConfigureForm({
                 <Button 
                   type="button" 
                   onClick={handleNextStep}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !clientId.trim() || !clientSecret.trim() || !scope.trim()}
                 >
                   {isSubmitting ? "Authenticating..." : "Next"}
                   <ArrowRight className="w-4 h-4 ml-2" />
@@ -905,7 +905,7 @@ export function AutoTagConfigureForm({
                       type="button" 
                       variant="outline"
                       onClick={handleSaveConfiguration}
-                      disabled={isSavingConfig}
+                      disabled={isSavingConfig || !organizationId.trim() || !companyId.trim() || !propertyName.trim() || !reportSuiteName1.trim() || !reportSuiteName2.trim() || !reportSuiteName3.trim()}
                     >
                       {isSavingConfig ? "Saving..." : "Save Configuration"}
                       <Database className="w-4 h-4 ml-2" />

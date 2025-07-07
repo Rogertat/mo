@@ -36,6 +36,7 @@ import {
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
 import { ValidationApi, type ValidationResponse, type ValidationResults, type ValidationLogs } from "@/lib/api/validation-api"
+import { useValidationApi } from "@/hooks/use-api-config"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
@@ -120,6 +121,7 @@ export default function XrapperPage() {
   const [showValidationResults, setShowValidationResults] = useState(false)
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null)
   const [pythonServiceConnected, setPythonServiceConnected] = useState<boolean | null>(null)
+  const validationApi = useValidationApi()
 
   // Helper function to normalize URL input
   const normalizeUrl = (input: string): string => {
@@ -173,10 +175,22 @@ export default function XrapperPage() {
       setProjects(xrapperEligibleProjects)
     }
     
+    fetchProjects()
+    setCurrentMainStep("xrapper")
+    setCurrentSubStep("run-xrapper")
+  }, [])
+
+  // Separate effect for testing Python connection when validationApi is ready
+  useEffect(() => {
     const testPythonConnection = async () => {
+      if (!validationApi.isReady) {
+        console.log('⏳ Waiting for validation API to be ready...');
+        return;
+      }
+      
       console.log('🔗 Testing Python validation service connection...');
       try {
-        const isConnected = await ValidationApi.testConnection();
+        const isConnected = await validationApi.testConnection();
         setPythonServiceConnected(isConnected);
         console.log('✅ Python service connection test result:', isConnected);
       } catch (error) {
@@ -185,11 +199,8 @@ export default function XrapperPage() {
       }
     }
     
-    fetchProjects()
     testPythonConnection()
-    setCurrentMainStep("xrapper")
-    setCurrentSubStep("run-xrapper")
-  }, [])
+  }, [validationApi.isReady])
 
   // Listen for project status updates
   useEffect(() => {
@@ -711,7 +722,7 @@ export default function XrapperPage() {
                 variant="outline"
                 onClick={async () => {
                   try {
-                    const isConnected = await ValidationApi.testConnection();
+                    const isConnected = await validationApi.testConnection();
                     setPythonServiceConnected(isConnected);
                   } catch (error) {
                     console.error('Connection test failed:', error);
@@ -723,7 +734,7 @@ export default function XrapperPage() {
               </Button>
               <Button 
                 variant="outline"
-                onClick={() => window.open('http://localhost:8000/docs', '_blank')}
+                onClick={() => window.open(`${validationApi.pythonApiUrl}/docs`, '_blank')}
               >
                 Open API Docs
               </Button>

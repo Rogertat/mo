@@ -27,6 +27,10 @@ import {
   getImplementationStatus,
   ImplementationStatus,
   ImplementationStep,
+  pollImplementationStatus,
+  PollImplementationResponse,
+  AutotagCompletionResponse,
+  getAutotagCompletionStatus,
 } from "@/lib/api/autotag-api";
 import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
@@ -84,6 +88,12 @@ export default function AutoTagProcessPage() {
   const [isCompleted, setIsCompleted] = useState(false);
   const maxRetries = 3;
   const [embedCode, setEmbedCode] = useState<string>("");
+  const [completionData, setCompletionData] =
+    useState<AutotagCompletionResponse | null>(null);
+  const [pollData, setPollData] = useState<PollImplementationResponse | null>(
+    null
+  );
+  const [loadLibraryAsync, setLoadLibraryAsync] = useState(true);
 
   // Function to add logs
   const addLog = (level: string, message: string) => {
@@ -165,6 +175,22 @@ export default function AutoTagProcessPage() {
       if (response.status === "completed") {
         setIsCompleted(true);
         setIsMonitoring(false);
+
+        // Try to poll for additional script data
+        try {
+          const pollResponse = await pollImplementationStatus(implementationId);
+          setPollData(pollResponse);
+
+          // Extract script data for embed code
+          const envDetails = pollResponse.environment_details;
+          const headTagScripts = pollResponse.head_tag_scripts;
+
+          if (headTagScripts && headTagScripts.development) {
+            setEmbedCode(headTagScripts.development);
+          }
+        } catch (pollError) {
+          console.warn("Could not poll for script data:", pollError);
+        }
       } else if (response.status === "error") {
         setError(response.error || "An error occurred during implementation");
         setIsMonitoring(false);
@@ -289,88 +315,145 @@ export default function AutoTagProcessPage() {
 
   // Function to render success screen
   const renderSuccessScreen = () => {
-    if (!implementationStatus?.results) return null;
-    const { data_elements_count, rules_count, environment_list } =
-      implementationStatus.results;
-    const devEnvironment = environment_list?.find(
-      (env) => env.stage.toLowerCase() === "development"
-    );
+    // Get data elements and rules count from either poll data or implementation status
+    const dataElementsCount =
+      pollData?.data_elements_count ||
+      implementationStatus?.results?.data_elements_count ||
+      0;
+    const rulesCount =
+      pollData?.rules_count || implementationStatus?.results?.rules_count || 0;
+
+    // Get environment details
+    const envDetails = pollData?.environment_details?.development;
+    const envId =
+      envDetails?.environment_id || "EN8e58983700f644e19bea25be6545ec55";
+    const envName = envDetails?.environment_name || "Development";
+
+    // Generate script with async toggle
+    const baseScript =
+      embedCode ||
+      pollData?.head_tag_scripts?.development ||
+      '<script src="https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js"></script>';
+
+    const scriptWithAsync =
+      loadLibraryAsync && !baseScript.includes("async")
+        ? baseScript
+            .replace("<script src=", "<script src=")
+            .replace("></script>", " async></script>")
+        : baseScript;
 
     return (
       <div className="flex flex-col items-center justify-center space-y-8 py-12">
+        {/* Success Header */}
         <div className="flex flex-col items-center text-center space-y-4">
           <CheckCircle className="h-16 w-16 text-green-500" />
           <h2 className="text-2xl font-semibold text-green-500">
             Auto-Tag Successfully Deployed
           </h2>
-          <div className="text-gray-600">
-            <p>{data_elements_count} Data Elements Created</p>
-            <p>{rules_count} Rules Created</p>
+          <div className="text-gray-600 space-y-1">
+            <p className="text-lg">{dataElementsCount} Data Elements Created</p>
+            <p className="text-lg">{rulesCount} Rules Created</p>
           </div>
         </div>
 
-        <Card className="w-full max-w-2xl">
+        {/* Web Install Instructions Card */}
+        <Card className="w-full max-w-3xl">
           <CardHeader>
-            <CardTitle>Deployment & Validation</CardTitle>
-            <CardDescription>
-              Your auto-tag configuration has been implemented. Use the embed
-              code below to deploy it to your website.
-            </CardDescription>
+            <CardTitle className="text-xl">Web Install Instructions</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            {embedCode ? (
+          <CardContent className="space-y-6">
+            {/* Environment Information */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="embedCode">Embed Code (Development)</Label>
-                <div className="relative">
-                  <pre className="bg-gray-100 p-4 rounded-lg overflow-x-auto">
-                    <code>{embedCode}</code>
-                  </pre>
+                <Label className="text-sm font-medium text-gray-700">
+                  Environment
+                </Label>
+                <div className="text-base font-medium">{envName}</div>
+              </div>
+              <div className="space-y-2">
+                <Label className="text-sm font-medium text-gray-700">
+                  Environment ID
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className="absolute top-2 right-2"
-                    onClick={() => copyToClipboard(embedCode)}
+                    size="sm"
+                    className="ml-2 h-6 w-6 p-0"
+                    onClick={() => copyToClipboard(envId)}
                   >
-                    <Copy className="h-4 w-4" />
+                    <Copy className="h-3 w-3" />
+                  </Button>
+                </Label>
+                <div className="text-base font-mono text-gray-900">{envId}</div>
+              </div>
+            </div>
+
+            {/* Load Library Asynchronously Toggle */}
+            <div className="flex items-center space-x-3">
+              <Switch
+                id="load-async"
+                checked={loadLibraryAsync}
+                onCheckedChange={setLoadLibraryAsync}
+              />
+              <Label htmlFor="load-async" className="text-sm font-medium">
+                Load Library Asynchronously
+              </Label>
+            </div>
+
+            {/* Script Instructions */}
+            <div className="space-y-3">
+              <Label className="text-sm font-medium text-gray-700">
+                Paste this code inside the &lt;head&gt; tag of your document.
+              </Label>
+
+              {/* Standard Implementation */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm font-medium">Standard</Label>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => copyToClipboard(scriptWithAsync)}
+                  >
+                    <Copy className="h-4 w-4 mr-1" />
+                    Copy
                   </Button>
                 </div>
-                <p className="text-sm text-gray-500">
-                  Paste this code inside the &lt;head&gt; tag of your document.
-                </p>
+                <div className="relative">
+                  <pre className="bg-gray-50 border rounded-lg p-4 text-sm overflow-x-auto">
+                    <code className="text-gray-800">{scriptWithAsync}</code>
+                  </pre>
+                </div>
               </div>
-            ) : (
-              <p>
-                Embed code will be available upon successful completion and
-                validation.
-              </p>
-            )}
+            </div>
 
-            <div className="space-y-2">
+            {/* Validation Information */}
+            <div className="space-y-3 pt-4 border-t">
               <p className="text-sm text-gray-600">
-                After installing the embed code, you can validate your
-                implementation using the Adobe Experience Cloud Debugger
-                extension.
+                After installing the embed code and deploying your changes, you
+                can validate your implementation using the Adobe Experience
+                Cloud Debugger extension.
               </p>
-              <div className="flex gap-2">
+              <div className="flex gap-3">
                 <Link
                   href="https://chrome.google.com/webstore/detail/adobe-experience-cloud-deb/ocdmogmohccmeicdhlhhgepeaijenapj"
                   target="_blank"
-                  className="text-blue-600 hover:underline"
+                  className="text-blue-600 hover:underline text-sm font-medium"
                 >
-                  Chrome Extension
+                  • Chrome Extension
                 </Link>
                 <Link
                   href="https://addons.mozilla.org/en-US/firefox/addon/adobe-experience-platform-dbg/"
                   target="_blank"
-                  className="text-blue-600 hover:underline"
+                  className="text-blue-600 hover:underline text-sm font-medium"
                 >
-                  Firefox Extension
+                  • Firefox Extension
                 </Link>
               </div>
             </div>
           </CardContent>
         </Card>
 
+        {/* Action Buttons */}
         <div className="flex gap-4">
           <Button asChild variant="outline">
             <Link href={`/auto-tag`}>
@@ -380,7 +463,7 @@ export default function AutoTagProcessPage() {
           </Button>
           <Button onClick={() => window.location.reload()}>
             <RefreshCw className="mr-2 h-4 w-4" />
-            Rerun Auto-Tag
+            Create New Auto-Tag
           </Button>
         </div>
       </div>

@@ -3734,10 +3734,10 @@ const generateDatalayerDoc = async (
       allText.includes("banner") ||
       allText.includes("promotion") ||
       allText.includes("internal campaign") ||
-      allText.includes("cta")
+      allText.includes("internalCampaign")
     ) {
-      console.log("Detected context: cta");
-      return "cta";  // FIXED: Changed to uppercase cta
+      console.log("Detected context: internalCampaign");
+      return "internalCampaign";  // FIXED: Changed to uppercase cta
     }
   
     if (
@@ -3911,8 +3911,8 @@ const generateDatalayerDoc = async (
 
       // Add properties with dynamic wrapper or directly
       if (Object.keys(dynamicProperties).length > 0) {
-        if (contextWrapper === "cta") {  // FIXED: Changed to uppercase cta
-          dataLayerObj.cta = dynamicProperties; // FIXED: Uppercase key
+        if (contextWrapper === "internalCampaign") {  
+          dataLayerObj.internalCampaign = dynamicProperties; // FIXED: Uppercase key
         } else if (contextWrapper === "search") {
           dataLayerObj.search = dynamicProperties;
         } else if (contextWrapper === "page") {
@@ -4229,8 +4229,8 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       return "form";
     }
     if (allText.includes("campaign") || allText.includes("banner") || allText.includes("promotion") || 
-        allText.includes("internal campaign") || allText.includes("cta")) {
-      return "cta";  // Changed from "campaign" to "cta"
+        allText.includes("internal campaign") || allText.includes("internalCampaign")) {
+      return "internalCampaign";  
     }
     if (allText.includes("search") || allText.includes("query") || allText.includes("keyword")) {
       return "search";
@@ -4321,8 +4321,8 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       if (Object.keys(properties).length > 0) {
         if (contextWrapper === "form") {
           datalayerEvent.form = properties;
-        } else if (contextWrapper === "cta") {  // Changed from "campaign"
-          datalayerEvent.cta = properties;
+        } else if (contextWrapper === "internalCampaign") {  
+          datalayerEvent.internalCampaign = properties;
         } else if (contextWrapper === "search") {
           datalayerEvent.search = properties;
         } else if (contextWrapper === "page") {

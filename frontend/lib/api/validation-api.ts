@@ -1,5 +1,5 @@
-// Direct Python backend API calls for validation
-const PYTHON_API_BASE_URL = process.env.NEXT_PUBLIC_PYTHON_API_URL || 'http://localhost:8000';
+// Direct Python backend API calls for validation with environment detection
+import { API_CONFIG, getEnvironmentInfo } from '../api-config';
 
 export interface ValidationRequest {
   project_id?: number;
@@ -53,15 +53,34 @@ export interface ValidationStatus {
   timestamp: string;
 }
 
-// Direct API client for Python backend
+// Direct API client for Python backend with environment awareness
 class PythonApiClient {
+  private static getPythonApiUrl(): string {
+    // Ensure we get fresh config on the client side
+    const apiConfig = typeof window !== 'undefined' ? 
+      { ...API_CONFIG } : 
+      { PYTHON_API_URL: 'http://localhost:8000', ENVIRONMENT: 'local' };
+    
+    const url = apiConfig.PYTHON_API_URL;
+    
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Using Python API URL: ${url} (${apiConfig.ENVIRONMENT} environment)`);
+    }
+    
+    return url;
+  }
+
   private static async request<T>(
     endpoint: string,
     options: RequestInit = {}
   ): Promise<T> {
-    const url = `${PYTHON_API_BASE_URL}${endpoint}`;
+    const baseUrl = this.getPythonApiUrl();
+    const url = `${baseUrl}${endpoint}`;
     
-    console.log(`🐍 Making direct Python API request to: ${url}`);
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Making direct Python API request to: ${url}`);
+      console.log(`🔧 Environment: ${API_CONFIG.ENVIRONMENT}`);
+    }
     
     const config: RequestInit = {
       headers: {
@@ -78,14 +97,43 @@ class PythonApiClient {
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(
-          errorData.detail || errorData.message || `HTTP error! status: ${response.status}`
-        );
+        
+        // Enhanced error message with environment context
+        const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
+        const enhancedMessage = `Python Validation Service Error (${API_CONFIG.ENVIRONMENT}): ${errorMessage}`;
+        
+        console.error('❌ Python API Error:', {
+          status: response.status,
+          message: errorMessage,
+          environment: API_CONFIG.ENVIRONMENT,
+          url: url,
+          errorData
+        });
+        
+        throw new Error(enhancedMessage);
       }
 
       return await response.json();
     } catch (error) {
-      console.error('❌ Python API Request failed:', error);
+      console.error('❌ Python API Request failed:', {
+        error,
+        environment: API_CONFIG.ENVIRONMENT,
+        url: url,
+        endpoint
+      });
+      
+      // If it's a network error, provide environment-specific guidance
+      if (error instanceof TypeError && error.message.includes('fetch')) {
+        const envInfo = getEnvironmentInfo();
+        console.error('🔧 Environment Debug Info:', envInfo);
+        
+        const guidance = API_CONFIG.ENVIRONMENT === 'local' 
+          ? 'Make sure the backend server is running locally on port 8000'
+          : `Check if the ${API_CONFIG.ENVIRONMENT} backend server is accessible`;
+          
+        throw new Error(`Network error connecting to Python validation service (${API_CONFIG.ENVIRONMENT}): ${guidance}`);
+      }
+      
       throw error;
     }
   }
@@ -109,7 +157,7 @@ class PythonApiClient {
 export class ValidationApi {
   // Start synchronous validation - direct to Python
   static async validateSync(payload: ValidationRequest): Promise<ValidationResponse> {
-    console.log('🔍 Calling Python validation API directly with payload:', payload);
+    console.log(`🔍 Calling Python validation API (${API_CONFIG.ENVIRONMENT}) with payload:`, payload);
     const response = await PythonApiClient.post<ValidationResponse>('/api/validation/validate-sync', payload);
     console.log('✅ Python validation response:', response);
     return response;
@@ -117,7 +165,7 @@ export class ValidationApi {
 
   // Get validation results - direct to Python
   static async getResults(): Promise<ValidationResults> {
-    console.log('📊 Fetching validation results from Python API');
+    console.log(`📊 Fetching validation results from Python API (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.get<ValidationResults>('/api/validation/results');
     console.log('📋 Python results response:', response);
     return response;
@@ -125,7 +173,7 @@ export class ValidationApi {
 
   // Get validation logs - direct to Python
   static async getLogs(): Promise<ValidationLogs> {
-    console.log('📝 Fetching validation logs from Python API');
+    console.log(`📝 Fetching validation logs from Python API (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.get<ValidationLogs>('/api/validation/logs');
     console.log('📄 Python logs response:', response);
     return response;
@@ -133,7 +181,7 @@ export class ValidationApi {
 
   // Get validation status - direct to Python
   static async getStatus(): Promise<ValidationStatus> {
-    console.log('🔍 Fetching validation status from Python API');
+    console.log(`🔍 Fetching validation status from Python API (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.get<ValidationStatus>('/api/validation/status');
     console.log('📊 Python status response:', response);
     return response;
@@ -141,7 +189,7 @@ export class ValidationApi {
 
   // Clear logs - direct to Python
   static async clearLogs(): Promise<{ status: string; message: string }> {
-    console.log('🧹 Clearing logs via Python API');
+    console.log(`🧹 Clearing logs via Python API (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.delete<{ status: string; message: string }>('/api/validation/logs');
     console.log('✅ Python clear logs response:', response);
     return response;
@@ -149,7 +197,7 @@ export class ValidationApi {
 
   // Health check - direct to Python
   static async healthCheck(): Promise<{ status: string; service: string; timestamp: string }> {
-    console.log('🏥 Checking Python validation service health');
+    console.log(`🏥 Checking Python validation service health (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.get<{ status: string; service: string; timestamp: string }>('/api/validation/health');
     console.log('💚 Python health check response:', response);
     return response;
@@ -157,25 +205,41 @@ export class ValidationApi {
 
   // Download result file - direct to Python
   static async downloadFile(filename: string): Promise<Blob> {
-    console.log(`📥 Downloading file ${filename} from Python API`);
-    const response = await fetch(`${PYTHON_API_BASE_URL}/api/validation/download/${filename}`);
+    console.log(`📥 Downloading file ${filename} from Python API (${API_CONFIG.ENVIRONMENT})`);
+    const baseUrl = API_CONFIG.PYTHON_API_URL;
+    const response = await fetch(`${baseUrl}/api/validation/download/${filename}`);
     if (!response.ok) {
-      throw new Error(`Failed to download file: ${response.statusText}`);
+      throw new Error(`Failed to download file from ${API_CONFIG.ENVIRONMENT} environment: ${response.statusText}`);
     }
-    console.log(`✅ File ${filename} downloaded successfully`);
+    console.log(`✅ File ${filename} downloaded successfully from ${API_CONFIG.ENVIRONMENT}`);
     return response.blob();
   }
 
   // Test connection to Python backend
   static async testConnection(): Promise<boolean> {
     try {
-      console.log('🔗 Testing connection to Python validation service...');
+      console.log(`🔗 Testing connection to Python validation service (${API_CONFIG.ENVIRONMENT})...`);
       const health = await this.healthCheck();
-      console.log('✅ Python validation service is reachable:', health);
+      console.log(`✅ Python validation service is reachable in ${API_CONFIG.ENVIRONMENT}:`, health);
       return true;
     } catch (error) {
-      console.error('❌ Python validation service is not reachable:', error);
+      console.error(`❌ Python validation service is not reachable in ${API_CONFIG.ENVIRONMENT}:`, error);
+      
+      // Provide environment-specific troubleshooting
+      const envInfo = getEnvironmentInfo();
+      console.error('🔧 Environment Debug Info:', envInfo);
+      
       return false;
     }
+  }
+
+  // Get current environment info for debugging
+  static getEnvironmentInfo() {
+    return {
+      environment: API_CONFIG.ENVIRONMENT,
+      pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+      apiUrl: API_CONFIG.BASE_URL,
+      debugInfo: getEnvironmentInfo()
+    };
   }
 } 

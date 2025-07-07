@@ -113,6 +113,42 @@ export interface ImplementationStatus {
 }
 
 /**
+ * Interface for autotag completion response
+ */
+export interface AutotagCompletionResponse {
+  id: number;
+  status: string;
+  environment_id?: string;
+  environment_name?: string;
+  environment_stage?: string;
+  library_url?: string;
+  head_tag_script?: string;
+  data_elements_count: number;
+  rules_count: number;
+  script_async: boolean;
+  implementation_completed_at?: string;
+  script_extracted: boolean;
+}
+
+/**
+ * Interface for polling implementation status response
+ */
+export interface PollImplementationResponse {
+  implementation_id: string;
+  status: string;
+  current_step: number;
+  total_steps: number;
+  data_elements_count: number;
+  rules_count: number;
+  extensions_count: number;
+  script_extracted: boolean;
+  environment_details?: Record<string, any>;
+  head_tag_scripts?: Record<string, string>;
+  completion_details?: Record<string, any>;
+  steps?: ImplementationStep[];
+}
+
+/**
  * Get session data for autotag configuration
  * @returns Session data object or null if not found
  */
@@ -485,6 +521,106 @@ export async function prepareNewAutotagProject(
     return result;
   } catch (error) {
     console.error("❌ Error preparing new autotag project:", error);
+    throw error;
+  }
+}
+
+/**
+ * Get autotag completion status with script data
+ * @param autotagId The autotag ID
+ * @returns Promise<AutotagCompletionResponse>
+ */
+export async function getAutotagCompletionStatus(
+  autotagId: number
+): Promise<AutotagCompletionResponse> {
+  try {
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/completion-status/${autotagId}`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `Failed to get completion status: ${response.status} ${response.statusText}`
+      );
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error("Error getting completion status:", error);
+    throw error;
+  }
+}
+
+/**
+ * Poll implementation status with script extraction
+ * @param implementationId The implementation ID
+ * @returns Promise<PollImplementationResponse>
+ */
+export async function pollImplementationStatus(
+  implementationId: string
+): Promise<PollImplementationResponse> {
+  try {
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/poll-implementation-status/${implementationId}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        `Failed to poll implementation status: ${response.status} ${response.statusText}`
+      );
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error("Error polling implementation status:", error);
+    throw error;
+  }
+}
+
+/**
+ * Extract and store script data from Adobe environment response
+ * @param autotagId The autotag ID
+ * @param environmentData The environment data from Adobe
+ * @returns Promise<any>
+ */
+export async function extractScriptData(
+  autotagId: number,
+  environmentData: any
+): Promise<any> {
+  try {
+    const response = await fetch(
+      `${API_CONFIG.BASE_URL}/autotag/extract-script-data/${autotagId}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(environmentData),
+      }
+    );
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.detail || `Failed to extract script data: ${response.status}`
+      );
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error("Error extracting script data:", error);
     throw error;
   }
 }

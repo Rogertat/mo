@@ -710,7 +710,7 @@ const handleConfirmDelete = () => {
               )}
 
               {/* Tag Configuration (for Auto-Tag and Xrapper stages) */}
-              {(selectedProject.stage === "Auto-Tag" ||
+              {/* {(selectedProject.stage === "Auto-Tag" ||
                 selectedProject.stage === "Xrapper" ||
                 selectedProject.stage === "Complete") &&
                 selectedProject.tagConfig && (
@@ -737,7 +737,7 @@ const handleConfirmDelete = () => {
                       </div>
                     </CardContent>
                   </Card>
-                )}
+                )} */}
 
               {/* Validation Results (for Xrapper stage) */}
               {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") &&
@@ -833,9 +833,6 @@ const handleConfirmDelete = () => {
                       <Trash2 className="mr-2 h-4 w-4" />
                       Delete
                     </Button>
-                    <Link href="/xrapper">
-                      <Button>Proceed to Xrapper</Button>
-                    </Link>
                   </>
                 )}
                 {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") && (
