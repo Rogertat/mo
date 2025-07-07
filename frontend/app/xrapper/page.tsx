@@ -414,9 +414,6 @@ export default function XrapperPage() {
             <div className="text-2xl font-bold">
               {validationResponse ? projects.length : 8}
             </div>
-            <p className="text-xs text-muted-foreground">
-              {validationResponse ? 'Current session' : '+2 from last month'}
-            </p>
           </CardContent>
         </Card>
         <Card>
@@ -428,9 +425,6 @@ export default function XrapperPage() {
             <div className="text-2xl font-bold">
               {validationResponse ? validationResponse.passed_pages : 156}
             </div>
-            <p className="text-xs text-muted-foreground">
-              {validationResponse ? 'Current validation' : '+24 from last month'}
-            </p>
           </CardContent>
         </Card>
         <Card>
@@ -442,9 +436,6 @@ export default function XrapperPage() {
             <div className="text-2xl font-bold">
               {validationResponse ? validationResponse.failed_pages : 12}
             </div>
-            <p className="text-xs text-muted-foreground">
-              {validationResponse ? 'Current validation' : '-3 from last month'}
-            </p>
           </CardContent>
         </Card>
         <Card>
@@ -456,9 +447,6 @@ export default function XrapperPage() {
             <div className="text-2xl font-bold">
               {validationResponse ? validationResponse.scanned_pages : 4}
             </div>
-            <p className="text-xs text-muted-foreground">
-              {validationResponse ? 'Current validation' : '+1 from last month'}
-            </p>
           </CardContent>
         </Card>
       </div>

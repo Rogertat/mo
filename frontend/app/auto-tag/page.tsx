@@ -305,7 +305,6 @@ export default function AutoTagPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">18</div>
-            <p className="text-xs text-muted-foreground">+4 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -315,7 +314,6 @@ export default function AutoTagPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">14</div>
-            <p className="text-xs text-muted-foreground">+3 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -325,7 +323,6 @@ export default function AutoTagPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">2</div>
-            <p className="text-xs text-muted-foreground">-1 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -335,7 +332,6 @@ export default function AutoTagPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">16</div>
-            <p className="text-xs text-muted-foreground">+5 from last month</p>
           </CardContent>
         </Card>
       </div>
