@@ -283,7 +283,6 @@ const fetchDashboardData = async () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
-            <p className="text-xs text-muted-foreground">+3 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -293,7 +292,6 @@ const fetchDashboardData = async () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_goals_mapped}</div>
-            <p className="text-xs text-muted-foreground">+12 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -303,7 +301,6 @@ const fetchDashboardData = async () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
-            <p className="text-xs text-muted-foreground">+24 from last month</p>
           </CardContent>
         </Card>
         {/* <Card>
@@ -313,7 +310,6 @@ const fetchDashboardData = async () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">34</div>
-            <p className="text-xs text-muted-foreground">+8 from last month</p>
           </CardContent>
         </Card> */}
       </div>

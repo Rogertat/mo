@@ -363,7 +363,6 @@ const handleConfirmDelete = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_websites}</div>
-            <p className="text-xs text-muted-foreground">+2 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -373,7 +372,6 @@ const handleConfirmDelete = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
-            <p className="text-xs text-muted-foreground">+3 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -383,7 +381,6 @@ const handleConfirmDelete = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{dashboardCounts.total_goals}</div>
-            <p className="text-xs text-muted-foreground">+12 from last month</p>
           </CardContent>
         </Card>
         <Card>
@@ -393,7 +390,6 @@ const handleConfirmDelete = () => {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">8</div>
-            <p className="text-xs text-muted-foreground">+1 from last month</p>
           </CardContent>
         </Card>
       </div>
