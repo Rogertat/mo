@@ -1,11 +1,18 @@
-"use client"
+"use client";
 
-import { DialogTrigger, DialogFooter } from "@/components/ui/dialog"
+import { DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import {
   Globe,
   FolderOpen,
@@ -23,8 +30,14 @@ import {
   XCircle,
   MoreHorizontal,
   X,
-} from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,111 +50,119 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
   DropdownMenuItem,
-} from "@/components/ui/dropdown-menu"
-import { CreateProjectForm } from "@/components/create-project-form"
-import { useEffect, useState, useMemo } from "react"
-import { getProjects, getProjectById, type ProjectStage, type ProjectStatus, getDashboardCounts } from "@/app/actions"
-import { Input } from "@/components/ui/input"
-import Link from "next/link"
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ProjectsApi } from '@/lib/api/projects-api'
+} from "@/components/ui/dropdown-menu";
+import { CreateProjectForm } from "@/components/create-project-form";
+import { useEffect, useState, useMemo } from "react";
+import {
+  getProjects,
+  getProjectById,
+  type ProjectStage,
+  type ProjectStatus,
+  getDashboardCounts,
+} from "@/app/actions";
+import { Input } from "@/components/ui/input";
+import Link from "next/link";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ProjectsApi } from "@/lib/api/projects-api";
 import { ProjectPagination } from "@/components/project-pagination";
-import { useTips } from '@/context/tips-context'
-import { TipCard } from '@/components/ui/tip-card'
+import { useTips } from "@/context/tips-context";
+import { TipCard } from "@/components/ui/tip-card";
 
 interface Project {
-  id: number
-  name: string
-  platform: string
-  domain: string
-  analyticsTool: string
-  stage: ProjectStage
-  status: ProjectStatus
-  createdDate: string
-  description?: string
-  industry?: string
-  environment?: string
+  id: number;
+  name: string;
+  platform: string;
+  domain: string;
+  analyticsTool: string;
+  stage: ProjectStage;
+  status: ProjectStatus;
+  createdDate: string;
+  description?: string;
+  industry?: string;
+  environment?: string;
   // Goal Definition
   goals?: {
-    name: string
-    kpiCategory: string
-    kpis: string[]
-    metrics: string[]
-    dimensions: string[]
-  }[]
+    name: string;
+    kpiCategory: string;
+    kpis: string[];
+    metrics: string[];
+    dimensions: string[];
+  }[];
   // Tag Configuration
   tagConfig?: {
-    propertyName?: string // Changed from propertyName
-    reportSuiteName1?: string // New field
-    reportSuiteName2?: string // New field
-    dataLayerName?: string
-  }
+    propertyName?: string; // Changed from propertyName
+    reportSuiteName1?: string; // New field
+    reportSuiteName2?: string; // New field
+    dataLayerName?: string;
+  };
   // Validation Results
   validationResults?: {
-    overallStatus: ProjectStatus
-    logCount: number
-    errorLogs: string[]
+    overallStatus: ProjectStatus;
+    logCount: number;
+    errorLogs: string[];
     breakdown: {
-      expected: number
-      actual: number
-      tag: string
-    }[]
-  }
+      expected: number;
+      actual: number;
+      tag: string;
+    }[];
+  };
 }
 
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
-      return "bg-green-100 text-green-800"
+      return "bg-green-100 text-green-800";
     case "In Progress":
-      return "bg-blue-100 text-blue-800"
+      return "bg-blue-100 text-blue-800";
     case "Warning":
-      return "bg-yellow-100 text-yellow-800"
+      return "bg-yellow-100 text-yellow-800";
     case "Issue":
-      return "bg-red-100 text-red-800"
+      return "bg-red-100 text-red-800";
     default:
-      return "bg-gray-100 text-gray-800"
+      return "bg-gray-100 text-gray-800";
   }
-}
+};
 
 const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
-      return "bg-green-100 text-green-800"
+      return "bg-green-100 text-green-800";
     case "Auto-Tag":
-      return "bg-blue-100 text-blue-800"
+      return "bg-blue-100 text-blue-800";
     case "Xrapper":
-      return "bg-purple-100 text-purple-800"
+      return "bg-purple-100 text-purple-800";
     case "XDR":
-      return "bg-orange-100 text-orange-800"
+      return "bg-orange-100 text-orange-800";
     default:
-      return "bg-gray-100 text-gray-800"
+      return "bg-gray-100 text-gray-800";
   }
-}
+};
 
 export default function Dashboard() {
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
-  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false)
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null)
-  const [projects, setProjects] = useState<Project[]>([])
-  const [searchTerm, setSearchTerm] = useState("")
-  const [filterIndustry, setFilterIndustry] = useState("")
-  const [filterPlatform, setFilterPlatform] = useState("")
-  const [filterTool, setFilterTool] = useState("")
-  const [filterStage, setFilterStage] = useState("")
-  const [filterStatus, setFilterStatus] = useState("")
-  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
-  const [loadingDetails, setLoadingDetails] = useState(false)
-  const [detailsError, setDetailsError] = useState<string | null>(null)
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [filterIndustry, setFilterIndustry] = useState("");
+  const [filterPlatform, setFilterPlatform] = useState("");
+  const [filterTool, setFilterTool] = useState("");
+  const [filterStage, setFilterStage] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">(
+    "newest"
+  );
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
 
-  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false)
-  const [hasShownWelcome, setHasShownWelcome] = useState(false)
+  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
+  const [hasShownWelcome, setHasShownWelcome] = useState(false);
 
   const [dashboardCounts, setDashboardCounts] = useState({
     total_websites: 0,
     total_projects: 0,
     total_goals: 0,
-  })
+  });
 
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
@@ -154,25 +175,25 @@ export default function Dashboard() {
 
   useEffect(() => {
     const fetchProjects = async () => {
-      const fetchedProjects = await getProjects()
-      setProjects(fetchedProjects)
-    }
-    fetchProjects()
-  }, [])
+      const fetchedProjects = await getProjects();
+      setProjects(fetchedProjects);
+    };
+    fetchProjects();
+  }, []);
 
   useEffect(() => {
     const fetchCounts = async () => {
-      const counts = await getDashboardCounts()
-      setDashboardCounts(counts)
-      console.log("Dashboard Counts API response:", counts)
-    }
-    fetchCounts()
-  }, [])
+      const counts = await getDashboardCounts();
+      setDashboardCounts(counts);
+      console.log("Dashboard Counts API response:", counts);
+    };
+    fetchCounts();
+  }, []);
 
   useEffect(() => {
     // Check localStorage - if already shown, don't show again
-    const hasSeenWelcomeBefore = localStorage.getItem('xelera:welcome_shown');
-    
+    const hasSeenWelcomeBefore = localStorage.getItem("xelera:welcome_shown");
+
     if (!hasSeenWelcomeBefore) {
       const timer = setTimeout(() => {
         setIsWelcomeModalOpen(true);
@@ -184,51 +205,51 @@ export default function Dashboard() {
   useEffect(() => {
     // Clear localStorage when tab is closed
     const handleBeforeUnload = () => {
-      localStorage.removeItem('xelera:welcome_shown');
+      localStorage.removeItem("xelera:welcome_shown");
     };
 
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener("beforeunload", handleBeforeUnload);
 
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
     };
   }, []);
 
   const handleProjectCreated = async () => {
-    setIsCreateModalOpen(false)
-    const updatedProjects = await getProjects()
-    setProjects(updatedProjects)
-  }
+    setIsCreateModalOpen(false);
+    const updatedProjects = await getProjects();
+    setProjects(updatedProjects);
+  };
 
   const handleViewProject = async (projectId: number) => {
-    setLoadingDetails(true)
-    setDetailsError(null)
+    setLoadingDetails(true);
+    setDetailsError(null);
     try {
-      const projectDetails = await getProjectById(projectId)
+      const projectDetails = await getProjectById(projectId);
       if (projectDetails) {
-        setSelectedProject(projectDetails)
-        setIsDetailsModalOpen(true)
+        setSelectedProject(projectDetails);
+        setIsDetailsModalOpen(true);
       } else {
-        setDetailsError("Project not found.")
+        setDetailsError("Project not found.");
       }
     } catch (err) {
-      setDetailsError("Failed to load project details.")
-      console.error(err)
+      setDetailsError("Failed to load project details.");
+      console.error(err);
     } finally {
-      setLoadingDetails(false)
+      setLoadingDetails(false);
     }
-  }
+  };
 
-  const { enableTips } = useTips()
+  const { enableTips } = useTips();
 
   const handleGetStarted = () => {
     setIsWelcomeModalOpen(false);
     enableTips();
-    localStorage.setItem('xelera:welcome_shown', 'true');
-  }
+    localStorage.setItem("xelera:welcome_shown", "true");
+  };
 
   const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...projects]
+    let currentProjects = [...projects];
 
     // Apply search term
     if (searchTerm) {
@@ -236,72 +257,112 @@ export default function Dashboard() {
         (project) =>
           project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
           project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
+          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase())
+      );
     }
 
     // Apply filters
     if (filterIndustry) {
-      currentProjects = currentProjects.filter((project) => project.industry === filterIndustry)
+      currentProjects = currentProjects.filter(
+        (project) => project.industry === filterIndustry
+      );
     }
     if (filterPlatform) {
-      currentProjects = currentProjects.filter((project) => project.platform === filterPlatform)
+      currentProjects = currentProjects.filter(
+        (project) => project.platform === filterPlatform
+      );
     }
     if (filterTool) {
-      currentProjects = currentProjects.filter((project) => project.analyticsTool === filterTool)
+      currentProjects = currentProjects.filter(
+        (project) => project.analyticsTool === filterTool
+      );
     }
     if (filterStage) {
-      currentProjects = currentProjects.filter((project) => project.stage === filterStage)
+      currentProjects = currentProjects.filter(
+        (project) => project.stage === filterStage
+      );
     }
     if (filterStatus) {
-      currentProjects = currentProjects.filter((project) => project.status === filterStatus)
+      currentProjects = currentProjects.filter(
+        (project) => project.status === filterStatus
+      );
     }
 
     // Apply sort
     if (sortOrder === "newest") {
-      currentProjects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime())
+      currentProjects.sort(
+        (a, b) =>
+          new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()
+      );
     } else if (sortOrder === "oldest") {
-      currentProjects.sort((a, b) => new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime())
+      currentProjects.sort(
+        (a, b) =>
+          new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime()
+      );
     }
 
-    return currentProjects
-  }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+    return currentProjects;
+  }, [
+    projects,
+    searchTerm,
+    filterIndustry,
+    filterPlatform,
+    filterTool,
+    filterStage,
+    filterStatus,
+    sortOrder,
+  ]);
 
   // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry))], [projects])
-  const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
-  const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
-  const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+  const uniqueIndustries = useMemo(
+    () => [...new Set(projects.map((p) => p.industry))],
+    [projects]
+  );
+  const uniquePlatforms = useMemo(
+    () => [...new Set(projects.map((p) => p.platform))],
+    [projects]
+  );
+  const uniqueTools = useMemo(
+    () => [...new Set(projects.map((p) => p.analyticsTool))],
+    [projects]
+  );
+  const uniqueStages = useMemo(
+    () => [...new Set(projects.map((p) => p.stage))],
+    [projects]
+  );
+  const uniqueStatuses = useMemo(
+    () => [...new Set(projects.map((p) => p.status))],
+    [projects]
+  );
 
-  const handleDeleteProject = (id:any) => {
+  const handleDeleteProject = (id: any) => {
     setProjectToDelete(id);
     setShowDeleteConfirmation(true);
     // setActiveDropdown(null);
-};
+  };
 
-const handleCancelDelete = () => {
-  setShowDeleteConfirmation(false);
-  setProjectToDelete(null);
-};
+  const handleCancelDelete = () => {
+    setShowDeleteConfirmation(false);
+    setProjectToDelete(null);
+  };
 
- // Delete project mutation
- const deleteProjectMutation = useMutation({
-  mutationFn: ProjectsApi.deleteProject,
-  onSuccess: async () => {
-    const updatedProjects = await getProjects();
-    setProjects(updatedProjects);
-    queryClient.invalidateQueries({ queryKey: ['projects'] });
-  },
-});
+  // Delete project mutation
+  const deleteProjectMutation = useMutation({
+    mutationFn: ProjectsApi.deleteProject,
+    onSuccess: async () => {
+      const updatedProjects = await getProjects();
+      setProjects(updatedProjects);
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
 
-const handleConfirmDelete = () => {
-  if (projectToDelete) {
+  const handleConfirmDelete = () => {
+    if (projectToDelete) {
       deleteProjectMutation.mutate(projectToDelete);
       setShowDeleteConfirmation(false);
       setProjectToDelete(null);
-  }
-};
+    }
+  };
 
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
@@ -310,7 +371,8 @@ const handleConfirmDelete = () => {
   }, [filteredAndSortedProjects, currentPage, pageSize]);
 
   // Calculate total pages
-  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
+  const totalPages =
+    Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
 
   // Reset to first page if filters/search change and current page is out of range
   useEffect(() => {
@@ -335,9 +397,11 @@ const handleConfirmDelete = () => {
             <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
+                <DialogDescription>
+                  Fill in the details below to create a new analytics project.
+                </DialogDescription>
               </DialogHeader>
-                <CreateProjectForm onSuccess={handleProjectCreated} />
+              <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
           <TipCard
@@ -347,8 +411,15 @@ const handleConfirmDelete = () => {
             showDontShowAgain={true}
           >
             <ul className="space-y-2">
-              <li>Whether this is your first time or you're setting up a new site, begin by entering a project name, selecting the platform you use, and connecting your domain.</li>
-              <li>Once saved, your project will appear at the top of the list below, ready for integration, tracking, and validation.</li>
+              <li>
+                Whether this is your first time or you're setting up a new site,
+                begin by entering a project name, selecting the platform you
+                use, and connecting your domain.
+              </li>
+              <li>
+                Once saved, your project will appear at the top of the list
+                below, ready for integration, tracking, and validation.
+              </li>
             </ul>
           </TipCard>
         </div>
@@ -358,20 +429,28 @@ const handleConfirmDelete = () => {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Websites</CardTitle>
+            <CardTitle className="text-sm font-medium">
+              Total Websites
+            </CardTitle>
             <Globe className="text-[rgba(41,44,137,1)] w-7 h-7" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_websites}</div>
+            <div className="text-2xl font-bold">
+              {dashboardCounts.total_websites}
+            </div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Projects</CardTitle>
+            <CardTitle className="text-sm font-medium">
+              Total Projects
+            </CardTitle>
             <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
+            <div className="text-2xl font-bold">
+              {dashboardCounts.total_projects}
+            </div>
           </CardContent>
         </Card>
         <Card>
@@ -380,7 +459,9 @@ const handleConfirmDelete = () => {
             <Target className="text-[rgba(41,44,137,1)] w-7 h-7" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_goals}</div>
+            <div className="text-2xl font-bold">
+              {dashboardCounts.total_goals}
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -417,10 +498,18 @@ const handleConfirmDelete = () => {
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Industry</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={filterIndustry} onValueChange={setFilterIndustry}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                    <DropdownMenuRadioGroup
+                      value={filterIndustry}
+                      onValueChange={setFilterIndustry}
+                    >
+                      <DropdownMenuRadioItem value="">
+                        All
+                      </DropdownMenuRadioItem>
                       {uniqueIndustries.map((industry) => (
-                        <DropdownMenuRadioItem key={industry} value={industry || ""}>
+                        <DropdownMenuRadioItem
+                          key={industry}
+                          value={industry || ""}
+                        >
                           {industry || "Unknown"}
                         </DropdownMenuRadioItem>
                       ))}
@@ -432,8 +521,13 @@ const handleConfirmDelete = () => {
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Platform</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={filterPlatform} onValueChange={setFilterPlatform}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                    <DropdownMenuRadioGroup
+                      value={filterPlatform}
+                      onValueChange={setFilterPlatform}
+                    >
+                      <DropdownMenuRadioItem value="">
+                        All
+                      </DropdownMenuRadioItem>
                       {uniquePlatforms.map((platform) => (
                         <DropdownMenuRadioItem key={platform} value={platform}>
                           {platform}
@@ -445,10 +539,17 @@ const handleConfirmDelete = () => {
                 <DropdownMenuSeparator />
 
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Analytics Tool</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger>
+                    Analytics Tool
+                  </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={filterTool} onValueChange={setFilterTool}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                    <DropdownMenuRadioGroup
+                      value={filterTool}
+                      onValueChange={setFilterTool}
+                    >
+                      <DropdownMenuRadioItem value="">
+                        All
+                      </DropdownMenuRadioItem>
                       {uniqueTools.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
                           {tool}
@@ -462,8 +563,13 @@ const handleConfirmDelete = () => {
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Stage</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={filterStage} onValueChange={setFilterStage}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                    <DropdownMenuRadioGroup
+                      value={filterStage}
+                      onValueChange={setFilterStage}
+                    >
+                      <DropdownMenuRadioItem value="">
+                        All
+                      </DropdownMenuRadioItem>
                       {uniqueStages.map((stage) => (
                         <DropdownMenuRadioItem key={stage} value={stage}>
                           {stage}
@@ -477,8 +583,13 @@ const handleConfirmDelete = () => {
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Status</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup value={filterStatus} onValueChange={setFilterStatus}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                    <DropdownMenuRadioGroup
+                      value={filterStatus}
+                      onValueChange={setFilterStatus}
+                    >
+                      <DropdownMenuRadioItem value="">
+                        All
+                      </DropdownMenuRadioItem>
                       {uniqueStatuses.map((status) => (
                         <DropdownMenuRadioItem key={status} value={status}>
                           {status}
@@ -500,9 +611,18 @@ const handleConfirmDelete = () => {
               <DropdownMenuContent align="end" className="w-[180px]">
                 <DropdownMenuLabel>Sort by</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup value={sortOrder} onValueChange={(value) => setSortOrder(value as "newest" | "oldest" | "")}>
-                  <DropdownMenuRadioItem value="newest">Newest First</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="oldest">Oldest First</DropdownMenuRadioItem>
+                <DropdownMenuRadioGroup
+                  value={sortOrder}
+                  onValueChange={(value) =>
+                    setSortOrder(value as "newest" | "oldest" | "")
+                  }
+                >
+                  <DropdownMenuRadioItem value="newest">
+                    Newest First
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="oldest">
+                    Oldest First
+                  </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -529,14 +649,23 @@ const handleConfirmDelete = () => {
                   <TableCell>{project.platform}</TableCell>
                   <TableCell>{project.analyticsTool}</TableCell>
                   <TableCell>
-                    <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
+                    <Badge className={getStageColor(project.stage)}>
+                      {project.stage}
+                    </Badge>
                   </TableCell>
                   <TableCell>
-                    <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
+                    <Badge className={getStatusColor(project.status)}>
+                      {project.status}
+                    </Badge>
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-2">
-                      <Button variant="ghost" className="hover:bg-blue-200 hover:text-blue-900" size="sm" onClick={() => handleViewProject(project.id)}>
+                      <Button
+                        variant="ghost"
+                        className="hover:bg-blue-200 hover:text-blue-900"
+                        size="sm"
+                        onClick={() => handleViewProject(project.id)}
+                      >
                         {/* <Eye className="mr-2 h-4 w-4" /> */}
                         View
                       </Button>
@@ -548,7 +677,11 @@ const handleConfirmDelete = () => {
                       </Link> */}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0"
+                          >
                             <span className="sr-only">Open menu</span>
                             <MoreHorizontal className="h-4 w-4" />
                           </Button>
@@ -558,7 +691,9 @@ const handleConfirmDelete = () => {
                             <Edit className="mr-2 h-4 w-4" />
                             Edit
                           </DropdownMenuItem> */}
-                          <DropdownMenuItem onClick={() => handleDeleteProject(project.id)}>
+                          <DropdownMenuItem
+                            onClick={() => handleDeleteProject(project.id)}
+                          >
                             <Trash2 className="mr-2 h-4 w-4" />
                             Delete
                           </DropdownMenuItem>
@@ -595,7 +730,9 @@ const handleConfirmDelete = () => {
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
-            <DialogDescription>Detailed information and actions for this project.</DialogDescription>
+            <DialogDescription>
+              Detailed information and actions for this project.
+            </DialogDescription>
           </DialogHeader>
           {loadingDetails ? (
             <div className="flex items-center justify-center h-48">
@@ -614,12 +751,18 @@ const handleConfirmDelete = () => {
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   <div>
-                    <p className="text-sm text-muted-foreground">Project Name</p>
+                    <p className="text-sm text-muted-foreground">
+                      Project Name
+                    </p>
                     <p className="font-medium">{selectedProject.name}</p>
                   </div>
                   <div>
-                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
-                    <p className="font-medium">{selectedProject.analyticsTool}</p>
+                    <p className="text-sm text-muted-foreground">
+                      Analytics Tool
+                    </p>
+                    <p className="font-medium">
+                      {selectedProject.analyticsTool}
+                    </p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Platform</p>
@@ -627,18 +770,26 @@ const handleConfirmDelete = () => {
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Industry</p>
-                    <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+                    <p className="font-medium">
+                      {selectedProject.industry || "N/A"}
+                    </p>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Stage</p>
-                    <Badge className={getStageColor(selectedProject.stage)}>{selectedProject.stage}</Badge>
+                    <Badge className={getStageColor(selectedProject.stage)}>
+                      {selectedProject.stage}
+                    </Badge>
                   </div>
                   <div>
                     <p className="text-sm text-muted-foreground">Status</p>
-                    <Badge className={getStatusColor(selectedProject.status)}>{selectedProject.status}</Badge>
+                    <Badge className={getStatusColor(selectedProject.status)}>
+                      {selectedProject.status}
+                    </Badge>
                   </div>
                   <div>
-                    <p className="text-sm text-muted-foreground">Created Date</p>
+                    <p className="text-sm text-muted-foreground">
+                      Created Date
+                    </p>
                     <p className="font-medium">{selectedProject.createdDate}</p>
                   </div>
                 </CardContent>
@@ -652,15 +803,24 @@ const handleConfirmDelete = () => {
                   </CardHeader>
                   <CardContent className="space-y-4">
                     {selectedProject.goals.map((goal, index) => (
-                      <div key={index} className="border-b pb-4 last:border-b-0 last:pb-0">
-                        <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
+                      <div
+                        key={index}
+                        className="border-b pb-4 last:border-b-0 last:pb-0"
+                      >
+                        <h4 className="font-semibold text-lg mb-2">
+                          {goal.name}
+                        </h4>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
-                            <p className="text-sm text-muted-foreground">KPI Category</p>
+                            <p className="text-sm text-muted-foreground">
+                              KPI Category
+                            </p>
                             <p className="font-medium">{goal.kpiCategory}</p>
                           </div>
                           <div>
-                            <p className="text-sm text-muted-foreground">KPIs</p>
+                            <p className="text-sm text-muted-foreground">
+                              KPIs
+                            </p>
                             <div className="flex flex-wrap gap-1">
                               {goal.kpis.map((kpi) => (
                                 <Badge key={kpi} variant="outline">
@@ -670,7 +830,9 @@ const handleConfirmDelete = () => {
                             </div>
                           </div>
                           <div>
-                            <p className="text-sm text-muted-foreground">Metrics</p>
+                            <p className="text-sm text-muted-foreground">
+                              Metrics
+                            </p>
                             <div className="flex flex-wrap gap-1">
                               {goal.metrics.map((metric) => (
                                 <Badge key={metric} variant="outline">
@@ -680,7 +842,9 @@ const handleConfirmDelete = () => {
                             </div>
                           </div>
                           <div>
-                            <p className="text-sm text-muted-foreground">Dimensions</p>
+                            <p className="text-sm text-muted-foreground">
+                              Dimensions
+                            </p>
                             <div className="flex flex-wrap gap-1">
                               {goal.dimensions.map((dimension) => (
                                 <Badge key={dimension} variant="outline">
@@ -727,7 +891,8 @@ const handleConfirmDelete = () => {
                 )} */}
 
               {/* Validation Results (for Xrapper stage) */}
-              {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") &&
+              {(selectedProject.stage === "Xrapper" ||
+                selectedProject.stage === "Complete") &&
                 selectedProject.validationResults && (
                   <Card>
                     <CardHeader>
@@ -735,55 +900,86 @@ const handleConfirmDelete = () => {
                     </CardHeader>
                     <CardContent className="space-y-4">
                       <div>
-                        <p className="text-sm text-muted-foreground">Overall Status</p>
-                        <Badge className={getStatusColor(selectedProject.validationResults.overallStatus)}>
+                        <p className="text-sm text-muted-foreground">
+                          Overall Status
+                        </p>
+                        <Badge
+                          className={getStatusColor(
+                            selectedProject.validationResults.overallStatus
+                          )}
+                        >
                           {selectedProject.validationResults.overallStatus}
                         </Badge>
                       </div>
                       <div>
-                        <p className="text-sm text-muted-foreground">Total Log Count</p>
-                        <p className="font-medium">{selectedProject.validationResults.logCount}</p>
+                        <p className="text-sm text-muted-foreground">
+                          Total Log Count
+                        </p>
+                        <p className="font-medium">
+                          {selectedProject.validationResults.logCount}
+                        </p>
                       </div>
 
-                      {selectedProject.validationResults.errorLogs.length > 0 && (
+                      {selectedProject.validationResults.errorLogs.length >
+                        0 && (
                         <div>
-                          <p className="text-sm text-muted-foreground mb-1">Error Logs</p>
+                          <p className="text-sm text-muted-foreground mb-1">
+                            Error Logs
+                          </p>
                           <ul className="list-disc list-inside text-sm text-red-600">
-                            {selectedProject.validationResults.errorLogs.map((log, index) => (
-                              <li key={index}>{log}</li>
-                            ))}
+                            {selectedProject.validationResults.errorLogs.map(
+                              (log, index) => (
+                                <li key={index}>{log}</li>
+                              )
+                            )}
                           </ul>
                         </div>
                       )}
 
-                      {selectedProject.validationResults.breakdown.length > 0 && (
+                      {selectedProject.validationResults.breakdown.length >
+                        0 && (
                         <div>
-                          <p className="text-sm text-muted-foreground mb-1">Breakdown: Expected vs Actual Tag Events</p>
+                          <p className="text-sm text-muted-foreground mb-1">
+                            Breakdown: Expected vs Actual Tag Events
+                          </p>
                           <div className="rounded-md border">
                             <table className="w-full text-sm">
                               <thead>
                                 <tr className="border-b">
-                                  <th className="text-left p-2 font-medium">Tag</th>
-                                  <th className="text-left p-2 font-medium">Expected</th>
-                                  <th className="text-left p-2 font-medium">Actual</th>
-                                  <th className="text-left p-2 font-medium">Status</th>
+                                  <th className="text-left p-2 font-medium">
+                                    Tag
+                                  </th>
+                                  <th className="text-left p-2 font-medium">
+                                    Expected
+                                  </th>
+                                  <th className="text-left p-2 font-medium">
+                                    Actual
+                                  </th>
+                                  <th className="text-left p-2 font-medium">
+                                    Status
+                                  </th>
                                 </tr>
                               </thead>
                               <tbody>
-                                {selectedProject.validationResults.breakdown.map((item, index) => (
-                                  <tr key={index} className="border-b last:border-b-0">
-                                    <td className="p-2">{item.tag}</td>
-                                    <td className="p-2">{item.expected}</td>
-                                    <td className="p-2">{item.actual}</td>
-                                    <td className="p-2">
-                                      {item.expected === item.actual ? (
-                                        <CheckCircle className="h-4 w-4 text-green-500" />
-                                      ) : (
-                                        <XCircle className="h-4 w-4 text-red-500" />
-                                      )}
-                                    </td>
-                                  </tr>
-                                ))}
+                                {selectedProject.validationResults.breakdown.map(
+                                  (item, index) => (
+                                    <tr
+                                      key={index}
+                                      className="border-b last:border-b-0"
+                                    >
+                                      <td className="p-2">{item.tag}</td>
+                                      <td className="p-2">{item.expected}</td>
+                                      <td className="p-2">{item.actual}</td>
+                                      <td className="p-2">
+                                        {item.expected === item.actual ? (
+                                          <CheckCircle className="h-4 w-4 text-green-500" />
+                                        ) : (
+                                          <XCircle className="h-4 w-4 text-red-500" />
+                                        )}
+                                      </td>
+                                    </tr>
+                                  )
+                                )}
                               </tbody>
                             </table>
                           </div>
@@ -810,15 +1006,17 @@ const handleConfirmDelete = () => {
                     </Link> */}
                   </>
                 )}
-                {selectedProject.stage === "Auto-Tag" && selectedProject.status !== "Completed" && (
-                  <>
-                    <Button variant="outline">
-                      <Download className="mr-2 h-4 w-4" />
-                      Download Logs
-                    </Button>
-                  </>
-                )}
-                {(selectedProject.stage === "Xrapper" || selectedProject.stage === "Complete") && (
+                {selectedProject.stage === "Auto-Tag" &&
+                  selectedProject.status !== "Completed" && (
+                    <>
+                      <Button variant="outline">
+                        <Download className="mr-2 h-4 w-4" />
+                        Download Logs
+                      </Button>
+                    </>
+                  )}
+                {(selectedProject.stage === "Xrapper" ||
+                  selectedProject.stage === "Complete") && (
                   <>
                     <Button variant="outline">
                       <Play className="mr-2 h-4 w-4" />
@@ -836,7 +1034,7 @@ const handleConfirmDelete = () => {
         </DialogContent>
       </Dialog>
 
-     {/* Welcome Modal */}
+      {/* Welcome Modal */}
       <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
@@ -844,10 +1042,11 @@ const handleConfirmDelete = () => {
               Welcome to Xelera
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
-            Start by selecting or creating a project. Once your project is ready, follow these 3 simple steps:
+              Start by selecting or creating a project. Once your project is
+              ready, follow these 3 simple steps:
             </DialogDescription>
           </DialogHeader>
-          
+
           <div className="space-y-6 py-4">
             {/* Step 1: XDR */}
             <div className="flex items-start space-x-3">
@@ -857,11 +1056,12 @@ const handleConfirmDelete = () => {
                 </div>
               </div>
               <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 1: XDR</h3>
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 1: XDR
+                </h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                Define your Goals and KPIs, then download the XDR spec file.
+                  Define your Goals and KPIs, then download the XDR spec file.
                 </p>
-                
               </div>
             </div>
 
@@ -873,12 +1073,13 @@ const handleConfirmDelete = () => {
                 </div>
               </div>
               <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 2: Auto-Tag</h3>
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 2: Auto-Tag
+                </h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Configure and generate tags automatically. <br/>
+                  Configure and generate tags automatically. <br />
                   Integrate them into your website using the provided code.
                 </p>
-                
               </div>
             </div>
 
@@ -890,51 +1091,50 @@ const handleConfirmDelete = () => {
                 </div>
               </div>
               <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">Step 3: Run Xrapper</h3>
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 3: Run Xrapper
+                </h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                Validate your implementation with automated tag checks. <br/>
-                Monitor real-time results, fix any issues, and finalize your setup.
+                  Validate your implementation with automated tag checks. <br />
+                  Monitor real-time results, fix any issues, and finalize your
+                  setup.
                 </p>
               </div>
             </div>
           </div>
 
           <DialogFooter>
-            <Button onClick={handleGetStarted}>
-              Get Started
-            </Button>
-            <Button onClick={handleGetStarted}>
-            Don't Show Message Again
-            </Button>
+            <Button onClick={handleGetStarted}>Get Started</Button>
+            <Button onClick={handleGetStarted}>Don't Show Message Again</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
       {/* Delete Confirmation Modal */}
       {showDeleteConfirmation && (
-                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-                    <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
-                        <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
-                        <p className="text-sm text-gray-600 mb-4">
-                            Are you sure you want to delete this project? This action cannot be undone.
-                        </p>
-                        <div className="flex justify-end space-x-2">
-                            <button
-                                onClick={handleCancelDelete}
-                                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleConfirmDelete}
-                                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
-                            >
-                                Delete
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
+            <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              Are you sure you want to delete this project? This action cannot
+              be undone.
+            </p>
+            <div className="flex justify-end space-x-2">
+              <button
+                onClick={handleCancelDelete}
+                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
-  )
+  );
 }

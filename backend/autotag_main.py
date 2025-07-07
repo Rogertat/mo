@@ -1188,6 +1188,76 @@ class AutotagService:
             
             return created_envs
     
+    async def create_launch_library(self, access_token: str, credentials: AdobeCredentials,
+                                property_id: str, environment_id: str, library_name: str) -> Dict[str, Any]:
+        """Create an Adobe Launch library for a given environment."""
+        url = f"{self.base_url}/properties/{property_id}/libraries"
+        
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        
+        payload = {
+            "data": {
+                "attributes": {
+                    "name": library_name,
+                },
+                "relationships": {
+                    "environment": {
+                        "data": {
+                            "id": environment_id,
+                            "type": "environments"
+                        }
+                    }
+                },
+                "type": "libraries"
+            }
+        }
+        
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            
+            if response.status_code not in [200, 201]:
+                logger.error(f"Failed to create library {library_name}: {response.text}")
+                raise HTTPException(status_code=400, detail=f"Library creation failed: {response.text}")
+            
+            library_data = response.json()
+            logger.info(f"✅ Library '{library_name}' created successfully with ID: {library_data['data']['id']}")
+            return library_data
+
+    async def build_launch_library(self, access_token: str, credentials: AdobeCredentials,
+                                library_id: str) -> str:
+        """Build an Adobe Launch library and return the script URL."""
+        url = f"{self.base_url}/libraries/{library_id}/builds"
+        
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        
+        payload = {
+            "data": {"type": "builds"}
+        }
+        
+        async with httpx.AsyncClient(timeout=120.0) as client: # Increased timeout for builds
+            response = await client.post(url, json=payload, headers=headers)
+            
+            if response.status_code not in [200, 201]:
+                logger.error(f"Failed to build library {library_id}: {response.text}")
+                raise HTTPException(status_code=400, detail=f"Library build failed: {response.text}")
+            
+            build_data = response.json()
+            library_download_url = build_data["data"]["links"]["cdn"]
+            logger.info(f"✅ Library {library_id} built successfully. CDN URL: {library_download_url}")
+            return library_download_url
+
     def generate_environment_details(self, environments_result: List[Dict[str, Any]], property_id: str) -> Dict[str, Any]:
         """Generate environment details including head tag scripts"""
         environment_details = {
@@ -1201,13 +1271,11 @@ class AutotagService:
             env_name = env_data["attributes"]["name"]
             env_stage = env_data["attributes"]["stage"]
             
-            # Extract library download URL if available
+            # Extract library download URL if available from the environment response
             library_download_url = ""
             if "links" in env_data and "library_download" in env_data["links"]:
                 library_download_url = env_data["links"]["library_download"]
-            elif "relationships" in env_data and "library" in env_data["relationships"]:
-                # Construct typical Adobe Launch library URL pattern
-                library_download_url = f"https://assets.adobedtm.com/extensions/EP{property_id}/build/{env_stage}/libraries/{env_id}.min.js"
+            # This ensures we only use the direct link from Adobe or fallback to a generic message.
             
             environment_info = {
                 "id": env_id,
@@ -1220,10 +1288,11 @@ class AutotagService:
             
             # Generate head tag script for each environment
             if library_download_url:
-                head_tag_script = f'<script src="{library_download_url}" async></script>'
+                head_tag_script = f'''<script src="{library_download_url}" async></script>'''
             else:
                 # Fallback head tag script pattern
-                head_tag_script = f'<!-- Adobe Launch - {env_name} Environment -->\n<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'
+                head_tag_script = f'''<!-- Adobe Launch - {env_name} Environment -->
+<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'''
             
             environment_details["head_tag_scripts"][env_stage] = head_tag_script
         
@@ -1473,40 +1542,6 @@ async def execute_implementation(
         environment_details = autotag_service.generate_environment_details(environments_result, property_id)
         await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
-        # Extract script data from environments
-        try:
-            head_tag_scripts = {}
-            env_details = {}
-            
-            for env in environments_result:
-                env_data = env.get("data", {})
-                stage = env_data.get("attributes", {}).get("stage", "")
-                env_id = env_data.get("id", "")
-                env_name = env_data.get("attributes", {}).get("name", "")
-                
-                # Extract library URL from links
-                library_url = ""
-                if "links" in env_data and "library_download" in env_data["links"]:
-                    library_url = env_data["links"]["library_download"]
-                
-                # Store environment details
-                env_details[stage] = {
-                    "environment_id": env_id,
-                    "environment_name": env_name,
-                    "library_url": library_url
-                }
-                
-                # Generate head tag script
-                if library_url:
-                    head_tag_scripts[stage] = f'<script src="{library_url}" async></script>'
-            
-            logger.info(f"📋 Script data extracted: {len(head_tag_scripts)} environments with scripts")
-            
-        except Exception as script_error:
-            logger.warning(f"⚠️ Could not extract script data: {str(script_error)}")
-            head_tag_scripts = {}
-            env_details = {}
-
         # Final step: Mark implementation as complete and store all data
         config = db.get(AutotagConfigureDB, config_id)
         if config:
@@ -1515,11 +1550,11 @@ async def execute_implementation(
             config.rules_count = len(rules_results)
             config.extensions_count = len(extension_ids)
             config.environments_created = len(environments_result)
-            config.environment_details = env_details
-            config.head_tag_scripts = head_tag_scripts
+            config.environment_details = environment_details  # Use the updated environment_details
+            config.head_tag_scripts = environment_details["head_tag_scripts"] # Use the updated head_tag_scripts
             config.script_data = {
-                "environments": env_details,
-                "scripts": head_tag_scripts
+                "environments": environment_details["environments"],
+                "scripts": environment_details["head_tag_scripts"]
             }
             config.completion_details = {
                 "property_id": property_id,
@@ -1544,6 +1579,39 @@ async def execute_implementation(
         if config:
             config.auto_tag_status = StepStatus.ERROR.value
             config.error_details = json.dumps({"error": str(e)}, default=str)
+            
+            # Ensure implementation_results also reflects the error status and progress
+            try:
+                impl_results = json.loads(config.implementation_results) if config.implementation_results else {}
+            except (json.JSONDecodeError, TypeError):
+                impl_results = {}
+            
+            impl_results["status"] = StepStatus.ERROR.value
+            impl_results["error"] = str(e)
+            impl_results["progress"] = 0  # Set progress to 0 on error
+            impl_results["current_step"] = len(impl_results.get("steps", [])) # Indicate the step that failed
+            impl_results["total_steps"] = max(1, len(impl_results.get("steps", []))) # Ensure total_steps is at least 1
+
+            # If there are steps, mark the last one as error
+            if "steps" in impl_results and impl_results["steps"]:
+                # Find the step that was running or the last completed one
+                # and mark it as error
+                failed_step_index = -1
+                for i, step in enumerate(impl_results["steps"]):
+                    if step.get("status") == StepStatus.RUNNING.value:
+                        failed_step_index = i
+                        break
+                
+                if failed_step_index == -1 and impl_results["steps"]:
+                    failed_step_index = len(impl_results["steps"]) - 1 # Fallback to last step if no running step
+
+                if failed_step_index != -1:
+                    impl_results["steps"][failed_step_index]["status"] = StepStatus.ERROR.value
+                    impl_results["steps"][failed_step_index]["error"] = str(e)
+                    impl_results["steps"][failed_step_index]["completed_at"] = datetime.utcnow().isoformat()
+
+            config.implementation_results = json.dumps(impl_results, default=str)
+
             config.updated_at = datetime.utcnow()
             db.add(config)
             db.commit()
@@ -1576,8 +1644,6 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
         ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
         ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
         ImplementationStep(id="environments", name="Setup Environments", description="Create environments"),
-        ImplementationStep(id="library", name="Create Library", description="Create an Adobe Launch library"),
-        ImplementationStep(id="validate", name="Validate Build", description="Validate that the library build is accessible"),
     ]
     
     # Start background task
