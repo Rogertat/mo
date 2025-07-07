@@ -1564,7 +1564,7 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
     implementation_id = str(uuid.uuid4())
     
     # Validate XDR config first
-    issues = validate_xdr_structure(request.xdr_config)
+    issues = validate_xdr_structure(request.xdr_config) 
     if issues:
         raise HTTPException(status_code=400, detail=f"XDR configuration validation failed: {', '.join(issues)}")
     
