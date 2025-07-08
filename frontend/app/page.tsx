@@ -30,6 +30,7 @@ import {
   XCircle,
   MoreHorizontal,
   X,
+  Info
 } from "lucide-react";
 import {
   Dialog,
@@ -386,9 +387,18 @@ export default function Dashboard() {
       <div className="flex items-center justify-between space-y-2 relative">
         {" "}
         {/* Added relative for positioning */}
-        <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+        <div>
+          <div className="flex items-center space-x-2">
+            <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+          </div>
+
+          <div className="flex items-center space-x-2 mt-1">
+            <p className="text-sm text-muted-foreground">
+              Manage your entire data strategy from one unified dashboard
+            </p>
+          </div>
         </div>
+       
         <div className="flex items-center space-x-2">
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>

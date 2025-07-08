@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { SidebarTrigger } from "@/components/ui/sidebar"
+// import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Tag, CheckCircle, AlertTriangle, Upload, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
 import {
   Dialog,
@@ -261,10 +261,19 @@ export default function AutoTagPage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
-        <div className="flex items-center space-x-2">
-          <SidebarTrigger />
-          <h2 className="text-3xl font-bold tracking-tight">Auto-Tag Dashboard</h2>
+      <div>
+      <div className="flex items-center space-x-2">
+        {/* <SidebarTrigger /> */}
+        <h2 className="text-3xl font-bold tracking-tight">Auto-Tag Dashboard</h2>
+      </div>
+
+        <div className="flex items-center space-x-2 mt-1">
+          <p className="text-sm text-muted-foreground">
+            Automate full-site analytics tagging with zero manual effort
+          </p>
         </div>
+      </div>
+
         <div className="flex items-center space-x-2">
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>

@@ -337,8 +337,11 @@ export default function XrapperPage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
-        <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Xrapper Dashboard</h2>
+      <div className="space-y-1">
+        <div className="flex items-center space-x-4">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Xrapper Dashboard</h2>
+          </div>
           {pythonServiceConnected !== null && (
             <div className="flex items-center space-x-2">
               <div className={`w-2 h-2 rounded-full ${pythonServiceConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
@@ -347,6 +350,8 @@ export default function XrapperPage() {
               </span>
             </div>
           )}
+        </div>
+        <p className="text-sm text-muted-foreground">Ensure all tags fire correctly for clean, reliable data</p>
         </div>
         <div className="flex items-center space-x-2">
           {defaultProjectId && (
