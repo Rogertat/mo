@@ -244,9 +244,16 @@ const fetchDashboardData = async () => {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2 relative">
+        <div>
         <div className="flex items-center space-x-2">
           <h2 className="text-3xl font-bold tracking-tight">XDR Dashboard</h2>
         </div>
+        <div className="flex items-center space-x-2 mt-1">
+            <p className="text-sm text-muted-foreground">
+               Strategically define KPIs and auto-generate your SDR
+            </p>
+          </div>
+          </div>
         <div className="flex items-center space-x-2">
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>
