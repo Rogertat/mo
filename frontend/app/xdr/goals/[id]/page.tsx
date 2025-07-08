@@ -666,15 +666,39 @@ export default function GoalDefinition() {
 
   const handleGoalChange = (goalId: number, checked: boolean) => {
     if (!checked) {
-      // Find all KPI category IDs for this goal
+      // When unchecking a goal, remove all associated items
+      
+      // 1. Find all mapping IDs for this goal
+      const mappingIdsForGoal = kpiCategories
+        .filter(cat => cat.associated_goal_id === goalId)
+        .map(cat => cat.mapping_id);
+      
+      // 2. Find all KPI category IDs for this goal
       const categoryIdsForGoal = kpiCategories
         .filter(cat => cat.associated_goal_id === goalId)
         .map(cat => cat.kpi_category_id);
-      // Find all KPI IDs for this goal
+      
+      // 3. Find all KPI IDs for this goal
       const kpiIdsForGoal = kpis
-        .filter(kpi => categoryIdsForGoal.includes(kpi.kpi_category_id))
+        .filter(kpi => kpi.kpi_goal_id === goalId)
         .map(kpi => kpi.kpi_id);
-  
+      
+      console.log('Removing for goal:', goalId);
+      console.log('Mapping IDs to remove:', mappingIdsForGoal);
+      console.log('Category IDs to remove:', categoryIdsForGoal);
+      console.log('KPI IDs to remove:', kpiIdsForGoal);
+      
+      // 4. Remove from selectedMappings
+      setSelectedMappings(prev => 
+        prev.filter(mappingId => !mappingIdsForGoal.includes(mappingId))
+      );
+      
+      // 5. Remove from selectedKpis
+      setSelectedKpis(prev => 
+        prev.filter(kpiId => !kpiIdsForGoal.includes(kpiId))
+      );
+      
+      // 6. Remove KPI relationships
       setKpiRelationships(prev => {
         const updated = { ...prev };
         kpiIdsForGoal.forEach(kpiId => {
@@ -682,17 +706,60 @@ export default function GoalDefinition() {
         });
         return updated;
       });
-      setSelectedKpis(prev => prev.filter(kpiId => !kpiIdsForGoal.includes(kpiId)));
+      
+      // 7. Remove from selectedGoals
       setSelectedGoals(prev => prev.filter(gid => gid !== goalId));
+      
     } else {
+      // When checking a goal, just add it to selectedGoals
       setSelectedGoals((prev) => [...prev, goalId]);
     }
   };
 
   const handleKpiCategoryChange = (mappingId: number, checked: boolean) => {
-    setSelectedMappings((prev) =>
-      checked ? [...prev, mappingId] : prev.filter((id) => id !== mappingId)
-    );
+    if (!checked) {
+      // When unchecking a KPI category, remove all associated KPIs and their relationships
+      
+      // 1. Find the category info for this mapping
+      const categoryInfo = kpiCategories.find(cat => cat.mapping_id === mappingId);
+      
+      if (categoryInfo) {
+        console.log('Unchecking category:', categoryInfo.kpi_category_name);
+        console.log('Category ID:', categoryInfo.kpi_category_id);
+        console.log('Goal ID:', categoryInfo.associated_goal_id);
+        
+        // 2. Find all KPI IDs that belong to this category AND goal combination
+        const kpiIdsToRemove = kpis
+          .filter(kpi => 
+            kpi.kpi_category_id === categoryInfo.kpi_category_id && 
+            kpi.kpi_goal_id === categoryInfo.associated_goal_id
+          )
+          .map(kpi => kpi.kpi_id);
+        
+        console.log('KPI IDs to remove:', kpiIdsToRemove);
+        
+        // 3. Remove from selectedKpis
+        setSelectedKpis(prev => 
+          prev.filter(kpiId => !kpiIdsToRemove.includes(kpiId))
+        );
+        
+        // 4. Remove KPI relationships
+        setKpiRelationships(prev => {
+          const updated = { ...prev };
+          kpiIdsToRemove.forEach(kpiId => {
+            delete updated[kpiId];
+          });
+          return updated;
+        });
+      }
+      
+      // 5. Remove from selectedMappings
+      setSelectedMappings(prev => prev.filter(id => id !== mappingId));
+      
+    } else {
+      // When checking a KPI category, just add it to selectedMappings
+      setSelectedMappings(prev => [...prev, mappingId]);
+    }
   };
 
   const handleKpiChange = (kpiId: number, checked: boolean) => {
