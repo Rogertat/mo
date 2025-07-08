@@ -373,12 +373,20 @@ export default function AutoTagPage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
-        <div className="flex items-center space-x-2">
-          <SidebarTrigger />
-          <h2 className="text-3xl font-bold tracking-tight">
-            Auto-Tag Dashboard
-          </h2>
+        <div>
+          <div className="flex items-center space-x-2">
+            <SidebarTrigger />
+            <h2 className="text-3xl font-bold tracking-tight">
+              Auto-Tag Dashboard
+            </h2>
+          </div>
+          <div className="flex items-center space-x-2 mt-1">
+            <p className="text-sm text-muted-foreground">
+              Automate full-site analytics tagging with zero manual effort
+            </p>
+          </div>
         </div>
+
         <div className="flex items-center space-x-2">
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>
@@ -503,8 +511,8 @@ export default function AutoTagPage() {
                       <DropdownMenuRadioItem value="">
                         All
                       </DropdownMenuRadioItem>
-                      {uniqueIndustries.map((industry) => (
-                        <DropdownMenuRadioItem key={industry} value={industry}>
+                      {uniqueIndustries.filter(Boolean).map((industry) => (
+                        <DropdownMenuRadioItem key={industry} value={industry!}>
                           {industry}
                         </DropdownMenuRadioItem>
                       ))}
@@ -608,7 +616,7 @@ export default function AutoTagPage() {
                 <DropdownMenuSeparator />
                 <DropdownMenuRadioGroup
                   value={sortOrder}
-                  onValueChange={setSortOrder}
+                  onValueChange={setSortOrder as (value: string) => void}
                 >
                   <DropdownMenuRadioItem value="newest">
                     Newest First
