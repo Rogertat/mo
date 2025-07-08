@@ -2436,7 +2436,7 @@ async def get_implementation_status(
         except (json.JSONDecodeError, TypeError):
             implementation_results = {}
             
-        # Extract status information
+        # Extract status information 
         current_step = implementation_results.get("current_step", 0)
         total_steps = implementation_results.get("total_steps", 0)
         steps = implementation_results.get("steps", [])

@@ -192,29 +192,27 @@ export default function AutoTagProcessPage() {
           console.warn("Could not poll for script data:", pollError);
         }
       } else if (response.status === "error") {
-        setError(response.error || "An error occurred during implementation");
+        // Find the last error log entry for a more detailed message
+        const lastErrorLog = response.logs
+          ?.filter((log) => log.level === "ERROR")
+          .pop();
+        const errorMessage = lastErrorLog
+          ? lastErrorLog.message
+          : response.error || "An unknown error occurred during implementation";
+
+        setError(errorMessage);
         setIsMonitoring(false);
       }
     } catch (err) {
       console.error("Error monitoring implementation:", err);
 
-      // Increment retry count
-      const newRetryCount = retryCount + 1;
-      setRetryCount(newRetryCount);
+      // Immediately set error state and stop monitoring
+      const errorMessage =
+        err instanceof Error ? err.message : "An unknown error occurred";
+      setError(`Failed to monitor implementation status: ${errorMessage}`);
+      setIsMonitoring(false);
 
-      // Calculate backoff time (min 3s, max 30s)
-      const backoffTime = Math.min(3000 * Math.pow(2, newRetryCount), 30000);
-
-      // Set error state after max retries
-      if (newRetryCount >= 5) {
-        setError(
-          "Failed to monitor implementation status after multiple attempts"
-        );
-        setIsMonitoring(false);
-      }
-
-      // Wait for backoff time before next attempt
-      await new Promise((resolve) => setTimeout(resolve, backoffTime));
+      // No need for retry count/backoff here; the useEffect handles re-polling if error is cleared
     } finally {
       setIsMonitoring(false);
     }
@@ -519,13 +517,18 @@ export default function AutoTagProcessPage() {
             <div className="space-y-2">
               <div className="flex justify-between items-center">
                 <span className="text-lg font-medium">
-                  Auto-Tagging in progress...
+                  {status.status === "error"
+                    ? "Auto-Tagging Failed"
+                    : "Auto-Tagging in progress..."}
                 </span>
                 <span className="text-sm text-gray-500">
-                  {status.progress}% Complete
+                  {Math.floor(status.progress)}% Complete
                 </span>
               </div>
-              <Progress value={status.progress} className="h-2" />
+              <Progress
+                value={Math.floor(status.progress)}
+                className="w-full"
+              />
             </div>
 
             <div className="space-y-4">

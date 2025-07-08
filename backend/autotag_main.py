@@ -291,7 +291,7 @@ class AutotagService:
                             
                             # Create event key based on metric name for data layer events
                             if trigger_type.lower() == 'pageload':
-                                event_key = "Form Load"  # Fixed eventKey for page load rules
+                                event_key = event_name  # Use event_name for page load rules
                             else:
                                 event_key = metric_name.replace(" ", "")  # e.g., "FormStarted"
                             
@@ -681,7 +681,7 @@ class AutotagService:
         
         async with httpx.AsyncClient(timeout=60.0) as client:
             # First, create the global Page View rule
-            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key)
+            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key, "Global Page Load")
             if global_rule:
                 created_rules.append(global_rule)
             
@@ -726,11 +726,11 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": "Library Loaded (Page Top)",
+                        "name": rule["event_name"], # Use dynamic event_name for page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
-                            "eventKey": "Form Load"  # Based on your Postman collection
+                            "eventKey": rule["event_name"] # Use dynamic event_name for page load rules
                         })
                     },
                     "relationships": {
@@ -753,7 +753,7 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": f"{rule['metric_name']}",
+                        "name": rule["event_name"], # Use dynamic event_name for non-page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
@@ -812,53 +812,72 @@ class AutotagService:
                 logger.error(f"Failed to create domain condition for rule {rule['name']}: {condition_response.text}")
                 return
 
-        # Create action component
-        # Check if 'common-analytics-plugins' is available, fallback to 'adobe-analytics' if not.
-        # This handles cases where different analytics extensions might be used.
-        analytics_extension_key = None
-        common_analytics_names = ['common-analytics-plugins', 'common-analytics', 'Adobe Analytics', 'adobe-analytics']
-        for possible_name in common_analytics_names:
-            if possible_name in extension_ids:
-                analytics_extension_key = possible_name
-                break
+        # Create set variables action with proper eVars mapping
+        evar_settings = {}
         
-        if not analytics_extension_key:
-            logger.error(f"No suitable analytics extension found for rule {rule['name']}. Available extensions: {list(extension_ids.keys())}")
-            raise ValueError("No suitable analytics extension found for rule components")
-
-        analytics_extension_id = extension_ids[analytics_extension_key]
-        logger.info(f"Using analytics extension '{analytics_extension_key}' with ID: {analytics_extension_id}")
-
-        action_payload = {
+        # Map associated eVars for this rule
+        if rule.get("associated_evars"):
+            evars_list = []
+            
+            for evar_info in rule["associated_evars"]:
+                # Create data element reference for eVar using the simple dimension name
+                # Assuming data_layer_path is available and is a list of strings
+                dl_path = evar_info["data_layer_path"][0] if evar_info.get("data_layer_path") and isinstance(evar_info["data_layer_path"], list) else ""
+                
+                # Use %{data_element_name}% format for value
+                # Assuming evar_info["dimension_name"] is the data element name without prefix/scope
+                # The data element name from extract_data_elements is something like "01|Global|FormName"
+                # Need to use the "simple_name" if available, or generate it consistently.
+                # In extract_data_elements, I added "simple_name" for this purpose.
+                
+                # Find the corresponding data element's actual name to reference it correctly
+                # This assumes data elements are already created and their names are consistent.
+                
+                # For now, let's use the simple_name as the Postman collection uses something like %Form Name%
+                # The format is %{Data Element Name}% in Adobe Launch
+                # The data element will be created with the generated name like "01|Global|FormName"
+                # So we need to map back to the simplified name here for the reference in rule.
+                
+                # Re-evaluating based on Postman: "value":\"%Form Loadings%\"
+                # This suggests the value is a direct reference to a data element by its name.
+                # In `extract_data_elements`, I have `simple_name` for this.
+                
+                # Check if `simple_name` exists in `evar_info`. If not, try to derive from `dimension_name`
+                data_element_reference_name = evar_info.get("simple_name", evar_info.get("dimension_name", "").replace(" ", ""))
+                
+                if data_element_reference_name:
+                    evars_list.append({
+                        "name": evar_info["name"], # e.g., "eVar1"  -- FIX: Changed from evar_info["evar_name"]
+                        "type": "value",
+                        "value": f"%{data_element_reference_name}%" # e.g., "%FormName%"
+                    })
+            
+            if evars_list:
+                evar_settings["eVars"] = evars_list
+        
+        # Add events - use the specific event from the rule
+        if rule.get("event_name"):
+            evar_settings["events"] = [{"name": rule["event_name"]}]
+        
+        # Add page name for page load rules
+        if rule["trigger_type"] == "pageload":
+            evar_settings["pageName"] = f"{rule['metric_name']} Page"
+        
+        # Action payload for set variables action
+        set_vars_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::track", # Generic track action
-                    "name": f"Send {rule['event_name']}",
+                    "delegate_descriptor_id": "adobe-analytics::actions::set-variables", # Changed from track
+                    "name": f"Set Variables for {rule['name']}", # More descriptive name
+                    "order": 0,
                     "settings": json.dumps({
-                        "tracker": "_satellite.get</script>TrackerForRegisteredLibraryIds(['ADOBE_ANALYTICS'])",
-                        "data": {
-                            "variables": [
-                                {
-                                    "key": "vars",
-                                    "value": {
-                                        "eVar1": "test"
-                                    }
-                                },
-                                {
-                                    "key": "events",
-                                    "value": [
-                                        rule['event_name'] # Use the event name from the rule
-                                    ]
-                                }
-                            ]
-                        },
-                        "type": "track"
+                        "trackerProperties": evar_settings
                     })
                 },
                 "relationships": {
                     "extension": {
                         "data": {
-                            "id": analytics_extension_id,
+                            "id": extension_ids["adobe-analytics"],
                             "type": "extensions"
                         }
                     },
@@ -869,59 +888,107 @@ class AutotagService:
                 "type": "rule_components"
             }
         }
-
-        action_response = await client.post(url, json=action_payload, headers=headers)
-        if action_response.status_code not in [200, 201]:
-            logger.error(f"Failed to create action component for rule {rule['name']}: {action_response.text}")
-            return
         
-        # Add set variables action if dimensions are present
-        if rule["dimensions"]:
-            variables_to_set = []
-            for dim in rule["dimensions"]:
-                # Map evar_name to eVar key and datalayer_path to value
-                if "evar_name" in dim and "data_layer_path" in dim and dim["data_layer_path"]:
-                    # Assuming first path is the relevant one for now
-                    # This might need more complex logic based on how data_layer_path is structured
-                    dl_path = dim["data_layer_path"][0] if isinstance(dim["data_layer_path"], list) and dim["data_layer_path"] else ""
-                    variables_to_set.append({"key": dim["evar_name"], "value": f"%{{_satellite.getVar('{dl_path}')}}%"})
-                elif "evar_name" in dim:
-                    variables_to_set.append({"key": dim["evar_name"], "value": ""})
-
-            if variables_to_set:
-                set_variables_payload = {
-                    "data": {
-                        "attributes": {
-                            "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
-                            "name": f"Set Variables for {rule['name']}",
-                            "settings": json.dumps({
-                                "variables": variables_to_set
-                            })
-                        },
-                        "relationships": {
-                            "extension": {
-                                "data": {
-                                    "id": analytics_extension_id,
-                                    "type": "extensions"
-                                }
-                            },
-                            "rules": {
-                                "data": [{"id": rule_id, "type": "rules"}]
+        set_vars_response = await client.post(url, json=set_vars_payload, headers=headers)
+        if set_vars_response.status_code not in [200, 201]:
+            logger.error(f"Failed to create set variables action for rule {rule['name']}: {set_vars_response.text}")
+        
+        # For page load rules: Create append to list action (order 1)
+        if rule["trigger_type"] == "pageload":
+            append_list_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "common-analytics-plugins::actions::initialize-apl",
+                        "name": "appendtolist",
+                        "order": 1,
+                        "settings": json.dumps({})
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["common-analytics-plugins"],
+                                "type": "extensions"
                             }
                         },
-                        "type": "rule_components"
-                    }
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
                 }
-                set_variables_response = await client.post(url, json=set_variables_payload, headers=headers)
-                if set_variables_response.status_code not in [200, 201]:
-                    logger.error(f"Failed to create set variables action for rule {rule['name']}: {set_variables_response.text}")
-                    return
-
+            }
+            
+            append_response = await client.post(url, json=append_list_payload, headers=headers)
+            if append_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create append to list action for rule {rule['name']}: {append_response.text}")
+        
+        # For non-page load rules: Create send beacon and clear variables actions
+        if rule["trigger_type"] != "pageload":
+            # Create send beacon action (order 1 for non-page load)
+            beacon_settings = {"type": rule["beacon_type"]}
+            beacon_settings.update(rule.get("link_settings", {}))
+            
+            beacon_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                        "name": "send-beacon",
+                        "order": 1,
+                        "settings": json.dumps(beacon_settings)
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["adobe-analytics"],
+                                "type": "extensions"
+                            }
+                        },
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
+                }
+            }
+            
+            beacon_response = await client.post(url, json=beacon_payload, headers=headers)
+            if beacon_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create send beacon action for rule {rule['name']}: {beacon_response.text}")
+            
+            # Create clear variables action (order 2 for non-page load)
+            clear_vars_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                        "name": "clear-variables",
+                        "order": 2,
+                        "settings": json.dumps({})
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {
+                                "id": extension_ids["adobe-analytics"],
+                                "type": "extensions"
+                            }
+                        },
+                        "rules": {
+                            "data": [{"id": rule_id, "type": "rules"}]
+                        }
+                    },
+                    "type": "rule_components"
+                }
+            }
+            
+            clear_response = await client.post(url, json=clear_vars_payload, headers=headers)
+            if clear_response.status_code not in [200, 201]:
+                logger.error(f"Failed to create clear variables action for rule {rule['name']}: {clear_response.text}")
+        
         logger.info(f"Successfully created all components for rule: {rule['name']}")
     
     async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str, 
                                          component_url: str, headers: Dict[str, str], 
-                                         extension_ids: Dict[str, str], client_data_layer_key: str) -> Dict[str, Any]:
+                                         extension_ids: Dict[str, str], client_data_layer_key: str,
+                                         global_page_event_name: str = "Global Page Load") -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
         
@@ -953,11 +1020,11 @@ class AutotagService:
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                    "name": "Library Loaded (Page Top)",
+                    "name": global_page_event_name, # Use dynamic event name
                     "settings": json.dumps({
                         "scope": "all",
                         "method": "specificEvent",
-                        "eventKey": "Page Load"
+                        "eventKey": global_page_event_name # Use dynamic event key
                     })
                 },
                 "relationships": {
@@ -1121,6 +1188,76 @@ class AutotagService:
             
             return created_envs
     
+    async def create_launch_library(self, access_token: str, credentials: AdobeCredentials,
+                                property_id: str, environment_id: str, library_name: str) -> Dict[str, Any]:
+        """Create an Adobe Launch library for a given environment."""
+        url = f"{self.base_url}/properties/{property_id}/libraries"
+        
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        
+        payload = {
+            "data": {
+                "attributes": {
+                    "name": library_name,
+                },
+                "relationships": {
+                    "environment": {
+                        "data": {
+                            "id": environment_id,
+                            "type": "environments"
+                        }
+                    }
+                },
+                "type": "libraries"
+            }
+        }
+        
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            
+            if response.status_code not in [200, 201]:
+                logger.error(f"Failed to create library {library_name}: {response.text}")
+                raise HTTPException(status_code=400, detail=f"Library creation failed: {response.text}")
+            
+            library_data = response.json()
+            logger.info(f"✅ Library '{library_name}' created successfully with ID: {library_data['data']['id']}")
+            return library_data
+
+    async def build_launch_library(self, access_token: str, credentials: AdobeCredentials,
+                                library_id: str) -> str:
+        """Build an Adobe Launch library and return the script URL."""
+        url = f"{self.base_url}/libraries/{library_id}/builds"
+        
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        
+        payload = {
+            "data": {"type": "builds"}
+        }
+        
+        async with httpx.AsyncClient(timeout=120.0) as client: # Increased timeout for builds
+            response = await client.post(url, json=payload, headers=headers)
+            
+            if response.status_code not in [200, 201]:
+                logger.error(f"Failed to build library {library_id}: {response.text}")
+                raise HTTPException(status_code=400, detail=f"Library build failed: {response.text}")
+            
+            build_data = response.json()
+            library_download_url = build_data["data"]["links"]["cdn"]
+            logger.info(f"✅ Library {library_id} built successfully. CDN URL: {library_download_url}")
+            return library_download_url
+
     def generate_environment_details(self, environments_result: List[Dict[str, Any]], property_id: str) -> Dict[str, Any]:
         """Generate environment details including head tag scripts"""
         environment_details = {
@@ -1134,13 +1271,11 @@ class AutotagService:
             env_name = env_data["attributes"]["name"]
             env_stage = env_data["attributes"]["stage"]
             
-            # Extract library download URL if available
+            # Extract library download URL if available from the environment response
             library_download_url = ""
             if "links" in env_data and "library_download" in env_data["links"]:
                 library_download_url = env_data["links"]["library_download"]
-            elif "relationships" in env_data and "library" in env_data["relationships"]:
-                # Construct typical Adobe Launch library URL pattern
-                library_download_url = f"https://assets.adobedtm.com/extensions/EP{property_id}/build/{env_stage}/libraries/{env_id}.min.js"
+            # This ensures we only use the direct link from Adobe or fallback to a generic message.
             
             environment_info = {
                 "id": env_id,
@@ -1153,10 +1288,11 @@ class AutotagService:
             
             # Generate head tag script for each environment
             if library_download_url:
-                head_tag_script = f'<script src="{library_download_url}" async></script>'
+                head_tag_script = f'''<script src="{library_download_url}" async></script>'''
             else:
                 # Fallback head tag script pattern
-                head_tag_script = f'<!-- Adobe Launch - {env_name} Environment -->\n<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'
+                head_tag_script = f'''<!-- Adobe Launch - {env_name} Environment -->
+<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'''
             
             environment_details["head_tag_scripts"][env_stage] = head_tag_script
         
@@ -1406,40 +1542,6 @@ async def execute_implementation(
         environment_details = autotag_service.generate_environment_details(environments_result, property_id)
         await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
-        # Extract script data from environments
-        try:
-            head_tag_scripts = {}
-            env_details = {}
-            
-            for env in environments_result:
-                env_data = env.get("data", {})
-                stage = env_data.get("attributes", {}).get("stage", "")
-                env_id = env_data.get("id", "")
-                env_name = env_data.get("attributes", {}).get("name", "")
-                
-                # Extract library URL from links
-                library_url = ""
-                if "links" in env_data and "library_download" in env_data["links"]:
-                    library_url = env_data["links"]["library_download"]
-                
-                # Store environment details
-                env_details[stage] = {
-                    "environment_id": env_id,
-                    "environment_name": env_name,
-                    "library_url": library_url
-                }
-                
-                # Generate head tag script
-                if library_url:
-                    head_tag_scripts[stage] = f'<script src="{library_url}" async></script>'
-            
-            logger.info(f"📋 Script data extracted: {len(head_tag_scripts)} environments with scripts")
-            
-        except Exception as script_error:
-            logger.warning(f"⚠️ Could not extract script data: {str(script_error)}")
-            head_tag_scripts = {}
-            env_details = {}
-
         # Final step: Mark implementation as complete and store all data
         config = db.get(AutotagConfigureDB, config_id)
         if config:
@@ -1448,11 +1550,11 @@ async def execute_implementation(
             config.rules_count = len(rules_results)
             config.extensions_count = len(extension_ids)
             config.environments_created = len(environments_result)
-            config.environment_details = env_details
-            config.head_tag_scripts = head_tag_scripts
+            config.environment_details = environment_details  # Use the updated environment_details
+            config.head_tag_scripts = environment_details["head_tag_scripts"] # Use the updated head_tag_scripts
             config.script_data = {
-                "environments": env_details,
-                "scripts": head_tag_scripts
+                "environments": environment_details["environments"],
+                "scripts": environment_details["head_tag_scripts"]
             }
             config.completion_details = {
                 "property_id": property_id,
@@ -1477,10 +1579,52 @@ async def execute_implementation(
         if config:
             config.auto_tag_status = StepStatus.ERROR.value
             config.error_details = json.dumps({"error": str(e)}, default=str)
+            
+            # Ensure implementation_results also reflects the error status and progress
+            try:
+                impl_results = json.loads(config.implementation_results) if config.implementation_results else {}
+            except (json.JSONDecodeError, TypeError):
+                impl_results = {}
+            
+            impl_results["status"] = StepStatus.ERROR.value
+            impl_results["error"] = str(e)
+            impl_results["progress"] = 0  # Set progress to 0 on error
+            impl_results["current_step"] = len(impl_results.get("steps", [])) # Indicate the step that failed
+            impl_results["total_steps"] = max(1, len(impl_results.get("steps", []))) # Ensure total_steps is at least 1
+
+            # If there are steps, mark the last one as error
+            if "steps" in impl_results and impl_results["steps"]:
+                # Find the step that was running or the last completed one
+                # and mark it as error
+                failed_step_index = -1
+                for i, step in enumerate(impl_results["steps"]):
+                    if step.get("status") == StepStatus.RUNNING.value:
+                        failed_step_index = i
+                        break
+                
+                if failed_step_index == -1 and impl_results["steps"]:
+                    failed_step_index = len(impl_results["steps"]) - 1 # Fallback to last step if no running step
+
+                if failed_step_index != -1:
+                    impl_results["steps"][failed_step_index]["status"] = StepStatus.ERROR.value
+                    impl_results["steps"][failed_step_index]["error"] = str(e)
+                    impl_results["steps"][failed_step_index]["completed_at"] = datetime.utcnow().isoformat()
+
+            config.implementation_results = json.dumps(impl_results, default=str)
+
             config.updated_at = datetime.utcnow()
             db.add(config)
             db.commit()
 
+        # Verify all required extensions are available
+        required_extensions = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        missing_extensions = [ext for ext in required_extensions if not extension_ids.get(ext)]
+
+        if missing_extensions:
+            logger.error(f"❌ Missing required extensions: {', '.join(missing_extensions)}")
+            logger.error("Please ensure all required extensions are installed and configured correctly.")
+            logger.error("This is a critical error and the implementation cannot proceed.")
+            raise HTTPException(status_code=500, detail=f"Missing required extensions: {', '.join(missing_extensions)}")
 
 @app.post("/implementations", response_model=Dict[str, str])
 async def start_implementation(request: ImplementationRequest, background_tasks: BackgroundTasks):
@@ -1488,7 +1632,7 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
     implementation_id = str(uuid.uuid4())
     
     # Validate XDR config first
-    issues = validate_xdr_structure(request.xdr_config)
+    issues = validate_xdr_structure(request.xdr_config) 
     if issues:
         raise HTTPException(status_code=400, detail=f"XDR configuration validation failed: {', '.join(issues)}")
     
@@ -1500,8 +1644,6 @@ async def start_implementation(request: ImplementationRequest, background_tasks:
         ImplementationStep(id="data_elements", name="Create Data Elements", description="Create data elements from XDR config"),
         ImplementationStep(id="rules", name="Create Rules", description="Create rules and components"),
         ImplementationStep(id="environments", name="Setup Environments", description="Create environments"),
-        ImplementationStep(id="library", name="Create Library", description="Create an Adobe Launch library"),
-        ImplementationStep(id="validate", name="Validate Build", description="Validate that the library build is accessible"),
     ]
     
     # Start background task
@@ -1711,4 +1853,4 @@ if __name__ == "__main__":
         host="0.0.0.0", 
         port=PORT,
         log_level="debug"
-    )
+    ) 

@@ -190,7 +190,7 @@ for entry in console:
                     "href": value["href"]
                 })
             else:
-                grouped[url]["other_button_clicks"].append(value)
+                grouped[url]["internal_campaign_clicks"].append(value["data"])
 
 # Optional: remove duplicate events
 for url in grouped:
