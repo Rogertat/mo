@@ -361,7 +361,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                     "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"
                 ]
             },
-            "orgId": extension_data.organization_id
+            "orgId": extension_data.organization_id.split('@')[0] if '@' in extension_data.organization_id else extension_data.organization_id
         }
         
         payload = {
@@ -2697,7 +2697,14 @@ async def poll_implementation_status_with_script_extraction(
                         head_tag_scripts = {}
                         
                         for env in environments:
-                            env_data = env.get("data", {})
+                            # Correctly access nested response data
+                            env_response = env.get("response", {})
+                            env_data = env_response.get("data", {})
+                            
+                            if not env_data:
+                                logger.warning(f"⚠️ No 'data' found in environment response: {env}")
+                                continue
+
                             env_id = env_data.get("id", "")
                             env_stage = env_data.get("attributes", {}).get("stage", "")
                             env_name = env_data.get("attributes", {}).get("name", "")
@@ -2748,6 +2755,55 @@ async def poll_implementation_status_with_script_extraction(
             "head_tag_scripts": config.head_tag_scripts,
             "completion_details": config.completion_details
         }
+        
+        # Add meta field with script_sources for frontend consumption
+        if config.environment_details and config.head_tag_scripts:
+            script_sources = []
+            
+            # First priority: Use script_sources from environment_details if available
+            if isinstance(config.environment_details, dict) and "script_sources" in config.environment_details:
+                dev_script_sources = config.environment_details["script_sources"].get("development", [])
+                if dev_script_sources:
+                    script_sources = dev_script_sources
+                    logger.info(f"✅ Using stored script_sources from environment_details: {len(script_sources)} sources")
+            
+            # Second priority: Extract from head_tag_scripts
+            if not script_sources:
+                dev_script = config.head_tag_scripts.get("development")
+                if dev_script:
+                    # Extract URL from script tag like '<script src="https://..." async></script>'
+                    import re
+                    url_match = re.search(r'src="([^"]+)"', dev_script)
+                    if url_match:
+                        minified_url = url_match.group(1)
+                        script_sources.append({
+                            "hosting_region": "Standard",
+                            "minified": minified_url,
+                            "license_path": minified_url.replace(".min.js", ".js"),
+                            "debug": minified_url.replace(".min.js", ".js")
+                        })
+                        logger.info(f"✅ Extracted script_sources from head_tag_scripts: {minified_url}")
+            
+            # Third priority: Check environment details for development environment
+            if not script_sources and config.environment_details and "development" in config.environment_details:
+                dev_env = config.environment_details["development"]
+                if dev_env.get("library_url"):
+                    library_url = dev_env["library_url"]
+                    script_sources.append({
+                        "hosting_region": "Standard",
+                        "minified": library_url,
+                        "license_path": library_url.replace(".min.js", ".js"),
+                        "debug": library_url.replace(".min.js", ".js")
+                    })
+                    logger.info(f"✅ Extracted script_sources from environment library_url: {library_url}")
+            
+            if script_sources:
+                response["meta"] = {
+                    "script_sources": script_sources
+                }
+                logger.info(f"✅ Added meta.script_sources to response with {len(script_sources)} sources")
+            else:
+                logger.warning("⚠️ No script sources found to add to meta field")
         
         # Add steps if available
         if "steps" in implementation_results:

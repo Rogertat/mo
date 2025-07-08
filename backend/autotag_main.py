@@ -220,8 +220,9 @@ class AutotagService:
                                 if evar_scope != "Global":
                                     break
                             
-                            data_layer_paths = evar.get('data_layer_path', ["form.name"])
-                            logger.info(f"        Data layer paths: {data_layer_paths}")
+                            data_layer_paths = evar.get('data_layer_path', []) # Get the path, default to empty list
+                            if not data_layer_paths and dimension_name == "Form Name":
+                                data_layer_paths = ["form.name"] # Explicitly set for Form Name if empty
                             
                             for path in data_layer_paths:
                                 element_name = self.generate_data_element_name(dimension_name, evar_scope, counter)
@@ -239,7 +240,7 @@ class AutotagService:
                                     "settings": json.dumps({"path": path})
                                 })
                                 counter += 1
-                                logger.info(f"        Created data element: {element_name}")
+                                logger.info(f"        Created data element: {element_name} with path: {path}")
         
         logger.info(f"Extracted {len(elements)} data elements from XDR config")
         return elements
@@ -680,12 +681,6 @@ class AutotagService:
         created_rules = []
         
         async with httpx.AsyncClient(timeout=60.0) as client:
-            # First, create the global Page View rule
-            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, client_data_layer_key, "Global Page Load")
-            if global_rule:
-                created_rules.append(global_rule)
-            
-            # Then create XDR-based rules
             for rule in rules:
                 # Create rule
                 rule_payload = {
@@ -868,7 +863,7 @@ class AutotagService:
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "adobe-analytics::actions::set-variables", # Changed from track
-                    "name": f"Set Variables for {rule['name']}", # More descriptive name
+                    "name": "Set Variables", # More descriptive name
                     "order": 0,
                     "settings": json.dumps({
                         "trackerProperties": evar_settings
@@ -984,149 +979,10 @@ class AutotagService:
                 logger.error(f"Failed to create clear variables action for rule {rule['name']}: {clear_response.text}")
         
         logger.info(f"Successfully created all components for rule: {rule['name']}")
-    
-    async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str, 
-                                         component_url: str, headers: Dict[str, str], 
-                                         extension_ids: Dict[str, str], client_data_layer_key: str,
-                                         global_page_event_name: str = "Global Page Load") -> Dict[str, Any]:
-        """Create global Page View Rule Using API based on Postman collection"""
-        logger.info("Creating global Page View Rule Using API")
-        
-        # Create the global rule
-        global_rule_payload = {
-            "data": {
-                "attributes": {
-                    "name": "Page View Rule Using API",
-                    "enabled": True
-                },
-                "type": "rules"
-            }
-        }
-        
-        rule_response = await client.post(rule_url, json=global_rule_payload, headers=headers)
-        
-        if rule_response.status_code not in [200, 201]:
-            logger.error(f"Global rule creation failed: {rule_response.text}")
-            return None
-        
-        rule_data = rule_response.json()
-        global_rule_id = rule_data["data"]["id"]
-        logger.info(f"Global rule created with ID: {global_rule_id}")
-        
-        # Create rule components for global rule
-        
-        # 1. Create Event Component - Data Layer Push
-        event_payload = {
-            "data": {
-                "attributes": {
-                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                    "name": global_page_event_name, # Use dynamic event name
-                    "settings": json.dumps({
-                        "scope": "all",
-                        "method": "specificEvent",
-                        "eventKey": global_page_event_name # Use dynamic event key
-                    })
-                },
-                "relationships": {
-                    "extension": {
-                        "data": {
-                            "id": extension_ids[client_data_layer_key],
-                            "type": "extensions"
-                        }
-                    },
-                    "rules": {
-                        "data": [
-                            {
-                                "id": global_rule_id,
-                                "type": "rules"
-                            }
-                        ]
-                    }
-                },
-                "type": "rule_components"
-            }
-        }
-        
-        event_response = await client.post(component_url, json=event_payload, headers=headers)
-        if event_response.status_code not in [200, 201]:
-            logger.error(f"Global rule event creation failed: {event_response.text}")
-        else:
-            logger.info("Global rule event component created successfully")
-        
-        # 2. Create Send Beacon Action
-        send_beacon_payload = {
-            "data": {
-                "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
-                    "name": "send-beacon",
-                    "order": 0,
-                    "settings": json.dumps({"type": "page"})
-                },
-                "relationships": {
-                    "extension": {
-                        "data": {
-                            "id": extension_ids["adobe-analytics"],
-                            "type": "extensions"
-                        }
-                    },
-                    "rules": {
-                        "data": [
-                            {
-                                "id": global_rule_id,
-                                "type": "rules"
-                            }
-                        ]
-                    }
-                },
-                "type": "rule_components"
-            }
-        }
-        
-        beacon_response = await client.post(component_url, json=send_beacon_payload, headers=headers)
-        if beacon_response.status_code not in [200, 201]:
-            logger.error(f"Global rule send beacon creation failed: {beacon_response.text}")
-        else:
-            logger.info("Global rule send beacon component created successfully")
-        
-        # 3. Create Clear Variables Action
-        clear_vars_payload = {
-            "data": {
-                "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
-                    "name": "clear-variables"
-                },
-                "relationships": {
-                    "extension": {
-                        "data": {
-                            "id": extension_ids["adobe-analytics"],
-                            "type": "extensions"
-                        }
-                    },
-                    "rules": {
-                        "data": [
-                            {
-                                "id": global_rule_id,
-                                "type": "rules"
-                            }
-                        ]
-                    }
-                },
-                "type": "rule_components"
-            }
-        }
-        
-        clear_response = await client.post(component_url, json=clear_vars_payload, headers=headers)
-        if clear_response.status_code not in [200, 201]:
-            logger.error(f"Global rule clear variables creation failed: {clear_response.text}")
-        else:
-            logger.info("Global rule clear variables component created successfully")
-        
-        logger.info("Global Page View Rule Using API created successfully with all components")
-        return rule_data
-    
+
     async def create_environments(self, access_token: str, credentials: AdobeCredentials,
                                 property_id: str) -> List[Dict[str, Any]]:
-        """Create development, staging, and production environments"""
+        """Create development, staging, and production environments and fetch complete details"""
         # First create host
         host_url = f"{self.base_url}/properties/{property_id}/hosts"
         env_url = f"{self.base_url}/properties/{property_id}/environments"
@@ -1184,7 +1040,26 @@ class AutotagService:
                 env_response = await client.post(env_url, json=env_payload, headers=headers)
                 
                 if env_response.status_code in [200, 201]:
-                    created_envs.append(env_response.json())
+                    env_creation_data = env_response.json()
+                    env_id = env_creation_data["data"]["id"]
+                    
+                    # Fetch complete environment details including meta.script_sources
+                    try:
+                        detail_response = await client.get(f"{self.base_url}/environments/{env_id}", headers=headers)
+                        if detail_response.status_code == 200:
+                            complete_env_data = detail_response.json()
+                            created_envs.append(complete_env_data)
+                            logger.info(f"✅ Environment {env_stage} created and details fetched with ID: {env_id}")
+                        else:
+                            # Fallback to creation response if details fetch fails
+                            created_envs.append(env_creation_data)
+                            logger.warning(f"⚠️ Environment {env_stage} created but details fetch failed: {detail_response.text}")
+                    except Exception as e:
+                        # Fallback to creation response if details fetch fails
+                        created_envs.append(env_creation_data)
+                        logger.warning(f"⚠️ Environment {env_stage} created but details fetch error: {str(e)}")
+                else:
+                    logger.error(f"❌ Failed to create {env_stage} environment: {env_response.text}")
             
             return created_envs
     
@@ -1259,10 +1134,11 @@ class AutotagService:
             return library_download_url
 
     def generate_environment_details(self, environments_result: List[Dict[str, Any]], property_id: str) -> Dict[str, Any]:
-        """Generate environment details including head tag scripts"""
+        """Generate environment details including head tag scripts and script sources"""
         environment_details = {
             "environments": [],
-            "head_tag_scripts": {}
+            "head_tag_scripts": {},
+            "script_sources": {}
         }
         
         for env in environments_result:
@@ -1271,30 +1147,56 @@ class AutotagService:
             env_name = env_data["attributes"]["name"]
             env_stage = env_data["attributes"]["stage"]
             
+            # Extract script sources from meta field (this is the key data we need!)
+            script_sources = []
+            meta_script_sources = []
+            
+            if "meta" in env and "script_sources" in env["meta"]:
+                meta_script_sources = env["meta"]["script_sources"]
+                logger.info(f"✅ Found meta.script_sources for {env_stage}: {len(meta_script_sources)} sources")
+            
+            # Extract library information from attributes
+            library_path = env_data["attributes"].get("library_path", "")
+            library_name = env_data["attributes"].get("library_name", "")
+            base_path = env_data["attributes"].get("path", "https://assets.adobedtm.com")
+            
             # Extract library download URL if available from the environment response
             library_download_url = ""
             if "links" in env_data and "library_download" in env_data["links"]:
                 library_download_url = env_data["links"]["library_download"]
-            # This ensures we only use the direct link from Adobe or fallback to a generic message.
+            elif meta_script_sources:
+                # Use the minified URL from meta.script_sources as the primary source
+                library_download_url = meta_script_sources[0].get("minified", "")
+            elif library_path and library_name and base_path:
+                # Construct URL from library attributes
+                library_download_url = f"{base_path}/{library_path}/{library_name}"
             
             environment_info = {
-                "id": env_id,
-                "name": env_name,
-                "stage": env_stage,
-                "library_url": library_download_url
+                "environment_id": env_id,
+                "environment_name": env_name,
+                "environment_stage": env_stage,
+                "library_url": library_download_url,
+                "library_path": library_path,
+                "library_name": library_name,
+                "base_path": base_path
             }
             
             environment_details["environments"].append(environment_info)
             
+            # Store script sources by stage
+            if meta_script_sources:
+                environment_details["script_sources"][env_stage] = meta_script_sources
+            
             # Generate head tag script for each environment
             if library_download_url:
-                head_tag_script = f'''<script src="{library_download_url}" async></script>'''
+                head_tag_script = f'<script src="{library_download_url}" async></script>'
             else:
                 # Fallback head tag script pattern
-                head_tag_script = f'''<!-- Adobe Launch - {env_name} Environment -->
-<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'''
+                head_tag_script = f'<!-- Adobe Launch - {env_name} Environment -->\n<script src="https://assets.adobedtm.com/launch-{env_id}.min.js" async></script>'
             
             environment_details["head_tag_scripts"][env_stage] = head_tag_script
+            
+            logger.info(f"✅ Environment {env_stage} details: URL={library_download_url}, Script Sources={len(meta_script_sources)}")
         
         return environment_details
 

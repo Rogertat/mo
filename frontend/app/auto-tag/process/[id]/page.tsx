@@ -323,22 +323,41 @@ export default function AutoTagProcessPage() {
 
     // Get environment details
     const envDetails = pollData?.environment_details?.development;
-    const envId =
-      envDetails?.environment_id || "EN8e58983700f644e19bea25be6545ec55";
-    const envName = envDetails?.environment_name || "Development";
+    const envId = envDetails?.environment_id || "N/A"; // Default to "N/A" if not available
+    const envName = envDetails?.environment_name || "N/A"; // Default to "N/A" if not available
 
-    // Generate script with async toggle
-    const baseScript =
+    const minifiedScriptUrl =
+      pollData?.meta?.script_sources?.[0]?.minified ||
       embedCode ||
-      pollData?.head_tag_scripts?.development ||
-      '<script src="https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js"></script>';
+      pollData?.head_tag_scripts?.development;
 
-    const scriptWithAsync =
-      loadLibraryAsync && !baseScript.includes("async")
-        ? baseScript
-            .replace("<script src=", "<script src=")
-            .replace("></script>", " async></script>")
-        : baseScript;
+    // Only generate the script tag if a URL is available
+    if (!minifiedScriptUrl) {
+      return (
+        <div className="flex flex-col items-center justify-center space-y-4 py-12">
+          <AlertTriangle className="h-16 w-16 text-yellow-500" />
+          <h2 className="text-2xl font-semibold text-yellow-700">
+            Script Tag Not Available
+          </h2>
+          <p className="text-gray-600 text-center">
+            The script URL could not be retrieved from the Adobe tool. Please
+            ensure the environment details are correctly configured.
+          </p>
+          <Button asChild variant="outline">
+            <Link href={`/auto-tag`}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Auto-Tag
+            </Link>
+          </Button>
+        </div>
+      );
+    }
+
+    const baseScriptTag = `<script src="${minifiedScriptUrl}"></script>`;
+
+    const scriptWithAsync = loadLibraryAsync
+      ? `<script src="${minifiedScriptUrl}" async></script>`
+      : baseScriptTag;
 
     return (
       <div className="flex flex-col items-center justify-center space-y-8 py-12">
@@ -366,10 +385,11 @@ export default function AutoTagProcessPage() {
                 <Label className="text-sm font-medium text-gray-700">
                   Environment
                 </Label>
-                <div className="text-base font-medium">{envName}</div>
+                <div className="text-base font-medium">Development</div>
+                {/* <div className="text-base font-medium">{envName}</div> */}
               </div>
               <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
+                {/* <Label className="text-sm font-medium text-gray-700">
                   Environment ID
                   <Button
                     variant="ghost"
@@ -380,12 +400,12 @@ export default function AutoTagProcessPage() {
                     <Copy className="h-3 w-3" />
                   </Button>
                 </Label>
-                <div className="text-base font-mono text-gray-900">{envId}</div>
+                <div className="text-base font-mono text-gray-900">{envId}</div> */}
               </div>
             </div>
 
             {/* Load Library Asynchronously Toggle */}
-            <div className="flex items-center space-x-3">
+            {/* <div className="flex items-center space-x-3">
               <Switch
                 id="load-async"
                 checked={loadLibraryAsync}
@@ -394,12 +414,12 @@ export default function AutoTagProcessPage() {
               <Label htmlFor="load-async" className="text-sm font-medium">
                 Load Library Asynchronously
               </Label>
-            </div>
+            </div> */}
 
             {/* Script Instructions */}
             <div className="space-y-3">
               <Label className="text-sm font-medium text-gray-700">
-                Paste this code inside the &lt;head&gt; tag of your document.
+                Paste this code inside the &lt;head&gt; tag of your Website.
               </Label>
 
               {/* Standard Implementation */}

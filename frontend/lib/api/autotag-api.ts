@@ -146,6 +146,13 @@ export interface PollImplementationResponse {
   head_tag_scripts?: Record<string, string>;
   completion_details?: Record<string, any>;
   steps?: ImplementationStep[];
+  meta?: {
+    script_sources?: Array<{
+      minified: string;
+      license_path: string;
+      debug: string;
+    }>;
+  };
 }
 
 /**
