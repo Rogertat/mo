@@ -35,6 +35,14 @@ import {
 import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
 import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 interface ProcessStatus {
   status:
@@ -94,6 +102,7 @@ export default function AutoTagProcessPage() {
     null
   );
   const [loadLibraryAsync, setLoadLibraryAsync] = useState(true);
+  const [isManualStepModalOpen, setIsManualStepModalOpen] = useState(false);
 
   // Function to add logs
   const addLog = (level: string, message: string) => {
@@ -309,6 +318,14 @@ export default function AutoTagProcessPage() {
       title: "Copied to clipboard",
       description: "The code has been copied to your clipboard.",
     });
+    setIsManualStepModalOpen(true); // Open manual step modal
+  };
+
+  // Function to handle proceed to Xrapper
+  const handleProceedToXrapper = () => {
+    setIsManualStepModalOpen(false);
+    // Navigate to Xrapper page
+    window.location.href = "/xrapper";
   };
 
   // Function to render success screen
@@ -611,6 +628,35 @@ export default function AutoTagProcessPage() {
       </div>
 
       {isCompleted ? renderSuccessScreen() : renderProcessScreen()}
+
+      {/* Manual Step Required Modal */}
+      <Dialog open={isManualStepModalOpen} onOpenChange={setIsManualStepModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-100 mb-4">
+              <div className="flex space-x-1">
+                <div className="w-1 h-4 bg-green-600 rounded transform -rotate-12"></div>
+                <div className="w-1 h-4 bg-green-600 rounded transform rotate-12"></div>
+              </div>
+            </div>
+            <DialogTitle className="text-xl font-semibold text-center">Manual Step Required</DialogTitle>
+            <DialogDescription className="text-center text-gray-600 mt-2">
+              Paste the embed code inside the &lt;head&gt; tag of your landing page. 
+              This is a manual step required to activate the auto-tag setup. 
+              Once you've added the code and published your changes, you can proceed.
+            </DialogDescription>
+          </DialogHeader>
+          
+          <DialogFooter className="sm:justify-center mt-6">
+            <Button 
+              onClick={handleProceedToXrapper}
+              className="bg-green-600 hover:bg-green-700 text-white px-6"
+            >
+              I'm Done, Proceed to Xrapper
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

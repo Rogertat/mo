@@ -242,24 +242,24 @@ export default function XrapperResultsPage() {
         </Card>
       </div>
       {/* Action CTAs */}
-      {/* <div className="flex justify-end space-x-2 mt-4">
+      <div className="flex justify-end space-x-2 mt-4">
         {(showCTAs || !isProcessRunning) && (
           <>
-            <Button variant="outline" onClick={handleDownloadData} disabled={!results}>
+            {/* <Button variant="outline" onClick={handleDownloadData} disabled={!results}>
               <Download className="mr-2 h-4 w-4" />
               Download Data
-            </Button>
-            <Button variant="outline" onClick={handleShowDebugInfo} disabled={!results}>
+            </Button> */}
+            {/* <Button variant="outline" onClick={handleShowDebugInfo} disabled={!results}>
               <Info className="mr-2 h-4 w-4" />
               Show Debug Info
-            </Button>
+            </Button> */}
             <Button onClick={handleRerun}>
               <RotateCcw className="mr-2 h-4 w-4" />
               Rerun
             </Button>
           </>
         )}
-      </div> */}
+      </div>
     </div>
   )
 } 
