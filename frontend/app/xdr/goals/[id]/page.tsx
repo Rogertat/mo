@@ -4365,60 +4365,7 @@ const generateTechSpec = async (
       });
     }
 
-    // Dimensions section (if you want separate dimension sections)
-    if (kpiData.dimensions && kpiData.dimensions.length > 0) {
-      children.push(
-        new Paragraph({
-          text: `${idx + 1}.${
-            (kpiData.metrics?.length || 0) + 1
-          } Dimensions & Context`,
-          heading: HeadingLevel.HEADING_3,
-          spacing: { before: 200, after: 100 },
-        })
-      );
 
-      kpiData.dimensions.forEach((dimension) => {
-        children.push(
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: `${dimension.dimension_name}`,
-                font: "Courier New",
-                size: 20,
-                italics: true,
-              }),
-            ],
-            spacing: { after: 50 },
-          })
-        );
-
-        // Add eVars for this dimension
-        if (dimension.evars && dimension.evars.length > 0) {
-          dimension.evars.forEach((evar) => {
-            children.push(
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: `s.${evar.name} = "<${dimension.dimension_name}>";`,
-                    font: "Courier New",
-                    size: 20,
-                  }),
-                ],
-                spacing: { after: 50 },
-              })
-            );
-          });
-        }
-      });
-
-      // Add blank line after dimensions section
-      children.push(
-        new Paragraph({
-          text: "",
-          spacing: { after: 200 },
-        })
-      );
-    }
   });
 
   const doc = new Document({
