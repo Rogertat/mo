@@ -30,7 +30,8 @@ import {
   XCircle,
   MoreHorizontal,
   X,
-  Info
+  Info,
+  Copy
 } from "lucide-react";
 import {
   Dialog,
@@ -68,6 +69,7 @@ import { ProjectsApi } from "@/lib/api/projects-api";
 import { ProjectPagination } from "@/components/project-pagination";
 import { useTips } from "@/context/tips-context";
 import { TipCard } from "@/components/ui/tip-card";
+import { toast } from "@/hooks/use-toast";
 
 interface Project {
   id: number;
@@ -167,6 +169,9 @@ export default function Dashboard() {
 
   const [projectToDelete, setProjectToDelete] = useState(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
+  const [isCopyModalOpen, setIsCopyModalOpen] = useState(false);
+  const [copyContent, setCopyContent] = useState("");
+  const [isManualStepModalOpen, setIsManualStepModalOpen] = useState(false);
 
   const queryClient = useQueryClient();
 
@@ -363,6 +368,30 @@ export default function Dashboard() {
       setShowDeleteConfirmation(false);
       setProjectToDelete(null);
     }
+  };
+
+  // Function to copy text to clipboard and show manual step modal
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    toast({
+      title: "Copied to clipboard",
+      description: "The embed code has been copied to your clipboard.",
+    });
+    setIsCopyModalOpen(false); // Close copy modal
+    setIsManualStepModalOpen(true); // Open manual step modal
+  };
+
+  // Function to open copy modal with content
+  const handleCopyContent = (content: string, title: string) => {
+    setCopyContent(content);
+    setIsCopyModalOpen(true);
+  };
+
+  // Function to handle proceed to Xrapper
+  const handleProceedToXrapper = () => {
+    setIsManualStepModalOpen(false);
+    // Navigate to Xrapper page
+    window.location.href = "/xrapper";
   };
 
   // Calculate paginated projects
@@ -1025,6 +1054,25 @@ export default function Dashboard() {
                       </Button>
                     </>
                   )}
+                {selectedProject.stage === "Auto-Tag" &&
+                  selectedProject.status === "Completed" && (
+                    <>
+                      <Button variant="outline">
+                        <Download className="mr-2 h-4 w-4" />
+                        Download Logs
+                      </Button>
+                      <Button 
+                        variant="outline"
+                        onClick={() => handleCopyContent(
+                          `<script src="https://example.com/embed-${selectedProject.id}.js"></script>`,
+                          "Embed Code"
+                        )}
+                      >
+                        <Copy className="mr-2 h-4 w-4" />
+                        Copy Embed Code
+                      </Button>
+                    </>
+                  )}
                 {(selectedProject.stage === "Xrapper" ||
                   selectedProject.stage === "Complete") && (
                   <>
@@ -1145,6 +1193,79 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* Copy Modal */}
+      <Dialog open={isCopyModalOpen} onOpenChange={setIsCopyModalOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl">Copy Embed Code</DialogTitle>
+            <DialogDescription>
+              Copy the embed code below and paste it into the &lt;head&gt; section of your website.
+            </DialogDescription>
+          </DialogHeader>
+          
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">Embed Code</label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => copyToClipboard(copyContent)}
+                >
+                  <Copy className="h-4 w-4 mr-1" />
+                  Copy
+                </Button>
+              </div>
+              <div className="relative">
+                <pre className="bg-gray-50 border rounded-lg p-4 text-sm overflow-x-auto">
+                  <code className="text-gray-800">{copyContent}</code>
+                </pre>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsCopyModalOpen(false)}>
+              Close
+            </Button>
+            <Button onClick={() => copyToClipboard(copyContent)}>
+              <Copy className="mr-2 h-4 w-4" />
+              Copy Code
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Manual Step Required Modal */}
+      <Dialog open={isManualStepModalOpen} onOpenChange={setIsManualStepModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-100 mb-4">
+              <div className="flex space-x-1">
+                <div className="w-1 h-4 bg-green-600 rounded transform -rotate-12"></div>
+                <div className="w-1 h-4 bg-green-600 rounded transform rotate-12"></div>
+              </div>
+            </div>
+            <DialogTitle className="text-xl font-semibold">Manual Step Required</DialogTitle>
+            <DialogDescription className="text-center text-gray-600 mt-2">
+              Paste the embed code inside the &lt;head&gt; tag of your landing page. 
+              This is a manual step required to activate the auto-tag setup. 
+              Once you've added the code and published your changes, you can proceed.
+            </DialogDescription>
+          </DialogHeader>
+          
+          <DialogFooter className="sm:justify-center mt-6">
+            <Button 
+              onClick={handleProceedToXrapper}
+              className="bg-green-600 hover:bg-green-700 text-white px-6"
+            >
+              I'm Done, Proceed to Xrapper
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
