@@ -459,9 +459,9 @@ class AutotagService:
                         "type": "managed",
                         "company": "xerago1",
                         "accounts": {
-                            "production": ["ageo1xxsincid7329"],
-                            "development": ["ageo1xxsincid7329"],
-                            "staging": ["ageo1xxsincid7329"]
+                            "production": ["ageo1xxsindigitalanalytics"],
+                            "development": ["ageo1xxsindigitalanalytics"],
+                            "staging": ["ageo1xxsindigitalanalytics"]
                         },
                         "useActivityMap": True,
                         "scopeTrackerGlobally": False
