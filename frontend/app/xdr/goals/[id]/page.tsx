@@ -110,9 +110,8 @@ import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
 import { ProjectsApi } from "@/lib/api/projects-api";
-import { useTips } from '@/context/tips-context'
-import { TipCard } from '@/components/ui/tip-card'
-
+import { useTips } from "@/context/tips-context";
+import { TipCard } from "@/components/ui/tip-card";
 
 // This interface is a page-specific view model
 interface KpiRelationshipData {
@@ -154,6 +153,7 @@ interface EventDetailsCreate {
   event_scope?: string;
   event_trigger_type?: string;
   datalayer_path?: string[];
+  datalayer_event_name?: string;
 }
 interface EvarDetailsCreate {
   evar_id: number;
@@ -270,8 +270,8 @@ export default function GoalDefinition() {
   // Toast for new project creation
   useEffect(() => {
     if (searchParams.get("created") === "true") {
-      const channel = new BroadcastChannel('project-updates');
-      channel.postMessage({ type: 'PROJECT_CREATED' });
+      const channel = new BroadcastChannel("project-updates");
+      channel.postMessage({ type: "PROJECT_CREATED" });
       channel.close();
       toast({
         title: "🎉 Project Created Successfully!",
@@ -667,49 +667,48 @@ export default function GoalDefinition() {
   const handleGoalChange = (goalId: number, checked: boolean) => {
     if (!checked) {
       // When unchecking a goal, remove all associated items
-      
+
       // 1. Find all mapping IDs for this goal
       const mappingIdsForGoal = kpiCategories
-        .filter(cat => cat.associated_goal_id === goalId)
-        .map(cat => cat.mapping_id);
-      
+        .filter((cat) => cat.associated_goal_id === goalId)
+        .map((cat) => cat.mapping_id);
+
       // 2. Find all KPI category IDs for this goal
       const categoryIdsForGoal = kpiCategories
-        .filter(cat => cat.associated_goal_id === goalId)
-        .map(cat => cat.kpi_category_id);
-      
+        .filter((cat) => cat.associated_goal_id === goalId)
+        .map((cat) => cat.kpi_category_id);
+
       // 3. Find all KPI IDs for this goal
       const kpiIdsForGoal = kpis
-        .filter(kpi => kpi.kpi_goal_id === goalId)
-        .map(kpi => kpi.kpi_id);
-      
-      console.log('Removing for goal:', goalId);
-      console.log('Mapping IDs to remove:', mappingIdsForGoal);
-      console.log('Category IDs to remove:', categoryIdsForGoal);
-      console.log('KPI IDs to remove:', kpiIdsForGoal);
-      
+        .filter((kpi) => kpi.kpi_goal_id === goalId)
+        .map((kpi) => kpi.kpi_id);
+
+      console.log("Removing for goal:", goalId);
+      console.log("Mapping IDs to remove:", mappingIdsForGoal);
+      console.log("Category IDs to remove:", categoryIdsForGoal);
+      console.log("KPI IDs to remove:", kpiIdsForGoal);
+
       // 4. Remove from selectedMappings
-      setSelectedMappings(prev => 
-        prev.filter(mappingId => !mappingIdsForGoal.includes(mappingId))
+      setSelectedMappings((prev) =>
+        prev.filter((mappingId) => !mappingIdsForGoal.includes(mappingId))
       );
-      
+
       // 5. Remove from selectedKpis
-      setSelectedKpis(prev => 
-        prev.filter(kpiId => !kpiIdsForGoal.includes(kpiId))
+      setSelectedKpis((prev) =>
+        prev.filter((kpiId) => !kpiIdsForGoal.includes(kpiId))
       );
-      
+
       // 6. Remove KPI relationships
-      setKpiRelationships(prev => {
+      setKpiRelationships((prev) => {
         const updated = { ...prev };
-        kpiIdsForGoal.forEach(kpiId => {
+        kpiIdsForGoal.forEach((kpiId) => {
           delete updated[kpiId];
         });
         return updated;
       });
-      
+
       // 7. Remove from selectedGoals
-      setSelectedGoals(prev => prev.filter(gid => gid !== goalId));
-      
+      setSelectedGoals((prev) => prev.filter((gid) => gid !== goalId));
     } else {
       // When checking a goal, just add it to selectedGoals
       setSelectedGoals((prev) => [...prev, goalId]);
@@ -719,46 +718,48 @@ export default function GoalDefinition() {
   const handleKpiCategoryChange = (mappingId: number, checked: boolean) => {
     if (!checked) {
       // When unchecking a KPI category, remove all associated KPIs and their relationships
-      
+
       // 1. Find the category info for this mapping
-      const categoryInfo = kpiCategories.find(cat => cat.mapping_id === mappingId);
-      
+      const categoryInfo = kpiCategories.find(
+        (cat) => cat.mapping_id === mappingId
+      );
+
       if (categoryInfo) {
-        console.log('Unchecking category:', categoryInfo.kpi_category_name);
-        console.log('Category ID:', categoryInfo.kpi_category_id);
-        console.log('Goal ID:', categoryInfo.associated_goal_id);
-        
+        console.log("Unchecking category:", categoryInfo.kpi_category_name);
+        console.log("Category ID:", categoryInfo.kpi_category_id);
+        console.log("Goal ID:", categoryInfo.associated_goal_id);
+
         // 2. Find all KPI IDs that belong to this category AND goal combination
         const kpiIdsToRemove = kpis
-          .filter(kpi => 
-            kpi.kpi_category_id === categoryInfo.kpi_category_id && 
-            kpi.kpi_goal_id === categoryInfo.associated_goal_id
+          .filter(
+            (kpi) =>
+              kpi.kpi_category_id === categoryInfo.kpi_category_id &&
+              kpi.kpi_goal_id === categoryInfo.associated_goal_id
           )
-          .map(kpi => kpi.kpi_id);
-        
-        console.log('KPI IDs to remove:', kpiIdsToRemove);
-        
+          .map((kpi) => kpi.kpi_id);
+
+        console.log("KPI IDs to remove:", kpiIdsToRemove);
+
         // 3. Remove from selectedKpis
-        setSelectedKpis(prev => 
-          prev.filter(kpiId => !kpiIdsToRemove.includes(kpiId))
+        setSelectedKpis((prev) =>
+          prev.filter((kpiId) => !kpiIdsToRemove.includes(kpiId))
         );
-        
+
         // 4. Remove KPI relationships
-        setKpiRelationships(prev => {
+        setKpiRelationships((prev) => {
           const updated = { ...prev };
-          kpiIdsToRemove.forEach(kpiId => {
+          kpiIdsToRemove.forEach((kpiId) => {
             delete updated[kpiId];
           });
           return updated;
         });
       }
-      
+
       // 5. Remove from selectedMappings
-      setSelectedMappings(prev => prev.filter(id => id !== mappingId));
-      
+      setSelectedMappings((prev) => prev.filter((id) => id !== mappingId));
     } else {
       // When checking a KPI category, just add it to selectedMappings
-      setSelectedMappings(prev => [...prev, mappingId]);
+      setSelectedMappings((prev) => [...prev, mappingId]);
     }
   };
 
@@ -831,6 +832,7 @@ export default function GoalDefinition() {
                     event_scope: e.event_scope || "Global",
                     event_trigger_type: e.event_trigger_type || "Pageload",
                     datalayer_path: e.datalayer_path || [], // Added datalayer_path
+                    datalayer_event_name: e.datalayer_event_name,
                   })),
                 })) || [];
 
@@ -884,16 +886,23 @@ export default function GoalDefinition() {
     try {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
-        console.log('✅ Project complete details saved, updating XDR status...');
-        
+        console.log(
+          "✅ Project complete details saved, updating XDR status..."
+        );
+
         // Update project status to indicate XDR goals are saved
-        const statusResult = await updateProjectStatus(projectId, { xdr_status: 100 });
+        const statusResult = await updateProjectStatus(projectId, {
+          xdr_status: 100,
+        });
         if (statusResult.success) {
-          console.log('✅ XDR status updated successfully');
+          console.log("✅ XDR status updated successfully");
         } else {
-          console.error('❌ Failed to update XDR status:', statusResult.message);
+          console.error(
+            "❌ Failed to update XDR status:",
+            statusResult.message
+          );
         }
-        
+
         setIsGoalSaved(true); // ENABLE AUTO-TAG BUTTON ON SUCCESS
         toast({
           title: "✅ Goals Saved Successfully!",
@@ -1172,9 +1181,12 @@ export default function GoalDefinition() {
 
       // 4. Generate Datalayer JSON file
       const datalayerJsonData = generateDatalayerJson(data);
-      const datalayerJsonBlob = new Blob([JSON.stringify(datalayerJsonData, null, 2)], {
-        type: "application/json",
-      });
+      const datalayerJsonBlob = new Blob(
+        [JSON.stringify(datalayerJsonData, null, 2)],
+        {
+          type: "application/json",
+        }
+      );
       // zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
 
       // 5. Generate Excel JSON file
@@ -1189,12 +1201,12 @@ export default function GoalDefinition() {
         // Wrap arrays in proper objects for backend API
         const xdrExcelJsonPayload = {
           project_title: project.name,
-          goals: excelJsonData // The array becomes the 'goals' property
+          goals: excelJsonData, // The array becomes the 'goals' property
         };
-        
+
         const datalayerJsonPayload = {
           project_title: project.name,
-          events: datalayerJsonData // The array becomes the 'events' property
+          events: datalayerJsonData, // The array becomes the 'events' property
         };
 
         await ProjectsApi.updateXrapperData(
@@ -1208,19 +1220,21 @@ export default function GoalDefinition() {
         try {
           const xrapperData = await ProjectsApi.getXrapperData();
           console.log("✓ Xrapper data retrieved successfully:", xrapperData);
-          console.log(`Project ID: ${xrapperData.project_id}, Website URL: ${xrapperData.website_url}`);
-          
+          console.log(
+            `Project ID: ${xrapperData.project_id}, Website URL: ${xrapperData.website_url}`
+          );
+
           // Log the Excel and datalayer data if available
           if (xrapperData.xdr_excel_json) {
             console.log("✓ XDR Excel JSON data available:", {
               goals_count: xrapperData.xdr_excel_json.goals?.length || 0,
-              project_title: xrapperData.xdr_excel_json.project_title
+              project_title: xrapperData.xdr_excel_json.project_title,
             });
           }
-          
+
           if (xrapperData.datalayer_json) {
             console.log("✓ Datalayer JSON data available:", {
-              events_count: xrapperData.datalayer_json.events?.length || 0
+              events_count: xrapperData.datalayer_json.events?.length || 0,
             });
           }
         } catch (xrapperError) {
@@ -1513,39 +1527,48 @@ export default function GoalDefinition() {
   const handleGlobalUpdate = (
     updatedRelationships: Record<number, KpiRelationshipData>
   ) => {
-    setKpiRelationships(prev => ({
+    setKpiRelationships((prev) => ({
       ...prev,
-      ...updatedRelationships
+      ...updatedRelationships,
     }));
   };
 
   const handleOpenAutoTagModal = async () => {
     if (!project) return;
     try {
-      console.log('🚀 Opening Auto-Tag modal, updating TagXpert status...');
-      
+      console.log("🚀 Opening Auto-Tag modal, updating TagXpert status...");
+
       // Update project status to indicate Auto-Tag stage has started
-      const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 25 });
+      const statusResult = await updateProjectStatus(projectId, {
+        tagxpert_status: 25,
+      });
       if (statusResult.success) {
-        console.log('✅ TagXpert status updated successfully');
+        console.log("✅ TagXpert status updated successfully");
       } else {
-        console.error('❌ Failed to update TagXpert status:', statusResult.message);
+        console.error(
+          "❌ Failed to update TagXpert status:",
+          statusResult.message
+        );
       }
-      
+
       // Fetch project complete details and store in sessionStorage
       const result = await getProjectCompleteDetailsAction(project.id);
       if (result.success && result.data) {
         // Format date as 'Month DD, YYYY'
         const formatDate = (dateStr: string) => {
           const date = new Date(dateStr);
-          return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: '2-digit' });
+          return date.toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "long",
+            day: "2-digit",
+          });
         };
         const details = {
           goals: result.data.goals || [],
           project_title: project.name,
           project_domain: project.domain,
           project_platform: project.platform,
-          project_details: null
+          project_details: null,
         };
         const fullDetails = {
           project_id: project.id,
@@ -1554,17 +1577,23 @@ export default function GoalDefinition() {
           project_domain: project.domain,
           details,
           created_date: formatDate(project.createdDate),
-          updated_date: formatDate(project.createdDate)
+          updated_date: formatDate(project.createdDate),
         };
-        sessionStorage.setItem('project_complete_details', JSON.stringify(fullDetails));
-        console.log('✅ Project complete details stored in session:', fullDetails);
+        sessionStorage.setItem(
+          "project_complete_details",
+          JSON.stringify(fullDetails)
+        );
+        console.log(
+          "✅ Project complete details stored in session:",
+          fullDetails
+        );
       } else {
-        sessionStorage.removeItem('project_complete_details');
-        console.warn('⚠️ No project complete details found, session cleared.');
+        sessionStorage.removeItem("project_complete_details");
+        console.warn("⚠️ No project complete details found, session cleared.");
       }
     } catch (error) {
-      sessionStorage.removeItem('project_complete_details');
-      console.error('❌ Error fetching project complete details:', error);
+      sessionStorage.removeItem("project_complete_details");
+      console.error("❌ Error fetching project complete details:", error);
     } finally {
       // Only update progress when actually proceeding, not just opening modal
       setCurrentMainStep("auto-tag");
@@ -1586,14 +1615,14 @@ export default function GoalDefinition() {
       // For now, just close the modal on success
       setCurrentMainStep("auto-tag");
       setCurrentSubStep("paste-code");
-      
+
       // Close the modal
       handleCloseAutoTagModal();
     } catch (error) {
-      console.error('Error submitting auto-tag form:', error);
+      console.error("Error submitting auto-tag form:", error);
     }
   };
-  
+
   const handleFormCancel = () => {
     // Don't update progress, just close
     handleCloseAutoTagModal();
@@ -1659,7 +1688,12 @@ export default function GoalDefinition() {
             <CardTitle className="text-2xl font-bold">
               Select KPIs and metrics
             </CardTitle>
-            <Button disabled={selectedKpis.length === 0} onClick={handlePreview}>Preview</Button>
+            <Button
+              disabled={selectedKpis.length === 0}
+              onClick={handlePreview}
+            >
+              Preview
+            </Button>
           </CardHeader>
 
           {/* Add error message display */}
@@ -2269,10 +2303,14 @@ export default function GoalDefinition() {
                     handleCloseAutoTagModal(); // Use the new handler
                   } else {
                     setIsConfigureModalOpen(true);
-                  }}}
+                  }
+                }}
               >
                 <DialogTrigger asChild>
-                  <Button onClick={handleOpenAutoTagModal} disabled={!isGoalSaved}>
+                  <Button
+                    onClick={handleOpenAutoTagModal}
+                    disabled={!isGoalSaved}
+                  >
                     Step2 - Auto-Tag
                   </Button>
                 </DialogTrigger>
@@ -2315,22 +2353,39 @@ export default function GoalDefinition() {
         allKpiRelationships={kpiRelationships}
         onGlobalUpdate={handleGlobalUpdate} // Add this prop
       />
-      
+
       {/* Floating Step 1 Tip Card */}
       {showStepTip && (
-        <div
-          className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full"
-        >
+        <div className="fixed bottom-8 right-8 z-50 bg-[#fff] text-black rounded shadow-lg p-6 max-w-sm w-full">
           <button
             onClick={() => setShowStepTip(false)}
             className="absolute top-2 right-2 text-black hover:text-gray-400 focus:outline-none"
             aria-label="Close tip"
             style={{ lineHeight: 0 }}
           >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-5 w-5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
+            </svg>
           </button>
-          <div className="font-bold text-base mb-1">Step 1: Define your goals</div>
-          <div className="text-sm">Define what success looks like! Choose your primary goals, pick relevant KPIs, and select the metrics and dimensions you want to track. This forms the base of your analytics journey.</div>
+          <div className="font-bold text-base mb-1">
+            Step 1: Define your goals
+          </div>
+          <div className="text-sm">
+            Define what success looks like! Choose your primary goals, pick
+            relevant KPIs, and select the metrics and dimensions you want to
+            track. This forms the base of your analytics journey.
+          </div>
         </div>
       )}
     </div>
@@ -2452,8 +2507,11 @@ function EditItemModal({
   ) => void;
 }) {
   const [listData, setListData] = useState<any[] | null>(null);
-  const [originalData, setOriginalData] = useState<any[] | null>(null); 
-  const [pendingGlobalUpdates, setPendingGlobalUpdates] = useState<Record<number, KpiRelationshipData> | null>(null);
+  const [originalData, setOriginalData] = useState<any[] | null>(null);
+  const [pendingGlobalUpdates, setPendingGlobalUpdates] = useState<Record<
+    number,
+    KpiRelationshipData
+  > | null>(null);
   const [showSwapMessage, setShowSwapMessage] = useState(false);
   const [swapMessage, setSwapMessage] = useState("");
   const [isAnimating, setIsAnimating] = useState(false);
@@ -2463,7 +2521,7 @@ function EditItemModal({
       const clonedData = JSON.parse(JSON.stringify(item.allItems));
       setListData(clonedData);
       setOriginalData(JSON.parse(JSON.stringify(item.allItems))); // Store original
-      setPendingGlobalUpdates(null); 
+      setPendingGlobalUpdates(null);
       setShowSwapMessage(false);
       setSwapMessage("");
       setIsAnimating(false);
@@ -2499,12 +2557,12 @@ function EditItemModal({
     if (listData) {
       // Apply local changes first
       onSave(listData);
-      
+
       // Then apply cross-KPI swaps (only other KPIs)
       if (pendingGlobalUpdates) {
         onGlobalUpdate(pendingGlobalUpdates);
       }
-      
+
       onClose();
     }
   };
@@ -2613,7 +2671,7 @@ function EditItemModal({
           metric.metric_id !== itemToEdit.metric_id &&
           metric.events?.some((e: any) => e.id === newValue)
       );
-    
+
       if (sameKpiMetric) {
         // Same KPI swap
         usedByMetric = sameKpiMetric;
@@ -2638,7 +2696,7 @@ function EditItemModal({
             });
           }
         });
-    
+
         if (usedByMetric) {
           showMessage(
             `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
@@ -2685,9 +2743,15 @@ function EditItemModal({
         if (listItem.metric_id === itemToEdit.metric_id) {
           return { ...listItem, events: newEvents };
         }
-        if (isSameKpiSwap && usedByMetric && listItem.metric_id === usedByMetric.metric_id) {
+        if (
+          isSameKpiSwap &&
+          usedByMetric &&
+          listItem.metric_id === usedByMetric.metric_id
+        ) {
           // Handle same-KPI swap locally
-          const previousItem = availableEvents.find((ae) => ae.id === previousValueInSlot);
+          const previousItem = availableEvents.find(
+            (ae) => ae.id === previousValueInSlot
+          );
           return {
             ...listItem,
             events: listItem.events.map((e: any) =>
@@ -2720,8 +2784,12 @@ function EditItemModal({
               const swappedEvents = metric.events.map((e: any) => {
                 if (e.id === newValue) {
                   // Swap in the previous value from the current metric
-                  const prevItem = availableEvents.find((ae) => ae.id === previousValueInSlot);
-                  return prevItem ? { ...prevItem } : { ...e, id: undefined, name: '' };
+                  const prevItem = availableEvents.find(
+                    (ae) => ae.id === previousValueInSlot
+                  );
+                  return prevItem
+                    ? { ...prevItem }
+                    : { ...e, id: undefined, name: "" };
                 }
                 return e;
               });
@@ -2851,24 +2919,33 @@ function EditItemModal({
       if (allKpiRelationships[usedByKpiId]) {
         swapUpdates[usedByKpiId] = {
           ...allKpiRelationships[usedByKpiId],
-          dimensions: allKpiRelationships[usedByKpiId].dimensions.map((dimension) => {
-            if (dimension.dimension_id === usedByDimension.dimension_id && dimension.evars) {
-              // Find the slot where the eVar is used in the other dimension
-              const swappedEVars = dimension.evars.map((e: any) => {
-                if (e.id === newValue) {
-                  // Swap in the previous value from the current dimension
-                  const prevItem = availableEVars.find((av) => av.id === previousValueInSlot);
-                  return prevItem ? { ...prevItem } : { ...e, id: undefined, name: '' };
-                }
-                return e;
-              });
-              return {
-                ...dimension,
-                evars: swappedEVars,
-              };
+          dimensions: allKpiRelationships[usedByKpiId].dimensions.map(
+            (dimension) => {
+              if (
+                dimension.dimension_id === usedByDimension.dimension_id &&
+                dimension.evars
+              ) {
+                // Find the slot where the eVar is used in the other dimension
+                const swappedEVars = dimension.evars.map((e: any) => {
+                  if (e.id === newValue) {
+                    // Swap in the previous value from the current dimension
+                    const prevItem = availableEVars.find(
+                      (av) => av.id === previousValueInSlot
+                    );
+                    return prevItem
+                      ? { ...prevItem }
+                      : { ...e, id: undefined, name: "" };
+                  }
+                  return e;
+                });
+                return {
+                  ...dimension,
+                  evars: swappedEVars,
+                };
+              }
+              return dimension;
             }
-            return dimension;
-          }),
+          ),
         };
       }
       setPendingGlobalUpdates(swapUpdates);
@@ -3705,35 +3782,53 @@ const generateDatalayerDoc = async (
   const getEventName = (metric: any, events: any[] = []): string => {
     console.log("Getting event name for metric:", metric);
     console.log("Events data:", events);
-    
+
     // Method 1: Check if metric has datalayer_event_name field directly
-    if (metric.datalayer_event_name && typeof metric.datalayer_event_name === "string") {
-      console.log("Using metric's datalayer_event_name:", metric.datalayer_event_name);
+    if (
+      metric.datalayer_event_name &&
+      typeof metric.datalayer_event_name === "string"
+    ) {
+      console.log(
+        "Using metric's datalayer_event_name:",
+        metric.datalayer_event_name
+      );
       return metric.datalayer_event_name.trim();
     }
-    
+
     // Method 2: Check if metric has events with datalayer_event_name
     if (metric.events && metric.events.length > 0) {
       const firstEvent = metric.events[0];
-      if (firstEvent.datalayer_event_name && typeof firstEvent.datalayer_event_name === "string") {
-        console.log("Using event's datalayer_event_name:", firstEvent.datalayer_event_name);
+      if (
+        firstEvent.datalayer_event_name &&
+        typeof firstEvent.datalayer_event_name === "string"
+      ) {
+        console.log(
+          "Using event's datalayer_event_name:",
+          firstEvent.datalayer_event_name
+        );
         return firstEvent.datalayer_event_name.trim();
       }
     }
-    
+
     // Method 3: Look for the metric in the database events data by metric_name
     if (events && events.length > 0 && metric.metric_name) {
-      const dbEvent = events.find(e => 
-        e.tech_spec_trigger && 
-        e.tech_spec_trigger.toLowerCase().includes(metric.metric_name.toLowerCase())
+      const dbEvent = events.find(
+        (e) =>
+          e.tech_spec_trigger &&
+          e.tech_spec_trigger
+            .toLowerCase()
+            .includes(metric.metric_name.toLowerCase())
       );
-      
+
       if (dbEvent && dbEvent.datalayer_event_name) {
-        console.log("Using database event's datalayer_event_name:", dbEvent.datalayer_event_name);
+        console.log(
+          "Using database event's datalayer_event_name:",
+          dbEvent.datalayer_event_name
+        );
         return dbEvent.datalayer_event_name.trim();
       }
     }
-    
+
     // Fallback: Transform metric name to lowercase with no spaces (not camelCase)
     if (metric.metric_name && typeof metric.metric_name === "string") {
       const fallbackName = metric.metric_name
@@ -3743,7 +3838,7 @@ const generateDatalayerDoc = async (
       console.log("Using fallback event name:", fallbackName);
       return fallbackName;
     }
-    
+
     return "customEvent";
   };
 
@@ -3765,30 +3860,33 @@ const generateDatalayerDoc = async (
   // Helper function to dynamically extract context wrapper from datalayer_path
   const extractContextFromDatalayerPath = (metric: any): string => {
     // Get all datalayer paths from events
-    const datalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
-    
+    const datalayerPaths =
+      metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+
     console.log("Extracting context from paths:", datalayerPaths);
-    
+
     // Count context occurrences
     const contextCounts: Record<string, number> = {};
-    
+
     datalayerPaths.forEach((path: string) => {
-      if (typeof path === 'string' && path.includes('.')) {
-        const contextPart = path.split('.')[0];
+      if (typeof path === "string" && path.includes(".")) {
+        const contextPart = path.split(".")[0];
         if (contextPart && contextPart.trim()) {
-          contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] || 0) + 1;
+          contextCounts[contextPart.trim()] =
+            (contextCounts[contextPart.trim()] || 0) + 1;
         }
       }
     });
-    
+
     // Return the most common context
     if (Object.keys(contextCounts).length > 0) {
-      const mostCommonContext = Object.entries(contextCounts)
-        .sort(([,a], [,b]) => b - a)[0][0];
+      const mostCommonContext = Object.entries(contextCounts).sort(
+        ([, a], [, b]) => b - a
+      )[0][0];
       console.log("Most common context:", mostCommonContext);
       return mostCommonContext;
     }
-    
+
     return "data"; // fallback
   };
 
@@ -3809,107 +3907,140 @@ const generateDatalayerDoc = async (
   };
 
   // Helper function to dynamically extract property keys from datalayer_path
-  const extractPropertyKeyFromDatalayerPath = (dimension: any, metric: any): string | null => {
-    console.log("Extracting property key for dimension:", dimension.dimension_name);
-    
+  const extractPropertyKeyFromDatalayerPath = (
+    dimension: any,
+    metric: any
+  ): string | null => {
+    console.log(
+      "Extracting property key for dimension:",
+      dimension.dimension_name
+    );
+
     // Get all datalayer paths from the metric's events
-    const eventDatalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
-    
+    const eventDatalayerPaths =
+      metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+
     // Get all datalayer paths from the dimension's evars
-    const evarDatalayerPaths = dimension.evars?.flatMap((evar: any) => evar.data_layer_path || []) || [];
-    
+    const evarDatalayerPaths =
+      dimension.evars?.flatMap((evar: any) => evar.data_layer_path || []) || [];
+
     // Combine all paths
     const allDatalayerPaths = [...eventDatalayerPaths, ...evarDatalayerPaths];
-    
+
     console.log("All available datalayer paths:", allDatalayerPaths);
-    
+
     if (allDatalayerPaths.length === 0) {
       console.log("No datalayer paths found, using dimension name as fallback");
-      return dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || 'property';
+      return (
+        dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") ||
+        "property"
+      );
     }
-    
+
     // Extract all property keys from all paths
     const allPropertyKeys = allDatalayerPaths
-      .filter(path => typeof path === 'string' && path.includes('.'))
-      .map(path => {
-        const parts = path.split('.');
+      .filter((path) => typeof path === "string" && path.includes("."))
+      .map((path) => {
+        const parts = path.split(".");
         return parts[parts.length - 1]; // Get the last part (property name)
       })
-      .filter(key => key && key.trim());
-    
+      .filter((key) => key && key.trim());
+
     console.log("Extracted property keys:", allPropertyKeys);
-    
+
     // If we have property keys, try to find the best match for this dimension
     if (allPropertyKeys.length > 0) {
-      const dimensionNameLower = dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || '';
-      
+      const dimensionNameLower =
+        dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") || "";
+
       // Look for exact or partial matches
       for (const propertyKey of allPropertyKeys) {
-        const propertyKeyLower = propertyKey.toLowerCase().replace(/\s+/g, '');
-        
+        const propertyKeyLower = propertyKey.toLowerCase().replace(/\s+/g, "");
+
         // Try various matching strategies
         if (
           propertyKeyLower === dimensionNameLower ||
           propertyKeyLower.includes(dimensionNameLower) ||
           dimensionNameLower.includes(propertyKeyLower) ||
           // Check for semantic matches (remove common words)
-          dimensionNameLower.replace(/form|field|error|name|with/g, '').includes(propertyKeyLower) ||
-          propertyKeyLower.replace(/form|field|error|name|with/g, '').includes(dimensionNameLower)
+          dimensionNameLower
+            .replace(/form|field|error|name|with/g, "")
+            .includes(propertyKeyLower) ||
+          propertyKeyLower
+            .replace(/form|field|error|name|with/g, "")
+            .includes(dimensionNameLower)
         ) {
-          console.log(`Matched dimension "${dimension.dimension_name}" with property key "${propertyKey}"`);
+          console.log(
+            `Matched dimension "${dimension.dimension_name}" with property key "${propertyKey}"`
+          );
           return propertyKey;
         }
       }
-      
+
       // If no specific match found, return the first property key
-      console.log(`No specific match found for "${dimension.dimension_name}", using first property key: "${allPropertyKeys[0]}"`);
+      console.log(
+        `No specific match found for "${dimension.dimension_name}", using first property key: "${allPropertyKeys[0]}"`
+      );
       return allPropertyKeys[0];
     }
-    
+
     // Final fallback: use dimension name
     console.log("No property keys found, using dimension name as fallback");
-    return dimension.dimension_name?.toLowerCase().replace(/\s+/g, '') || 'property';
+    return (
+      dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") || "property"
+    );
   };
 
   // Helper function to build dynamic properties from dimensions
-  const buildDynamicProperties = (dimensions: any[], metric: any): Record<string, string> => {
-    console.log("Building properties from dimensions for metric:", metric.metric_name);
-    
+  const buildDynamicProperties = (
+    dimensions: any[],
+    metric: any
+  ): Record<string, string> => {
+    console.log(
+      "Building properties from dimensions for metric:",
+      metric.metric_name
+    );
+
     const properties: Record<string, string> = {};
-  
+
     if (!dimensions || dimensions.length === 0) {
       console.log("No dimensions found, returning empty properties");
       return properties;
     }
-  
+
     // Get the datalayer paths specifically for this metric
-    const metricDatalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    const metricDatalayerPaths =
+      metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
     console.log("Metric datalayer paths:", metricDatalayerPaths);
-    
+
     // Extract property keys that are available for this specific metric
-    const availablePropertyKeys: string[] = [];    metricDatalayerPaths.forEach((path: string) => {
-      if (typeof path === 'string' && path.includes('.')) {
-        const propertyKey = path.split('.')[1]; // Get the property part (after context)
+    const availablePropertyKeys: string[] = [];
+    metricDatalayerPaths.forEach((path: string) => {
+      if (typeof path === "string" && path.includes(".")) {
+        const propertyKey = path.split(".")[1]; // Get the property part (after context)
         if (propertyKey) {
           availablePropertyKeys.push(propertyKey);
         }
       }
     });
-    
-    console.log("Available property keys for this metric:", availablePropertyKeys);
-    
+
+    console.log(
+      "Available property keys for this metric:",
+      availablePropertyKeys
+    );
+
     // For each available property key, assign it to the corresponding dimension
     availablePropertyKeys.forEach((propertyKey, index) => {
       // Simply use the dimension at the same index, or find any available dimension
       const dimension = dimensions[index] || dimensions[0];
-      
+
       if (dimension) {
         const propertyValue = `<${dimension.dimension_name}>`;
         console.log(`Property: ${propertyKey} = ${propertyValue}`);
         properties[propertyKey] = propertyValue;
       }
     });
-  
+
     console.log("Final properties for metric:", properties);
     return properties;
   };
@@ -3941,7 +4072,8 @@ const generateDatalayerDoc = async (
         metric_id: metric.metric_id,
         metric_name: metric.metric_name,
         kpi_id: metric.kpi_id,
-   datalayer_event_name: (metric as any).datalayer_event_name,      });
+        datalayer_event_name: (metric as any).datalayer_event_name,
+      });
 
       if (!metric.metric_name) {
         console.log("Metric has no name, skipping");
@@ -3995,13 +4127,22 @@ const generateDatalayerDoc = async (
       console.log("Context wrapper:", contextWrapper);
       console.log("Dynamic properties:", dynamicProperties);
 
-      const shouldFlattenContext = (contextWrapper: string, properties: Record<string, string>): boolean => {
+      const shouldFlattenContext = (
+        contextWrapper: string,
+        properties: Record<string, string>
+      ): boolean => {
         // If there's only one property and it's a simple key like "keyword", flatten it
         const propertyKeys = Object.keys(properties);
         if (propertyKeys.length === 1) {
           const singleKey = propertyKeys[0];
           // Common single-property contexts that should be flattened
-          const flattenableKeys = ['keyword', 'query', 'term', 'value', 'result'];
+          const flattenableKeys = [
+            "keyword",
+            "query",
+            "term",
+            "value",
+            "result",
+          ];
           return flattenableKeys.includes(singleKey.toLowerCase());
         }
         return false;
@@ -4017,7 +4158,9 @@ const generateDatalayerDoc = async (
         } else if (contextWrapper && contextWrapper !== "data") {
           // Use the actual context wrapper from datalayer_path
           dataLayerObj[contextWrapper] = dynamicProperties;
-          console.log(`Added properties under context wrapper: ${contextWrapper}`);
+          console.log(
+            `Added properties under context wrapper: ${contextWrapper}`
+          );
         } else {
           // Add properties directly to the main object
           Object.assign(dataLayerObj, dynamicProperties);
@@ -4318,25 +4461,37 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   };
 
   // Helper function to detect context wrapper from dimensions
-  const detectContextWrapper = (dimensions: any[], metricName: string = "", kpiCategoryName: string = "", metric: any = null): string => {
+  const detectContextWrapper = (
+    dimensions: any[],
+    metricName: string = "",
+    kpiCategoryName: string = "",
+    metric: any = null
+  ): string => {
     // Use dynamic context from datalayer_path if available
     if (metric) {
-      const datalayerPaths = metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+      const datalayerPaths =
+        metric.events?.flatMap((event: any) => event.datalayer_path || []) ||
+        [];
       const contextCounts: Record<string, number> = {};
-      
+
       datalayerPaths.forEach((path: string) => {
-        if (typeof path === 'string' && path.includes('.')) {
-          const contextPart = path.split('.')[0];
+        if (typeof path === "string" && path.includes(".")) {
+          const contextPart = path.split(".")[0];
           if (contextPart && contextPart.trim()) {
-            contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] || 0) + 1;
+            contextCounts[contextPart.trim()] =
+              (contextCounts[contextPart.trim()] || 0) + 1;
           }
         }
       });
-      
+
       if (Object.keys(contextCounts).length > 0) {
-        const mostCommonContext = Object.entries(contextCounts)
-          .sort(([,a], [,b]) => b - a)[0][0];
-        console.log("Extracted context from datalayer_path:", mostCommonContext);
+        const mostCommonContext = Object.entries(contextCounts).sort(
+          ([, a], [, b]) => b - a
+        )[0][0];
+        console.log(
+          "Extracted context from datalayer_path:",
+          mostCommonContext
+        );
         return mostCommonContext;
       }
     }
@@ -4347,7 +4502,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   const buildProperties = (dimensions: any[]): Record<string, string> => {
     const properties: Record<string, string> = {};
     if (!dimensions || dimensions.length === 0) return properties;
-  
+
     dimensions.forEach((dimension) => {
       if (dimension.dimension_name) {
         // Use simple property key based on dimension name
@@ -4355,7 +4510,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
           .toLowerCase()
           .replace(/[^a-zA-Z0-9\s]/g, "")
           .replace(/\s+/g, "");
-        
+
         properties[propertyKey] = `<${dimension.dimension_name}>`;
       }
     });
@@ -4370,26 +4525,28 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       if (!metric.metric_name) return;
 
       // Get datalayer event name from database, fallback to generated camelCase
-      const firstEventForDatalayer = metric.events && metric.events.length > 0 ? metric.events[0] : null;
-      const eventName = firstEventForDatalayer && firstEventForDatalayer.datalayer_event_name 
-        ? firstEventForDatalayer.datalayer_event_name
-        : toCamelCase(metric.metric_name);
+      const firstEventForDatalayer =
+        metric.events && metric.events.length > 0 ? metric.events[0] : null;
+      const eventName =
+        firstEventForDatalayer && firstEventForDatalayer.datalayer_event_name
+          ? firstEventForDatalayer.datalayer_event_name
+          : toCamelCase(metric.metric_name);
       const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
 
       if (processedEvents.has(eventKey)) return;
       processedEvents.add(eventKey);
 
       const contextWrapper = detectContextWrapper(
-        kpiData.dimensions || [], 
-        metric.metric_name, 
+        kpiData.dimensions || [],
+        metric.metric_name,
         kpiData.kpiCategoryName,
-        metric  // Pass the metric object
+        metric // Pass the metric object
       );
       const properties = buildProperties(kpiData.dimensions || []);
 
       const datalayerEvent: any = {
         label: metric.metric_name,
-        event: eventName
+        event: eventName,
       };
 
       // Add properties with appropriate context wrapper
@@ -4430,47 +4587,56 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
           processedItems.add(itemKey);
 
           // Get event info - use the actual name from database, not just ID
-          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const firstEvent =
+            metric.events && metric.events.length > 0 ? metric.events[0] : null;
           const eventCode = firstEvent ? firstEvent.name : "";
 
           // Get datalayer event name from database, fallback to generated camelCase
-          const eventName = firstEvent && firstEvent.datalayer_event_name 
-            ? firstEvent.datalayer_event_name
-            : metric.metric_name
-                .toLowerCase()
-                .replace(/[^a-zA-Z0-9\s]/g, "")
-                .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-                .replace(/^\w/, (char) => char.toLowerCase());
+          const eventName =
+            firstEvent && firstEvent.datalayer_event_name
+              ? firstEvent.datalayer_event_name
+              : metric.metric_name
+                  .toLowerCase()
+                  .replace(/[^a-zA-Z0-9\s]/g, "")
+                  .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+                  .replace(/^\w/, (char) => char.toLowerCase());
 
           // Get eVar info - use the actual name from database, not just ID
-          const firstEVar = dimension.evars && dimension.evars.length > 0 ? dimension.evars[0] : null;
+          const firstEVar =
+            dimension.evars && dimension.evars.length > 0
+              ? dimension.evars[0]
+              : null;
           const evarName = firstEVar ? firstEVar.name : "";
 
           const excelRow = {
-            "Goal": kpiData.goalName || "",
+            Goal: kpiData.goalName || "",
             "KPI Category": kpiData.kpiCategoryName || "",
-            "KPI": kpiData.kpiName || "",
-            "Metrics": metric.metric_name || "",
-            "Dimensions": dimension.dimension_name || "",
-            "Evar": evarName,
+            KPI: kpiData.kpiName || "",
+            Metrics: metric.metric_name || "",
+            Dimensions: dimension.dimension_name || "",
+            Evar: evarName,
             "Adobe Analytics Name": dimension.dimension_name || "",
-            "Allocation": "Most Recent (Last)",
-            "Expiration": "Visit", 
-            "Type": "Text String",
-            "Status": "Enabled",
-            "Event": eventCode,
-            "Name": metric.metric_name || "",
+            Allocation: "Most Recent (Last)",
+            Expiration: "Visit",
+            Type: "Text String",
+            Status: "Enabled",
+            Event: eventCode,
+            Name: metric.metric_name || "",
             "Type.1": "Counter",
-            "Visibility": "Visible Everywhere",
+            Visibility: "Visible Everywhere",
             "Unique Event Recording": "Always Record Event",
             "Tech Spec Trigger": `On ${metric.metric_name}`,
             "Tech Spec Metric": `s.events="${eventCode}"`,
             "Tech Spec Dimension": `s.${evarName}`,
             "Datalayer Trigger": metric.metric_name || "",
             "Datalayer event name": eventName,
-            "Datalayer path": `${dimension.dimension_name?.toLowerCase().replace(/\s+/g, ".")}.${dimension.dimension_name?.toLowerCase().replace(/\s+/g, "")}`,
+            "Datalayer path": `${dimension.dimension_name
+              ?.toLowerCase()
+              .replace(/\s+/g, ".")}.${dimension.dimension_name
+              ?.toLowerCase()
+              .replace(/\s+/g, "")}`,
             "Event Scope": "Multiple",
-            "Event Trigger Type": "Page Load"
+            "Event Trigger Type": "Page Load",
           };
 
           excelData.push(excelRow);
@@ -4481,33 +4647,35 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
         if (!processedItems.has(itemKey)) {
           processedItems.add(itemKey);
 
-          const firstEvent = metric.events && metric.events.length > 0 ? metric.events[0] : null;
+          const firstEvent =
+            metric.events && metric.events.length > 0 ? metric.events[0] : null;
           const eventCode = firstEvent ? firstEvent.name : "";
-          
-          const eventName = firstEvent && firstEvent.datalayer_event_name 
-            ? firstEvent.datalayer_event_name
-            : metric.metric_name
-                .toLowerCase()
-                .replace(/[^a-zA-Z0-9\s]/g, "")
-                .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-                .replace(/^\w/, (char) => char.toLowerCase());
+
+          const eventName =
+            firstEvent && firstEvent.datalayer_event_name
+              ? firstEvent.datalayer_event_name
+              : metric.metric_name
+                  .toLowerCase()
+                  .replace(/[^a-zA-Z0-9\s]/g, "")
+                  .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+                  .replace(/^\w/, (char) => char.toLowerCase());
 
           const excelRow = {
-            "Goal": kpiData.goalName || "",
+            Goal: kpiData.goalName || "",
             "KPI Category": kpiData.kpiCategoryName || "",
-            "KPI": kpiData.kpiName || "",
-            "Metrics": metric.metric_name || "",
-            "Dimensions": null,
-            "Evar": null,
+            KPI: kpiData.kpiName || "",
+            Metrics: metric.metric_name || "",
+            Dimensions: null,
+            Evar: null,
             "Adobe Analytics Name": null,
-            "Allocation": null,
-            "Expiration": null,
-            "Type": null,
-            "Status": null,
-            "Event": eventCode,
-            "Name": metric.metric_name || "",
+            Allocation: null,
+            Expiration: null,
+            Type: null,
+            Status: null,
+            Event: eventCode,
+            Name: metric.metric_name || "",
             "Type.1": "Counter",
-            "Visibility": "Visible Everywhere",
+            Visibility: "Visible Everywhere",
             "Unique Event Recording": "Always Record Event",
             "Tech Spec Trigger": `On ${metric.metric_name}`,
             "Tech Spec Metric": `s.events="${eventCode}"`,
@@ -4516,7 +4684,7 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
             "Datalayer event name": eventName,
             "Datalayer path": null,
             "Event Scope": "Multiple",
-            "Event Trigger Type": "Page Load"
+            "Event Trigger Type": "Page Load",
           };
 
           excelData.push(excelRow);

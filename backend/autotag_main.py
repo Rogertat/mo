@@ -284,18 +284,21 @@ class AutotagService:
                             logger.info(f"        Processing event {event_idx + 1}: {event.get('event_name', 'Unnamed')}")
                             event_scope = event.get('event_scope', 'Global')
                             trigger_type = event.get('event_trigger_type', 'Pageload')
-                            event_name = event.get('event_name', 'event1')
+                            # Use metric_name as the event_name for display in Adobe Launch UI
+                            event_name = metric_name 
                             
                             logger.info(f"          Event scope: {event_scope}, trigger type: {trigger_type}, event name: {event_name}")
                             
                             rule_name = self.generate_rule_name(event_scope, trigger_type, metric_name, counter)
                             
-                            # Create event key based on metric name for data layer events
-                            if trigger_type.lower() == 'pageload':
-                                event_key = event_name  # Use event_name for page load rules
-                            else:
-                                event_key = metric_name.replace(" ", "")  # e.g., "FormStarted"
-                            
+                            # Get datalayer_event_name directly from the event, without fallback
+                            event_datalayer_name = event.get('datalayer_event_name')
+                            if event_datalayer_name is None:
+                                logger.warning(f"Datalayer event name not found for metric: {metric_name}, event: {event.get('event_name')}. Setting eventKey to empty string.")
+                                event_datalayer_name = "" # Ensure it's an empty string if original was null
+
+                            event_key = event_datalayer_name # event_key will now be exactly datalayer_event_name or an empty string
+
                             # Determine rule type and settings based on trigger type
                             if trigger_type.lower() == 'pageload':
                                 rule_type = 'page_load'
@@ -331,7 +334,8 @@ class AutotagService:
                                 "trigger_type": trigger_type.lower(),
                                 "metric_name": metric_name,
                                 "event_name": event_name,
-                                "event_key": event_key,
+                                "event_key": event_key, # This will be the datalayer_event_name or an empty string
+                                "event_datalayer_name": event_datalayer_name, # Add this to the rule object
                                 "rule_type": rule_type,
                                 "beacon_type": beacon_type,
                                 "link_settings": link_settings,
@@ -644,8 +648,9 @@ class AutotagService:
     
     async def create_rules(self, access_token: str, credentials: AdobeCredentials,
                          property_id: str, extension_ids: Dict[str, str],
-                         rules: List[Dict[str, Any]], domain: str) -> List[Dict[str, Any]]:
-        """Create rules with components including global Page View rule"""
+                         rules: List[Dict[str, Any]], domain: str,
+                         data_elements_map: Dict[str, str]) -> List[Dict[str, Any]]:
+        """Create rules in Adobe Launch"""
         
         # Add a check to ensure the required client-data-layer extension is present
         # Adobe may return different names for the client data layer extension
@@ -681,6 +686,12 @@ class AutotagService:
         created_rules = []
         
         async with httpx.AsyncClient(timeout=60.0) as client:
+            # First, create the global Page View rule
+            global_rule = await self.create_global_page_view_rule(client, rule_url, component_url, headers, extension_ids, property_id, client_data_layer_key, "Global Page Load")
+            if global_rule:
+                created_rules.append(global_rule)
+            
+            # Then create XDR-based rules
             for rule in rules:
                 # Create rule
                 rule_payload = {
@@ -689,6 +700,14 @@ class AutotagService:
                             "name": rule["name"],
                             "enabled": True
                         },
+                        "relationships": {
+                            "property": {
+                                "data": {
+                                    "id": property_id,
+                                    "type": "properties"
+                                }
+                            }
+                        },
                         "type": "rules"
                     }
                 }
@@ -696,24 +715,27 @@ class AutotagService:
                 rule_response = await client.post(rule_url, json=rule_payload, headers=headers)
                 
                 if rule_response.status_code not in [200, 201]:
-                    logger.warning(f"Rule creation failed for {rule['name']}: {rule_response.text}")
+                    logger.error(f"Failed to create rule {rule['name']}: {rule_response.text}")
                     continue
                 
-                rule_data = rule_response.json()
-                rule_id = rule_data["data"]["id"]
+                rule_data = rule_response.json()["data"]
+                rule_id = rule_data["id"]
                 
                 # Create rule components (event, conditions, actions) with domain
-                await self.create_rule_components(client, component_url, headers, rule, rule_id, extension_ids, domain, client_data_layer_key)
+                await self.create_rule_components(client, component_url, headers, rule, rule_id, extension_ids, data_elements_map, domain, client_data_layer_key)
                 
                 created_rules.append(rule_data)
         
         return created_rules
     
     async def create_rule_components(self, client: httpx.AsyncClient, url: str, headers: Dict[str, str],
-                                   rule: Dict[str, Any], rule_id: str, extension_ids: Dict[str, str],
+                                   rule: Dict[str, Any], rule_id: str,
+                                   extension_ids: Dict[str, str], data_elements_map: Dict[str, str],
                                    domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer"):
         """Create rule components (events, conditions, actions) with proper order"""
         
+        evar_settings = {} # Ensure evar_settings is initialized here unconditionally
+
         # Create event component based on trigger type
         if rule["trigger_type"] == "pageload":
             # For page load rules, use data layer push event with specific eventKey
@@ -721,11 +743,11 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": rule["event_name"], # Use dynamic event_name for page load rules name
+                        "name": rule["metric_name"], # Use dynamic metric_name for page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
-                            "eventKey": rule["event_name"] # Use dynamic event_name for page load rules
+                            "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for page load rules
                         })
                     },
                     "relationships": {
@@ -748,11 +770,11 @@ class AutotagService:
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": rule["event_name"], # Use dynamic event_name for non-page load rules name
+                        "name": rule["metric_name"], # Use dynamic metric_name for non-page load rules name
                         "settings": json.dumps({
                             "scope": "all",
                             "method": "specificEvent",
-                            "eventKey": rule["event_key"]
+                            "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for non-page load rules
                         })
                     },
                     "relationships": {
@@ -776,77 +798,26 @@ class AutotagService:
             logger.error(f"Failed to create event component for rule {rule['name']}: {event_response.text}")
             return
         
-        # Add domain condition for page load rules (based on Postman collection)
-        if rule["trigger_type"] == "pageload":
-            condition_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "core::conditions::domain",
-                        "name": "domain",
-                        "settings": json.dumps({
-                            "domains": [domain]  # Use the actual domain from config
-                        })
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids["core"],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
-                        }
-                    },
-                    "type": "rule_components"
-                }
-            }
-            # Create condition component
-            condition_response = await client.post(url, json=condition_payload, headers=headers)
-            if condition_response.status_code not in [200, 201]:
-                logger.error(f"Failed to create domain condition for rule {rule['name']}: {condition_response.text}")
-                return
-
-        # Create set variables action with proper eVars mapping
-        evar_settings = {}
-        
+        # Create set variables action with proper eVars mapping (always included)
         # Map associated eVars for this rule
         if rule.get("associated_evars"):
             evars_list = []
-            
             for evar_info in rule["associated_evars"]:
-                # Create data element reference for eVar using the simple dimension name
-                # Assuming data_layer_path is available and is a list of strings
-                dl_path = evar_info["data_layer_path"][0] if evar_info.get("data_layer_path") and isinstance(evar_info["data_layer_path"], list) else ""
-                
-                # Use %{data_element_name}% format for value
-                # Assuming evar_info["dimension_name"] is the data element name without prefix/scope
-                # The data element name from extract_data_elements is something like "01|Global|FormName"
-                # Need to use the "simple_name" if available, or generate it consistently.
-                # In extract_data_elements, I added "simple_name" for this purpose.
-                
-                # Find the corresponding data element's actual name to reference it correctly
-                # This assumes data elements are already created and their names are consistent.
-                
-                # For now, let's use the simple_name as the Postman collection uses something like %Form Name%
-                # The format is %{Data Element Name}% in Adobe Launch
-                # The data element will be created with the generated name like "01|Global|FormName"
-                # So we need to map back to the simplified name here for the reference in rule.
-                
-                # Re-evaluating based on Postman: "value":\"%Form Loadings%\"
-                # This suggests the value is a direct reference to a data element by its name.
-                # In `extract_data_elements`, I have `simple_name` for this.
-                
-                # Check if `simple_name` exists in `evar_info`. If not, try to derive from `dimension_name`
-                data_element_reference_name = evar_info.get("simple_name", evar_info.get("dimension_name", "").replace(" ", ""))
-                
-                if data_element_reference_name:
+                evar_name_key = evar_info["name"]
+                data_element_full_name = data_elements_map.get(evar_name_key)
+                if data_element_full_name:
                     evars_list.append({
-                        "name": evar_info["name"], # e.g., "eVar1"  -- FIX: Changed from evar_info["evar_name"]
+                        "name": evar_info["name"], # e.g., "eVar41" (the evar name)
                         "type": "value",
-                        "value": f"%{data_element_reference_name}%" # e.g., "%FormName%"
+                        "value": f"%{data_element_full_name}%" # This should be the data element's full name, e.g., "%01|Global|FormName%"
                     })
-            
+                else:
+                    logger.warning(f"Could not find full data element name for eVar: {evar_name_key}. Using eVar name as fallback.")
+                    evars_list.append({
+                        "name": evar_info["name"], # e.g., "eVar41" (the evar name)
+                        "type": "value",
+                        "value": f"%{evar_name_key}%" # Fallback to using the eVar name if full data element name not found
+                    })
             if evars_list:
                 evar_settings["eVars"] = evars_list
         
@@ -862,8 +833,8 @@ class AutotagService:
         set_vars_payload = {
             "data": {
                 "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::set-variables", # Changed from track
-                    "name": "Set Variables", # More descriptive name
+                    "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
+                    "name": "Set Variables",
                     "order": 0,
                     "settings": json.dumps({
                         "trackerProperties": evar_settings
@@ -888,15 +859,20 @@ class AutotagService:
         if set_vars_response.status_code not in [200, 201]:
             logger.error(f"Failed to create set variables action for rule {rule['name']}: {set_vars_response.text}")
         
-        # For page load rules: Create append to list action (order 1)
+        # Debugging: Log rule trigger type before action determination
+        logger.info(f"Rule trigger type for action determination for rule '{rule['name']}': {rule['trigger_type']}")
+        logger.info(f"Full rule object for action determination: {json.dumps(rule, indent=2)}")
+
+        # Determine actions based on trigger type
         if rule["trigger_type"] == "pageload":
+            # Create append to list action for page load rules
             append_list_payload = {
                 "data": {
                     "attributes": {
                         "delegate_descriptor_id": "common-analytics-plugins::actions::initialize-apl",
-                        "name": "appendtolist",
+                        "name": "append-to-list",
                         "order": 1,
-                        "settings": json.dumps({})
+                        "settings": json.dumps({"target": "digitalData.page.pageInfo.pageName", "separator": "|", "overwrite": False})
                     },
                     "relationships": {
                         "extension": {
@@ -916,9 +892,7 @@ class AutotagService:
             append_response = await client.post(url, json=append_list_payload, headers=headers)
             if append_response.status_code not in [200, 201]:
                 logger.error(f"Failed to create append to list action for rule {rule['name']}: {append_response.text}")
-        
-        # For non-page load rules: Create send beacon and clear variables actions
-        if rule["trigger_type"] != "pageload":
+        else: # For non-page load rules
             # Create send beacon action (order 1 for non-page load)
             beacon_settings = {"type": rule["beacon_type"]}
             beacon_settings.update(rule.get("link_settings", {}))
@@ -1200,6 +1174,162 @@ class AutotagService:
         
         return environment_details
 
+    async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str,
+                                         component_url: str, headers: Dict[str, str],
+                                         extension_ids: Dict[str, str], property_id: str,
+                                         client_data_layer_key: str,
+                                         global_page_event_name: str = "Global Page Load") -> Dict[str, Any]:
+        """Create global Page View Rule Using API based on Postman collection"""
+        logger.info("Creating global Page View Rule Using API")
+        
+        # Create the global rule
+        global_rule_payload = {
+            "data": {
+                "attributes": {
+                    "name": "Page View Rule Using API",
+                    "enabled": True
+                },
+                "relationships": {
+                    "property": {
+                        "data": {
+                            "id": property_id,
+                            "type": "properties"
+                        }
+                    }
+                },
+                "type": "rules"
+            }
+        }
+        
+        logger.info(f"Sending global rule payload: {json.dumps(global_rule_payload, indent=2)}")
+        rule_response = await client.post(rule_url, json=global_rule_payload, headers=headers)
+        
+        if rule_response.status_code not in [200, 201]:
+            logger.error(f"Global rule creation failed with status {rule_response.status_code}: {rule_response.text}")
+            return None
+        
+        rule_data = rule_response.json()["data"]
+        global_rule_id = rule_data["id"]
+        logger.info(f"Global rule created with ID: {global_rule_id}")
+        
+        # Create rule components for global rule
+        
+        # 1. Create Event Component - Data Layer Push
+        event_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
+                    "name": global_page_event_name, # Use dynamic event name
+                    "settings": json.dumps({
+                        "scope": "all",
+                        "method": "specificEvent",
+                        "eventKey": global_page_event_name # Use dynamic event key
+                    })
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {
+                            "id": extension_ids[client_data_layer_key],
+                            "type": "extensions"
+                        }
+                    },
+                    "rules": {
+                        "data": [
+                            {
+                                "id": global_rule_id,
+                                "type": "rules"
+                            }
+                        ]
+                    }
+                },
+                "type": "rule_components"
+            }
+        }
+        
+        logger.info(f"Sending global rule event payload: {json.dumps(event_payload, indent=2)}")
+        event_response = await client.post(component_url, json=event_payload, headers=headers)
+        if event_response.status_code not in [200, 201]:
+            logger.error(f"Global rule event creation failed with status {event_response.status_code}: {event_response.text}")
+            return None # Return None if event creation fails
+        else:
+            logger.info("Global rule event component created successfully")
+        
+        # 2. Create Send Beacon Action
+        send_beacon_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                    "name": "send-beacon",
+                    "order": 0,
+                    "settings": json.dumps({"type": "page"})
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {
+                            "id": extension_ids["adobe-analytics"],
+                            "type": "extensions"
+                        }
+                    },
+                    "rules": {
+                        "data": [
+                            {
+                                "id": global_rule_id,
+                                "type": "rules"
+                            }
+                        ]
+                    }
+                },
+                "type": "rule_components"
+            }
+        }
+        
+        logger.info(f"Sending global rule send beacon payload: {json.dumps(send_beacon_payload, indent=2)}")
+        beacon_response = await client.post(component_url, json=send_beacon_payload, headers=headers)
+        if beacon_response.status_code not in [200, 201]:
+            logger.error(f"Global rule send beacon creation failed with status {beacon_response.status_code}: {beacon_response.text}")
+            return None # Return None if beacon creation fails
+        else:
+            logger.info("Global rule send beacon component created successfully")
+        
+        # 3. Create Clear Variables Action
+        clear_vars_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                    "name": "clear-variables",
+                    "order": 1 # Changed order from 2 to 1 for global rule to be consistent
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {
+                            "id": extension_ids["adobe-analytics"],
+                            "type": "extensions"
+                        }
+                    },
+                    "rules": {
+                        "data": [
+                            {
+                                "id": global_rule_id,
+                                "type": "rules"
+                            }
+                        ]
+                    }
+                },
+                "type": "rule_components"
+            }
+        }
+        
+        logger.info(f"Sending global rule clear variables payload: {json.dumps(clear_vars_payload, indent=2)}")
+        clear_response = await client.post(component_url, json=clear_vars_payload, headers=headers)
+        if clear_response.status_code not in [200, 201]:
+            logger.error(f"Global rule clear variables creation failed with status {clear_response.status_code}: {clear_response.text}")
+            return None # Return None if clear variables creation fails
+        else:
+            logger.info("Global rule clear variables component created successfully")
+        
+        logger.info("Global Page View Rule Using API created successfully with all components")
+        return rule_data
+
 # Service instance
 autotag_service = AutotagService()
 
@@ -1372,6 +1502,9 @@ async def execute_implementation(
 
     autotag_service = AutotagService()
 
+    # Initialize extension_ids here to ensure it's always defined
+    extension_ids = {}
+
     # Define the full sequence of steps for this implementation
     implementation_steps = [
         ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
@@ -1403,6 +1536,10 @@ async def execute_implementation(
         await update_step_status(db, config_id, implementation_id, 2, StepStatus.RUNNING)
         logger.info(f"Starting Extension Creation for implementation {implementation_id}")
         extensions_result = await autotag_service.create_extensions(access_token, request.credentials, property_id)
+        
+        # Add this log to inspect the raw extensions_result
+        logger.info(f"Raw extensions_result from create_extensions: {json.dumps(extensions_result, indent=2)}")
+
         extension_ids = {ext['data']['attributes']['name']: ext['data']['id'] for ext in extensions_result}
         
         # Debug logging: show what extension names were actually created
@@ -1413,6 +1550,22 @@ async def execute_implementation(
         if core_extension:
             extension_ids['core'] = core_extension['id']
             
+        # Ensure client-data-layer is consistently mapped by its canonical name
+        client_data_layer_names = ['client-data-layer', 'Adobe Client Data Layer', 'Client Data Layer', 'gcoe-adobe-client-data-layer']
+        found_client_data_layer_id = None
+        for ext in extensions_result:
+            ext_name = ext['data']['attributes']['name']
+            ext_id = ext['data']['id']
+            if ext_name in client_data_layer_names:
+                found_client_data_layer_id = ext_id
+                break
+        
+        if found_client_data_layer_id:
+            extension_ids['client-data-layer'] = found_client_data_layer_id
+        else:
+            logger.error(f"Could not find ID for any of the client data layer extensions: {client_data_layer_names}")
+            # This will be caught by the final required_extensions check
+
         await update_step_status(db, config_id, implementation_id, 2, StepStatus.COMPLETED, {"extensions_created": len(extensions_result), "core_found": bool(core_extension), "extension_ids": extension_ids})
 
         # Step 4: Data Element Creation
@@ -1420,10 +1573,23 @@ async def execute_implementation(
         logger.info(f"Starting Data Element Creation for implementation {implementation_id}")
         data_elements_to_create = autotag_service.extract_data_elements(request.xdr_config)
         logger.info(f"Extracted {len(data_elements_to_create)} data elements for implementation {implementation_id}")
+
+        # Create a map for quick lookup: evar_name -> full_data_element_name
+        # The 'name' field in data_elements_to_create contains the full name like "01|Global|FormName"
+        # The 'evar_name' is the friendly name like "eVar41"
+        data_elements_map = {de["evar_name"]: de["name"] for de in data_elements_to_create if "evar_name" in de and "name" in de}
+        logger.info(f"Generated data elements map: {data_elements_map}")
+
         if not data_elements_to_create:
             logger.warning(f"No data elements to create for implementation {implementation_id}. Skipping data element creation.")
-        client_data_layer_id = next((ext['data']['id'] for ext in extensions_result if 'client-data-layer' in ext['data']['attributes']['name']), None)
-        data_element_results = await autotag_service.create_data_elements(access_token, request.credentials, property_id, client_data_layer_id, data_elements_to_create)
+        
+        # Use the canonical 'client-data-layer' key to get the ID
+        client_data_layer_id_for_data_elements = extension_ids.get('client-data-layer')
+        if not client_data_layer_id_for_data_elements:
+            logger.error("Cannot create data elements: client-data-layer extension ID not found.")
+            raise HTTPException(status_code=500, detail="Client data layer extension not found for data element creation.")
+
+        data_element_results = await autotag_service.create_data_elements(access_token, request.credentials, property_id, client_data_layer_id_for_data_elements, data_elements_to_create)
         logger.info(f"Finished Data Element Creation for implementation {implementation_id}. Created {len(data_element_results)} data elements.")
         await update_step_status(db, config_id, implementation_id, 3, StepStatus.COMPLETED, {"data_elements_created": len(data_element_results)})
 
@@ -1434,7 +1600,7 @@ async def execute_implementation(
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if not rules_to_create:
             logger.warning(f"No rules to create for implementation {implementation_id}. Skipping rule creation.")
-        rules_results = await autotag_service.create_rules(access_token, request.credentials, property_id, extension_ids, rules_to_create, domain)
+        rules_results = await autotag_service.create_rules(access_token, request.credentials, property_id, extension_ids, rules_to_create, domain, data_elements_map)
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
         await update_step_status(db, config_id, implementation_id, 4, StepStatus.COMPLETED, {"rules_created": len(rules_results)})
         
