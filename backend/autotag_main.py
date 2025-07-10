@@ -290,6 +290,7 @@ class AutotagService:
                             trigger_type = event.get('event_trigger_type', 'Pageload')
                             # Use metric_name as the event_name for display in Adobe Launch UI
                             event_name = metric_name 
+                            event_rule_name = event.get('event_name');
                             
                             logger.info(f"          Event scope: {event_scope}, trigger type: {trigger_type}, event name: {event_name}")
                             
@@ -337,7 +338,7 @@ class AutotagService:
                                 "event_scope": event_scope,
                                 "trigger_type": trigger_type.lower(),
                                 "metric_name": metric_name,
-                                "event_name": event_name,
+                                "event_name": event_rule_name,
                                 "event_key": event_key, # This will be the datalayer_event_name or an empty string
                                 "event_datalayer_name": event_datalayer_name, # Add this to the rule object
                                 "rule_type": rule_type,
@@ -851,9 +852,20 @@ class AutotagService:
             if evars_list:
                 evar_settings["eVars"] = evars_list
         
-        # Add events - use the specific event from the rule
+        # Add events - use the specific event from the rule with event ID
         if rule.get("event_name"):
-            evar_settings["events"] = [{"name": rule["event_name"]}]
+            event_id = rule.get("event_id")
+            metric_name = rule.get("metric_name") or rule.get("event_name")
+            event_name = rule.get("event_name")
+
+            if event_id:
+                # Format as "eventXX: Metric Name"
+                event_display_name = f"{event_name}: {metric_name}"
+            else:
+                # Fallback to just metric name if no event_id
+                event_display_name = metric_name
+            
+            evar_settings["events"] = [{"name": event_display_name}]
         
         # Add page name for page load rules
         if rule["trigger_type"] == "pageload":
