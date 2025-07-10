@@ -25,6 +25,10 @@ class DynamicImplementationRequest(BaseModel):
     credentials: Dict[str, Any]
     config_structure: Optional[str] = Field("auto", description="auto, nested, flat")
     credentials_structure: Optional[str] = Field("auto", description="auto, standard, custom")
+    # Add report suite fields to accept user input
+    report_suite_dev: Optional[str] = Field(None, description="Development report suite ID")
+    report_suite_staging: Optional[str] = Field(None, description="Staging report suite ID")
+    report_suite_prod: Optional[str] = Field(None, description="Production report suite ID")
 
 # Simple data processor for dynamic structures
 class SimpleDataProcessor:
@@ -1549,7 +1553,10 @@ async def trigger_dynamic_autotag_implementation(
                         "company_id": "your_company_id"
                     },
                     "config_structure": "auto",
-                    "credentials_structure": "auto"
+                    "credentials_structure": "auto",
+                    "report_suite_dev": "dev_suite",
+                    "report_suite_staging": "staging_suite",
+                    "report_suite_prod": "prod_suite"
                 }
             }
         }
@@ -1588,7 +1595,13 @@ async def trigger_dynamic_autotag_implementation(
         db.refresh(db_config)
 
         # Prepare standard request for implementation service
-        standard_request = ImplementationRequest(xdr_config=xdr_config, credentials=credentials)
+        standard_request = ImplementationRequest(
+            xdr_config=xdr_config, 
+            credentials=credentials,
+            report_suite_dev=request.report_suite_dev,
+            report_suite_staging=request.report_suite_staging,
+            report_suite_prod=request.report_suite_prod
+        )
 
         # Start implementation in background using the database-aware function
         # Note: Don't pass the db session to background task, it will create its own

@@ -269,6 +269,9 @@ export async function triggerDynamicImplementation(request: {
   credentials: any;
   config_structure?: string;
   credentials_structure?: string;
+  report_suite_dev?: string;
+  report_suite_staging?: string;
+  report_suite_prod?: string;
 }): Promise<any> {
   // Ensure this only runs on the client side
   if (typeof window === "undefined") {
@@ -280,6 +283,11 @@ export async function triggerDynamicImplementation(request: {
   try {
     console.log("🚀 Triggering dynamic implementation...");
     console.log(`🌐 API Base URL: ${API_CONFIG.BASE_URL}`);
+    console.log("📊 Report Suites:", {
+      development: request.report_suite_dev,
+      staging: request.report_suite_staging,
+      production: request.report_suite_prod
+    });
 
     const url = `${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`;
     console.log(`📡 Making request to: ${url}`);

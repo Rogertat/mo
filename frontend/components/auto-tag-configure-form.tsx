@@ -617,7 +617,11 @@ export function AutoTagConfigureForm({
           company_id: schemaDetails.company_id || ''
         },
         config_structure: 'auto',
-        credentials_structure: 'auto'
+        credentials_structure: 'auto',
+        // Pass the current form report suite values
+        report_suite_dev: reportSuiteName1,
+        report_suite_staging: reportSuiteName2,
+        report_suite_prod: reportSuiteName3
       });
 
       console.log('🚀 Dynamic implementation triggered:', dynamicResult);

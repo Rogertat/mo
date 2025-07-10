@@ -72,6 +72,10 @@ class ImplementationStep(BaseModel):
 class ImplementationRequest(BaseModel):
     xdr_config: Dict[str, Any]
     credentials: AdobeCredentials
+    # Add report suite fields to accept user input
+    report_suite_dev: Optional[str] = None
+    report_suite_staging: Optional[str] = None
+    report_suite_prod: Optional[str] = None
 
 class ImplementationProgress(BaseModel):
     implementation_id: str
@@ -437,7 +441,9 @@ class AutotagService:
                 raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
     
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
-                              property_id: str) -> List[Dict[str, Any]]:
+                              property_id: str, report_suite_dev: str = None, 
+                              report_suite_staging: str = None, 
+                              report_suite_prod: str = None) -> List[Dict[str, Any]]:
         """Create required extensions"""
         url = f"{self.base_url}/properties/{property_id}/extensions"
         
@@ -449,6 +455,30 @@ class AutotagService:
             "X-Gw-Ims-Org-Id": credentials.ims_org
         }
         
+        # Validate that all report suites are provided by the user
+        if not report_suite_dev or not report_suite_staging or not report_suite_prod:
+            missing_suites = []
+            if not report_suite_dev:
+                missing_suites.append("Development")
+            if not report_suite_staging:
+                missing_suites.append("Staging")
+            if not report_suite_prod:
+                missing_suites.append("Production")
+            
+            error_msg = f"Missing required report suite(s): {', '.join(missing_suites)}. All report suites must be provided by the user."
+            logger.error(f"❌ {error_msg}")
+            raise ValueError(error_msg)
+        
+        # Use user-provided report suites (no fallback values)
+        dev_suite = report_suite_dev.strip()
+        staging_suite = report_suite_staging.strip()
+        prod_suite = report_suite_prod.strip()
+        
+        logger.info(f"🔧 Creating extensions with user-provided report suites:")
+        logger.info(f"   Development: {dev_suite}")
+        logger.info(f"   Staging: {staging_suite}")
+        logger.info(f"   Production: {prod_suite}")
+        
         extensions_config = [
             {
                 "name": "adobe-analytics",
@@ -459,9 +489,9 @@ class AutotagService:
                         "type": "managed",
                         "company": "xerago1",
                         "accounts": {
-                            "production": ["ageo1xxsindigitalanalytics"],
-                            "development": ["ageo1xxsindigitalanalytics"],
-                            "staging": ["ageo1xxsindigitalanalytics"]
+                            "production": [prod_suite],
+                            "development": [dev_suite],
+                            "staging": [staging_suite]
                         },
                         "useActivityMap": True,
                         "scopeTrackerGlobally": False
@@ -1535,7 +1565,7 @@ async def execute_implementation(
         # Step 3: Extension Creation
         await update_step_status(db, config_id, implementation_id, 2, StepStatus.RUNNING)
         logger.info(f"Starting Extension Creation for implementation {implementation_id}")
-        extensions_result = await autotag_service.create_extensions(access_token, request.credentials, property_id)
+        extensions_result = await autotag_service.create_extensions(access_token, request.credentials, property_id, request.report_suite_dev, request.report_suite_staging, request.report_suite_prod)
         
         # Add this log to inspect the raw extensions_result
         logger.info(f"Raw extensions_result from create_extensions: {json.dumps(extensions_result, indent=2)}")
