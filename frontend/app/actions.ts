@@ -59,6 +59,33 @@ export interface Project {
   industry_name?: string
 }
 
+// Define and export these types in `frontend/app/actions.ts`:
+
+export type User = {
+  id: number
+  name: string
+  email: string
+  role: UserRole
+  status: "active" | "inactive"
+  features: UserFeature[]
+}
+
+export type UserRole = "admin" | "editor" | "viewer"
+export type UserFeature =
+  | "manage-roles"
+  | "view-analytics"
+  | "smartassist-intelligence-center"
+  | "leave-feedback"
+  | "content-control"
+  | "setup-wizard"
+  | "edit-targeting-script"
+  | "preview-pages"
+  | "approve-actions"
+  | "manage-products"
+  | "look-feel-customization"
+  | "approve-reject-updates"
+  | "setup-access"
+
 // Convert server actions to client-side functions
 export async function getProjects(): Promise<Project[]> {
   try {
@@ -138,10 +165,10 @@ export async function addUser(userData: {
   }
 }
 
-// export async function getUsers(): Promise<User[]> {
-//   // This would need to be implemented with your API
-//   return mockUsers
-// }
+export async function getUsers(): Promise<any[]> {
+  // This would need to be implemented with your API
+  return []
+}
 
 export async function addProject(projectData: {
   projectName: string;

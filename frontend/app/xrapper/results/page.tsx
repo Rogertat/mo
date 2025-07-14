@@ -27,15 +27,17 @@ export default function XrapperResultsPage() {
   const [validationLogs, setValidationLogs] = useState<ValidationLogs | null>(null)
   const [showValidationResults, setShowValidationResults] = useState(false)
   const lastLogIndexRef = useRef(0);
-
-
-  const storedProjectId = sessionStorage.getItem("xrapper_project_id");
-  const defaultProjectId = storedProjectId ? Number(storedProjectId) : null;
+  const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
 
 
   useEffect(() => {
-    const storedProjectName = sessionStorage.getItem("xrapper_project_name")
-    if (storedProjectName) setProjectName(storedProjectName)
+    // Move sessionStorage access inside useEffect
+    if (typeof window !== "undefined") {
+      const storedId = sessionStorage.getItem("xrapper_project_id");
+      setStoredProjectId(storedId ? Number(storedId) : null);
+      const storedProjectName = sessionStorage.getItem("xrapper_project_name");
+      if (storedProjectName) setProjectName(storedProjectName);
+    }
     // Clear logs/results on mount
     setLogs([])
     setResults(null)
@@ -155,9 +157,9 @@ export default function XrapperResultsPage() {
   }
 
   const handleRerun = async () => {
-    console.log("defaultProjectId:", defaultProjectId);
+    console.log("storedProjectId:", storedProjectId);
 
-    if (defaultProjectId) { 
+    if (storedProjectId) { 
       try { 
         setValidationError(null)
         setShowValidationResults(false)
@@ -178,11 +180,13 @@ export default function XrapperResultsPage() {
 
         // Use last used domain if domainInput is empty
         const domain = domainInput || projectName;
-        sessionStorage.setItem("xrapper_project_name", domain)
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem("xrapper_project_name", domain)
+        }
         const normalizedUrl = normalizeUrl(domain);
 
         const validationPayload = {
-          project_id: defaultProjectId ?? undefined,
+          project_id: storedProjectId ?? undefined,
           website_url: normalizedUrl || undefined,
           headless: true
         }
