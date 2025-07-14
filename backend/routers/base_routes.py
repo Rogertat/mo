@@ -18,6 +18,9 @@ from auth import create_user, authenticate_user, get_users, get_password_hash, v
 import json
 import os
 import traceback
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter()
@@ -544,7 +547,7 @@ def get_projects(
             if project.project_industry_id and project.project_industry_id in industry_lookup:
                 industry_name = industry_lookup[project.project_industry_id]
             
-            print(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
+            logger.debug(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
                 
             project_dict = {
                 'id': project.id,
@@ -573,7 +576,7 @@ def get_projects(
         }
         
     except Exception as e:
-        print(f"Error in get_projects: {str(e)}")
+        logger.error(f"Error in get_projects: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
@@ -721,7 +724,7 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
         raise
     except Exception as e:
         db.rollback()
-        print(f"Error updating project {project_id}: {str(e)}")
+        logger.error(f"Error updating project {project_id}: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error while deleting project: {str(e)}"
@@ -738,18 +741,18 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
         # Update XDR status when goals are saved
         if "xdr_status" in status_update:
             db_project.xdr_status = status_update["xdr_status"]
-            print(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
+            logger.info(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
         
         # Update Auto-Tag status when Auto-Tag button is clicked
         if "tagxpert_status" in status_update:
             db_project.tagxpert_status = status_update["tagxpert_status"]
-            print(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
+            logger.info(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
         
         db.add(db_project)
         db.commit()
         db.refresh(db_project)
         
-        print(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
+        logger.info(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
         
         return {
             'id': db_project.id,
@@ -760,7 +763,7 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
         }
     except Exception as e:
         db.rollback()
-        print(f"Error updating project status: {str(e)}")
+        logger.error(f"Error updating project status: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
@@ -1320,17 +1323,17 @@ async def save_config_file(request: Request):
         autotag_form = data.get("autotag_form", {})
         
         # Log the received data for debugging
-        print(f"Received project details: {json.dumps(project_details, indent=2)}")
-        print(f"Received autotag form: {json.dumps(autotag_form, indent=2)}")
+        logger.debug(f"Received project details: {json.dumps(project_details, indent=2)}")
+        logger.debug(f"Received autotag form: {json.dumps(autotag_form, indent=2)}")
         
         # Ensure the project_details has the required structure
         if not isinstance(project_details, dict):
-            print(f"Warning: project_details is not a dictionary: {type(project_details)}")
+            logger.warning(f"Warning: project_details is not a dictionary: {type(project_details)}")
             project_details = {}
         
         # Ensure goals is a list
         if "goals" not in project_details or not isinstance(project_details.get("goals"), list):
-            print(f"Warning: goals is missing or not a list: {project_details.get('goals')}")
+            logger.warning(f"Warning: goals is missing or not a list: {project_details.get('goals')}")
             project_details["goals"] = []
             
         # Generate the config file content
@@ -1346,11 +1349,11 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
         
         # Write to the config file
         config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
-        print(f"Writing to config file at: {config_path}")
+        logger.debug(f"Writing to config file at: {config_path}")
         with open(config_path, "w", encoding="utf-8") as f:
             f.write(config_content)
         
-        print("Config file updated successfully")
+        logger.info("Config file updated successfully")
         
         return {
             "status": "success",
@@ -1360,9 +1363,9 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
         
     except Exception as e:
         # Log the error
-        print(f"Error saving config: {str(e)}")
+        logger.error(f"Error saving config: {str(e)}")
         traceback_str = traceback.format_exc()
-        print(f"Traceback: {traceback_str}")
+        logger.error(f"Traceback: {traceback_str}")
         
         raise HTTPException(
             status_code=500,
