@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Any
 import asyncio
 import httpx
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from enum import Enum
 import uuid
@@ -1490,9 +1490,9 @@ async def update_step_status(
                 step["status"] = status.value
                 
                 if status == StepStatus.RUNNING:
-                    step["started_at"] = datetime.utcnow().isoformat()
+                    step["started_at"] = datetime.now(timezone.utc).isoformat()
                 elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-                    step["completed_at"] = datetime.utcnow().isoformat()
+                    step["completed_at"] = datetime.now(timezone.utc).isoformat()
                 
                 if result:
                     step["result"] = result
@@ -1505,7 +1505,7 @@ async def update_step_status(
                 
                 # Add log entry
                 log_entry = {
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                     "level": "ERROR" if error else "INFO",
                     "message": f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
                 }
@@ -1519,7 +1519,7 @@ async def update_step_status(
         
         # Convert implementation_results to JSON string before storing
         config.implementation_results = json.dumps(implementation_results)
-        config.updated_at = datetime.utcnow()
+        config.updated_at = datetime.now(timezone.utc)
         
         # Commit changes
         db.add(config)
@@ -1672,9 +1672,9 @@ async def execute_implementation(
                 "data_elements_created": len(data_element_results),
                 "rules_created": len(rules_results),
                 "environments_created": len(environments_result),
-                "implementation_completed_at": datetime.utcnow().isoformat()
+                "implementation_completed_at": datetime.now(timezone.utc).isoformat()
             }
-            config.updated_at = datetime.utcnow()
+            config.updated_at = datetime.now(timezone.utc)
             db.add(config)
             db.commit()
         logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")
@@ -1718,11 +1718,11 @@ async def execute_implementation(
                 if failed_step_index != -1:
                     impl_results["steps"][failed_step_index]["status"] = StepStatus.ERROR.value
                     impl_results["steps"][failed_step_index]["error"] = str(e)
-                    impl_results["steps"][failed_step_index]["completed_at"] = datetime.utcnow().isoformat()
+                    impl_results["steps"][failed_step_index]["completed_at"] = datetime.now(timezone.utc).isoformat()
 
             config.implementation_results = json.dumps(impl_results, default=str)
 
-            config.updated_at = datetime.utcnow()
+            config.updated_at = datetime.now(timezone.utc)
             db.add(config)
             db.commit()
 
@@ -1954,9 +1954,9 @@ if __name__ == "__main__":
     # Get port from environment variable
     PORT = int(os.getenv('PORT', '8000'))
     
-    print("🚀 Starting Auto-Tag Implementation Service...")
-    print(f"🌐 Server: http://localhost:{PORT}")
-    print("📚 API Docs: http://localhost:8000/docs")
+    logger.info("🚀 Starting Auto-Tag Implementation Service...")
+    logger.info(f"🌐 Server: http://localhost:{PORT}")
+    logger.info("📚 API Docs: http://localhost:8000/docs")
     
     uvicorn.run(
         "autotag_main:app", 

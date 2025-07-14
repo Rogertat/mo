@@ -1,9 +1,13 @@
+
 """
 Validation API Endpoints for XRapper Analytics
 Contains all validation-related FastAPI endpoints
 """
 
+import logging
 from fastapi import APIRouter, HTTPException
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel
 from typing import Optional, List
 import requests
@@ -86,7 +90,7 @@ async def validate_synchronous(request: ValidationRequest):
         
         # Get configuration
         if not request.project_id and not request.website_url:
-            print("Fetching configuration from API...")
+            logger.info("Fetching configuration from API...")
             response = requests.get("https://devxelera-api.xerago.com/api/xrapper", timeout=30)
             
             if response.status_code != 200:
@@ -95,35 +99,35 @@ async def validate_synchronous(request: ValidationRequest):
             xdr_res = response.json()
             project_id = xdr_res['project_id']
             url = normalize_website_url(xdr_res['website_url'])
-            print(f"INFO: Project ID: {project_id}")
-            print(f"INFO: Website URL: {url}")
+            logger.info(f"📋 Project ID: {project_id}")
+            logger.info(f"🌐 Website URL: {url}")
         else:
             project_id = request.project_id
             url = normalize_website_url(request.website_url)
         
         # Log headless mode
         headless_mode = getattr(request, 'headless', True)
-        print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
+        logger.info(f"Running in {'headless' if headless_mode else 'visible'} mode")
             
         # Initialize services
         data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
         validation_service = ExactValidationService(log_capture=log_capture)
         
         # Run data layer extraction
-        print("\nRunning Script 1 (data_layer.py)...")
+        logger.info("\nRunning Script 1 (data_layer.py)...")
         total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
         
-        print(f"INFO: Total pages: {total_pages}")
-        print(f"INFO: Scanned pages: {scanned_pages}")
-        print(f"INFO: Web data length: {len(str(web_data))} characters")
+        logger.info(f"Total pages: {total_pages}")
+        logger.info(f"Scanned pages: {scanned_pages}")
+        logger.info(f"Web data length: {len(str(web_data))} characters")
         
         # Run validation
-        print("\nRunning Script 2 (jsonvalidation.py)...")
+        logger.info("\nRunning Script 2 (jsonvalidation.py)...")
         validation_results = await validation_service.validate_data(
             total_pages, scanned_pages, str(web_data), project_id
         )
         
-        print("SUCCESS: Script 2 completed successfully")
+        logger.info("SUCCESS: Script 2 completed successfully")
         
         # Calculate results
         end_time = datetime.now()
@@ -132,10 +136,10 @@ async def validate_synchronous(request: ValidationRequest):
         failed_pages = validation_results.get("failed_pages", 0)
         passed_pages = validation_results.get("passed_pages", 0)
         
-        print("\nSUCCESS: Both scripts completed successfully!")
-        print("INFO: Check the 'output' directory for results:")
-        print("   - output/final_Error_log1.json")
-        print("   - output/summary_report.json")
+        logger.info("\nSUCCESS: Both scripts completed successfully!")
+        logger.info("Check the 'output' directory for results:")
+        logger.info("   - output/final_Error_log1.json")
+        logger.info("   - output/summary_report.json")
         
         return ValidationResponse(
             status="completed",

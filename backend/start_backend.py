@@ -4,12 +4,15 @@ Backend Server Startup Script with Environment Support
 Starts the main FastAPI server with all validation services
 """
 
+import logging
 import os
 import sys
 import subprocess
 import platform
 import socket
 import argparse
+
+logger = logging.getLogger(__name__)
 
 def check_port_available(port):
     """Check if a port is available"""
@@ -19,7 +22,9 @@ def check_port_available(port):
         result = sock.connect_ex(('localhost', port))
         sock.close()
         return result != 0
-    except:
+    except (OSError, socket.error, OverflowError, ValueError) as e:
+        # If we can't check the port, assume it's available to avoid blocking startup
+        logger.info(f"Warning: Could not check port {port} availability: {e}")
         return True
 
 def get_environment():
@@ -80,12 +85,12 @@ def check_dependencies():
         import uvicorn
         import fastapi
         import sqlmodel
-        print("✅ Required dependencies found")
+        logger.info("✅ Required dependencies found")
         return True
     except ImportError as e:
-        print(f"❌ Missing dependency: {e}")
-        print("\n💡 Install dependencies with:")
-        print("   pip install -r requirements.txt")
+        logger.error(f"❌ Missing dependency: {e}")
+        logger.info("\n💡 Install dependencies with:")
+        logger.info("   pip install -r requirements.txt")
         return False
 
 def main():
@@ -99,19 +104,19 @@ def main():
     
     args = parser.parse_args()
     
-    print("🚀 Accelerator XDR Backend Server Startup")
-    print("=" * 60)
+    logger.info("🚀 Accelerator XDR Backend Server Startup")
+    logger.info("=" * 60)
     
     # Check if we're in the right directory
     if not os.path.exists("main.py"):
-        print("❌ Error: main.py not found. Make sure you're in the backend directory.")
+        logger.error("❌ Error: main.py not found. Make sure you're in the backend directory.")
         sys.exit(1)
     
     # Detect environment
     environment = args.env or get_environment()
-    print(f"🔧 Environment: {environment}")
-    print(f"🐍 Python: {platform.python_version()}")
-    print(f"🖥️  Platform: {platform.system()}")
+    logger.info(f"🌍 Environment: {environment}")
+    logger.info(f"🐍 Python: {platform.python_version()}")
+    logger.info(f"💻 Platform: {platform.system()}")
     
     # Set up environment variables
     settings = setup_environment_variables(environment)
@@ -119,12 +124,12 @@ def main():
     
     # Check port availability
     if not check_port_available(port):
-        print(f"⚠️  Port {port} is already in use!")
+        logger.warning(f"⚠️  Port {port} is already in use!")
         
         if platform.system() == "Windows":
-            print(f"   Find process: netstat -ano | findstr :{port}")
+            logger.info(f"   Find process: netstat -ano | findstr :{port}")
         else:
-            print(f"   Find process: lsof -i :{port}")
+            logger.info(f"   Find process: lsof -i :{port}")
             
         choice = input("\nContinue anyway? (y/N): ").lower()
         if choice != 'y':
@@ -135,44 +140,44 @@ def main():
         sys.exit(1)
     
     # Display configuration
-    print("\n📋 Configuration:")
-    print(f"   🌐 Host: {args.host}")
-    print(f"   🔌 Port: {port}")
-    print(f"   🗄️  Database: {'SQLite' if settings.get('USE_SQLITE') == 'true' else 'MySQL'}")
-    print(f"   🔍 Debug: {settings.get('DEBUG')}")
-    print(f"   📝 Log Level: {settings.get('LOG_LEVEL')}")
+    logger.info("\n📋 Configuration:")
+    logger.info(f"   🌐 Host: {args.host}")
+    logger.info(f"   🔌 Port: {port}")
+    logger.info(f"   🗄️  Database: {'SQLite' if settings.get('USE_SQLITE') == 'true' else 'MySQL'}")
+    logger.info(f"   🔍 Debug: {settings.get('DEBUG')}")
+    logger.info(f"   📝 Log Level: {settings.get('LOG_LEVEL')}")
     
-    print(f"\n🌐 Server URLs:")
-    print(f"   API: http://localhost:{port}")
-    print(f"   Docs: http://localhost:{port}/docs")
-    print(f"   Health: http://localhost:{port}/health")
-    print(f"   Validation: http://localhost:{port}/api/validation/status")
+    logger.info("\n🌐 Server URLs:")
+    logger.info(f"   📡 API: http://localhost:{port}")
+    logger.info(f"   📚 Docs: http://localhost:{port}/docs")
+    logger.info(f"   💊 Health: http://localhost:{port}/health")
+    logger.info(f"   ✔️ Validation: http://localhost:{port}/api/validation/status")
     
     if environment == "development":
-        print(f"   Admin: http://localhost:{port}/admin")
+        logger.info(f"   ⚙️ Admin: http://localhost:{port}/admin")
     
-    print("\n🔍 Services:")
-    print("   ✅ Python Validation Service")
-    print("   ✅ Analytics Testing")
-    print("   ✅ Adobe AEP Integration")
-    print("   ✅ Project Management API")
+    logger.info("\n🔍 Services:")
+    logger.info("   ✅ Python Validation Service")
+    logger.info("   ✅ Analytics Testing")
+    logger.info("   ✅ Adobe AEP Integration")
+    logger.info("   ✅ Project Management API")
     
     if args.check_only:
-        print("\n✅ Configuration check complete!")
+        logger.info("\n✅ Configuration check complete!")
         return
     
-    print("\n" + "=" * 60)
+    logger.info("\n" + "=" * 60)
     
     try:
         # Determine if we should use reload
         use_reload = args.reload or (environment == "development" and platform.system() != "Windows")
         
         if use_reload:
-            print("🔄 Auto-reload enabled")
+            logger.info("🔄 Auto-reload enabled")
         
-        print("🚀 Starting server...")
-        print("   Press Ctrl+C to stop")
-        print("=" * 60)
+        logger.info("🚀 Starting server...")
+        logger.info("   Press Ctrl+C to stop")
+        logger.info("=" * 60)
         
         # Start the server using main.py
         cmd = [sys.executable, "main.py"]
@@ -186,24 +191,24 @@ def main():
         subprocess.run(cmd, env=env, check=True)
         
     except KeyboardInterrupt:
-        print("\n🛑 Server stopped by user")
+        logger.info("\n🛑 Server stopped by user")
     except subprocess.CalledProcessError as e:
-        print(f"❌ Server failed to start: {e}")
+        logger.error(f"❌ Server failed to start: {e}")
         
-        print("\n🔧 Troubleshooting:")
-        print("   1. Check if all dependencies are installed:")
-        print("      pip install -r requirements.txt")
-        print("   2. Check if the port is available")
-        print("   3. Check the error logs above")
+        logger.info("\n🔧 Troubleshooting:")
+        logger.info("   1. Check if all dependencies are installed:")
+        logger.info("      pip install -r requirements.txt")
+        logger.info("   2. Check if the port is available")
+        logger.info("   3. Check the error logs above")
         
         if environment == "development":
-            print("   4. For local development, make sure you have:")
-            print("      - Python 3.8+")
-            print("      - All required packages installed")
+            logger.info("   4. For local development, make sure you have:")
+            logger.info("      - Python 3.8+")
+            logger.info("      - All required packages installed")
             
         sys.exit(1)
     except Exception as e:
-        print(f"❌ Unexpected error: {e}")
+        logger.error(f"❌ Unexpected error: {e}")
         sys.exit(1)
 
 if __name__ == "__main__":
