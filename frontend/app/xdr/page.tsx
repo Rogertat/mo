@@ -32,7 +32,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
-import { useTips } from '@/context/tips-context'
 import { TipCard } from '@/components/ui/tip-card'
 
 
@@ -73,7 +72,6 @@ const getStageColor = (stage: ProjectStage) => {
 export default function XDRPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
-  const { tipsEnabled } = useTips()
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
@@ -246,7 +244,7 @@ const fetchDashboardData = async () => {
       <div className="flex items-center justify-between space-y-2 relative">
         <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">XDR Dashboard</h2>
+          <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
         </div>
         <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
@@ -259,7 +257,7 @@ const fetchDashboardData = async () => {
             <DialogTrigger asChild>
               <Button>
                 <Plus className="mr-2 h-4 w-4" />
-                Create XDR
+                Create Design
               </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
@@ -325,7 +323,7 @@ const fetchDashboardData = async () => {
       <div className="space-y-4 relative">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">XDR Projects</h3>
+            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">

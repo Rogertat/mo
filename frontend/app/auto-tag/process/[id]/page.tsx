@@ -10,14 +10,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   CheckCircle,
   AlertTriangle,
   Clock,
-  Play,
   RefreshCw,
   Copy,
   ArrowLeft,
@@ -26,13 +24,9 @@ import { toast } from "@/hooks/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,
-  ImplementationStep,
   pollImplementationStatus,
   PollImplementationResponse,
-  AutotagCompletionResponse,
-  getAutotagCompletionStatus,
 } from "@/lib/api/autotag-api";
-import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
 import { Label } from "@/components/ui/label";
 import {
@@ -96,8 +90,6 @@ export default function AutoTagProcessPage() {
   const [isCompleted, setIsCompleted] = useState(false);
   const maxRetries = 3;
   const [embedCode, setEmbedCode] = useState<string>("");
-  const [completionData, setCompletionData] =
-    useState<AutotagCompletionResponse | null>(null);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
     null
   );
@@ -191,7 +183,6 @@ export default function AutoTagProcessPage() {
           setPollData(pollResponse);
 
           // Extract script data for embed code
-          const envDetails = pollResponse.environment_details;
           const headTagScripts = pollResponse.head_tag_scripts;
 
           if (headTagScripts && headTagScripts.development) {
@@ -405,33 +396,9 @@ export default function AutoTagProcessPage() {
                 <div className="text-base font-medium">Development</div>
                 {/* <div className="text-base font-medium">{envName}</div> */}
               </div>
-              <div className="space-y-2">
-                {/* <Label className="text-sm font-medium text-gray-700">
-                  Environment ID
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="ml-2 h-6 w-6 p-0"
-                    onClick={() => copyToClipboard(envId)}
-                  >
-                    <Copy className="h-3 w-3" />
-                  </Button>
-                </Label>
-                <div className="text-base font-mono text-gray-900">{envId}</div> */}
-              </div>
             </div>
 
-            {/* Load Library Asynchronously Toggle */}
-            {/* <div className="flex items-center space-x-3">
-              <Switch
-                id="load-async"
-                checked={loadLibraryAsync}
-                onCheckedChange={setLoadLibraryAsync}
-              />
-              <Label htmlFor="load-async" className="text-sm font-medium">
-                Load Library Asynchronously
-              </Label>
-            </div> */}
+            {/* Load Library Asynchronously Toggle */}        
 
             {/* Script Instructions */}
             <div className="space-y-3">

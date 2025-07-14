@@ -29,7 +29,6 @@ import {
   CheckCircle,
   XCircle,
   MoreHorizontal,
-  X,
   Info,
   Copy
 } from "lucide-react";
@@ -63,7 +62,6 @@ import {
   getDashboardCounts,
 } from "@/app/actions";
 import { Input } from "@/components/ui/input";
-import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { ProjectPagination } from "@/components/project-pagination";
@@ -705,15 +703,8 @@ export default function Dashboard() {
                         size="sm"
                         onClick={() => handleViewProject(project.id)}
                       >
-                        {/* <Eye className="mr-2 h-4 w-4" /> */}
                         View
                       </Button>
-                      {/* <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
-                        <Button variant="ghost" size="sm">
-                          <Play className="mr-2 h-4 w-4" />
-                          Run
-                        </Button>
-                      </Link> */}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -726,10 +717,6 @@ export default function Dashboard() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          {/* <DropdownMenuItem>
-                            <Edit className="mr-2 h-4 w-4" />
-                            Edit
-                          </DropdownMenuItem> */}
                           <DropdownMenuItem
                             onClick={() => handleDeleteProject(project.id)}
                           >
@@ -737,10 +724,6 @@ export default function Dashboard() {
                             Delete
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          {/* <DropdownMenuItem>
-                            <Download className="mr-2 h-4 w-4" />
-                            Download
-                          </DropdownMenuItem> */}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -899,36 +882,6 @@ export default function Dashboard() {
                 </Card>
               )}
 
-              {/* Tag Configuration (for Auto-Tag and Xrapper stages) */}
-              {/* {(selectedProject.stage === "Auto-Tag" ||
-                selectedProject.stage === "Xrapper" ||
-                selectedProject.stage === "Complete") &&
-                selectedProject.tagConfig && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Tag Configuration</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Property Name</p>
-                        <p className="font-medium">{selectedProject.tagConfig.propertyName || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Report Suite Name 1</p>
-                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName1 || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Report Suite Name 2</p>
-                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName2 || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Data Layer Name</p>
-                        <p className="font-medium">{selectedProject.tagConfig.dataLayerName || "N/A"}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )} */}
-
               {/* Validation Results (for Xrapper stage) */}
               {(selectedProject.stage === "Xrapper" ||
                 selectedProject.stage === "Complete") &&
@@ -1031,18 +984,7 @@ export default function Dashboard() {
               {/* Action CTAs */}
               <div className="flex justify-end space-x-2">
                 {selectedProject.stage === "XDR" && (
-                  <>
-                    {/* <Button variant="outline">
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit
-                    </Button> */}
-                    {/* <Button variant="destructive">
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Delete
-                    </Button> */}
-                    {/* <Link href="/auto-tag">
-                      <Button>Step 2 - Auto-Tag</Button>
-                    </Link> */}
+                  <>                             
                   </>
                 )}
                 {selectedProject.stage === "Auto-Tag" &&

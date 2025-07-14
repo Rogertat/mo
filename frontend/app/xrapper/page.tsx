@@ -6,9 +6,8 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
-import Link from "next/link"
 import { useEffect, useState, useMemo } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus, updateProjectStatus } from "@/app/actions"
+import { getProjects, type Project, type ProjectStage, type ProjectStatus } from "@/app/actions"
 import {
   Dialog,
   DialogContent,
@@ -39,7 +38,6 @@ import { ValidationApi, type ValidationResponse, type ValidationResults, type Va
 import { useValidationApi } from "@/hooks/use-api-config"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 
 
 const getStatusIcon = (status: string) => {
@@ -116,7 +114,6 @@ export default function XrapperPage() {
   const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
   const [validationResults, setValidationResults] = useState<ValidationResults | null>(null)
   const [validationLogs, setValidationLogs] = useState<ValidationLogs | null>(null)
-  const [isValidationRunning, setIsValidationRunning] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
   const [showValidationResults, setShowValidationResults] = useState(false)
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null)
@@ -301,7 +298,8 @@ export default function XrapperPage() {
         setValidationResults(null)
         setValidationLogs(null)
         // Store project name for results page
-        sessionStorage.setItem("xrapper_project_name", domainInput)
+        sessionStorage.setItem("xrapper_project_id", String(defaultProjectId));
+        sessionStorage.setItem("xrapper_project_name", domainInput);
         // Call the validation API (fire and forget)
         const normalizedUrl = normalizeUrl(domainInput);
         const validationPayload = {
@@ -340,7 +338,7 @@ export default function XrapperPage() {
       <div className="space-y-1">
         <div className="flex items-center space-x-4">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight">Xrapper Dashboard</h2>
+            <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
           </div>
           {pythonServiceConnected !== null && (
             <div className="flex items-center space-x-2">
@@ -359,14 +357,14 @@ export default function XrapperPage() {
               <DialogTrigger asChild>
                 <Button>
                   <Play className="mr-2 h-4 w-4" />
-                  Run Xrapper
+                  Run Validation
                 </Button>
               </DialogTrigger>
               <DialogContent className="sm:max-w-[425px]">
                 <DialogHeader>
-                  <DialogTitle>Run Xrapper Process</DialogTitle>
+                  <DialogTitle>Run Validate Process</DialogTitle>
                   <DialogDescription>
-                    Upload your data layer and provide the domain to start the Xrapper validation.
+                    Upload your data layer and provide the domain to start the validation.
                   </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
@@ -903,7 +901,8 @@ export default function XrapperPage() {
                             setValidationResults(null)
                             setValidationLogs(null)
                             // Store project name for results page
-                            sessionStorage.setItem("xrapper_project_name", project.name)
+                            sessionStorage.setItem("xrapper_project_id", String(project.id));
+                            sessionStorage.setItem("xrapper_project_name", project.name);
                             // Call the validation API (fire and forget)
                             const normalizedProjectUrl = normalizeUrl(project.domain || '');
                             const validationPayload = {

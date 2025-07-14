@@ -110,8 +110,6 @@ import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
 import { ProjectsApi } from "@/lib/api/projects-api";
-import { useTips } from "@/context/tips-context";
-import { TipCard } from "@/components/ui/tip-card";
 
 // This interface is a page-specific view model
 interface KpiRelationshipData {
@@ -1181,21 +1179,10 @@ export default function GoalDefinition() {
 
       // 4. Generate Datalayer JSON file
       const datalayerJsonData = generateDatalayerJson(data);
-      const datalayerJsonBlob = new Blob(
-        [JSON.stringify(datalayerJsonData, null, 2)],
-        {
-          type: "application/json",
-        }
-      );
-      // zip.file(`${baseFileName}_Datalayer.json`, datalayerJsonBlob);
 
       // 5. Generate Excel JSON file
       const excelJsonData = generateExcelJson(data);
-      const excelJsonBlob = new Blob([JSON.stringify(excelJsonData, null, 2)], {
-        type: "application/json",
-      });
-      // zip.file(`${baseFileName}_Excel_Data.json`, excelJsonBlob);
-
+      
       // 6. Update project with xrapper data
       try {
         // Wrap arrays in proper objects for backend API
@@ -1641,7 +1628,7 @@ export default function GoalDefinition() {
         <Link href="/xdr">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to XDR
+            Back to Design
           </Button>
         </Link>
         <h2 className="text-3xl font-bold tracking-tight">
@@ -2291,7 +2278,7 @@ export default function GoalDefinition() {
                 ) : (
                   <>
                     <Download className="mr-2 h-4 w-4" />
-                    Download XDR
+                    Download Design
                   </>
                 )}
               </Button>
@@ -2311,13 +2298,13 @@ export default function GoalDefinition() {
                     onClick={handleOpenAutoTagModal}
                     disabled={!isGoalSaved}
                   >
-                    Step2 - Auto-Tag
+                    Step2 - Deploy
                   </Button>
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-[900px]">
                   <DialogHeader>
                     <DialogTitle>
-                      Configure Auto-Tag: {project?.name}
+                      Configure Deploy: {project?.name}
                     </DialogTitle>
                     <DialogDescription>
                       Configure the settings for automatically tagging your

@@ -8,7 +8,7 @@ import { ChevronUp, ChevronDown } from "lucide-react"
 const mainStepsConfig = [
   {
     key: "xdr",
-    name: "Step 1 - XDR",
+    name: "Step 1 - Design",
     subSteps: [
       { key: "define-goals", name: "Define Goals" },
       { key: "preview", name: "Preview" },
@@ -16,7 +16,7 @@ const mainStepsConfig = [
   },
   {
     key: "auto-tag",
-    name: "Step 2 - Auto-Tag",
+    name: "Step 2 - Deploy",
     subSteps: [
       { key: "configure", name: "Configure" },
       { key: "paste-code", name: "Get code" },
@@ -24,7 +24,7 @@ const mainStepsConfig = [
   },
   {
     key: "xrapper",
-    name: "Step 3 - Xrapper",
+    name: "Step 3 - Validate",
     subSteps: [{ key: "run-xrapper", name: "Validate" }],
   },
 ] as const

@@ -377,7 +377,7 @@ export default function AutoTagPage() {
           <div className="flex items-center space-x-2">
             <SidebarTrigger />
             <h2 className="text-3xl font-bold tracking-tight">
-              Auto-Tag Dashboard
+              Dashboard
             </h2>
           </div>
           <div className="flex items-center space-x-2 mt-1">
@@ -392,12 +392,12 @@ export default function AutoTagPage() {
             <DialogTrigger asChild>
               <Button>
                 <Plus className="mr-2 h-4 w-4" />
-                Create Auto-Tag
+                Create Deploy
               </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-y-auto">
               <DialogHeader>
-                <DialogTitle>Upload Auto-Tag Configuration</DialogTitle>
+                <DialogTitle>Upload Deploy Configuration</DialogTitle>
                 <DialogDescription>
                   Upload an existing tag configuration file.
                 </DialogDescription>
@@ -475,7 +475,7 @@ export default function AutoTagPage() {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-2xl font-semibold tracking-tight">
-              Auto-Tag Projects
+              Projects
             </h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -694,7 +694,7 @@ export default function AutoTagPage() {
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Configure Auto-Tag: {selectedProjectForConfigure?.name}
+              Configure Deploy: {selectedProjectForConfigure?.name}
             </DialogTitle>
             <DialogDescription>
               Set up the tag configuration for this project.

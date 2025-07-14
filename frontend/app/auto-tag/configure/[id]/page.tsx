@@ -148,7 +148,7 @@ export default function AutoTagConfigurePage() {
             Back to Auto-Tag Dashboard
           </Button>
         </Link>
-        <h2 className="text-3xl font-bold tracking-tight">Configure Auto-Tag: {project.name}</h2>
+        <h2 className="text-3xl font-bold tracking-tight">Configure Deploy: {project.name}</h2>
       </div>
 
       {/* Project Summary */}
@@ -305,7 +305,7 @@ export default function AutoTagConfigurePage() {
             {isPending ? "Saving..." : "Save Configuration"}
           </Button>
           <Button variant="outline" onClick={() => router.push(`/auto-tag/process/${projectId}`)}>
-            Create Auto-Tag
+            Create Deploy
             <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </div>

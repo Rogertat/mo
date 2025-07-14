@@ -5,10 +5,9 @@ import { useParams, useRouter } from "next/navigation"
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { ArrowLeft, Download, Info, RotateCcw, Play, CheckCircle, XCircle } from "lucide-react"
+import { ArrowLeft, Play, CheckCircle, XCircle } from "lucide-react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AnalyticsApi, type AnalyticsTestRequest, type AnalyticsJobStatus, type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
 import { ValidationApi } from "@/lib/api/validation-api"
 
@@ -464,26 +463,6 @@ export default function XrapperProcessPage() {
           </CardContent>
         </Card>
       </div>
-
-      {/* Action CTAs */}
-      {/* <div className="flex justify-end space-x-2 mt-4">
-        {(showCTAs || !isProcessRunning) && (
-          <>
-            <Button variant="outline" onClick={handleDownloadData} disabled={!jobResults}>
-              <Download className="mr-2 h-4 w-4" />
-              Download Data
-            </Button>
-            <Button variant="outline" onClick={handleShowDebugInfo} disabled={!jobResults}>
-              <Info className="mr-2 h-4 w-4" />
-              Show Debug Info
-            </Button>
-            <Button onClick={handleRerun}>
-              <RotateCcw className="mr-2 h-4 w-4" />
-              Rerun
-            </Button>
-          </>
-        )}
-      </div> */}
     </div>
   )
 }

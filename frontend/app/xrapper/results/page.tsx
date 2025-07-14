@@ -5,9 +5,8 @@ import { useRouter } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { ValidationApi } from "@/lib/api/validation-api"
-import { CheckCircle, XCircle, Download, Info, RotateCcw, Play } from "lucide-react"
+import { ValidationApi, ValidationResponse, ValidationResults, ValidationLogs } from "@/lib/api/validation-api"
+import { CheckCircle, RotateCcw, Play } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 
 export default function XrapperResultsPage() {
@@ -20,6 +19,19 @@ export default function XrapperResultsPage() {
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const [validationCompleted, setValidationCompleted] = useState(false)
   const logsContainerRef = useRef<HTMLDivElement>(null)
+  const [isAborted, setIsAborted] = useState(false)
+  const [domainInput, setDomainInput] = useState("")
+  const [validationError, setValidationError] = useState<string | null>(null)
+  const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
+  const [validationResults, setValidationResults] = useState<ValidationResults | null>(null)
+  const [validationLogs, setValidationLogs] = useState<ValidationLogs | null>(null)
+  const [showValidationResults, setShowValidationResults] = useState(false)
+  const lastLogIndexRef = useRef(0);
+
+
+  const storedProjectId = sessionStorage.getItem("xrapper_project_id");
+  const defaultProjectId = storedProjectId ? Number(storedProjectId) : null;
+
 
   useEffect(() => {
     const storedProjectName = sessionStorage.getItem("xrapper_project_name")
@@ -30,6 +42,7 @@ export default function XrapperResultsPage() {
     setShowCTAs(false)
     setIsProcessRunning(true)
     setValidationCompleted(false)
+    lastLogIndexRef.current = 0;
     startPollingLogs()
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current)
@@ -41,19 +54,61 @@ export default function XrapperResultsPage() {
     if (logsContainerRef.current && logs.length > 0) {
       logsContainerRef.current.scrollTop = logsContainerRef.current.scrollHeight
     }
+    console.log('📝 Logs state updated. Current logs count:', logs.length)
+    console.log('📜 Current logs:', logs)
   }, [logs])
 
+   // Helper function to normalize URL input
+   const normalizeUrl = (input: string): string => {
+    if (!input) return input;
+    
+    const trimmed = input.trim().replace(/\/+$/, ''); // Remove trailing slashes
+    
+    // Add https:// if no protocol specified
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      return `https://${trimmed}`;
+    }
+    
+    return trimmed;
+  };
+
   const startPollingLogs = () => {
+    if (isAborted) return
+    console.log('🚀 Starting log polling...')
     setIsProcessRunning(true)
-    pollingRef.current = setInterval(fetchLogs, 2000)
+    pollingRef.current = setInterval(() => {
+      console.log('⏰ Polling logs interval triggered')
+      fetchLogs()
+    }, 2000)
+    console.log('📞 Making initial fetchLogs call')
     fetchLogs() // initial fetch
   }
 
   const fetchLogs = async () => {
+    if (isAborted) return
     try {
       const logsResponse = await ValidationApi.getLogs()
+      console.log('🔍 Raw logs response:', logsResponse)
       const logLines = logsResponse.logs || []
-      setLogs(logLines)
+      console.log('📋 Parsed log lines:', logLines)
+      console.log('📊 Log lines length:', logLines.length)
+      console.log('📈 Last log index:', lastLogIndexRef.current)
+      
+      if (logLines.length > lastLogIndexRef.current) {
+        const newLogs = logLines.slice(lastLogIndexRef.current)
+        console.log('🆕 New logs to display:', newLogs.length)
+        
+        // Add new logs one by one with a delay for streaming effect
+        newLogs.forEach((logLine, index) => {
+          setTimeout(() => {
+            if (!isAborted) {
+              setLogs(prevLogs => [...prevLogs, logLine])
+            }
+          }, index * 300) // 300ms delay between each log line
+        })
+        
+        lastLogIndexRef.current = logLines.length;
+      }
       // Detect completion by log line
       const completionLine = logLines.find(line =>
         /process completed|validation completed|SUCCESS: Both scripts completed successfully/i.test(line)
@@ -65,11 +120,11 @@ export default function XrapperResultsPage() {
         fetchResults()
       }
     } catch (error) {
+      console.error('❌ Failed to fetch logs:', error)
       setIsProcessRunning(false)
       setShowCTAs(false)
       setLogs([])
       if (pollingRef.current) clearInterval(pollingRef.current)
-      console.error('Failed to fetch logs:', error)
     }
   }
 
@@ -100,12 +155,46 @@ export default function XrapperResultsPage() {
   }
 
   const handleRerun = async () => {
-    setLogs([])
-    setResults(null)
-    setIsProcessRunning(true)
-    setShowCTAs(false)
-    await fetchLogs()
+    console.log("defaultProjectId:", defaultProjectId);
+
+    if (defaultProjectId) { 
+      try { 
+        setValidationError(null)
+        setShowValidationResults(false)
+        setValidationResponse(null)
+        setValidationResults(null)
+        setValidationLogs(null)
+        setIsAborted(false)
+        setLogs([])
+        setResults(null)
+        setIsProcessRunning(true)
+        setShowCTAs(false)
+        setValidationCompleted(false)
+        lastLogIndexRef.current = 0;
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
+
+        // Use last used domain if domainInput is empty
+        const domain = domainInput || projectName;
+        sessionStorage.setItem("xrapper_project_name", domain)
+        const normalizedUrl = normalizeUrl(domain);
+
+        const validationPayload = {
+          project_id: defaultProjectId ?? undefined,
+          website_url: normalizedUrl || undefined,
+          headless: true
+        }
+        await ValidationApi.validateSync(validationPayload)
+        startPollingLogs();
+      } catch (error) {
+        setValidationError(error instanceof Error ? error.message : 'Validation failed')
+      }
+    }
   }
+
+    
 
   const handleDownloadData = () => {
     if (!results) return
@@ -123,6 +212,21 @@ export default function XrapperResultsPage() {
   const handleShowDebugInfo = () => {
     if (!results) return
     alert('Debug Info: ' + JSON.stringify(results, null, 2))
+  }
+
+  const handleAbort = () => {
+    setIsAborted(true)
+    setIsProcessRunning(false)
+    setValidationCompleted(false)
+    setShowCTAs(true)
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current)
+      pollingRef.current = null
+    }
+  }
+
+  const handleBackToXrapper = () => {
+    router.push('/xrapper')
   }
 
   return (
@@ -154,14 +258,26 @@ export default function XrapperResultsPage() {
         <Card className="flex flex-col">
                       <CardHeader>
               <CardTitle>Live Website View</CardTitle>
-              <Button 
-                variant="outline" 
-                size="sm"
-                onClick={() => window.open('http://10.100.21.224:6080/vnc.html', '_blank')}
-                className="w-fit"
-              >
-                Open My Site
-              </Button>
+              <div className="flex gap-2">
+                <Button 
+                  variant="outline" 
+                  size="sm"
+                  onClick={() => window.open('http://10.100.21.224:6080/vnc.html', '_blank')}
+                  className="w-fit"
+                >
+                  Open My Site
+                </Button>
+                {isProcessRunning && !isAborted && (
+                  <Button 
+                    variant="destructive" 
+                    size="sm"
+                    onClick={handleAbort}
+                    className="w-fit"
+                  >
+                    Abort
+                  </Button>
+                )}
+              </div>
               <CardDescription>Live view of validation results</CardDescription>
             </CardHeader>
           <CardContent className="flex-1 p-0 overflow-hidden relative">
@@ -215,6 +331,7 @@ export default function XrapperResultsPage() {
                     ) : (
                       <Accordion type="multiple" className="w-full">
                         {Object.entries(results.errors).map(([url, issues], idx) => (
+                          console.log(url, issues),
                           <AccordionItem value={url} key={url}>
                             <AccordionTrigger>{url}</AccordionTrigger>
                             <AccordionContent>
@@ -253,7 +370,12 @@ export default function XrapperResultsPage() {
               <Info className="mr-2 h-4 w-4" />
               Show Debug Info
             </Button> */}
-            <Button onClick={handleRerun}>
+            {isAborted && (
+              <Button variant="outline" onClick={handleBackToXrapper}>
+                Back to Xrapper
+              </Button>
+            )}
+            <Button onClick={handleRerun} disabled={isAborted}>
               <RotateCcw className="mr-2 h-4 w-4" />
               Rerun
             </Button>

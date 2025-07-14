@@ -4,6 +4,7 @@ import { FileText, Settings, Tag, TestTube, Home, Menu } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useState, useEffect } from "react"
+import Image from "next/image"
 
 import {
   Sidebar,
@@ -34,19 +35,19 @@ const menuItems = [
     matchPaths: ["/"] // Exact match for dashboard
   },
   {
-    title: "XDR",
+    title: "Design",
     url: "/xdr",
     icon: FileText,
     matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
   },
   {
-    title: "Auto-Tag",
+    title: "Deploy",
     url: "/auto-tag",
     icon: Tag,
     matchPaths: ["/auto-tag"] // Match auto-tag pages
   },
   {
-    title: "Xrapper",
+    title: "Validate",
     url: "/xrapper",
     icon: TestTube,
     matchPaths: ["/xrapper"] // Match xrapper pages
@@ -109,9 +110,23 @@ export function AppSidebar() {
             <Menu className="h-5 w-5" />
             <span className="sr-only">Toggle Sidebar</span>
           </Button>
-          <span className="font-bold text-2xl group-data-[state=collapsed]:hidden">
-            <span className="text-secondary">Xelera</span>
-          </span>
+          {!collapsed && (
+            <div className="flex items-center gap-2">
+              <Image
+                src="/quantix_logo.png" // Change this to your actual logo filename
+                alt="Company Logo"
+                width={100}
+                height={100}
+                className="flex-shrink-0"
+                onError={(e) => {
+                  // Fallback to text if image fails to load
+                  e.currentTarget.style.display = 'none'
+                  const textFallback = e.currentTarget.nextElementSibling as HTMLElement
+                  if (textFallback) textFallback.style.display = 'block'
+                }}
+              />
+            </div>
+          )}
         </div>
       </SidebarHeader>
       
