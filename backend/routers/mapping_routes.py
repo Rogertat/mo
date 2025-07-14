@@ -1234,7 +1234,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         #     db.rollback()
         #     print(f"Error deleting records: {str(del_error)}")
         # Skip deletion - keep existing records
-        print(f"Keeping existing records for KPI {kpi_id} and Project {project_id}")
+        logger.info(f"Keeping existing records for KPI {kpi_id} and Project {project_id}")
                 
         # Store just one record with summary information to avoid lock timeouts
         if metric_result and dimension_result:
@@ -1362,17 +1362,17 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
             )
             db.add(record)
             db.commit()
-            print(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
+            logger.info(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
             # Verify storage
             verification_count = db.query(KpiStructuredDetailsDB).filter(
                 KpiStructuredDetailsDB.kpi_id == kpi_id,
                 KpiStructuredDetailsDB.project_id == project_id
             ).count()
-            print(f"Verification count: {verification_count} records found")
+            logger.info(f"Verification count: {verification_count} records found")
     except Exception as e:
         # Log error but don't fail the request
-        print(f"Error saving KPI structured details to database: {str(e)}")
-        print(traceback.format_exc())
+        logger.error(f"Error saving KPI structured details to database: {str(e)}")
+        logger.error(traceback.format_exc())
         # Roll back in case of error
         db.rollback()
     return result
@@ -1967,14 +1967,14 @@ def create_or_update_project_complete_details(
             db.add(new_details)
         
         # Update project status to indicate XDR goals are saved
-        print(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
+        logger.info(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
         project.xdr_status = 100
         db.add(project)
         
         # Commit changes
         db.commit()
         db.refresh(project)
-        print(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
+        logger.info(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
         
         return {
             "message": "Project complete details saved successfully",
@@ -2753,8 +2753,8 @@ def get_xrapper_data(db: Session = Depends(get_db)):
     except Exception as e:
         import traceback
         error_detail = traceback.format_exc()
-        print(f"Error getting xrapper data: {str(e)}")
-        print(f"Full traceback: {error_detail}")
+        logger.error(f"Error getting xrapper data: {str(e)}")
+        logger.error(f"Full traceback: {error_detail}")
         raise HTTPException(
             status_code=500,
             detail=f"Error getting xrapper data: {str(e)}"
@@ -2795,8 +2795,8 @@ def update_xrapper_data(
         db.rollback()
         import traceback
         error_detail = traceback.format_exc()
-        print(f"Error updating xrapper data for project {request_data.project_id}: {str(e)}")
-        print(f"Full traceback: {error_detail}")
+        logger.error(f"Error updating xrapper data for project {request_data.project_id}: {str(e)}")
+        logger.error(f"Full traceback: {error_detail}")
         raise HTTPException(
             status_code=500,
             detail=f"Error updating xrapper data: {str(e)}"

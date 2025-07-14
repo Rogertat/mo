@@ -36,26 +36,26 @@ from typing import Dict, List, Optional
 import time as t
 from urllib.parse import urlparse, parse_qs
 
+# Configure logging first
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
 # CRITICAL: Check for dependencies availability - MUST be defined before any functions use them
 try:
     from xrapper_module import xrapper
     XRAPPER_AVAILABLE = True
-    print("✅ xrapper_module imported successfully")
+    logger.info("✅ xrapper_module imported successfully")
 except ImportError as e:
     XRAPPER_AVAILABLE = False
-    print(f"⚠️ xrapper_module not available: {e}")
+    logger.warning(f"⚠️ xrapper_module not available: {e}")
 
 try:
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
-    print("✅ playwright imported successfully")
+    logger.info("✅ playwright imported successfully")
 except ImportError as e:
     PLAYWRIGHT_AVAILABLE = False
-    print(f"⚠️ playwright not available: {e}")
-
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+    logger.warning(f"⚠️ playwright not available: {e}")
 
 # Global storage for job results (in production, use Redis or database)
 job_results = {}
