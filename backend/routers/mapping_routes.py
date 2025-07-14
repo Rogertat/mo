@@ -3,11 +3,11 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ValidationError
 from sqlmodel import Session, select
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from models import MapGoalIndustryDB, Industry as IndustryDB
 import json
 import uuid
-from datetime import timedelta
+import logging
 from database import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
@@ -53,6 +53,9 @@ router = APIRouter(
     tags=["Mapping APIs"],
     responses={404: {"description": "Not found"}},
 )
+
+# Set up logging
+logger = logging.getLogger(__name__)
 
 # Goal-KPI Category Mapping Routes
 @router.get("/map-goal-kpi-category", response_model=Dict, tags=["Goal-KPI Category Mapping"])
@@ -977,7 +980,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                     event_dict["event_trigger_type"] = event.event_trigger_type
 
             except Exception as e:
-                print(f"Error processing event properties for event {event.id}: {str(e)}")
+                                    logger.error(f"Error processing event properties for event {event.id}: {str(e)}")
                 
             event_list.append(event_dict)
         
@@ -1068,7 +1071,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 if hasattr(evar, 'type') and evar.type is not None:
                     evar_dict["type"] = evar.type
             except Exception as e:
-                print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
+                                    logger.error(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
             evar_list.append(evar_dict)
         
@@ -1126,7 +1129,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 if hasattr(prop, 'Path') and prop.Path is not None:
                     prop_dict["path"] = prop.Path
             except Exception as e:
-                print(f"Error processing property properties for property {prop.id}: {str(e)}")
+                                    logger.error(f"Error processing property properties for property {prop.id}: {str(e)}")
             
             property_list.append(prop_dict)
         
@@ -1211,11 +1214,11 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
     }
     
     # Debug information
-    print(f"Data to be stored for KPI {kpi_id} and Project {project_id}:")
-    print(f"- Metrics count: {len(metric_result)}")
-    print(f"- Dimensions count: {len(dimension_result)}")
-    print(f"- KPI categories count: {len(kpi_categories_list)}")
-    print(f"- Goals count: {len(goals_list)}")
+    logger.debug(f"Data to be stored for KPI {kpi_id} and Project {project_id}:")
+    logger.debug(f"- Metrics count: {len(metric_result)}")
+    logger.debug(f"- Dimensions count: {len(dimension_result)}")
+    logger.debug(f"- KPI categories count: {len(kpi_categories_list)}")
+    logger.debug(f"- Goals count: {len(goals_list)}")
     
     # 4. Store a summary record instead of the entire hierarchy
     try:
@@ -1949,7 +1952,7 @@ def create_or_update_project_complete_details(
             # Update existing record
             existing_details.project_title = project_details.project_title
             existing_details.project_data = project_data
-            existing_details.updated_date = datetime.utcnow()
+            existing_details.updated_date = datetime.now(timezone.utc)
             
             db.add(existing_details)
         else:
@@ -2229,7 +2232,7 @@ def update_project_complete_details_status(
             # Update existing record
             old_status = existing_details.is_active
             existing_details.is_active = status.is_active
-            existing_details.updated_date = datetime.utcnow()
+            existing_details.updated_date = datetime.now(timezone.utc)
             
             if not status.is_active:
                 # Clear/reset project data when set to inactive

@@ -4,6 +4,9 @@ import json
 import time
 import os
 from config_example import SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS
+import logging
+
+logger = logging.getLogger(__name__)
 
 class AutotagTestClient:
     def __init__(self, base_url: str = None):
@@ -24,7 +27,7 @@ class AutotagTestClient:
         """Test the full implementation process"""
         async with httpx.AsyncClient(timeout=60.0) as client:
             # Start implementation
-            print("🚀 Starting Adobe Launch Implementation...")
+            logger.info(f"Starting Adobe Launch Implementation...")
             
             payload = {
                 "xdr_config": xdr_config,
@@ -34,20 +37,20 @@ class AutotagTestClient:
             response = await client.post(f"{self.base_url}/implementations", json=payload)
             
             if response.status_code != 200:
-                print(f"❌ Failed to start implementation: {response.text}")
+                logger.error(f"❌ Failed to start implementation: {response.text}")
                 return
             
             result = response.json()
             implementation_id = result["implementation_id"]
-            print(f"✅ Implementation started with ID: {implementation_id}")
+            logger.info(f"🚀 Implementation started with ID: {implementation_id}")
             
             # Monitor progress
             await self.monitor_progress(client, implementation_id)
     
     async def monitor_progress(self, client: httpx.AsyncClient, implementation_id: str):
         """Monitor implementation progress with detailed step information"""
-        print("\n📊 Monitoring Implementation Progress...")
-        print("=" * 60)
+        logger.info(f"\n📊 Monitoring Implementation Progress...")
+        logger.info(f"= * 60")
         
         completed = False
         last_step = -1
@@ -56,7 +59,7 @@ class AutotagTestClient:
             response = await client.get(f"{self.base_url}/implementations/{implementation_id}")
             
             if response.status_code != 200:
-                print(f"❌ Failed to get progress: {response.text}")
+                logger.error(f"❌ Failed to get progress: {response.text}")
                 break
             
             progress = response.json()
@@ -70,11 +73,11 @@ class AutotagTestClient:
             if progress["status"] in ["completed", "error"]:
                 completed = True
                 if progress["status"] == "completed":
-                    print("\n🎉 Implementation completed successfully!")
+                    logger.info(f"\n🎉 Implementation completed successfully!")
                     self.print_results(progress["results"])
                     await self.print_detailed_results(client, implementation_id, progress)
                 else:
-                    print("\n❌ Implementation failed!")
+                    logger.info(f"\n❌ Implementation failed!")
                     self.print_error_details(progress)
             else:
                 await asyncio.sleep(3)  # Wait 3 seconds before checking again
@@ -91,8 +94,8 @@ class AutotagTestClient:
         current_step = progress["current_step"]
         total_steps = progress["total_steps"]
         
-        print(f"\n🔄 Progress: Step {current_step + 1}/{total_steps}")
-        print("-" * 50)
+        logger.info(f"\n🔄 Progress: Step {current_step + 1}/{total_steps}")
+        logger.info(f"- * 50")
         
         # Print all steps with their status
         for i, step in enumerate(progress["steps"]):
@@ -100,119 +103,119 @@ class AutotagTestClient:
             status = step["status"].upper()
             
             if i == current_step and step["status"] == "running":
-                print(f"{icon} [{status}] {step['name']} - {step['description']}")
+                logger.info(f"{icon} [{status}] {step['name']} - {step['description']}")
                 if step.get("started_at"):
-                    print(f"    Started: {step['started_at']}")
+                    logger.info(f"    Started: {step['started_at']}")
             elif step["status"] == "completed":
-                print(f"{icon} [{status}] {step['name']}")
+                logger.info(f"{icon} [{status}] {step['name']}")
                 if step.get("result") and isinstance(step["result"], dict):
                     # Show some result details
                     if "count" in step["result"]:
-                        print(f"    Created: {step['result']['count']} items")
+                        logger.info(f"    Created: {step['result']['count']} items")
                     elif "extension_ids" in step["result"]:
-                        print(f"    Extensions: {list(step['result']['extension_ids'].keys())}")
+                        logger.info(f"    Extensions: {list(step['result']['extension_ids'].keys())}")
                     elif "includes_global_rule" in step["result"]:
-                        print(f"    Rules: {step['result']['count']} (includes global Page View rule)")
+                        logger.info(f"    Rules: {step['result']['count']} (includes global Page View rule)")
             elif step["status"] == "error":
-                print(f"{icon} [{status}] {step['name']}")
-                print(f"    Error: {step.get('error', 'Unknown error')}")
+                logger.info(f"{icon} [{status}] {step['name']}")
+                logger.info(f"    Error: {step.get('error', 'Unknown error')}")
             else:
-                print(f"{icon} [{status}] {step['name']}")
+                logger.info(f"{icon} [{status}] {step['name']}")
     
     def print_error_details(self, progress: dict):
         """Print detailed error information"""
-        print("\n🔍 Error Details:")
-        print("-" * 30)
+        logger.info(f"\n🔍 Error Details:")
+        logger.info(f"- * 30")
         
         for i, step in enumerate(progress["steps"]):
             if step["status"] == "error":
-                print(f"❌ Step {i+1}: {step['name']}")
-                print(f"   Error: {step.get('error', 'No error message')}")
+                logger.error(f"Step {i+1}: {step['name']}")
+                logger.info(f"   Error: {step.get('error', 'No error message')}")
                 if step.get("result"):
-                    print(f"   Additional Info: {step['result']}")
+                    logger.info(f"   Additional Info: {step['result']}")
     
     async def print_detailed_results(self, client: httpx.AsyncClient, implementation_id: str, progress: dict):
         """Print detailed results of the implementation"""
-        print("\n🔍 Detailed Implementation Analysis:")
-        print("=" * 50)
+        logger.info(f"\n🔍 Detailed Implementation Analysis:")
+        logger.info(f"= * 50")
         
         results = progress.get("results", {})
         
         # Print extension mapping
         if "extension_ids" in results:
-            print("\n🔧 Extension IDs:")
+            logger.info(f"\n🔧 Extension IDs:")
             for ext_name, ext_id in results["extension_ids"].items():
-                print(f"  • {ext_name}: {ext_id}")
+                logger.info(f"  • {ext_name}: {ext_id}")
         
         # Print global rule info
         if results.get("global_rule_created"):
-            print(f"\n🌐 Global Rule:")
-            print(f"  • Page View Rule Using API: ✅ Created")
-            print(f"  • XDR-based Rules: {results.get('xdr_rules_count', 0)}")
-            print(f"  • Total Rules: {results.get('rules_count', 0)}")
+            logger.info(f"\n🌐 Global Rule:")
+            logger.info(f"  • Page View Rule Using API: ✅ Created")
+            logger.info(f"  • XDR-based Rules: {results.get('xdr_rules_count', 0)}")
+            logger.info(f"  • Total Rules: {results.get('rules_count', 0)}")
         
         # Print environment details
         if results.get("environment_list"):
-            print(f"\n🌍 Environment Details:")
+            logger.info(f"\n🌍 Environment Details:")
             for env in results["environment_list"]:
-                print(f"  • {env['name']} ({env['stage']})")
-                print(f"    Environment ID: {env['id']}")
+                logger.info(f"  • {env['name']} ({env['stage']})")
+                logger.info(f"    Environment ID: {env['id']}")
                 if env.get('library_url'):
-                    print(f"    Library URL: {env['library_url']}")
+                    logger.info(f"    Library URL: {env['library_url']}")
                 print()
         
         # Print head tag scripts
         if results.get("head_tag_scripts"):
-            print(f"\n📜 Implementation Scripts:")
+            logger.info(f"\n📜 Implementation Scripts:")
             for stage, script in results["head_tag_scripts"].items():
-                print(f"  {stage.title()} Environment:")
-                print(f"    {script}")
+                logger.info(f"  {stage.title()} Environment:")
+                logger.info(f"    {script}")
                 print()
         
         # Analyze step results
         for i, step in enumerate(progress["steps"]):
             if step["status"] == "completed" and step.get("result"):
-                print(f"\n📋 Step {i+1} - {step['name']}:")
+                logger.info(f"\n📋 Step {i+1} - {step['name']}:")
                 result = step["result"]
                 
                 if isinstance(result, dict):
                     if "count" in result:
                         if "includes_global_rule" in result:
-                            print(f"  Total rules created: {result['count']} (includes global Page View rule)")
+                            logger.info(f"  Total rules created: {result['count']} (includes global Page View rule)")
                         else:
-                            print(f"  Items created: {result['count']}")
+                            logger.info(f"  Items created: {result['count']}")
                     
                     if "extension_ids" in result:
-                        print("  Extension mapping:")
+                        logger.info(f"  Extension mapping:")
                         for name, id_val in result["extension_ids"].items():
-                            print(f"    • {name}: {id_val}")
+                            logger.info(f"    • {name}: {id_val}")
                     
                     if "environment_details" in result:
                         env_details = result["environment_details"]
-                        print(f"  Environments created: {len(env_details['environments'])}")
+                        logger.info(f"  Environments created: {len(env_details['environments'])}")
                         for env in env_details["environments"]:
-                            print(f"    • {env['name']}: {env['id']}")
+                            logger.info(f"    • {env['name']}: {env['id']}")
                     
                     if "data_elements" in result and isinstance(result["data_elements"], list):
-                        print(f"  Data elements: {len(result['data_elements'])}")
+                        logger.info(f"  Data elements: {len(result['data_elements'])}")
                         for i, de in enumerate(result["data_elements"][:3]):  # Show first 3
                             if "data" in de and "attributes" in de["data"]:
-                                print(f"    • {de['data']['attributes'].get('name', f'Element {i+1}')}")
+                                logger.info(f"    • {de['data']['attributes'].get('name', f'Element {i+1}')}")
                     
                     if "rules" in result and isinstance(result["rules"], list):
-                        print(f"  Rules: {len(result['rules'])}")
+                        logger.info(f"  Rules: {len(result['rules'])}")
                         for i, rule in enumerate(result["rules"][:5]):  # Show first 5
                             if "data" in rule and "attributes" in rule["data"]:
                                 rule_name = rule['data']['attributes'].get('name', f'Rule {i+1}')
-                                print(f"    • {rule_name}")
+                                logger.info(f"    • {rule_name}")
                                 # Highlight the global rule
                                 if "Page View Rule Using API" in rule_name:
-                                    print(f"      🌐 Global Page Load Rule")
+                                    logger.info(f"      🌐 Global Page Load Rule")
 
     def print_results(self, results: dict):
         """Print implementation results summary"""
-        print("\n📋 Implementation Results Summary:")
-        print("=" * 40)
+        logger.info(f"\n📋 Implementation Results Summary:")
+        logger.info(f"= * 40")
         
         key_metrics = [
             ("property_name", "📄 Property"),
@@ -230,34 +233,34 @@ class AutotagTestClient:
             value = results.get(key, 'N/A')
             if key == "global_rule_created":
                 value = "✅ Created" if value else "❌ Not Created"
-            print(f"  {label}: {value}")
+            logger.info(f"  {label}: {value}")
         
         # Display environment details
         if results.get("environment_list"):
-            print(f"\n🌍 Environment Details:")
+            logger.info(f"\n🌍 Environment Details:")
             for env in results["environment_list"]:
-                print(f"  • {env['name']} ({env['stage']})")
-                print(f"    ID: {env['id']}")
+                logger.info(f"  • {env['name']} ({env['stage']})")
+                logger.info(f"    ID: {env['id']}")
                 if env.get('library_url'):
-                    print(f"    Library URL: {env['library_url']}")
+                    logger.info(f"    Library URL: {env['library_url']}")
         
         # Display environment IDs
         if results.get("environment_ids"):
-            print(f"\n🆔 Environment IDs:")
+            logger.info(f"\n🆔 Environment IDs:")
             for stage, env_id in results["environment_ids"].items():
-                print(f"  • {stage.title()}: {env_id}")
+                logger.info(f"  • {stage.title()}: {env_id}")
         
         # Display head tag scripts
         if results.get("head_tag_scripts"):
-            print(f"\n📜 Head Tag Scripts:")
+            logger.info(f"\n📜 Head Tag Scripts:")
             for stage, script in results["head_tag_scripts"].items():
-                print(f"  • {stage.title()}:")
-                print(f"    {script}")
+                logger.info(f"  • {stage.title()}:")
+                logger.info(f"    {script}")
                 print()
 
     async def test_preview(self, xdr_config: dict):
         """Test configuration preview without running implementation"""
-        print("🔍 Previewing Configuration...")
+        logger.info(f"Previewing Configuration...")
         
         # Call the preview endpoint
         async with httpx.AsyncClient() as client:
@@ -268,59 +271,59 @@ class AutotagTestClient:
                     preview = response.json()
                     self.print_preview_results(preview)
                 else:
-                    print(f"❌ Preview failed: {response.text}")
+                    logger.error(f"❌ Preview failed: {response.text}")
                     # Fallback to local preview
                     await self.test_local_preview(xdr_config)
                     
             except Exception as e:
-                print(f"❌ Preview API error: {e}")
+                logger.error(f"❌ Preview API error: {e}")
                 # Fallback to local preview
                 await self.test_local_preview(xdr_config)
     
     def print_preview_results(self, preview: dict):
         """Print API preview results"""
-        print(f"\n�� Property: {preview['property']['name']}")
-        print(f"🌐 Domain: {preview['property']['domain']}")
-        print(f"💻 Platform: {preview['property']['platform']}")
+        logger.info(f"\n🏗️ Property: {preview['property']['name']}")
+        logger.info(f"🌐 Domain: {preview['property']['domain']}")
+        logger.info(f"�� Platform: {preview['property']['platform']}")
         
         # Data elements
         data_elements = preview.get('data_elements', {})
-        print(f"\n📊 Data Elements ({data_elements.get('total', 0)}):")
+        logger.info(f"\n📊 Data Elements ({data_elements.get('total', 0)}):")
         
         if 'by_scope' in data_elements:
             for scope, count in data_elements['by_scope'].items():
-                print(f"  • {scope}: {count}")
+                logger.info(f"  • {scope}: {count}")
         
         # Show first few data elements
         if 'elements' in data_elements:
             for element in data_elements['elements'][:5]:
-                print(f"  • {element['name']} → {element['path']}")
+                logger.info(f"  • {element['name']} → {element['path']}")
             
             if len(data_elements['elements']) > 5:
-                print(f"  ... and {len(data_elements['elements']) - 5} more")
+                logger.info(f"  ... and {len(data_elements['elements']) - 5} more")
         
         # Rules
         rules = preview.get('rules', {})
-        print(f"\n📝 Rules ({rules.get('total', 0)} + 1 global):")
-        print(f"  🌐 Global: Page View Rule Using API")
+        logger.info(f"\n📝 Rules ({rules.get('total', 0)} + 1 global):")
+        logger.info(f"  🌐 Global: Page View Rule Using API")
         
         if 'by_trigger' in rules:
             for trigger, count in rules['by_trigger'].items():
-                print(f"  📋 {trigger}: {count}")
+                logger.info(f"  📋 {trigger}: {count}")
         
         # Show first few rules
         if 'rules' in rules:
             for rule in rules['rules'][:5]:
-                print(f"  • {rule['name']}")
+                logger.info(f"  • {rule['name']}")
             
             if len(rules['rules']) > 5:
-                print(f"  ... and {len(rules['rules']) - 5} more")
+                logger.info(f"  ... and {len(rules['rules']) - 5} more")
         
         # Extensions
         extensions = preview.get('extensions', [])
-        print(f"\n🔧 Extensions ({len(extensions)}):")
+        logger.info(f"\n🔧 Extensions ({len(extensions)}):")
         for ext in extensions:
-            print(f"  • {ext['name']} ({ext['type']})")
+            logger.info(f"  • {ext['name']} ({ext['type']})")
 
     async def test_local_preview(self, xdr_config: dict):
         """Local preview logic as fallback"""
@@ -332,24 +335,24 @@ class AutotagTestClient:
         platform = config_data.get("project_platform", "web")
         property_name = f"01|{domain}|{platform}"
         
-        print(f"\n📄 Property Name: {property_name}")
+        logger.info(f"\n📄 Property Name: {property_name}")
         
         # Extract data elements and rules using local logic
         data_elements = self.extract_data_elements_local(xdr_config)
         rules = self.extract_rules_local(xdr_config)
         
-        print(f"\n📊 Data Elements ({len(data_elements)}):")
+        logger.info(f"\n📊 Data Elements ({len(data_elements)}):")
         for element in data_elements[:5]:  # Show first 5
-            print(f"  • {element['name']} → {element['path']}")
+            logger.info(f"  • {element['name']} → {element['path']}")
         if len(data_elements) > 5:
-            print(f"  ... and {len(data_elements) - 5} more")
+            logger.info(f"  ... and {len(data_elements) - 5} more")
         
-        print(f"\n📝 Rules ({len(rules)} + 1 global):")
-        print(f"  🌐 Global: Page View Rule Using API")
+        logger.info(f"\n📝 Rules ({len(rules)} + 1 global):")
+        logger.info(f"  🌐 Global: Page View Rule Using API")
         for rule in rules[:5]:  # Show first 5
-            print(f"  • {rule['name']} ({rule['trigger']})")
+            logger.info(f"  • {rule['name']} ({rule['trigger']})")
         if len(rules) > 5:
-            print(f"  ... and {len(rules) - 5} more")
+            logger.info(f"  ... and {len(rules) - 5} more")
 
     def extract_data_elements_local(self, xdr_config: dict) -> list:
         """Extract data elements locally"""
@@ -417,7 +420,7 @@ class AutotagTestClient:
 
     async def validate_config(self, xdr_config: dict):
         """Validate configuration using the API"""
-        print("🔍 Validating Configuration...")
+        logger.info(f"Validating Configuration...")
         
         async with httpx.AsyncClient() as client:
             try:
@@ -427,46 +430,46 @@ class AutotagTestClient:
                     validation = response.json()
                     
                     if validation["valid"]:
-                        print("✅ Configuration is valid!")
-                        print(f"📊 Statistics: {validation['statistics']}")
+                        logger.info(f"Configuration is valid!")
+                        logger.info(f"Statistics: {validation['statistics']}")
                     else:
-                        print("❌ Configuration has issues:")
+                        logger.error(f"Configuration has issues:")
                         for issue in validation["issues"]:
-                            print(f"  • {issue}")
+                            logger.info(f"  • {issue}")
                 else:
-                    print(f"❌ Validation failed: {response.text}")
+                    logger.error(f"❌ Validation failed: {response.text}")
                     
             except Exception as e:
-                print(f"❌ Validation error: {e}")
+                logger.error(f"❌ Validation error: {e}")
 
 async def main():
     """Main test function with enhanced options"""
     client = AutotagTestClient()
     
-    print("🧪 Adobe Launch Autotag Implementation Test Client")
-    print("=" * 60)
+    logger.info(f"🧪 Adobe Launch Autotag Implementation Test Client")
+    logger.info(f"= * 60")
     
     # Validate configuration first
     await client.validate_config(SAMPLE_XDR_CONFIG)
     
-    print("\n" + "=" * 60)
+    logger.info(f"\n" + "=" * 60)
     
     # Test preview
     await client.test_preview(SAMPLE_XDR_CONFIG)
     
-    print("\n" + "=" * 60)
+    logger.info(f"\n" + "=" * 60)
     
     # Ask user if they want to proceed with actual implementation
     proceed = input("\n🤔 Do you want to proceed with the actual implementation? (y/N): ")
     
     if proceed.lower() == 'y':
-        print("\n⚠️  Note: Make sure you have valid Adobe credentials!")
-        print("📝 Update config_example.py with your actual credentials")
+        logger.info(f"\n⚠️  Note: Make sure you have valid Adobe credentials!")
+        logger.info(f"📝 Update config_example.py with your actual credentials")
         
         # For testing, you would replace SAMPLE_CREDENTIALS with real credentials
         await client.test_implementation(SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS)
     else:
-        print("\n✋ Implementation skipped. Preview and validation completed!")
+        logger.info(f"\n✋ Implementation skipped. Preview and validation completed!")
 
 if __name__ == "__main__":
     asyncio.run(main())
