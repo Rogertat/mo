@@ -28,6 +28,7 @@ export default function XrapperResultsPage() {
   const [showValidationResults, setShowValidationResults] = useState(false)
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
+  const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
 
 
   useEffect(() => {
@@ -37,6 +38,8 @@ export default function XrapperResultsPage() {
       setStoredProjectId(storedId ? Number(storedId) : null);
       const storedProjectName = sessionStorage.getItem("xrapper_project_name");
       if (storedProjectName) setProjectName(storedProjectName);
+      const storedProjectDomain = sessionStorage.getItem("xrapper_project_domain");
+      if (storedProjectDomain) setProjectDomainUrl(storedProjectDomain);
     }
     // Clear logs/results on mount
     setLogs([])
@@ -113,9 +116,16 @@ export default function XrapperResultsPage() {
       }
       // Detect completion by log line
       const completionLine = logLines.find(line =>
-        /process completed|validation completed|SUCCESS: Both scripts completed successfully/i.test(line)
+        /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully|✅ Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
       )
-      if (completionLine) {
+      
+      // Also add a simple fallback - if we have substantial logs and the last few don't show new activity
+      const hasSubstantialLogs = logLines.length > 15
+      const timeBasedCompletion = hasSubstantialLogs && 
+        logLines.some(line => /Data collection completed|Validator created|Processing collected data/i.test(line))
+      
+      if (completionLine || timeBasedCompletion) {
+        console.log('🎉 Validation detected as completed:', completionLine || 'Time-based completion with substantial logs')
         setValidationCompleted(true)
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
@@ -156,7 +166,7 @@ export default function XrapperResultsPage() {
     }
   }
 
-  const handleRerun = async () => {
+    const handleRerun = async () => {
     console.log("storedProjectId:", storedProjectId);
 
     if (storedProjectId) { 
@@ -178,10 +188,13 @@ export default function XrapperResultsPage() {
           pollingRef.current = null
         }
 
-        // Use last used domain if domainInput is empty
-        const domain = domainInput || projectName;
+        // Use domain input, then project domain URL, then project name as fallback
+        const domain = domainInput || projectDomainUrl || projectName;
         if (typeof window !== "undefined") {
           sessionStorage.setItem("xrapper_project_name", domain)
+          if (projectDomainUrl) {
+            sessionStorage.setItem("xrapper_project_domain", projectDomainUrl)
+          }
         }
         const normalizedUrl = normalizeUrl(domain);
 
@@ -190,10 +203,24 @@ export default function XrapperResultsPage() {
           website_url: normalizedUrl || undefined,
           headless: true
         }
-        await ValidationApi.validateSync(validationPayload)
-        startPollingLogs();
+        
+        console.log("🚀 Starting validation with payload:", validationPayload)
+        
+        // Call the validation API (fire and forget) - same as Proceed Xrapper
+        ValidationApi.validateSync(validationPayload)
+        
+        // Start polling for logs immediately like the original flow
+        startPollingLogs()
+        
       } catch (error) {
+        console.error("❌ Validation failed:", error)
         setValidationError(error instanceof Error ? error.message : 'Validation failed')
+        setIsProcessRunning(false)
+        setShowCTAs(true)
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
       }
     }
   }
@@ -348,6 +375,29 @@ export default function XrapperResultsPage() {
                           </AccordionItem>
                         ))}
                       </Accordion>
+                    )}
+                    
+                    {/* Events Data Section */}
+                    {results.events && results.events.length > 0 && (
+                      <>
+                        <h4 className="text-lg font-semibold mt-6">Event Configuration:</h4>
+                        <div className="bg-gray-50 p-4 rounded-md max-h-64 overflow-y-auto">
+                          <Accordion type="multiple" className="w-full">
+                            {results.events.map((event: any, idx: number) => (
+                              <AccordionItem value={`event-${idx}`} key={idx}>
+                                <AccordionTrigger className="text-sm">
+                                  {event.label || event.event || `Event ${idx + 1}`}
+                                </AccordionTrigger>
+                                <AccordionContent>
+                                  <pre className="text-xs text-gray-600 whitespace-pre-wrap">
+                                    {JSON.stringify(event, null, 2)}
+                                  </pre>
+                                </AccordionContent>
+                              </AccordionItem>
+                            ))}
+                          </Accordion>
+                        </div>
+                      </>
                     )}
                   </CardContent>
                 </Card>

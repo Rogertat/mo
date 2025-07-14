@@ -297,9 +297,12 @@ export default function XrapperPage() {
         setValidationResponse(null)
         setValidationResults(null)
         setValidationLogs(null)
-        // Store project name for results page
+        // Store project info for results page
         sessionStorage.setItem("xrapper_project_id", String(defaultProjectId));
-        sessionStorage.setItem("xrapper_project_name", domainInput);
+        sessionStorage.setItem("xrapper_project_name", domainInput || `Project ${defaultProjectId}`);
+        if (domainInput) {
+          sessionStorage.setItem("xrapper_project_domain", domainInput);
+        }
         // Call the validation API (fire and forget)
         const normalizedUrl = normalizeUrl(domainInput);
         const validationPayload = {
@@ -426,7 +429,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.passed_pages : 156}
+              {validationResponse ? validationResponse.validation_summary.passed_pages : 156}
             </div>
           </CardContent>
         </Card>
@@ -437,7 +440,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.failed_pages : 12}
+              {validationResponse ? validationResponse.validation_summary.failed_pages : 12}
             </div>
           </CardContent>
         </Card>
@@ -448,7 +451,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.scanned_pages : 4}
+              {validationResponse ? validationResponse.validation_summary.scanned_pages : 4}
             </div>
           </CardContent>
         </Card>
@@ -501,19 +504,19 @@ export default function XrapperPage() {
                     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Status</p>
-                        <p className="text-2xl font-bold">{validationResponse.status}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.status}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Total Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.total_pages}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.total_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Scanned Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.scanned_pages}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Execution Time</p>
-                        <p className="text-2xl font-bold">{validationResponse.execution_time}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.execution_time}</p>
                       </div>
                     </div>
                   )}
@@ -524,26 +527,26 @@ export default function XrapperPage() {
                         <p className="text-sm font-medium text-muted-foreground">Passed Pages</p>
                         <div className="flex items-center gap-2">
                           <CheckCircle className="h-5 w-5 text-green-500" />
-                          <p className="text-xl font-bold text-green-600">{validationResponse.passed_pages}</p>
+                          <p className="text-xl font-bold text-green-600">{validationResponse.validation_summary.passed_pages}</p>
                         </div>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Failed Pages</p>
                         <div className="flex items-center gap-2">
                           <XCircle className="h-5 w-5 text-red-500" />
-                          <p className="text-xl font-bold text-red-600">{validationResponse.failed_pages}</p>
+                          <p className="text-xl font-bold text-red-600">{validationResponse.validation_summary.failed_pages}</p>
                         </div>
                       </div>
                     </div>
                   )}
                   
-                  {validationResponse?.message && (
+                  {validationResponse?.validation_summary.message && (
                     <div className="mt-4 p-4 bg-muted rounded-lg">
-                      <p className="text-sm text-muted-foreground">{validationResponse.message}</p>
+                      <p className="text-sm text-muted-foreground">{validationResponse.validation_summary.message}</p>
                     </div>
                   )}
                   
-                  {validationResponse?.results_files && (
+                  {validationResponse?.validation_summary.results_files && (
                     <div className="mt-4 flex gap-2">
                       <Button
                         variant="outline"
@@ -900,9 +903,12 @@ export default function XrapperPage() {
                             setValidationResponse(null)
                             setValidationResults(null)
                             setValidationLogs(null)
-                            // Store project name for results page
+                            // Store project info for results page
                             sessionStorage.setItem("xrapper_project_id", String(project.id));
                             sessionStorage.setItem("xrapper_project_name", project.name);
+                            if (project.domain) {
+                              sessionStorage.setItem("xrapper_project_domain", project.domain);
+                            }
                             // Call the validation API (fire and forget)
                             const normalizedProjectUrl = normalizeUrl(project.domain || '');
                             const validationPayload = {
