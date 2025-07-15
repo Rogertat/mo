@@ -400,7 +400,7 @@ export default function XrapperPage() {
                     onClick={handleProceedXrapper} 
                     disabled={pythonServiceConnected === false}
                   >
-                    Validate Xrapper
+                    Validate
                   </Button>
                 </div>
               </DialogContent>
@@ -924,7 +924,7 @@ export default function XrapperPage() {
                         }}
                         disabled={pythonServiceConnected === false}
                       >
-                        Validate Xrapper
+                        Validate
                       </Button>
                     </div>
                   </TableCell>

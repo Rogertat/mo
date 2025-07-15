@@ -3,13 +3,14 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tag, Target, Trash2 } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter
 } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -20,7 +21,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { CreateProjectForm } from "@/components/create-project-form";
 import { useEffect, useState } from "react";
@@ -477,6 +477,82 @@ export default function Dashboard() {
     ) : null}
   </DialogContent>
 </Dialog>
+
+{/* Welcome Modal */}
+<Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between text-xl font-semibold">
+              Welcome to Quantix
+            </DialogTitle>
+            <DialogDescription className="text-base text-muted-foreground mb-6">
+              Start by selecting or creating a project. Once your project is
+              ready, follow these 3 simple steps:
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-6 py-4">
+            {/* Step 1: Design */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
+                  <CheckCircle className="w-5 h-5 text-green-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 1: Design
+                </h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Define your Goals and KPIs, then download the spec file.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 2: Auto-Tag */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+                  <Tag className="w-5 h-5 text-blue-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 2: Deploy
+                </h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Configure and generate tags automatically. <br />
+                  Integrate them into your website using the provided code.
+                </p>
+              </div>
+            </div>
+
+            {/* Step 3: Run Xrapper */}
+            <div className="flex items-start space-x-3">
+              <div className="flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
+                  <Target className="w-5 h-5 text-purple-600" />
+                </div>
+              </div>
+              <div className="flex-1">
+                <h3 className="font-semibold text-base text-gray-900 mb-1">
+                  Step 3: Validate
+                </h3>
+                <p className="text-sm text-muted-foreground mb-2">
+                  Validate your implementation with automated tag checks. <br />
+                  Monitor real-time results, fix any issues, and finalize your
+                  setup.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button onClick={handleGetStarted}>Get Started</Button>
+            <Button onClick={handleGetStarted}>Don't Show Message Again</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
 {/* Delete Confirmation Dialog */}
 <AlertDialog open={showDeleteConfirmation} onOpenChange={setShowDeleteConfirmation}>

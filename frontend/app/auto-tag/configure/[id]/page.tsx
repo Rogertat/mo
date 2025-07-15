@@ -61,15 +61,15 @@ export default function AutoTagConfigurePage() {
         if (fetchedProject) {
           setProject(fetchedProject)
           // Initialize form fields with existing data
-          setBearerToken(fetchedProject.analyticsToolCredentials?.bearerToken || "")
-          setOrganizationId(fetchedProject.analyticsToolCredentials?.organizationId || "")
-          setCompanyId(fetchedProject.analyticsToolCredentials?.companyId || "")
-          setSecretKey(fetchedProject.analyticsToolCredentials?.secretKey || "")
+          setBearerToken(fetchedProject.analyticsToolCredentials?.bearerToken ?? "")
+          setOrganizationId(fetchedProject.analyticsToolCredentials?.organizationId ?? "")
+          setCompanyId(fetchedProject.analyticsToolCredentials?.companyId ??"")
+          setSecretKey(fetchedProject.analyticsToolCredentials?.secretKey ?? "")
 
-          setPropertyName(fetchedProject.tagConfig?.propertyName || "")
-          setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 || "")
-          setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 || "")
-          setDataLayerName(fetchedProject.tagConfig?.dataLayerName || "")
+          setPropertyName(fetchedProject.tagConfig?.propertyName ?? "")
+          setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 ?? "")
+          setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 ?? "")
+          setDataLayerName(fetchedProject.tagConfig?.dataLayerName ?? "")
         } else {
           setError("Project not found.")
         }
