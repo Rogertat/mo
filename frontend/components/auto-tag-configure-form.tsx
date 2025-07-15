@@ -920,7 +920,7 @@ export function AutoTagConfigureForm({
                       onClick={handleProcessConfiguration}
                       disabled={isProcessing}
                     >
-                      {isProcessing ? "Processing..." : "Implement Auto-Tag"}
+                      {isProcessing ? "Processing..." : "Implement Deploy"}
                       <Settings className="w-4 h-4 ml-2" />
                     </Button>
                   )}

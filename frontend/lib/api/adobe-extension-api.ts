@@ -88,8 +88,8 @@ export async function createAnalyticsExtension(propertyId: string, reportSuites:
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {
@@ -144,8 +144,8 @@ export async function createAnalyticsPluginsExtension(propertyId: string): Promi
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {
@@ -182,8 +182,8 @@ export async function createClientDataLayerExtension(propertyId: string): Promis
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {

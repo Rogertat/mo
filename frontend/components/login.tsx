@@ -140,7 +140,7 @@ const Login = () => {
             Get started with analytics the right way. Define KPIs, auto-deploy tags, and validate everything with built-in tools.
           </p>
           <p className="text-lg leading-relaxed">
-            Xelera is your all-in-one workspace for digital tracking.
+            Quantix is your all-in-one workspace for digital tracking.
           </p>
         </div>
       </div>

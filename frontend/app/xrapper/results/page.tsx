@@ -20,12 +20,6 @@ export default function XrapperResultsPage() {
   const [validationCompleted, setValidationCompleted] = useState(false)
   const logsContainerRef = useRef<HTMLDivElement>(null)
   const [isAborted, setIsAborted] = useState(false)
-  const [domainInput, setDomainInput] = useState("")
-  const [validationError, setValidationError] = useState<string | null>(null)
-  const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
-  const [validationResults, setValidationResults] = useState<ValidationResults | null>(null)
-  const [validationLogs, setValidationLogs] = useState<ValidationLogs | null>(null)
-  const [showValidationResults, setShowValidationResults] = useState(false)
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
   const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
@@ -170,12 +164,6 @@ export default function XrapperResultsPage() {
 
     if (storedProjectId) { 
       try { 
-        setValidationError(null)
-        setShowValidationResults(false)
-        setValidationResponse(null)
-        setValidationResults(null)
-        setValidationLogs(null)
-        setIsAborted(false)
         setLogs([])
         setResults(null)
         setIsProcessRunning(true)
@@ -188,7 +176,7 @@ export default function XrapperResultsPage() {
         }
 
         // Use domain input, then project domain URL, then project name as fallback
-        const domain = domainInput || projectDomainUrl || projectName;
+        const domain = projectDomainUrl || projectName;
         if (typeof window !== "undefined") {
           sessionStorage.setItem("xrapper_project_name", domain)
           if (projectDomainUrl) {
@@ -213,7 +201,6 @@ export default function XrapperResultsPage() {
         
       } catch (error) {
         console.error("❌ Validation failed:", error)
-        setValidationError(error instanceof Error ? error.message : 'Validation failed')
         setIsProcessRunning(false)
         setShowCTAs(true)
         if (pollingRef.current) {
@@ -274,7 +261,7 @@ export default function XrapperResultsPage() {
           <CardContent ref={logsContainerRef} className="flex-1 overflow-y-auto text-sm font-mono bg-gray-50 p-4 rounded-md max-h-[500px]">
             {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting Xrapper process...</p>}
             {logs.map((log, idx) => (
-              <p key={idx} className="whitespace-pre-wrap mb-1 break-words">{log}</p>
+              <p key={`${log}-${idx}`} className="whitespace-pre-wrap mb-1 break-words">{log}</p>
             ))}
             {!isProcessRunning && logs.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">

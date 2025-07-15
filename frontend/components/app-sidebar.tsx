@@ -74,16 +74,10 @@ export function AppSidebar() {
       return
     }
 
-    if (item.url === "/") {
-      // Dashboard: Always expand sidebar if collapsed
-      if (collapsed) {
-        setOpen(true)
-      }
-    } else {
-      // Design, Deploy, Validate: Auto-collapse if expanded
-      if (!collapsed) {
-        setOpen(false)
-      }
+    if (item.url === "/" && collapsed) {
+      setOpen(true)
+    } else if (!collapsed) {
+      setOpen(false)
     }
   }
 
