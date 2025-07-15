@@ -648,7 +648,7 @@ class AdobeExtensionService:
             template = templates[extension_type]
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
-            logger.info(f"📋 Extension Details:")
+            logger.info("📋 Extension Details:")
             logger.info(f"   - Name: {template.name}")
             logger.info(f"   - Package ID: {template.extension_package_id}")
             logger.info(f"   - Descriptor: {template.delegate_descriptor_id}")
@@ -736,12 +736,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Client Data Layer")
+            logger.info("🏷️ Extension Type: Adobe Client Data Layer")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info("⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
@@ -751,12 +751,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Common Analytics Plugins")
+            logger.info("🏷️ Extension Type: Common Analytics Plugins")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
+            logger.info("🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
             logger.info("=" * 80)
             
         elif extension_type == "adobe_analytics":
@@ -766,12 +766,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Analytics")
+            logger.info("🏷️ Extension Type: Adobe Analytics")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Library Type: managed, Report Suites: configured")
+            logger.info("⚙️ Configuration: Library Type: managed, Report Suites: configured")
             logger.info("=" * 80)
             
         else:
@@ -2252,7 +2252,7 @@ async def create_rule_fallback(
             )
         
         # Log the final values
-        logger.info(f"Creating rule with the following parameters:")
+        logger.info("Creating rule with the following parameters:")
         logger.info(f"  Property ID: {property_id}")
         logger.info(f"  Rule Name: {rule_name}")
         logger.info(f"  Enabled: {enabled}")
@@ -2617,7 +2617,7 @@ class AdobeDataElementService:
             
             url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
             
-            logger.info(f"📋 Data Element Details:")
+            logger.info("📋 Data Element Details:")
             logger.info(f"   - Name: {data_element_request.name}")
             logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
             logger.info(f"   - Extension ID: {data_element_request.extension_id}")
@@ -2715,7 +2715,7 @@ class AdobeDataElementService:
             
             url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
             
-            logger.info(f"📋 Data Element Details (Dynamic):")
+            logger.info("📋 Data Element Details (Dynamic):")
             logger.info(f"   - Name: {data_element_request.name}")
             logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
             logger.info(f"   - Extension ID: {data_element_request.extension_id}")

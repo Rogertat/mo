@@ -1064,8 +1064,8 @@ if __name__ == "__main__":
     else:
         logger.info( f"🖥️ Enhanced Remote Desktop with Linux Commands: {NOVNC_URL}")
         logger.info( f"🖥️ VNC Port: {VNC_PORT}")
-        logger.info( f"🖥️ noVNC Management: /api/v1/novnc")
-        logger.info( f"⚡ Linux Commands Integration: Active")
+        logger.info("🖥️ noVNC Management: /api/v1/novnc")
+        logger.info("⚡ Linux Commands Integration: Active")
     
     if analytics_status == "active":
         logger.info( f"🧪 Analytics: http://localhost:{PORT}/api/v1/analytics/info")
@@ -1073,10 +1073,10 @@ if __name__ == "__main__":
         logger.info( f"🔍 Debug Validation: http://localhost:{PORT}/api/v1/analytics/debug-validation")
     
     if validation_status == "active":
-        logger.info( f"🧠 XRapper Analytics Validation: /api/validation")
-        logger.info( f"📊 Analytics Validation: /api/validation/validate-sync")
-        logger.info( f"📋 Analytics Logs: /api/validation/logs")
-        logger.info( f"📈 Analytics Results: /api/validation/results")
+        logger.info("🧠 XRapper Analytics Validation: /api/validation")
+        logger.info("📊 Analytics Validation: /api/validation/validate-sync")
+        logger.info("📋 Analytics Logs: /api/validation/logs")
+        logger.info("📈 Analytics Results: /api/validation/results")
     
     logger.info( f"🌐 Server: http://localhost:{PORT}")
     logger.info( f"📚 API Docs: http://localhost:{PORT}/docs")
@@ -1093,7 +1093,7 @@ if __name__ == "__main__":
     use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
     
     if not use_reload and platform.system() == "Windows":
-        logger.info( f"ℹ️  Reload disabled on Windows for Playwright compatibility")
+        logger.info("ℹ️  Reload disabled on Windows for Playwright compatibility")
         
     try:
         uvicorn.run(
@@ -1103,7 +1103,7 @@ if __name__ == "__main__":
             log_level="debug"
         )
     except KeyboardInterrupt:
-        logger.info( f"\n🛑 Server stopped by user")
+        logger.info("\n🛑 Server stopped by user")
         cleanup_processes()
     except Exception as e:
         logger.error( f"❌ Server failed to start: {e}")

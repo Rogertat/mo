@@ -475,7 +475,7 @@ class AutotagService:
         staging_suite = report_suite_staging.strip()
         prod_suite = report_suite_prod.strip()
         
-        logger.info(f"🔧 Creating extensions with user-provided report suites:")
+        logger.info("🔧 Creating extensions with user-provided report suites:")
         logger.info(f"   Development: {dev_suite}")
         logger.info(f"   Staging: {staging_suite}")
         logger.info(f"   Production: {prod_suite}")
@@ -695,7 +695,7 @@ class AutotagService:
         
         if not client_data_layer_key:
             available_extensions = list(extension_ids.keys())
-            logger.error(f"Create Rules failed: No client-data-layer extension found in extension_ids.")
+            logger.error("Create Rules failed: No client-data-layer extension found in extension_ids.")
             logger.error(f"Available extension names: {available_extensions}")
             logger.error(f"Checked for these possible names: {client_data_layer_names}")
             raise ValueError(f"Cannot create rules without the 'client-data-layer' extension. Available extensions: {available_extensions}")

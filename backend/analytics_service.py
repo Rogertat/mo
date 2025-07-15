@@ -842,7 +842,7 @@ class AnalyticsValidator:
                 
                 # Form validation logic
                 if value.get("formtype", [{}])[0].get("Form") == "Yes":
-                    logger.info(f"   📝 Form page detected")
+                    logger.info("📝 Form page detected")
                     
                     if "form load" in str(value.get("console_data", [])).lower():
                         for console_data_value in value.get("console_data", []):

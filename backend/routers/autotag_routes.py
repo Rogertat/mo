@@ -418,7 +418,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                             autotag_config.analytics_extension_id = extension_id
                             db.add(autotag_config)
                             db.commit()
-                            logger.info(f"✅ Successfully stored extension ID in database")
+                            logger.info("✅ Successfully stored extension ID in database")
                     except Exception as db_error:
                         logger.error(f"Error updating autotag config with extension ID: {str(db_error)}")
                 
@@ -604,7 +604,7 @@ def create_autotag_with_property_update(
 ):
     """Create autotag configuration and ensure property_id is properly saved"""
     try:
-        logger.info(f"Creating autotag configuration with property update")
+        logger.info("Creating autotag configuration with property update")
         logger.info(f"Project ID: {autotag_data.project_id}")
         logger.info(f"Property ID: {autotag_data.property_id}")
         logger.info(f"Company ID: {autotag_data.company_id}")
@@ -1363,7 +1363,7 @@ async def create_all_extensions_comprehensive(
     logger.info("\n" + "=" * 80)
     logger.info("🏁 COMPREHENSIVE EXTENSION CREATION COMPLETED")
     logger.info("=" * 80)
-    logger.info(f"📊 SUMMARY:")
+    logger.info("📊 SUMMARY:")
     logger.info(f"  - Total Extensions: {response.total_extensions}")
     logger.info(f"  - Successful: {response.successful_extensions}")
     logger.info(f"  - Failed: {response.failed_extensions}")
@@ -1631,7 +1631,7 @@ async def create_extensions_background(
     # Generate unique task ID
     task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
     
-    logger.info(f"🚀 Starting background extension creation")
+    logger.info("🚀 Starting background extension creation")
     logger.info(f"📋 Task ID: {task_id}")
     logger.info(f"🏠 Property ID: {extension_data.property_id}")
     
