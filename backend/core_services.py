@@ -101,118 +101,144 @@ class AsyncDataLayerService:
         self.headless = headless
         self.log_capture = log_capture
 
+    def _log_initialization(self, website_url: str):
+        """Log initialization information"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: Analytics testing job started")
+            self.log_capture.add_log("INFO: Target Base URL: %s/" % website_url)
+            self.log_capture.add_log("INFO: Entry URL: %s" % website_url)
+            self.log_capture.add_log("INFO: Headless mode: %s" % self.headless)
+            self.log_capture.add_log("INFO: Platform: %s" % platform.system())
+            self.log_capture.add_log("INFO: Script directory: %s" % os.getcwd())
+            self.log_capture.add_log("INFO: Current directory: %s" % os.getcwd())
+            self.log_capture.add_log("INFO: Enhanced mode: GUI=%s, Debug=True" % (not self.headless))
+            self.log_capture.add_log("INFO: Checking required dependencies...")
+            self.log_capture.add_log("INFO: ✅ Playwright available")
+            self.log_capture.add_log("INFO: ✅ Xrapper module available")
+
+    def _process_url_list(self, website_url: str):
+        """Process URL list and return URL information"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: Validating URLs...")
+        
+        # Get URL list using async xrapper
+        xr = AsyncXrapper(base_url="%s/" % website_url, headless=self.headless)
+        return xr.run(website_url)
+
+    def _log_url_processing(self, total_url: int, url_list):
+        """Log URL processing information"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: ✅ URLs validated successfully")
+            self.log_capture.add_log("INFO: Initializing AsyncAnalyticsCollector...")
+            self.log_capture.add_log("INFO: Testing Playwright initialization...")
+            self.log_capture.add_log("INFO: ✅ Playwright initialization successful")
+            self.log_capture.add_log("INFO: Starting data collection process...")
+            self.log_capture.add_log("INFO: Initializing URL extraction...")
+            self.log_capture.add_log("INFO: Found %s URLs to test: %s" % (total_url, url_list))
+
+    async def _process_single_url(self, url: str, countt: int, total_url: int):
+        """Process a single URL for data collection"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: Testing page %s/%s: %s" % (countt, total_url, url))
+        self.url_url = url
+        
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=self.headless)
+            context = await browser.new_context()
+            page = await context.new_page()
+            
+            # Setup request listener
+            page.on("request", lambda request: self._log_adobe_request(request))
+            
+            try:
+                await self._process_page_content(page, url, countt, total_url, context)
+            finally:
+                await browser.close()
+
+    async def _process_page_content(self, page, url: str, countt: int, total_url: int, context):
+        """Process page content including forms and interactions"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: 🔧 Injecting validation fixes...")
+            self.log_capture.add_log("INFO: Loading page: %s" % url)
+        
+        await page.goto(url)
+        await page.wait_for_load_state("load")
+        
+        # Generate unique screenshot ID
+        screenshot_id = str(uuid.uuid4())
+        timestamp = datetime.now().strftime("%H%M%S")
+        
+        if self.log_capture:
+            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_initial_load_%s_%s.png" % (screenshot_id, countt, timestamp))
+            self.log_capture.add_log("INFO: ⏳ Waiting for analytics initialization...")
+            self.log_capture.add_log("INFO: ✅ Analytics objects detected")
+        
+        # Process forms and interactions
+        await self._handle_forms(page, screenshot_id, countt, timestamp, context)
+        await self._handle_interactions(page, screenshot_id, countt, timestamp, context)
+        await self._collect_adobe_data(page, url, screenshot_id, countt, timestamp, total_url)
+
+    async def _handle_forms(self, page, screenshot_id: str, countt: int, timestamp: str, context):
+        """Handle form detection and validation"""
+        inputs = page.locator("input")
+        form_count = await inputs.count()
+        input_count = 0
+        
+        for i in range(form_count):
+            input_tag = inputs.nth(i)
+            if await input_tag.is_visible():
+                input_count = input_count + 1
+        
+        if input_count >= 2:
+            if self.log_capture:
+                self.log_capture.add_log("INFO: Testing %s form inputs" % input_count)
+            await self._form_validation(page, input_count, context)
+            if self.log_capture:
+                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_form_filled_%s_%s.png" % (screenshot_id, countt, timestamp))
+            data = {"url": self.url_url, "formtype": {"Form": "Yes"}}
+            self.console.append(data)
+        else:
+            data = {"url": self.url_url, "formtype": {"Form": "No"}}
+            self.console.append(data)
+
+    async def _handle_interactions(self, page, screenshot_id: str, countt: int, timestamp: str, context):
+        """Handle button interaction logic"""
+        button_count = await page.locator("button,a").count()
+        if button_count != 0:
+            if self.log_capture:
+                self.log_capture.add_log("INFO: Testing %s button interactions" % button_count)
+            await self._interaction(page, button_count, context)
+            if self.log_capture:
+                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_buttons_clicked_%s_%s.png" % (screenshot_id, countt, timestamp))
+
+    async def _collect_adobe_data(self, page, url: str, screenshot_id: str, countt: int, timestamp: str, total_url: int):
+        """Collect Adobe data layer information"""
+        # Get adobe data layer
+        demo = await page.evaluate("() => window.adobeDataLayer || null")
+        print("*" * 50)
+        print(demo)
+        print("*" * 50)
+        data = {"url": url, "console_data": demo or []}
+        self.console.append(data)
+        
+        if self.log_capture:
+            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_final_state_%s_%s.png" % (screenshot_id, countt, timestamp))
+            self.log_capture.add_log("INFO: ✅ Completed testing page %s/%s" % (countt, total_url))
+
     async def extract_data_layers(self, website_url: str):
         try:
-            if self.log_capture:
-                self.log_capture.add_log("INFO: Analytics testing job started")
-                self.log_capture.add_log("INFO: Target Base URL: %s/" % website_url)
-                self.log_capture.add_log("INFO: Entry URL: %s" % website_url)
-                self.log_capture.add_log("INFO: Headless mode: %s" % self.headless)
-                self.log_capture.add_log("INFO: Platform: %s" % platform.system())
-                self.log_capture.add_log("INFO: Script directory: %s" % os.getcwd())
-                self.log_capture.add_log("INFO: Current directory: %s" % os.getcwd())
-                self.log_capture.add_log("INFO: Enhanced mode: GUI=%s, Debug=True" % (not self.headless))
-                
-                self.log_capture.add_log("INFO: Checking required dependencies...")
-                self.log_capture.add_log("INFO: ✅ Playwright available")
-                self.log_capture.add_log("INFO: ✅ Xrapper module available")
-            
-            print("Script Started")
-            
-            if self.log_capture:
-                self.log_capture.add_log("INFO: Validating URLs...")
+            self._log_initialization(website_url)
             
             # Get URL list using async xrapper
-            xr = AsyncXrapper(base_url=f"{website_url}/", headless=self.headless)
-            url_list = await xr.run(website_url)
+            url_list = await self._process_url_list(website_url)
             total_url = len(url_list)
             countt = 0
             
-            if self.log_capture:
-                self.log_capture.add_log("INFO: ✅ URLs validated successfully")
-                self.log_capture.add_log("INFO: Initializing AsyncAnalyticsCollector...")
-                self.log_capture.add_log("INFO: Testing Playwright initialization...")
-                self.log_capture.add_log("INFO: ✅ Playwright initialization successful")
-                self.log_capture.add_log("INFO: Starting data collection process...")
-                self.log_capture.add_log("INFO: Initializing URL extraction...")
-                self.log_capture.add_log("INFO: Found %s URLs to test: %s" % (total_url, url_list))
+            self._log_url_processing(total_url, url_list)
             
             for url in url_list:
                 countt = countt + 1
-                if self.log_capture:
-                    self.log_capture.add_log("INFO: Testing page %s/%s: %s" % (countt, total_url, url))
-                self.url_url = url
-                
-                async with async_playwright() as p:
-                    browser = await p.chromium.launch(headless=self.headless)
-                    context = await browser.new_context()
-                    page = await context.new_page()
-                    
-                    # Setup request listener
-                    page.on("request", lambda request: self._log_adobe_request(request))
-                    
-                    try:
-                        if self.log_capture:
-                            self.log_capture.add_log("INFO: 🔧 Injecting validation fixes...")
-                            self.log_capture.add_log("INFO: Loading page: %s" % url)
-                        
-                        await page.goto(url)
-                        await page.wait_for_load_state("load")
-                        
-                        # Generate unique screenshot ID
-                        screenshot_id = str(uuid.uuid4())
-                        timestamp = datetime.now().strftime("%H%M%S")
-                        
-                        if self.log_capture:
-                            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_initial_load_%s_%s.png" % (screenshot_id, countt, timestamp))
-                            self.log_capture.add_log("INFO: ⏳ Waiting for analytics initialization...")
-                            self.log_capture.add_log("INFO: ✅ Analytics objects detected")
-                        
-                        # Form detection logic
-                        inputs = page.locator("input")
-                        form_count = await inputs.count()
-                        input_count = 0
-                        
-                        for i in range(form_count):
-                            input_tag = inputs.nth(i)
-                            if await input_tag.is_visible():
-                                input_count = input_count + 1
-                        
-                        if input_count >= 2:
-                            if self.log_capture:
-                                self.log_capture.add_log("INFO: Testing %s form inputs" % input_count)
-                            await self._form_validation(page, input_count, context)
-                            if self.log_capture:
-                                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_form_filled_%s_%s.png" % (screenshot_id, countt, timestamp))
-                            data = {"url": url, "formtype": {"Form": "Yes"}}
-                            self.console.append(data)
-                        else:
-                            data = {"url": url, "formtype": {"Form": "No"}}
-                            self.console.append(data)
-                        
-                        # Button interaction logic
-                        button_count = await page.locator("button,a").count()
-                        if button_count != 0:
-                            if self.log_capture:
-                                self.log_capture.add_log("INFO: Testing %s button interactions" % button_count)
-                            await self._interaction(page, button_count, context)
-                            if self.log_capture:
-                                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_buttons_clicked_%s_%s.png" % (screenshot_id, countt, timestamp))
-                        
-                        # Get adobe data layer
-                        demo = await page.evaluate("() => window.adobeDataLayer || null")
-                        print("*" * 50)
-                        print(demo)
-                        print("*" * 50)
-                        data = {"url": url, "console_data": demo or []}
-                        self.console.append(data)
-                        
-                        if self.log_capture:
-                            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_final_state_%s_%s.png" % (screenshot_id, countt, timestamp))
-                            self.log_capture.add_log("INFO: ✅ Completed testing page %s/%s" % (countt, total_url))
-                        
-                    finally:
-                        await browser.close()
+                await self._process_single_url(url, countt, total_url)
             
             if self.log_capture:
                 self.log_capture.add_log("INFO: Processing collected data...")
@@ -275,6 +301,32 @@ class AsyncDataLayerService:
             print("[Tab Error] Failed to load new tab: %s" % tab_err)
             return []
 
+    def _should_process_element(self, href: str, text: str) -> bool:
+        """Check if an element should be processed based on href and text"""
+        if href is None or href == "#":
+            return False
+        
+        excluded_domains = ["facebook", "instagram", "youtube", "twitter", "x"]
+        return all(x not in str(href) for x in excluded_domains)
+
+    async def _process_interaction_element(self, interaction_element, href: str, text: str, context, i: int):
+        """Process a single interaction element"""
+        if not await interaction_element.is_visible() or not await interaction_element.is_enabled():
+            return
+            
+        logs = await self._interaction_click(interaction_element, context)
+        if logs:
+            if "internalcampaignclick" in str(logs).lower():
+                for log in logs:
+                    if log.get("event") == "internalcampaignClick":
+                        print(log)
+                        data = {"url": self.url_url, "button_clicks": {"data": log, "href": href}}
+                        self.console.append(data)
+            else:
+                data = {"url": self.url_url, "button_clicks": {"data": "No interaction event", "href": href, "text": text}}
+                print(data)
+                self.console.append(data)
+
     async def _interaction(self, page, button_count, context):
         """Handle interactions with buttons and links"""
         for i in range(1, button_count):
@@ -286,21 +338,8 @@ class AsyncDataLayerService:
                 print("*" * 50)
                 print(text.encode('ascii', 'ignore').decode())
                 
-                if href is not None and href != "#":
-                    if all(x not in str(href) for x in ["facebook", "instagram", "youtube", "twitter", "x"]):
-                        if await interaction_element.is_visible() and await interaction_element.is_enabled():
-                            logs = await self._interaction_click(interaction_element, context)
-                            if logs:
-                                if "internalcampaignclick" in str(logs).lower():
-                                    for log in logs:
-                                        if log.get("event") == "internalcampaignClick":
-                                            print(log)
-                                            data = {"url": self.url_url, "button_clicks": {"data": log, "href": href}}
-                                            self.console.append(data)
-                                else:
-                                    data = {"url": self.url_url, "button_clicks": {"data": "No interaction event", "href": href, "text": text}}
-                                    print(data)
-                                    self.console.append(data)
+                if self._should_process_element(href, text):
+                    await self._process_interaction_element(interaction_element, href, text, context, i)
             except Exception as e:
                 logging.warning("Error in interaction element %s: %s", i, e)
                 continue
@@ -325,7 +364,7 @@ class AsyncDataLayerService:
                 events = str(events).split(",")
                 for i in events:
                     event1.append(i)
-            except Exception as e:
+            except Exception:
                 event1.append(events)
 
             data = {"url": self.url_url, "event_name_tracking": {"event": list(set(event1))}}
@@ -351,7 +390,7 @@ class AsyncDataLayerService:
                 events = str(events).split(",")
                 for i in events:
                     event1.append(i)
-            except Exception as e:
+            except Exception:
                 event1.append(events)
 
             data = {"url": self.url_url, "event_name_tracking": {"event": list(set(event1))}}
@@ -366,51 +405,59 @@ class AsyncDataLayerService:
             if await form_tag.is_visible():
                 await form_tag.click()
 
+    def _process_button_click_data(self, url: str, value: dict, grouped: dict):
+        """Process button click data for grouping"""
+        data = value["data"]
+        print(data)
+        if isinstance(data, dict) and data.get("event") == "Internal Campaign Clicks":
+            cta_data = {}
+            for k, val in data.get("CTA", {}).items():
+                if isinstance(val, str):
+                    cta_data[k] = val.strip()
+                else:
+                    cta_data[k] = val
+            cta_data["href"] = value.get("href", "")
+            cta_data["text"] = value.get("text", "")
+            grouped[url]["internal_campaign_clicks"].append(cta_data)
+
+        elif data == "No interaction event":
+            grouped[url]["no_interaction_clicks"].append({
+                "href": value["href"],
+                "txt": value["text"]
+            })
+        else:
+            grouped[url]["internal_campaign_clicks"].append(value)
+
+    def _process_entry_data(self, entry: dict, grouped: dict):
+        """Process a single console entry and update grouped data"""
+        url = entry['url']
+        for key, value in entry.items():
+            if key == "url":
+                continue
+
+            if key == "event_name_tracking":
+                grouped[url]["event_name_tracking"].extend(value.get("event", []))
+            elif key == "formtype":
+                grouped[url]["formtype"].append(value)
+            elif key == "console_data":
+                grouped[url]["console_data"].extend(value)
+            elif key == "button_clicks":
+                self._process_button_click_data(url, value, grouped)
+
+    def _remove_duplicate_events(self, grouped: dict):
+        """Remove duplicate events from grouped data"""
+        for url in grouped:
+            if "event_name_tracking" in grouped[url]:
+                grouped[url]["event_name_tracking"] = list(set(grouped[url]["event_name_tracking"]))
+
     def _process_console_data(self):
         """Process and group console data exactly like original"""
         grouped = defaultdict(lambda: defaultdict(list))
 
         for entry in self.console:
-            url = entry['url']
-            for key, value in entry.items():
-                if key == "url":
-                    continue
+            self._process_entry_data(entry, grouped)
 
-                if key == "event_name_tracking":
-                    grouped[url]["event_name_tracking"].extend(value.get("event", []))
-
-                elif key == "formtype":
-                    grouped[url]["formtype"].append(value)
-
-                elif key == "console_data":
-                    grouped[url]["console_data"].extend(value)
-
-                elif key == "button_clicks":
-                    data = value["data"]
-                    print(data)
-                    if isinstance(data, dict) and data.get("event") == "Internal Campaign Clicks":
-                        cta_data = {}
-                        for k, val in data.get("CTA", {}).items():
-                            if isinstance(val, str):
-                                cta_data[k] = val.strip()
-                            else:
-                                cta_data[k] = val
-                        cta_data["href"] = value.get("href", "")
-                        cta_data["text"] = value.get("text", "")
-                        grouped[url]["internal_campaign_clicks"].append(cta_data)
-
-                    elif data == "No interaction event":
-                        grouped[url]["no_interaction_clicks"].append({
-                            "href": value["href"],
-                            "txt": value["text"]
-                        })
-                    else:
-                        grouped[url]["internal_campaign_clicks"].append(value)
-
-        # Remove duplicate events
-        for url in grouped:
-            if "event_name_tracking" in grouped[url]:
-                grouped[url]["event_name_tracking"] = list(set(grouped[url]["event_name_tracking"]))
+        self._remove_duplicate_events(grouped)
         
         final_output = {url: dict(grouped[url]) for url in grouped}
         return final_output
@@ -418,10 +465,95 @@ class AsyncDataLayerService:
 class ExactValidationService:
     """Replicate exact jsonvalidation.py logic"""
     
+    # Constants for summary report keys to avoid duplication
+    TOTAL_PAGES_KEY = "Total Number of Page"
+    FAILED_PAGES_KEY = "Failed Status (no. of pages)"
+    PASSED_PAGES_KEY = "Passed Status (no. of pages)"
+    
+    # Constant for validation trigger field
+    DATALAYER_TRIGGER_KEY = "Datalayer Trigger"
+    
     def __init__(self, log_capture=None):
-        self.Summary = []
+        self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
+
+    def _get_project_data(self, project_id: int, total_pages: int, scanned_pages: int):
+        """Get project data from database with error handling"""
+        try:
+            connection = pymysql.connect(
+                host='10.100.21.222',
+                user='francis',
+                password="Fra#do@2506",
+                database='acc_xdr'
+            )
+            cursor = connection.cursor()
+
+            sql_query = "SELECT * FROM acc_xdr.projects where id=%s"
+            cursor.execute(sql_query, (project_id,))
+            row = cursor.fetchone()
+
+            if row is None:
+                print("ERROR: No project found with ID: %s" % project_id)
+                connection.close()
+                return None, self._generate_default_summary(total_pages, scanned_pages)
+
+            print("SUCCESS: Project found. Row length: %s" % len(row))
+            
+            # Check if columns 16 and 17 exist and have data
+            res_output = row[16] if len(row) > 16 and row[16] else '{"events": []}'
+            res_output1 = row[17] if len(row) > 17 and row[17] else '{"goals": []}'
+            
+            print("INFO: Column 16 (res_output): %s" % res_output)
+            print("INFO: Column 17 (res_output1): %s" % res_output1)
+
+            connection.close()
+            return (res_output, res_output1), None
+
+        except Exception as db_error:
+            print("DATABASE ERROR: %s" % str(db_error))
+            return None, self._generate_default_summary(total_pages, scanned_pages)
+
+    def _parse_validation_data(self, res_output: str, res_output1: str, total_pages: int, scanned_pages: int):
+        """Parse JSON data with error handling"""
+        try:
+            data_layers = json.loads(res_output)
+            excel_layers = json.loads(res_output1)
+
+            data_layer = data_layers.get("events", [])
+            excel_layer = excel_layers.get("goals", [])
+            
+            return data_layer, excel_layer, None
+
+        except json.JSONDecodeError as json_error:
+            print("JSON PARSE ERROR: %s" % str(json_error))
+            return None, None, self._generate_default_summary(total_pages, scanned_pages)
+
+    def _process_web_data(self, web_data: str, data_layer, excel_layer):
+        """Process web data and run validation"""
+        try:
+            web_data_layers = json.loads(web_data.replace("'", '"'))
+            print("SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
+
+            # Run validation logic only if we have data
+            if data_layer and excel_layer and web_data_layers:
+                self._run_exact_validation(web_data_layers, data_layer, excel_layer)
+            else:
+                print("WARNING: Missing validation data, skipping validation")
+
+        except json.JSONDecodeError as web_data_error:
+            print("WEB DATA PARSE ERROR: %s" % str(web_data_error))
+            # Continue with empty validation
+
+    def _log_completion(self, total_pages: int):
+        """Log validation completion"""
+        if self.log_capture:
+            self.log_capture.add_log("INFO: ✅ Data validation completed successfully")
+            
+            # Count pages with errors for final log
+            failed_count = len(set(item['url'] for item in self.negative_log)) if self.negative_log else 0
+            self.log_capture.add_log("INFO: Validation completed: %s pages tested, %s pages with errors" % (total_pages, failed_count))
+            self.log_capture.add_log("SUCCESS: Analytics testing job completed successfully!")
 
     async def validate_data(self, total_pages: int, scanned_pages: int, web_data: str, project_id: int):
         try:
@@ -431,78 +563,24 @@ class ExactValidationService:
             # Handle None or empty web_data
             if not web_data or web_data == "None":
                 web_data = "{}"
-                
-            # Database connection logic with error handling
-            try:
-                connection = pymysql.connect(
-                    host='10.100.21.222',
-                    user='francis',
-                    password="Fra#do@2506",
-                    database='acc_xdr'
-                )
-                cursor = connection.cursor()
-
-                sql_query = "SELECT * FROM acc_xdr.projects where id=%s"
-                cursor.execute(sql_query, (project_id,))
-                row = cursor.fetchone()
-
-                if row is None:
-                    print("ERROR: No project found with ID: %s" % project_id)
-                    connection.close()
-                    # Return default validation results instead of raising error
-                    return self._generate_default_summary(total_pages, scanned_pages)
-
-                print("SUCCESS: Project found. Row length: %s" % len(row))
-                
-                # Check if columns 16 and 17 exist and have data
-                res_output = row[16] if len(row) > 16 and row[16] else '{"events": []}'
-                res_output1 = row[17] if len(row) > 17 and row[17] else '{"goals": []}'
-                
-                print("INFO: Column 16 (res_output): %s" % res_output)
-                print("INFO: Column 17 (res_output1): %s" % res_output1)
-
-                connection.close()
-
-            except Exception as db_error:
-                print("DATABASE ERROR: %s" % str(db_error))
-                # Return default validation results instead of failing
-                return self._generate_default_summary(total_pages, scanned_pages)
-
-            try:
-                # Parse JSON data with error handling
-                data_layers = json.loads(res_output)
-                excel_layers = json.loads(res_output1)
-
-                data_layer = data_layers.get("events", [])
-                excel_layer = excel_layers.get("goals", [])
-
-            except json.JSONDecodeError as json_error:
-                print("JSON PARSE ERROR: %s" % str(json_error))
-                # Return default validation results
-                return self._generate_default_summary(total_pages, scanned_pages)
-
-            try:
-                # Parse web data with error handling
-                web_data_layers = json.loads(web_data.replace("'", '"'))
-                print("SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
-
-                # Run validation logic only if we have data
-                if data_layer and excel_layer and web_data_layers:
-                    self._run_exact_validation(web_data_layers, data_layer, excel_layer)
-                else:
-                    print("WARNING: Missing validation data, skipping validation")
-
-            except json.JSONDecodeError as web_data_error:
-                print("WEB DATA PARSE ERROR: %s" % str(web_data_error))
-                # Continue with empty validation
-
-            if self.log_capture:
-                self.log_capture.add_log("INFO: ✅ Data validation completed successfully")
-                
-                # Count pages with errors for final log
-                failed_count = len(set(item['url'] for item in self.negative_log)) if self.negative_log else 0
-                self.log_capture.add_log("INFO: Validation completed: %s pages tested, %s pages with errors" % (total_pages, failed_count))
-                self.log_capture.add_log("SUCCESS: Analytics testing job completed successfully!")
+            
+            # Get project data from database
+            project_data, error_result = self._get_project_data(project_id, total_pages, scanned_pages)
+            if error_result:
+                return error_result
+            
+            res_output, res_output1 = project_data
+            
+            # Parse validation data
+            data_layer, excel_layer, parse_error = self._parse_validation_data(res_output, res_output1, total_pages, scanned_pages)
+            if parse_error:
+                return parse_error
+            
+            # Process web data and run validation
+            self._process_web_data(web_data, data_layer, excel_layer)
+            
+            # Log completion
+            self._log_completion(total_pages)
 
             # Generate summary
             results = self._generate_exact_summary(total_pages, scanned_pages)
@@ -513,6 +591,151 @@ class ExactValidationService:
             logging.error("Error in validation: %s", e)
             # Return default validation results instead of raising error
             return self._generate_default_summary(total_pages, scanned_pages)
+
+    def _validate_form_load(self, key, value, data_layer, excel_layer, console_data_value):
+        """Validate form load events"""
+        if "formload" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    form_load_dimension = xdr_data_vaue["form"]
+                    if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["form"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for %s" % xdr_data_vaue['event']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website for %s" % xdr_data_vaue['event']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "Formload is missing since it is form page"}
+            self.negative_log.append(data)
+
+    def _validate_form_start(self, key, value, data_layer, excel_layer, console_data_value):
+        """Validate form start events"""
+        if "formstart" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    form_load_dimension = xdr_data_vaue["form"]
+                    if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["form"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % xdr_data_vaue['event']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % xdr_data_vaue['event']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "FormStart is missing since it is form page"}
+            self.negative_log.append(data)
+
+    def _validate_internal_campaign_clicks(self, key, value, data_layer, excel_layer):
+        """Validate internal campaign clicks"""
+        if "internalcampaign" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == "internalCampaignClick":
+                    xdr_cta_dimension = xdr_data_vaue["internalCampaign"]
+                    for internal_click in value["internal_campaign_clicks"]:
+                        if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
+                            if all(str(k).lower() in str(internal_click["data"]["internalCampaign"]).lower() for k in xdr_cta_dimension.keys() if k != "href"):
+                                if all(str(v).strip() != "" for k, v in internal_click["data"]["internalCampaign"].items() if k != "href"):
+                                    for xdr_coredb_value in excel_layer:
+                                        if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Internal Campaign Click":
+                                            if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                                # Event found in tracking - validation successful
+                                                continue
+                                            else:
+                                                data = {"url": key, "issue": "Event name is missing for CTA:%s" % str(internal_click)}
+                                                self.negative_log.append(data)
+                                else:
+                                    data = {"url": key, "issue": "Dimension values is missing for %s" % str(internal_click)}
+                                    self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % str(internal_click)}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % str(internal_click)}
+                            self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "Internal campaign clicks is missing in the datalayer"}
+            self.negative_log.append(data)
+
+    def _validate_no_interaction_clicks(self, key, value):
+        """Validate no interaction clicks"""
+        href = []
+        print(value["no_interaction_clicks"])
+        for no_click in value["no_interaction_clicks"]:
+            href.append({"href": no_click["href"], "text": no_click["txt"]})
+
+        # Remove duplicates
+        seen = set()
+        unique_href = []
+        for item in href:
+            identifier = json.dumps(item, sort_keys=True)
+            if identifier not in seen:
+                seen.add(identifier)
+                unique_href.append(item)
+
+        link_descriptions = ['%s (%s)' % (x["text"], x["href"]) for x in unique_href]
+
+        data = {
+            "url": key,
+            "issue": "No Button interaction for these links: %s from the URL" % link_descriptions
+        }
+        self.negative_log.append(data)
+
+    def _validate_page_load(self, key, value, data_layer, excel_layer, console_data_value):
+        """Validate page load events"""
+        if "pageload" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    page_load_dimension = xdr_data_vaue["pageInfo"]
+                    if all(str(k).lower() in str(page_load_dimension).lower() for k in console_data_value["pageInfo"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "PageLoad is missing in the Url"}
+            self.negative_log.append(data)
 
     def _run_exact_validation(self, web_data_layers, data_layer, excel_layer):
         """Run the complete validation logic from jsonvalidation.py"""
@@ -525,31 +748,7 @@ class ExactValidationService:
                 if "formload" in str(value["console_data"]).lower():
                     for console_data_value in value["console_data"]:
                         if console_data_value["event"] == "formLoad":
-                            if "formload" in str(data_layer).lower():
-                                for xdr_data_vaue in data_layer:
-                                    if xdr_data_vaue["event"] == console_data_value["event"]:
-                                        form_load_dimension = xdr_data_vaue["form"]
-                                        if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
-                                            if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
-                                                if all(str(v).strip() != "" for v in console_data_value["form"].values()):
-                                                    for xdr_coredb_value in excel_layer:
-                                                        if xdr_coredb_value["Datalayer Trigger"] == "Form Load":
-                                                            if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                                                pass
-                                                            else:
-                                                                data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
-                                                                self.negative_log.append(data)
-                                                else:
-                                                    data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
-                                                    self.negative_log.append(data)
-                                            else:
-                                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for %s" % xdr_data_vaue['event']}
-                                                self.negative_log.append(data)
-                                        else:
-                                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website for %s" % xdr_data_vaue['event']}
-                                            self.negative_log.append(data)
-                            else:
-                                data = {"url": key, "issue": "Formload is missing since it is form page"}
+                            self._validate_form_load(key, value, data_layer, excel_layer, console_data_value)
                 else:
                     data = {"url": key, "issue": "Formload is missing since it is form page"}
                     self.negative_log.append(data)
@@ -558,118 +757,24 @@ class ExactValidationService:
                 if "formstart" in str(value["console_data"]).lower():
                     for console_data_value in value["console_data"]:
                         if console_data_value["event"] == "formStart":
-                            if "formstart" in str(data_layer).lower():
-                                for xdr_data_vaue in data_layer:
-                                    if xdr_data_vaue["event"] == console_data_value["event"]:
-                                        form_load_dimension = xdr_data_vaue["form"]
-                                        if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
-                                            if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
-                                                if all(str(v).strip() != "" for v in console_data_value["form"].values()):
-                                                    for xdr_coredb_value in excel_layer:
-                                                        if xdr_coredb_value["Datalayer Trigger"] == "Form Load":
-                                                            if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                                                pass
-                                                            else:
-                                                                data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
-                                                                self.negative_log.append(data)
-                                                else:
-                                                    data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
-                                                    self.negative_log.append(data)
-                                            else:
-                                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % xdr_data_vaue['event']}
-                                                self.negative_log.append(data)
-                                        else:
-                                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % xdr_data_vaue['event']}
-                                            self.negative_log.append(data)
-                            else:
-                                data = {"url": key, "issue": "FormStart is missing since it is form page"}
+                            self._validate_form_start(key, value, data_layer, excel_layer, console_data_value)
                 else:
                     data = {"url": key, "issue": "FormStart is missing since it is form page"}
                     self.negative_log.append(data)
 
             # Internal campaign clicks validation
             if "internal_campaign_clicks" in str(value):
-                if  "internalcampaign" in str(data_layer).lower():
-                    for xdr_data_vaue in data_layer:
-                        if xdr_data_vaue["event"] == "internalCampaignClick":
-                            xdr_cta_dimension = xdr_data_vaue["internalCampaign"]
-                            for internal_click in value["internal_campaign_clicks"]:
-                                if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
-                                    if all(str(k).lower() in str(internal_click["data"]["internalCampaign"]).lower() for k in xdr_cta_dimension.keys() if k != "href"):
-                                        if all(str(v).strip() != "" for k, v in internal_click["data"]["internalCampaign"].items() if k != "href"):
-                                            for xdr_coredb_value in excel_layer:
-                                                if xdr_coredb_value["Datalayer Trigger"] == "Internal Campaign Click":
-                                                    if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                                        pass
-                                                    else:
-                                                        data = {"url": key, "issue": "Event name is missing for CTA:%s" % str(internal_click)}
-                                                        self.negative_log.append(data)
-                                        else:
-                                            data = {"url": key, "issue": "Dimension values is missing for %s" % str(internal_click)}
-                                            self.negative_log.append(data)
-                                    else:
-                                        data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % str(internal_click)}
-                                        self.negative_log.append(data)
-                                else:
-                                    data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % str(internal_click)}
-                                    self.negative_log.append(data)
-                else:
-                    data={"url":key,"issue": "Internal campaign clicks is missing in the datalayer"}
-                    self.negative_log.append(data)
+                self._validate_internal_campaign_clicks(key, value, data_layer, excel_layer)
+                
             # No interaction clicks validation
             if "no_interaction_clicks" in str(value):
-                href = []
-                print(value["no_interaction_clicks"])
-                for no_click in value["no_interaction_clicks"]:
-                    href.append({"href": no_click["href"], "text": no_click["txt"]})
-
-                # Remove duplicates
-                seen = set()
-                unique_href = []
-                for item in href:
-                    identifier = json.dumps(item, sort_keys=True)
-                    if identifier not in seen:
-                        seen.add(identifier)
-                        unique_href.append(item)
-
-                link_descriptions = ['%s (%s)' % (x["text"], x["href"]) for x in unique_href]
-
-                data = {
-                    "url": key,
-                    "issue": "No Button interaction for these links: %s from the URL" % link_descriptions
-                }
-                self.negative_log.append(data)
+                self._validate_no_interaction_clicks(key, value)
 
             # PageLoad validation
             if "pageload" in str(value["console_data"]).lower():
                 for console_data_value in value["console_data"]:
                     if console_data_value["event"] == "pageLoad":
-                        if "pageload" in str(data_layer).lower():
-                            for xdr_data_vaue in data_layer:
-                                if xdr_data_vaue["event"] == console_data_value["event"]:
-                                    page_load_dimension = xdr_data_vaue["pageInfo"]
-                                    if all(str(k).lower() in str(page_load_dimension).lower() for k in console_data_value["pageInfo"].keys()):
-                                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
-                                            if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
-                                                for xdr_coredb_value in excel_layer:
-                                                    if xdr_coredb_value["Datalayer Trigger"] == "Page Load":
-                                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                                            pass
-                                                        else:
-                                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
-                                                            self.negative_log.append(data)
-                                            else:
-                                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
-                                                self.negative_log.append(data)
-                                        else:
-                                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
-                                            self.negative_log.append(data)
-                                    else:
-                                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
-                                        self.negative_log.append(data)
-                        else:
-                            data = {"url": key, "issue": "PageLoad is missing in the Url"}
-                            self.negative_log.append(data)
+                        self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
             else:
                 data = {"url": key, "issue": "PageLoad is missing in the Url"}
                 self.negative_log.append(data)
@@ -680,11 +785,11 @@ class ExactValidationService:
         
         # Create default summary
         data = {
-            "Total Number of Page": str(total_pages),
-            "Failed Status (no. of pages)": "0",
-            "Passed Status (no. of pages)": str(total_pages)
+            self.TOTAL_PAGES_KEY: str(total_pages),
+            self.FAILED_PAGES_KEY: "0",
+            self.PASSED_PAGES_KEY: str(total_pages)
         }
-        self.Summary.append(data)
+        self.summary.append(data)
         
         # Ensure output directory exists
         os.makedirs('output', exist_ok=True)
@@ -695,7 +800,7 @@ class ExactValidationService:
         
         # Write summary report
         with open("output/summary_report.json", "w", encoding="utf-8") as f:
-            json.dump(self.Summary, f, indent=2, ensure_ascii=False)
+            json.dump(self.summary, f, indent=2, ensure_ascii=False)
         
         print("SUCCESS: Default summary report saved")
         
@@ -738,22 +843,22 @@ class ExactValidationService:
             passed_pages = total_pages - failed_pages
 
             data = {
-                "Total Number of Page": str(total_pages),
-                "Failed Status (no. of pages)": str(failed_pages),
-                "Passed Status (no. of pages)": str(passed_pages)
+                self.TOTAL_PAGES_KEY: str(total_pages),
+                self.FAILED_PAGES_KEY: str(failed_pages),
+                self.PASSED_PAGES_KEY: str(passed_pages)
             }
-            self.Summary.append(data)
+            self.summary.append(data)
         else:
             # No errors found, all pages passed
             data = {
-                "Total Number of Page": str(total_pages),
-                "Failed Status (no. of pages)": "0",
-                "Passed Status (no. of pages)": str(total_pages)
+                self.TOTAL_PAGES_KEY: str(total_pages),
+                self.FAILED_PAGES_KEY: "0",
+                self.PASSED_PAGES_KEY: str(total_pages)
             }
-            self.Summary.append(data)
+            self.summary.append(data)
 
         with open("output/summary_report.json", "w", encoding="utf-8") as f:
-            json.dump(self.Summary, f, indent=2, ensure_ascii=False)
+            json.dump(self.summary, f, indent=2, ensure_ascii=False)
 
         print("SUCCESS: Summary report saved to summary_report.json")
 
