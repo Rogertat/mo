@@ -127,7 +127,7 @@ export async function getProjectById(id: number): Promise<Project | undefined> {
       const allProjects = await ProjectsApi.getProjects();
       const projectFromList = allProjects.find(p => p.id === id);
       
-      if (projectFromList && projectFromList.project_industry_id) {
+      if (projectFromList?.project_industry_id) {
         console.log('Found project in list with industry ID:', projectFromList.project_industry_id);
         apiProject.project_industry_id = projectFromList.project_industry_id;
       } else {
@@ -415,7 +415,7 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
       return { success: true, data: null };
     }
     
-    if (details.details && details.details.goals && Array.isArray(details.details.goals)) {
+    if (details.details?.goals && Array.isArray(details.details.goals)) {
       console.log('Valid complete details found with', details.details.goals.length, 'goals');
       
       const transformedData = {
@@ -446,7 +446,7 @@ export async function checkProjectHasDetails(projectId: number): Promise<boolean
     const projects = await ProjectsApi.getProjects();
     const project = projects.find(p => p.id === projectId);
     
-    if (project && project.has_details) {
+    if (project?.has_details) {
       console.log(`Project ${projectId} has details:`, project.has_details);
       return true;
     }

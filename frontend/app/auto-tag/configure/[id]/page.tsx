@@ -135,7 +135,6 @@ export default function AutoTagConfigurePage() {
   }
 
   const isGA4 = project.analyticsTool === "GA4"
-  const isAdobe = project.analyticsTool === "Adobe"
   const isMatomo = project.analyticsTool === "Matomo"
 
   return (

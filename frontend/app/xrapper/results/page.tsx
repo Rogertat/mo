@@ -213,23 +213,7 @@ export default function XrapperResultsPage() {
 
     
 
-  const handleDownloadData = () => {
-    if (!results) return
-    const blob = new Blob([JSON.stringify({ results, logs }, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `xrapper-results.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
 
-  const handleShowDebugInfo = () => {
-    if (!results) return
-    alert('Debug Info: ' + JSON.stringify(results, null, 2))
-  }
 
   const handleAbort = () => {
     setIsAborted(true)
@@ -261,7 +245,7 @@ export default function XrapperResultsPage() {
           <CardContent ref={logsContainerRef} className="flex-1 overflow-y-auto text-sm font-mono bg-gray-50 p-4 rounded-md max-h-[500px]">
             {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting Xrapper process...</p>}
             {logs.map((log, idx) => (
-              <p key={`${log}-${idx}`} className="whitespace-pre-wrap mb-1 break-words">{log}</p>
+              <p key={`log-${idx}-${log.slice(0, 30)}`} className="whitespace-pre-wrap mb-1 break-words">{log}</p>
             ))}
             {!isProcessRunning && logs.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
@@ -370,7 +354,7 @@ export default function XrapperResultsPage() {
                         <div className="bg-gray-50 p-4 rounded-md max-h-64 overflow-y-auto">
                           <Accordion type="multiple" className="w-full">
                             {results.events.map((event: any, idx: number) => (
-                              <AccordionItem value={`event-${idx}`} key={idx}>
+                              <AccordionItem value={`event-${idx}`} key={`event-${idx}-${event.label || event.event || idx}`}>
                                 <AccordionTrigger className="text-sm">
                                   {event.label || event.event || `Event ${idx + 1}`}
                                 </AccordionTrigger>
@@ -402,14 +386,7 @@ export default function XrapperResultsPage() {
       <div className="flex justify-end space-x-2 mt-4">
         {(showCTAs || !isProcessRunning) && (
           <>
-            {/* <Button variant="outline" onClick={handleDownloadData} disabled={!results}>
-              <Download className="mr-2 h-4 w-4" />
-              Download Data
-            </Button> */}
-            {/* <Button variant="outline" onClick={handleShowDebugInfo} disabled={!results}>
-              <Info className="mr-2 h-4 w-4" />
-              Show Debug Info
-            </Button> */}
+
             {isAborted && (
               <Button variant="outline" onClick={handleBackToXrapper}>
                 Back to Xrapper

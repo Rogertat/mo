@@ -3,7 +3,6 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-// import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
 import { useEffect, useState, useMemo } from "react"
@@ -665,7 +664,7 @@ export default function XrapperPage() {
                       <ScrollArea className="h-96 w-full rounded-md border p-4">
                         <div className="space-y-2">
                           {validationLogs.logs.map((log, index) => (
-                            <div key={index} className="text-sm font-mono">
+                            <div key={`log-${index}-${log.slice(0, 20)}`} className="text-sm font-mono">
                               {log}
                             </div>
                           ))}
@@ -869,7 +868,6 @@ export default function XrapperPage() {
                 <TableHead>Platform</TableHead>
                 <TableHead>Industry</TableHead>
                 <TableHead>Status</TableHead>
-                {/* <TableHead>Progress</TableHead> */}
                 <TableHead>Created Date</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
@@ -884,12 +882,6 @@ export default function XrapperPage() {
                   <TableCell>
                     <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
                   </TableCell>
-                  {/* <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Progress value={project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25} className="w-16" />
-                      <span className="text-xs text-muted-foreground">{project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25}%</span>
-                    </div>
-                  </TableCell> */}
                   <TableCell>{project.createdDate}</TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-2">

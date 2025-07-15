@@ -84,8 +84,6 @@ export default function AutoTagProcessPage() {
     useState<ImplementationStatus | null>(null);
   const [logs, setLogs] = useState<Log[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [isStarting, setIsStarting] = useState(false);
-  const [isMonitoring, setIsMonitoring] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [embedCode, setEmbedCode] = useState<string>("");
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
@@ -118,7 +116,7 @@ export default function AutoTagProcessPage() {
       return;
     }
 
-    setIsMonitoring(true);
+
     try {
       const response = await getImplementationStatus(implementationId);
       console.log("Implementation status response:", response); // Debug log
@@ -169,7 +167,6 @@ export default function AutoTagProcessPage() {
       // Check if process is completed
       if (response.status === "completed") {
         setIsCompleted(true);
-        setIsMonitoring(false);
 
         // Try to poll for additional script data
         try {
@@ -195,7 +192,6 @@ export default function AutoTagProcessPage() {
           : response.error ?? "An unknown error occurred during implementation";
 
         setError(errorMessage);
-        setIsMonitoring(false);
       }
     } catch (err) {
       console.error("Error monitoring implementation:", err);
@@ -204,11 +200,8 @@ export default function AutoTagProcessPage() {
       const errorMessage =
         err instanceof Error ? err.message : "An unknown error occurred";
       setError(`Failed to monitor implementation status: ${errorMessage}`);
-      setIsMonitoring(false);
 
       // No need for retry count/backoff here; the useEffect handles re-polling if error is cleared
-    } finally {
-      setIsMonitoring(false);
     }
   };
 
@@ -228,7 +221,6 @@ export default function AutoTagProcessPage() {
           "INFO",
           "🔍 No implementation ID provided, starting with mock process..."
         );
-        setIsStarting(true);
 
         // Fallback to mock process if no implementation ID
         try {
@@ -287,8 +279,6 @@ export default function AutoTagProcessPage() {
             "ERROR",
             `❌ Failed to complete mock process: ${errorMessage}`
           );
-        } finally {
-          setIsStarting(false);
         }
       }
     };
@@ -469,7 +459,7 @@ export default function AutoTagProcessPage() {
           <CardContent>
             <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
               {logs.map((log, index) => (
-                <div key={index} className="whitespace-pre-wrap">
+                <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
                   <span className="text-gray-500">
                     [{new Date(log.timestamp).toLocaleTimeString()}]
                   </span>{" "}

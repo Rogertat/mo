@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { useParams, useRouter } from "next/navigation"
+import { useParams } from "next/navigation"
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import { ValidationApi } from "@/lib/api/validation-api"
 
 export default function XrapperProcessPage() {
   const params = useParams()
-  const router = useRouter()
+
   const projectId = Number.parseInt(params.id as string)
 
   const [project, setProject] = useState<Project | null>(null)
@@ -26,9 +26,7 @@ export default function XrapperProcessPage() {
   const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
   const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
-  const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(false)
-  const [showCTAs, setShowCTAs] = useState(false)
   const [liveViewCountdown, setLiveViewCountdown] = useState(0)
 
   const statusIntervalRef = useRef<NodeJS.Timeout | null>(null)
@@ -68,22 +66,9 @@ export default function XrapperProcessPage() {
       const resultsResponse = await ValidationApi.getResults()
       // Map backend response to UI structure
       const summary = resultsResponse.results?.summary || {}
-      const errors = resultsResponse.results?.errors || {}
-      // Example mapping, adjust as needed based on your backend
-      setResults({
-        status: summary.total_errors === 0 ? 'Validated' : 'Issues Found',
-        totalLogs: logsResponse.total_logs || 0,
-        errorsFound: summary.total_errors || 0,
-        tags: summary.tags || [], // Adjust if your backend uses a different structure
-        domain: summary.domain || project?.domain || '',
-        raw: resultsResponse.results
-      })
       setIsProcessRunning(false)
-      setShowCTAs(true)
     } catch (error) {
       setIsProcessRunning(false)
-      setShowCTAs(false)
-      setResults(null)
       setLogs([])
       console.error('Failed to fetch logs/results:', error)
     }
@@ -93,7 +78,6 @@ export default function XrapperProcessPage() {
     try {
       setLogs([])
       setIsProcessRunning(true)
-      setShowCTAs(false)
       setLiveViewCountdown(LIVE_VIEW_DURATION_SECONDS)
 
       // Prepare the analytics test payload
@@ -139,21 +123,7 @@ export default function XrapperProcessPage() {
     }
   }
 
-  const checkJobStatus = async (jobId: string) => {
-    try {
-      const status = await AnalyticsApi.getJobStatus(jobId)
-      setJobStatus(status)
-      
-      if (status.status === "completed") {
-        setIsProcessRunning(false)
-        setShowCTAs(true)
-        await fetchJobResults(jobId)
-        await fetchJobLogs(jobId)
-      }
-    } catch (error) {
-      console.error("Error checking job status:", error)
-    }
-  }
+
 
   const pollJobStatus = async (jobId: string) => {
     const pollStatus = async () => {
@@ -163,7 +133,6 @@ export default function XrapperProcessPage() {
         
         if (status.status === "completed") {
           setIsProcessRunning(false)
-          setShowCTAs(true)
           if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
           if (logsIntervalRef.current) clearInterval(logsIntervalRef.current)
           if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current)
@@ -239,60 +208,7 @@ export default function XrapperProcessPage() {
     }
   }
 
-  const handleRerun = async () => {
-    // Clear session storage and start fresh
-    sessionStorage.removeItem(`analytics_job_id_${projectId}`)
-    setJobId(null)
-    setJobStatus(null)
-    setJobResults(null)
-    setJobLogs(null)
-    
-    // Clear intervals
-    if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
-    if (logsIntervalRef.current) clearInterval(logsIntervalRef.current)
-    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current)
-    
-    await startAnalyticsProcess()
-  }
 
-  const handleDownloadData = () => {
-    if (!jobResults) return
-    
-    // Create downloadable data
-    const downloadData = {
-      jobId: jobId,
-      results: jobResults,
-      logs: jobLogs,
-      timestamp: new Date().toISOString()
-    }
-    
-    const blob = new Blob([JSON.stringify(downloadData, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `analytics-results-${jobId}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
-
-  const handleShowDebugInfo = () => {
-    if (!jobResults) return
-    
-    const debugInfo = `Debug Info for ${project?.name || "Project"}:\n\n` +
-      `Job ID: ${jobId}\n` +
-      `Status: ${jobStatus?.status || "Unknown"}\n` +
-      `Total Pages Tested: ${jobResults.summary.total_pages_tested}\n` +
-      `Pages with Errors: ${jobResults.summary.pages_with_errors}\n` +
-      `Total Errors: ${jobResults.summary.total_errors}\n` +
-      `Platform: ${jobResults.summary.platform}\n` +
-      `GUI Mode: ${jobResults.summary.gui_mode_used ? "Yes" : "No"}\n\n` +
-      `Raw Data Available: ${Object.keys(jobResults.raw_data).length} pages\n` +
-      `Validation Errors: ${Object.keys(jobResults.validation_errors).length} pages with issues`
-    
-    alert(debugInfo)
-  }
 
   if (loadingProject) {
     return (
@@ -348,7 +264,7 @@ export default function XrapperProcessPage() {
           <CardContent className="flex-1 overflow-y-auto text-sm font-mono bg-gray-50 p-4 rounded-md">
             {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting analytics test...</p>}
             {logs.map((log, index) => (
-              <p key={index} className="whitespace-pre-wrap mb-1">
+              <p key={`log-${index}-${log.slice(0, 20)}`} className="whitespace-pre-wrap mb-1">
                 {log}
               </p>
             ))}
@@ -366,11 +282,15 @@ export default function XrapperProcessPage() {
           <CardHeader>
             <CardTitle>Analytics Test Preview</CardTitle>
             <CardDescription>
-              {isProcessRunning
-                ? `Testing analytics on demo website (${liveViewCountdown}s remaining)`
-                : jobResults 
-                  ? `Analytics test completed - View results below`
-                  : `Analytics test preview`}
+              {(() => {
+                if (isProcessRunning) {
+                  return `Testing analytics on demo website (${liveViewCountdown}s remaining)`;
+                }
+                if (jobResults) {
+                  return `Analytics test completed - View results below`;
+                }
+                return `Analytics test preview`;
+              })()}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex-1 p-0 overflow-hidden relative">
@@ -429,7 +349,7 @@ export default function XrapperProcessPage() {
                                 <p className="text-xs text-muted-foreground truncate">{url}</p>
                                 <ul className="list-disc list-inside text-sm text-red-600 ml-2">
                                   {errors.map((error, index) => (
-                                    <li key={index}>{error.issue}</li>
+                                    <li key={`error-${index}-${error.issue.slice(0, 20)}`}>{error.issue}</li>
                                   ))}
                                 </ul>
                               </div>
