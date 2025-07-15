@@ -27,7 +27,7 @@ class AutotagTestClient:
         """Test the full implementation process"""
         async with httpx.AsyncClient(timeout=60.0) as client:
             # Start implementation
-            logger.info(f"Starting Adobe Launch Implementation...")
+            logger.info("Starting Adobe Launch Implementation...")
             
             payload = {
                 "xdr_config": xdr_config,
@@ -49,8 +49,8 @@ class AutotagTestClient:
     
     async def monitor_progress(self, client: httpx.AsyncClient, implementation_id: str):
         """Monitor implementation progress with detailed step information"""
-        logger.info(f"\n📊 Monitoring Implementation Progress...")
-        logger.info(f"= * 60")
+        logger.info("\n📊 Monitoring Implementation Progress...")
+        logger.info("=" * 60)
         
         completed = False
         last_step = -1
@@ -73,11 +73,11 @@ class AutotagTestClient:
             if progress["status"] in ["completed", "error"]:
                 completed = True
                 if progress["status"] == "completed":
-                    logger.info(f"\n🎉 Implementation completed successfully!")
+                    logger.info("\n🎉 Implementation completed successfully!")
                     self.print_results(progress["results"])
                     await self.print_detailed_results(client, implementation_id, progress)
                 else:
-                    logger.info(f"\n❌ Implementation failed!")
+                    logger.info("\n❌ Implementation failed!")
                     self.print_error_details(progress)
             else:
                 await asyncio.sleep(3)  # Wait 3 seconds before checking again
@@ -95,7 +95,7 @@ class AutotagTestClient:
         total_steps = progress["total_steps"]
         
         logger.info(f"\n🔄 Progress: Step {current_step + 1}/{total_steps}")
-        logger.info(f"- * 50")
+        logger.info("-" * 50)
         
         # Print all steps with their status
         for i, step in enumerate(progress["steps"]):
@@ -124,8 +124,8 @@ class AutotagTestClient:
     
     def print_error_details(self, progress: dict):
         """Print detailed error information"""
-        logger.info(f"\n🔍 Error Details:")
-        logger.info(f"- * 30")
+        logger.info("\n🔍 Error Details:")
+        logger.info("-" * 30)
         
         for i, step in enumerate(progress["steps"]):
             if step["status"] == "error":
@@ -136,27 +136,27 @@ class AutotagTestClient:
     
     async def print_detailed_results(self, client: httpx.AsyncClient, implementation_id: str, progress: dict):
         """Print detailed results of the implementation"""
-        logger.info(f"\n🔍 Detailed Implementation Analysis:")
-        logger.info(f"= * 50")
+        logger.info("\n🔍 Detailed Implementation Analysis:")
+        logger.info("=" * 50)
         
         results = progress.get("results", {})
         
         # Print extension mapping
         if "extension_ids" in results:
-            logger.info(f"\n🔧 Extension IDs:")
+            logger.info("\n🔧 Extension IDs:")
             for ext_name, ext_id in results["extension_ids"].items():
                 logger.info(f"  • {ext_name}: {ext_id}")
         
         # Print global rule info
         if results.get("global_rule_created"):
-            logger.info(f"\n🌐 Global Rule:")
-            logger.info(f"  • Page View Rule Using API: ✅ Created")
+            logger.info("\n🌐 Global Rule:")
+            logger.info("  • Page View Rule Using API: ✅ Created")
             logger.info(f"  • XDR-based Rules: {results.get('xdr_rules_count', 0)}")
             logger.info(f"  • Total Rules: {results.get('rules_count', 0)}")
         
         # Print environment details
         if results.get("environment_list"):
-            logger.info(f"\n🌍 Environment Details:")
+            logger.info("\n🌍 Environment Details:")
             for env in results["environment_list"]:
                 logger.info(f"  • {env['name']} ({env['stage']})")
                 logger.info(f"    Environment ID: {env['id']}")
@@ -166,7 +166,7 @@ class AutotagTestClient:
         
         # Print head tag scripts
         if results.get("head_tag_scripts"):
-            logger.info(f"\n📜 Implementation Scripts:")
+            logger.info("\n📜 Implementation Scripts:")
             for stage, script in results["head_tag_scripts"].items():
                 logger.info(f"  {stage.title()} Environment:")
                 logger.info(f"    {script}")
@@ -186,7 +186,7 @@ class AutotagTestClient:
                             logger.info(f"  Items created: {result['count']}")
                     
                     if "extension_ids" in result:
-                        logger.info(f"  Extension mapping:")
+                        logger.info("  Extension mapping:")
                         for name, id_val in result["extension_ids"].items():
                             logger.info(f"    • {name}: {id_val}")
                     
@@ -210,12 +210,12 @@ class AutotagTestClient:
                                 logger.info(f"    • {rule_name}")
                                 # Highlight the global rule
                                 if "Page View Rule Using API" in rule_name:
-                                    logger.info(f"      🌐 Global Page Load Rule")
+                                    logger.info("      🌐 Global Page Load Rule")
 
     def print_results(self, results: dict):
         """Print implementation results summary"""
-        logger.info(f"\n📋 Implementation Results Summary:")
-        logger.info(f"= * 40")
+        logger.info("\n📋 Implementation Results Summary:")
+        logger.info("=" * 40)
         
         key_metrics = [
             ("property_name", "📄 Property"),
@@ -237,7 +237,7 @@ class AutotagTestClient:
         
         # Display environment details
         if results.get("environment_list"):
-            logger.info(f"\n🌍 Environment Details:")
+            logger.info("\n🌍 Environment Details:")
             for env in results["environment_list"]:
                 logger.info(f"  • {env['name']} ({env['stage']})")
                 logger.info(f"    ID: {env['id']}")
@@ -246,13 +246,13 @@ class AutotagTestClient:
         
         # Display environment IDs
         if results.get("environment_ids"):
-            logger.info(f"\n🆔 Environment IDs:")
+            logger.info("\n🆔 Environment IDs:")
             for stage, env_id in results["environment_ids"].items():
                 logger.info(f"  • {stage.title()}: {env_id}")
         
         # Display head tag scripts
         if results.get("head_tag_scripts"):
-            logger.info(f"\n📜 Head Tag Scripts:")
+            logger.info("\n📜 Head Tag Scripts:")
             for stage, script in results["head_tag_scripts"].items():
                 logger.info(f"  • {stage.title()}:")
                 logger.info(f"    {script}")
@@ -260,7 +260,7 @@ class AutotagTestClient:
 
     async def test_preview(self, xdr_config: dict):
         """Test configuration preview without running implementation"""
-        logger.info(f"Previewing Configuration...")
+        logger.info("Previewing Configuration...")
         
         # Call the preview endpoint
         async with httpx.AsyncClient() as client:
@@ -284,7 +284,7 @@ class AutotagTestClient:
         """Print API preview results"""
         logger.info(f"\n🏗️ Property: {preview['property']['name']}")
         logger.info(f"🌐 Domain: {preview['property']['domain']}")
-        logger.info(f"�� Platform: {preview['property']['platform']}")
+        logger.info(f"💻 Platform: {preview['property']['platform']}")
         
         # Data elements
         data_elements = preview.get('data_elements', {})
@@ -305,7 +305,7 @@ class AutotagTestClient:
         # Rules
         rules = preview.get('rules', {})
         logger.info(f"\n📝 Rules ({rules.get('total', 0)} + 1 global):")
-        logger.info(f"  🌐 Global: Page View Rule Using API")
+        logger.info("  🌐 Global: Page View Rule Using API")
         
         if 'by_trigger' in rules:
             for trigger, count in rules['by_trigger'].items():
@@ -348,7 +348,7 @@ class AutotagTestClient:
             logger.info(f"  ... and {len(data_elements) - 5} more")
         
         logger.info(f"\n📝 Rules ({len(rules)} + 1 global):")
-        logger.info(f"  🌐 Global: Page View Rule Using API")
+        logger.info("  🌐 Global: Page View Rule Using API")
         for rule in rules[:5]:  # Show first 5
             logger.info(f"  • {rule['name']} ({rule['trigger']})")
         if len(rules) > 5:
@@ -420,7 +420,7 @@ class AutotagTestClient:
 
     async def validate_config(self, xdr_config: dict):
         """Validate configuration using the API"""
-        logger.info(f"Validating Configuration...")
+        logger.info("Validating Configuration...")
         
         async with httpx.AsyncClient() as client:
             try:
@@ -430,10 +430,10 @@ class AutotagTestClient:
                     validation = response.json()
                     
                     if validation["valid"]:
-                        logger.info(f"Configuration is valid!")
+                        logger.info("Configuration is valid!")
                         logger.info(f"Statistics: {validation['statistics']}")
                     else:
-                        logger.error(f"Configuration has issues:")
+                        logger.error("Configuration has issues:")
                         for issue in validation["issues"]:
                             logger.info(f"  • {issue}")
                 else:
@@ -446,30 +446,30 @@ async def main():
     """Main test function with enhanced options"""
     client = AutotagTestClient()
     
-    logger.info(f"🧪 Adobe Launch Autotag Implementation Test Client")
-    logger.info(f"= * 60")
+    logger.info("🧪 Adobe Launch Autotag Implementation Test Client")
+    logger.info("=" * 60)
     
     # Validate configuration first
     await client.validate_config(SAMPLE_XDR_CONFIG)
     
-    logger.info(f"\n" + "=" * 60)
+    logger.info("\n" + "=" * 60)
     
     # Test preview
     await client.test_preview(SAMPLE_XDR_CONFIG)
     
-    logger.info(f"\n" + "=" * 60)
+    logger.info("\n" + "=" * 60)
     
     # Ask user if they want to proceed with actual implementation
     proceed = input("\n🤔 Do you want to proceed with the actual implementation? (y/N): ")
     
     if proceed.lower() == 'y':
-        logger.info(f"\n⚠️  Note: Make sure you have valid Adobe credentials!")
-        logger.info(f"📝 Update config_example.py with your actual credentials")
+        logger.info("\n⚠️  Note: Make sure you have valid Adobe credentials!")
+        logger.info("📝 Update config_example.py with your actual credentials")
         
         # For testing, you would replace SAMPLE_CREDENTIALS with real credentials
         await client.test_implementation(SAMPLE_XDR_CONFIG, SAMPLE_CREDENTIALS)
     else:
-        logger.info(f"\n✋ Implementation skipped. Preview and validation completed!")
+        logger.info("\n✋ Implementation skipped. Preview and validation completed!")
 
 if __name__ == "__main__":
     asyncio.run(main())
