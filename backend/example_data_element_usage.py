@@ -348,19 +348,19 @@ def example_5_bulk_creation():
             data_elements, 
             AUTOTAG_CONFIG_ID
         )
-        print(f"📊 Bulk Creation Results:")
+        print("📊 Bulk Creation Results:")
         print(f"   - Total Requested: {result['total_requested']}")
         print(f"   - Successful: {result['successful']}")
         print(f"   - Failed: {result['failed']}")
         print(f"   - Success Rate: {(result['successful']/result['total_requested']*100):.1f}%")
         
-        print(f"\n✅ Successfully Created:")
+        print("\n✅ Successfully Created:")
         for r in result['results']:
             if r['success']:
                 print(f"   - {r['data_element_name']} ({r['data_element_id']})")
         
         if result['failed'] > 0:
-            print(f"\n❌ Failed:")
+            print("\n❌ Failed:")
             for r in result['results']:
                 if not r['success']:
                     print(f"   - {r['data_element_name']}: {r['error_message']}")

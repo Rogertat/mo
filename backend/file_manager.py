@@ -38,7 +38,7 @@ class LogFileManager:
             today_dir = self.response_dir / today
             today_dir.mkdir(exist_ok=True)
             
-            logger.info(f"✅ All log directories ready")
+            logger.info("✅ All log directories ready")
             
         except Exception as e:
             logger.error(f"❌ Failed to create directories: {str(e)}")
