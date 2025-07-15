@@ -68,13 +68,13 @@ log_lock = threading.Lock()
 def add_job_log(job_id: str, level: str, message: str):
     """Thread-safe log addition"""
     timestamp = datetime.now().strftime("%I:%M:%S %p")
-    log_entry = f"[{timestamp}] {level.upper()}: {message}"
+    log_entry = "[%s] %s: %s" % (timestamp, level.upper(), message)
     
     with log_lock:
         job_logs[job_id].append(log_entry)
     
     # Also log to console
-    logger.info(f"Job {job_id}: {message}")
+    logger.info("Job %s: %s", job_id, message)
 
 # Request/Response Models
 class AnalyticsTestRequest(BaseModel):

@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
-    logger.info(f"🖥️ Display set to: {os.environ['DISPLAY']}")
+    print("🖥️ Display set to: %s" % os.environ['DISPLAY'])
 
 # CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
 if platform.system() == "Windows":
@@ -31,9 +31,9 @@ if platform.system() == "Windows":
     if sys.version_info >= (3, 8):
         try:
             asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            logger.info("✅ Windows event loop policy set successfully")
+            print("✅ Windows event loop policy set successfully")
         except AttributeError:
-            logger.warning("⚠️ Windows event loop policy not available, using default")
+            print("⚠️ Windows event loop policy not available, using default")
 
 # Set environment
 if not os.getenv("ENVIRONMENT"):
@@ -50,14 +50,14 @@ try:
     from database import get_db, engine, create_db_and_tables
     database_available = True
 except ImportError as e:
-    logger.warning(f"💾 Database import failed: {e}")
+    print("💾 Database import failed: %s" % e)
     database_available = False
 
 try:
     from routers import base_routes, mapping_routes, autotag_routes
     routers_available = True
 except ImportError as e:
-    logger.warning(f"🔌 Routers import failed: {e}")
+    print("🔌 Routers import failed: %s" % e)
     routers_available = False
 
 # Try to import adobe_aep_routes
@@ -84,10 +84,10 @@ except ImportError:
 try:
     from validation_endpoints import router as validation_router
     validation_available = True
-    logger.info("✅ XRapper Analytics Validation module imported successfully")
+    print("✅ XRapper Analytics Validation module imported successfully")
 except ImportError as e:
     validation_available = False
-    logger.warning(f"⚠️ XRapper Analytics Validation import failed: {e}")
+    print("⚠️ XRapper Analytics Validation import failed: %s" % e)
 
 # Server-specific configuration
 SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
@@ -101,7 +101,7 @@ vnc_server_running = False
 
 def cleanup_processes():
     """Enhanced cleanup function using platform-specific commands"""
-    logger.info("🧹 Cleaning up noVNC processes...")
+    print("🧹 Cleaning up noVNC processes...")
     
     if platform.system() == "Windows":
         # Windows-specific cleanup using taskkill
@@ -132,13 +132,13 @@ def cleanup_processes():
                 result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
                 
             if result.returncode == 0:
-                logger.info(f"✅ Executed: {cmd}")
+                print("✅ Executed: %s" % cmd)
             else:
-                logger.warning(f"⚠️ Command returned non-zero: {cmd}")
+                print("⚠️ Command returned non-zero: %s" % cmd)
         except subprocess.TimeoutExpired:
-            logger.warning(f"⚠️ Timeout executing: {cmd}")
+            print("⚠️ Timeout executing: %s" % cmd)
         except Exception as e:
-            logger.warning(f"❌ Failed to execute {cmd}: {e}")
+            print("❌ Failed to execute %s: %s" % (cmd, e))
     
     # Also terminate tracked processes
     for process in novnc_processes:
@@ -150,11 +150,11 @@ def cleanup_processes():
                 except subprocess.TimeoutExpired:
                     process.kill()
         except Exception as e:
-            logger.warning(f"❌ Error terminating process: {e}")
+            print("❌ Error terminating process: %s" % e)
     
     # Clear the process list
     novnc_processes.clear()
-    logger.info("🧹 Cleanup completed")
+    print("🧹 Cleanup completed")
 
 def find_novnc_path():
     """Find noVNC installation path on the server"""
@@ -189,13 +189,13 @@ def find_novnc_path():
         "/var/www/noVNC",
     ]
     
-    logger.info("🔍 Searching for noVNC installation...")
+    print("🔍 Searching for noVNC installation...")
     
     for path in possible_paths:
         expanded_path = os.path.expanduser(path) if path.startswith("~") else path
         
         if os.path.exists(expanded_path):
-            logger.info(f"📁 Checking: {expanded_path}")
+            print("📁 Checking: %s" % expanded_path)
             
             # Check for noVNC files
             vnc_html = os.path.join(expanded_path, "vnc.html")
