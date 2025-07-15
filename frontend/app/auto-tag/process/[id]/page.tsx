@@ -86,14 +86,11 @@ export default function AutoTagProcessPage() {
   const [error, setError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isMonitoring, setIsMonitoring] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
-  const maxRetries = 3;
   const [embedCode, setEmbedCode] = useState<string>("");
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
     null
   );
-  const [loadLibraryAsync, setLoadLibraryAsync] = useState(true);
   const [isManualStepModalOpen, setIsManualStepModalOpen] = useState(false);
 
   // Function to add logs
@@ -128,9 +125,6 @@ export default function AutoTagProcessPage() {
 
       // Update implementation status
       setImplementationStatus(response);
-
-      // Reset retry count on successful fetch
-      setRetryCount(0);
 
       // Update logs if they exist
       if (response.logs && Array.isArray(response.logs)) {
@@ -185,7 +179,7 @@ export default function AutoTagProcessPage() {
           // Extract script data for embed code
           const headTagScripts = pollResponse.head_tag_scripts;
 
-          if (headTagScripts && headTagScripts.development) {
+          if (headTagScripts?.development) {
             setEmbedCode(headTagScripts.development);
           }
         } catch (pollError) {
@@ -322,22 +316,11 @@ export default function AutoTagProcessPage() {
   // Function to render success screen
   const renderSuccessScreen = () => {
     // Get data elements and rules count from either poll data or implementation status
-    const dataElementsCount =
-      pollData?.data_elements_count ||
-      implementationStatus?.results?.data_elements_count ||
-      0;
-    const rulesCount =
-      pollData?.rules_count || implementationStatus?.results?.rules_count || 0;
+    const dataElementsCount = pollData?.data_elements_count ?? implementationStatus?.results?.data_elements_count ?? 0;
+    const rulesCount = pollData?.rules_count ?? implementationStatus?.results?.rules_count ?? 0;
 
-    // Get environment details
-    const envDetails = pollData?.environment_details?.development;
-    const envId = envDetails?.environment_id || "N/A"; // Default to "N/A" if not available
-    const envName = envDetails?.environment_name || "N/A"; // Default to "N/A" if not available
 
-    const minifiedScriptUrl =
-      pollData?.meta?.script_sources?.[0]?.minified ||
-      embedCode ||
-      pollData?.head_tag_scripts?.development;
+    const minifiedScriptUrl = pollData?.meta?.script_sources?.[0]?.minified ?? embedCode ?? pollData?.head_tag_scripts?.development;
 
     // Only generate the script tag if a URL is available
     if (!minifiedScriptUrl) {
@@ -363,7 +346,7 @@ export default function AutoTagProcessPage() {
 
     const baseScriptTag = `<script src="${minifiedScriptUrl}"></script>`;
 
-    const scriptWithAsync = loadLibraryAsync
+    const scriptWithAsync = true // loadLibraryAsync
       ? `<script src="${minifiedScriptUrl}" async></script>`
       : baseScriptTag;
 
