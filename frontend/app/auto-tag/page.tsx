@@ -38,7 +38,7 @@ import {
   type ProjectStatus,
 } from "@/app/actions";
 import { Input } from "@/components/ui/input";
-import { useRouter } from "next/navigation";
+// import { useRouter } from "next/navigation";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"; // Import the new component
 import {
   DropdownMenu,
@@ -103,7 +103,7 @@ export default function AutoTagPage() {
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">(
     "newest"
   );
-  const router = useRouter();
+  // const router = useRouter();
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
@@ -320,9 +320,7 @@ export default function AutoTagPage() {
       };
       // Build the structure exactly as required
       const goals =
-        projectCompleteDetails.details && projectCompleteDetails.details.goals
-          ? projectCompleteDetails.details.goals
-          : projectCompleteDetails.goals || [];
+        projectCompleteDetails.details?.goals ?? projectCompleteDetails.goals ?? [];
       const details = {
         goals,
         project_title: project.name,

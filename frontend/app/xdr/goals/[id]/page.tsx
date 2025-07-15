@@ -314,37 +314,6 @@ export default function GoalDefinition() {
     }
   }, [projectId]);
 
-  // New useEffect to fetch saved details on mount
-  // useEffect(() => {
-  //   const fetchCompleteDetails = async () => {
-  //     if (projectId) {
-  //       console.log("Checking if project has details:", projectId);
-
-  //       // First check if the project has details
-  //       const hasDetails = await checkProjectHasDetails(projectId);
-
-  //       if (hasDetails) {
-  //         console.log("Project has details, fetching complete details...");
-  //         const result = await getProjectCompleteDetailsAction(projectId)
-  //         console.log("Complete details result:", result);
-
-  //         if (result.success && result.data) {
-  //           console.log("Fetched saved details:", result.data)
-  //           setCompleteDetails(result.data)
-  //           // Don't set isInitialized here - let the other useEffects handle it
-  //         } else {
-  //           console.log("Failed to fetch saved details.")
-  //           setIsInitialized(true)
-  //         }
-  //       } else {
-  //         console.log("Project does not have details, skipping fetch.")
-  //         setIsInitialized(true)
-  //       }
-  //     }
-  //   }
-  //   fetchCompleteDetails()
-  // }, [projectId])
-
   useEffect(() => {
     const fetchCompleteDetails = async () => {
       if (projectId) {
@@ -358,9 +327,7 @@ export default function GoalDefinition() {
 
           if (
             result.success &&
-            result.data &&
-            result.data.goals &&
-            result.data.goals.length > 0
+            result.data?.goals?.length > 0
           ) {
             console.log("Found saved details:", result.data);
             setCompleteDetails(result.data);
@@ -402,7 +369,7 @@ export default function GoalDefinition() {
       console.log("Complete details:", completeDetails);
 
       // Add null checks for the data structure
-      if (completeDetails.goals && Array.isArray(completeDetails.goals)) {
+              if (completeDetails.goals?.length > 0) {
         // Reset initialization state to allow processing
         setIsInitialized(false);
 
@@ -418,7 +385,7 @@ export default function GoalDefinition() {
         const initialRelationships: Record<number, KpiRelationshipData> = {};
 
         completeDetails.goals.forEach((goal) => {
-          if (goal.kpi_categories && Array.isArray(goal.kpi_categories)) {
+                      if (goal.kpi_categories?.length > 0) {
             goal.kpi_categories.forEach((category) => {
               // Store the category-goal mapping
               savedCategoryGoalPairs.push({
@@ -426,7 +393,7 @@ export default function GoalDefinition() {
                 goalId: goal.goal_id,
               });
 
-              if (category.kpis && Array.isArray(category.kpis)) {
+                              if (category.kpis?.length > 0) {
                 category.kpis.forEach((kpi) => {
                   savedKpiIds.push(kpi.kpi_id);
 
@@ -1370,38 +1337,6 @@ export default function GoalDefinition() {
     setIsEditModalOpen(true);
   };
 
-  // const handleDeleteMetric = (metricId: number, kpiId: number) => {
-  //   setKpiRelationships(prev => {
-  //     const updated = { ...prev };
-  //     if (updated[kpiId]) {
-  //       updated[kpiId] = {
-  //         ...updated[kpiId],
-  //         metrics: updated[kpiId].metrics.filter(m => m.metric_id !== metricId)
-  //       };
-  //     }
-  //     return updated;
-  //   });
-  // };
-
-  // const handleDeleteMetric = (metricId: number, kpiId: number) => {
-  //   // Check if this is the last metric - if so, don't allow deletion
-  //   const currentMetrics = kpiRelationships[kpiId]?.metrics || [];
-  //   if (currentMetrics.length <= 1) {
-  //     return; // Prevent deletion of last metric
-  //   }
-
-  //   setKpiRelationships(prev => {
-  //     const updated = { ...prev };
-  //     if (updated[kpiId]) {
-  //       updated[kpiId] = {
-  //         ...updated[kpiId],
-  //         metrics: updated[kpiId].metrics.filter(m => m.metric_id !== metricId)
-  //       };
-  //     }
-  //     return updated;
-  //   });
-  // };
-
   const handleDeleteMetric = (metricId: number, kpiId: number) => {
     // Check if this is the last metric - if so, don't allow deletion
     const currentMetrics =
@@ -1423,38 +1358,6 @@ export default function GoalDefinition() {
       return updated;
     });
   };
-
-  // const handleDeleteDimension = (dimensionId: number, kpiId: number) => {
-  //   setKpiRelationships(prev => {
-  //     const updated = { ...prev };
-  //     if (updated[kpiId]) {
-  //       updated[kpiId] = {
-  //         ...updated[kpiId],
-  //         dimensions: updated[kpiId].dimensions.filter(d => d.dimension_id !== dimensionId)
-  //       };
-  //     }
-  //     return updated;
-  //   });
-  // };
-
-  // const handleDeleteDimension = (dimensionId: number, kpiId: number) => {
-  //   // Check if this is the last dimension - if so, don't allow deletion
-  //   const currentDimensions = kpiRelationships[kpiId]?.dimensions || [];
-  //   if (currentDimensions.length <= 1) {
-  //     return; // Prevent deletion of last dimension
-  //   }
-
-  //   setKpiRelationships(prev => {
-  //     const updated = { ...prev };
-  //     if (updated[kpiId]) {
-  //       updated[kpiId] = {
-  //         ...updated[kpiId],
-  //         dimensions: updated[kpiId].dimensions.filter(d => d.dimension_id !== dimensionId)
-  //       };
-  //     }
-  //     return updated;
-  //   });
-  // };
 
   const handleDeleteDimension = (dimensionId: number, kpiId: number) => {
     // Check if this is the last dimension - if so, don't allow deletion
@@ -1589,23 +1492,12 @@ export default function GoalDefinition() {
     setCurrentSubStep("preview");
   };
 
-  const handleFormSubmit = async (formData: any) => {
-    try {
-      // Note: submitAutoTagForm should be implemented in the AutoTagConfigureForm component
-      // For now, just close the modal on success
-      setCurrentMainStep("auto-tag");
-      setCurrentSubStep("paste-code");
-
-      // Close the modal
-      handleCloseAutoTagModal();
-    } catch (error) {
-      console.error("Error submitting auto-tag form:", error);
-    }
+  const handleGoalChecked = (goalId: number) => {
+    handleGoalChange(goalId, true);
   };
 
-  const handleFormCancel = () => {
-    // Don't update progress, just close
-    handleCloseAutoTagModal();
+  const handleGoalUnchecked = (goalId: number) => {
+    handleGoalChange(goalId, false);
   };
 
   if (loadingProject)
@@ -1702,7 +1594,7 @@ export default function GoalDefinition() {
                           id={`goal-${goal.id}`}
                           checked={selectedGoals.includes(goal.id)}
                           onCheckedChange={(checked) =>
-                            handleGoalChange(goal.id, checked as boolean)
+                            checked ? handleGoalChecked(goal.id) : handleGoalUnchecked(goal.id)
                           }
                         />
                         <label
@@ -1915,53 +1807,6 @@ export default function GoalDefinition() {
                   <CardContent className="p-2 mt-4">
                     <div className="grid grid-cols-2 gap-10">
                       {/* Metrics Column */}
-                      {/* <div className="space-y-2">
-                        <h4 className="font-semibold mb-2">Metrics:</h4>
-                        {data.metrics.map(metric => (
-                          <div key={metric.metric_id} className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}>
-                            <div>
-                              <p className="text-sm font-medium">{metric.metric_name}</p>
-                              <p className="text-xs text-muted-foreground">
-                                Events: {metric.events.map(e => e.name).join(', ') || 'N/A'}
-                              </p>
-                            </div>
-                            <div className="flex space-x-1">
-                                <Button
-                                  variant="ghost"
-                                size="sm"
-                                onClick={() => handleEditMetric(metric, data.metrics, data.kpiId)}
-                                >
-                                <Edit className="h-3 w-3" />
-                                </Button>
-                              <AlertDialog>
-                                <AlertDialogTrigger asChild>
-                                  <Button variant="ghost" size="sm">
-                                    <Trash2 className="h-3 w-3 text-red-500" />
-                                  </Button>
-                                </AlertDialogTrigger>
-                                <AlertDialogContent>
-                                  <AlertDialogHeader>
-                                    <AlertDialogTitle>Delete Metric</AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                      Are you sure you want to delete "{metric.metric_name}"? This action cannot be undone.
-                                    </AlertDialogDescription>
-                                  </AlertDialogHeader>
-                                  <AlertDialogFooter>
-                                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                    <AlertDialogAction
-                                      onClick={() => handleDeleteMetric(metric.metric_id, data.kpiId)}
-                                      className="bg-red-500 hover:bg-red-600"
-                                    >
-                                      Delete
-                                    </AlertDialogAction>
-                                  </AlertDialogFooter>
-                                </AlertDialogContent>
-                              </AlertDialog>
-                            </div>
-                        </div>
-                      ))}
-                    </div> */}
-
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Metrics:</h4>
                         {data.metrics.length > 0 ? (
@@ -2049,52 +1894,6 @@ export default function GoalDefinition() {
                       </div>
 
                       {/* Dimensions Column */}
-                      {/* <div className="space-y-2">
-                        <h4 className="font-semibold mb-2">Dimensions:</h4>
-                        {data.dimensions.map(dimension => (
-                          <div key={dimension.dimension_id} className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}>
-                            <div>
-                              <p className="text-sm font-medium">{dimension.dimension_name}</p>
-                              <p className="text-xs text-muted-foreground">
-                                eVars: {dimension.evars.map(e => e.name).join(', ') || 'N/A'}
-                              </p>
-                            </div>
-                            <div className="flex space-x-1">
-                                <Button
-                                  variant="ghost"
-                                size="sm"
-                                onClick={() => handleEditDimension(dimension, data.dimensions, data.kpiId)}
-                                >
-                                <Edit className="h-3 w-3" />
-                                </Button>
-                              <AlertDialog>
-                                <AlertDialogTrigger asChild>
-                                  <Button variant="ghost" size="sm">
-                                    <Trash2 className="h-3 w-3 text-red-500" />
-                                  </Button>
-                                </AlertDialogTrigger>
-                                <AlertDialogContent>
-                                  <AlertDialogHeader>
-                                    <AlertDialogTitle>Delete Dimension</AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                      Are you sure you want to delete "{dimension.dimension_name}"? This action cannot be undone.
-                                    </AlertDialogDescription>
-                                  </AlertDialogHeader>
-                                  <AlertDialogFooter>
-                                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                                    <AlertDialogAction
-                                      onClick={() => handleDeleteDimension(dimension.dimension_id, data.kpiId)}
-                                      className="bg-red-500 hover:bg-red-600"
-                                    >
-                                      Delete
-                                    </AlertDialogAction>
-                                  </AlertDialogFooter>
-                                </AlertDialogContent>
-                              </AlertDialog>
-                            </div>
-                        </div>
-                      ))}
-                      </div> */}
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Dimensions:</h4>
                         {data.dimensions.length > 0 ? (
@@ -3154,185 +2953,6 @@ function EditItemModal({
 
 // Helper functions for file generation
 
-// const generateSdrExcel = (
-//   data: PreviewKpiData[],
-//   projectName: string
-// ): Blob => {
-//   const wb = XLSX.utils.book_new();
-
-//   // Sheet 1: XDR-Event
-//   const eventWorksheetData: any[][] = [
-//     [
-//       "Goal",
-//       "KPI Category",
-//       "KPI",
-//       "Metric",
-//       "Event",
-//       "Adobe analytics name",
-//       "Type",
-//       "Visibility",
-//       "Unique Event Recording",
-//       "Description",
-//     ],
-//   ];
-
-//   data.forEach((kpiData) => {
-//     if (!kpiData.metrics || kpiData.metrics.length === 0) {
-//       // Add a placeholder row if no metrics
-//       eventWorksheetData.push([
-//         kpiData.goalName,
-//         kpiData.kpiCategoryName,
-//         kpiData.kpiName,
-//         "No metrics available",
-//         "",
-//         "",
-//         "",
-//         "",
-//         "",
-//         "",
-//       ]);
-//     } else {
-//       kpiData.metrics.forEach((metric) => {
-//         if (!metric.events || metric.events.length === 0) {
-//           // Add a placeholder row if no events
-//           eventWorksheetData.push([
-//             kpiData.goalName,
-//             kpiData.kpiCategoryName,
-//             kpiData.kpiName,
-//             metric.metric_name,
-//             "No events available",
-//             "",
-//             "",
-//             "",
-//             "",
-//             "",
-//           ]);
-//         } else {
-//           metric.events.forEach((event) => {
-//             eventWorksheetData.push([
-//               kpiData.goalName,
-//               kpiData.kpiCategoryName,
-//               kpiData.kpiName,
-//               metric.metric_name,
-//               event.name || "N/A",
-//               event.adobe_analytics_name || "",
-//               event.type || "",
-//               event.visibility || "",
-//               event.unique_event_recording || "",
-//               event.description || "",
-//             ]);
-//           });
-//         }
-//       });
-//     }
-//   });
-
-//   const wsEvents = XLSX.utils.aoa_to_sheet(eventWorksheetData);
-//   wsEvents["!cols"] = [
-//     { wch: 30 },
-//     { wch: 30 },
-//     { wch: 30 },
-//     { wch: 30 }, // Goal, KPI Category, KPI, Metric
-//     { wch: 20 },
-//     { wch: 30 },
-//     { wch: 15 },
-//     { wch: 20 }, // Event, Adobe analytics name, Type, Visibility
-//     { wch: 25 },
-//     { wch: 40 }, // Unique Event Recording, Description
-//   ];
-//   XLSX.utils.book_append_sheet(wb, wsEvents, "XDR-Event");
-
-//   // Sheet 2: XDR-Evar
-//   const evarWorksheetData: any[][] = [
-//     [
-//       "Goal",
-//       "KPI Category",
-//       "KPI",
-//       "Dimension",
-//       "Evar",
-//       "Adobe Analytics Name",
-//       "Allocation",
-//       "Expiration",
-//       "Type",
-//       "Status",
-//       "Description",
-//     ],
-//   ];
-
-//   data.forEach((kpiData) => {
-//     if (kpiData.dimensions.length === 0) {
-//       // Add a placeholder row if no dimensions
-//       evarWorksheetData.push([
-//         kpiData.goalName,
-//         kpiData.kpiCategoryName,
-//         kpiData.kpiName,
-//         "No dimensions available",
-//         "",
-//         "",
-//         "",
-//         "",
-//         "",
-//         "",
-//         "",
-//       ]);
-//     } else {
-//       kpiData.dimensions.forEach((dimension) => {
-//         if (dimension.evars.length === 0) {
-//           // Add a placeholder row if no evars
-//           evarWorksheetData.push([
-//             kpiData.goalName,
-//             kpiData.kpiCategoryName,
-//             kpiData.kpiName,
-//             dimension.dimension_name,
-//             "No eVars available",
-//             "",
-//             "",
-//             "",
-//             "",
-//             "",
-//             "",
-//           ]);
-//         } else {
-//           dimension.evars.forEach((evar) => {
-//             evarWorksheetData.push([
-//               kpiData.goalName,
-//               kpiData.kpiCategoryName,
-//               kpiData.kpiName,
-//               dimension.dimension_name,
-//               evar.name,
-//               evar.adobe_analytics_name || `eVar${evar.id}`,
-//               evar.allocation || "Most Recent (Last)",
-//               evar.expiration || "Visit",
-//               evar.type || "Text String",
-//               evar.status || "Enabled",
-//               evar.description || "",
-//             ]);
-//           });
-//         }
-//       });
-//     }
-//   });
-
-//   const wsEvars = XLSX.utils.aoa_to_sheet(evarWorksheetData);
-//   wsEvars["!cols"] = [
-//     { wch: 30 },
-//     { wch: 30 },
-//     { wch: 30 },
-//     { wch: 30 }, // Goal, KPI Category, KPI, Dimension
-//     { wch: 15 },
-//     { wch: 20 },
-//     { wch: 15 },
-//     { wch: 15 }, // Evar, Adobe Name, Allocation, Expiration
-//     { wch: 25 },
-//     { wch: 15 },
-//     { wch: 40 }, // Type, Status, Description
-//   ];
-//   XLSX.utils.book_append_sheet(wb, wsEvars, "XDR-Evar");
-
-//   const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-//   return new Blob([wbout], { type: "application/octet-stream" });
-// };
-
 const generateSdrExcel = (
   data: PreviewKpiData[],
   projectName: string
@@ -3896,13 +3516,13 @@ const generateDatalayerDoc = async (
       dimension.dimension_name
     );
 
-    // Get all datalayer paths from the metric's events
-    const eventDatalayerPaths =
-      metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+            // Get all datalayer paths from the metric's events
+        const eventDatalayerPaths =
+          metric.events?.flatMap((event: any) => event.datalayer_path ?? []) ?? [];
 
-    // Get all datalayer paths from the dimension's evars
-    const evarDatalayerPaths =
-      dimension.evars?.flatMap((evar: any) => evar.data_layer_path || []) || [];
+            // Get all datalayer paths from the dimension's evars
+        const evarDatalayerPaths =
+          dimension.evars?.flatMap((evar: any) => evar.data_layer_path ?? []) ?? [];
 
     // Combine all paths
     const allDatalayerPaths = [...eventDatalayerPaths, ...evarDatalayerPaths];

@@ -420,7 +420,7 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-4">
               {selectedProject.goals.map((goal, index) => (
-                <div key={index} className="border-b pb-4 last:border-b-0 last:pb-0">
+                <div key={goal.name} className="border-b pb-4 last:border-b-0 last:pb-0">
                   <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
