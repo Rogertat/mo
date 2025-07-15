@@ -77,11 +77,11 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800";
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800";
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800";
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800";
     default:
       return "bg-gray-100 text-gray-800";
@@ -125,10 +125,10 @@ export default function AutoTagPage() {
         }))
       );
 
-      // Filter projects to show only those where XDR is complete (xdr_status >= 100)
+      // Filter projects to show only those where Design is complete (xdr_status >= 100)
       const autoTagEligibleProjects = fetchedProjects.filter((project) => {
         const isEligible =
-          project.stage === "Auto-Tag" || project.stage === "Complete";
+          project.stage === "Deploy" || project.stage === "Complete";
         console.log(
           `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
         );
@@ -136,7 +136,7 @@ export default function AutoTagPage() {
       });
 
       console.log(
-        "✅ Auto-Tag eligible projects:",
+        "✅ Deploy eligible projects:",
         autoTagEligibleProjects.map((p) => ({
           id: p.id,
           name: p.name,
@@ -170,10 +170,10 @@ export default function AutoTagPage() {
             }))
           );
 
-          // Filter projects to show only those where XDR is complete (xdr_status >= 100)
+          // Filter projects to show only those where Design is complete (xdr_status >= 100)
           const autoTagEligibleProjects = fetchedProjects.filter((project) => {
             const isEligible =
-              project.stage === "Auto-Tag" || project.stage === "Complete";
+              project.stage === "Deploy" || project.stage === "Complete";
             console.log(
               `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
             );
@@ -181,7 +181,7 @@ export default function AutoTagPage() {
           });
 
           console.log(
-            "✅ Updated Auto-Tag eligible projects:",
+            "✅ Updated Deploy eligible projects:",
             autoTagEligibleProjects.map((p) => ({
               id: p.id,
               name: p.name,
@@ -377,7 +377,7 @@ export default function AutoTagPage() {
           <div className="flex items-center space-x-2">
             <SidebarTrigger />
             <h2 className="text-3xl font-bold tracking-tight">
-              Dashboard
+              Deploy Dashboard
             </h2>
           </div>
           <div className="flex items-center space-x-2 mt-1">

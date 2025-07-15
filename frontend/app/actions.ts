@@ -5,7 +5,7 @@ import { KpiApi } from "@/lib/api/kpi-api"
 
 // This is a mock database for demonstration purposes.
 // In a real application, you would use a proper database.
-export type ProjectStage = "XDR" | "Auto-Tag" | "Xrapper" | "Complete"
+export type ProjectStage = "Design" | "Deploy" | "Validate" | "Complete"
 export type ProjectStatus = "In Progress" | "Warning" | "Validated" | "Issue" | "Completed"
 
 export interface Project {
@@ -366,14 +366,14 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectSta
     console.log('✅ Both complete -> Complete stage');
     return "Complete"
   }
-  // If XDR is complete but Auto-Tag is not complete, we're in Auto-Tag stage
+  // If XDR is complete but Auto-Tag is not complete, we're in Deploy stage
   if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('🔄 XDR complete, Auto-Tag in progress -> Auto-Tag stage');
-    return "Auto-Tag"
+    console.log('🔄 XDR complete, Auto-Tag in progress -> Deploy stage');
+    return "Deploy"
   }
-  // If XDR is not complete, we're in XDR stage
-  console.log('📝 XDR in progress -> XDR stage');
-  return "XDR"
+  // If XDR is not complete, we're in Design stage
+  console.log('📝 XDR in progress -> Design stage');
+  return "Design"
 }
 
 function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {

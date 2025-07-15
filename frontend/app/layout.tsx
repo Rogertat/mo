@@ -28,8 +28,8 @@ export default function RootLayout({
 }
 
 export const metadata: Metadata = {
-  title: "Xelera - Analytics Tag Manager",
-  description: "Xelera - Web analytics and tag management platform",
+  title: "Quantix - Analytics Tag Manager",
+  description: "Quantix - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

@@ -58,18 +58,18 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800"
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800"
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800"
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800"
     default:
       return "bg-gray-100 text-gray-800"
   }
 }
 
-export default function XDRPage() {
+export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
   const [searchTerm, setSearchTerm] = useState("")
@@ -244,7 +244,7 @@ const fetchDashboardData = async () => {
       <div className="flex items-center justify-between space-y-2 relative">
         <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+          <h2 className="text-3xl font-bold tracking-tight">Design Dashboard</h2>
         </div>
         <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
