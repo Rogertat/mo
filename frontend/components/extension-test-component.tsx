@@ -24,9 +24,9 @@ import {
 } from '@/lib/api/adobe-extension-api';
 
 interface ExtensionTestComponentProps {
-  projectId?: number;
-  initialPropertyId?: string;
-  initialCompanyId?: string;
+  readonly projectId?: number;
+  readonly initialPropertyId?: string;
+  readonly initialCompanyId?: string;
 }
 
 export function ExtensionTestComponent({ 

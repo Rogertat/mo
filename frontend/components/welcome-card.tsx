@@ -1,18 +1,16 @@
 "use client";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Plus, Activity, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 
 interface WelcomeCardProps {
-  dashboardCounts: {
-    total_websites: number;
-    total_projects: number;
-    total_goals: number;
+  readonly dashboardCounts: {
+    readonly total_websites: number;
+    readonly total_projects: number;
+    readonly total_goals: number;
   };
-  onCreateProject?: () => void;
+  readonly onCreateProject?: () => void;
 }
 
 export function WelcomeCard({ dashboardCounts, onCreateProject }: WelcomeCardProps) {

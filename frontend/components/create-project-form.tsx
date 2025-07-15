@@ -72,7 +72,7 @@ const formSchema = z.object({
 type ProjectFormValues = z.infer<typeof formSchema>
 
 interface CreateProjectFormProps {
-  onSuccess: () => void
+  readonly onSuccess: () => void
 }
 
 interface SelectOption {

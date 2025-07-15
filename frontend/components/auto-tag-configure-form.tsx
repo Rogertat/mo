@@ -34,8 +34,8 @@ interface AdobeOAuthResponse {
 }
 
 interface AutoTagConfigureFormProps {
-  projectId: number;
-  onClose: () => void;
+  readonly projectId: number;
+  readonly onClose: () => void;
 }
 
 interface AutotagFormData {

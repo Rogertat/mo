@@ -2,28 +2,27 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Eye, MoreHorizontal, ChevronLeft, ChevronRight } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useState, useMemo } from "react";
 
 interface Project {
-  id: number;
-  name: string;
-  platform: string;
-  domain: string;
-  analyticsTool: string;
-  stage: string;
-  status: string;
-  createdDate: string;
-  description?: string;
-  industry?: string;
+  readonly id: number;
+  readonly name: string;
+  readonly platform: string;
+  readonly domain: string;
+  readonly analyticsTool: string;
+  readonly stage: string;
+  readonly status: string;
+  readonly createdDate: string;
+  readonly description?: string;
+  readonly industry?: string;
 }
 
 interface RecentProjectsSummaryProps {
-  projects: Project[];
-  onViewProject?: (projectId: number) => void;
+  readonly projects: Project[];
+  readonly onViewProject?: (projectId: number) => void;
 }
 
 const getStatusColor = (status: string) => {

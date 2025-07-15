@@ -13,12 +13,12 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 interface ProjectPaginationProps {
-  currentPage: number
-  totalPages: number
-  totalCount: number
-  pageSize: number
-  onPageChange: (page: number) => void
-  onPageSizeChange: (pageSize: number) => void
+  readonly currentPage: number
+  readonly totalPages: number
+  readonly totalCount: number
+  readonly pageSize: number
+  readonly onPageChange: (page: number) => void
+  readonly onPageSizeChange: (pageSize: number) => void
 }
 
 export function ProjectPagination({

@@ -7,12 +7,12 @@ import { X } from 'lucide-react'
 import { useTips } from '@/context/tips-context'
 
 interface TipCardProps {
-  id: string
-  title: string
-  children: React.ReactNode
-  position?: 'top-right' | 'bottom-right' | 'floating'
-  className?: string
-  showDontShowAgain?: boolean
+  readonly id: string
+  readonly title: string
+  readonly children: React.ReactNode
+  readonly position?: 'top-right' | 'bottom-right' | 'floating'
+  readonly className?: string
+  readonly showDontShowAgain?: boolean
 }
 
 export function TipCard({ 
