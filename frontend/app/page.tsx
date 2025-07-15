@@ -35,7 +35,7 @@ import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { TipCard } from "@/components/ui/tip-card";
 import { useToast } from "@/hooks/use-toast";
-import { BentoGrid, BentoGridItem } from "@/components/ui/bento-grid";
+import { BentoGridItem } from "@/components/ui/bento-grid";
 import { WelcomeCard } from "@/components/welcome-card";
 import { RecentProjectsSummary } from "@/components/recent-projects-summary";
 

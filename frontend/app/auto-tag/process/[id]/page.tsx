@@ -140,8 +140,8 @@ export default function AutoTagProcessPage() {
       // Update process status
       const newStatus: ProcessStatus = {
         status: response.status,
-        error: response.error || "",
-        progress: response.progress || 0,
+        error: response.error ?? "",
+        progress: response.progress ?? 0,
         steps: {
           property_created:
             response.steps?.some(
@@ -198,7 +198,7 @@ export default function AutoTagProcessPage() {
           .pop();
         const errorMessage = lastErrorLog
           ? lastErrorLog.message
-          : response.error || "An unknown error occurred during implementation";
+          : response.error ?? "An unknown error occurred during implementation";
 
         setError(errorMessage);
         setIsMonitoring(false);
@@ -373,7 +373,7 @@ export default function AutoTagProcessPage() {
         <div className="flex flex-col items-center text-center space-y-4">
           <CheckCircle className="h-16 w-16 text-green-500" />
           <h2 className="text-2xl font-semibold text-green-500">
-            Auto-Tag Successfully Deployed
+            Deployed Successfully Deployed
           </h2>
           <div className="text-gray-600 space-y-1">
             <p className="text-lg">{dataElementsCount} Data Elements Created</p>
@@ -478,7 +478,7 @@ export default function AutoTagProcessPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
           <CardHeader>
-            <CardTitle>Auto-Tag Log Data</CardTitle>
+            <CardTitle>Deploy Log Data</CardTitle>
             <CardDescription>
               Real-time output from the Auto-Tag configuration process.
             </CardDescription>
@@ -522,7 +522,7 @@ export default function AutoTagProcessPage() {
               <div className="flex justify-between items-center">
                 <span className="text-lg font-medium">
                   {status.status === "error"
-                    ? "Auto-Tagging Failed"
+                    ? "Deploying Failed"
                     : "Auto-Tagging in progress..."}
                 </span>
                 <span className="text-sm text-gray-500">
@@ -591,7 +591,7 @@ export default function AutoTagProcessPage() {
         <Link href="/auto-tag" className="hover:opacity-80">
           <ArrowLeft className="h-6 w-6" />
         </Link>
-        <h1 className="text-2xl font-semibold">Auto-Tag Process: {id}</h1>
+        <h1 className="text-2xl font-semibold">Deploy Process: {id}</h1>
       </div>
 
       {isCompleted ? renderSuccessScreen() : renderProcessScreen()}

@@ -436,7 +436,7 @@ export async function startBackgroundExtensionCreation(
     organization_id: requestData.organization_id,
     company_id: requestData.company_id,
     report_suites: `${requestData.report_suite_dev}, ${requestData.report_suite_staging}, ${requestData.report_suite_prod}`,
-    autotag_id: requestData.autotag_id || 'Not provided'
+    autotag_id: requestData.autotag_id ?? 'Not provided'
   });
 
   try {
@@ -584,7 +584,7 @@ export async function pollExtensionProgress(
         // Check if failed
         if (progress.status === 'failed') {
           console.error("❌ Extension creation failed:", progress.error_message);
-          reject(new Error(progress.error_message || 'Extension creation failed'));
+          reject(new Error(progress.error_message ?? 'Extension creation failed'));
           return;
         }
         
@@ -600,7 +600,7 @@ export async function pollExtensionProgress(
         
       } catch (error) {
         console.error("💥 Error during progress polling:", error);
-        reject(error);
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
     };
     
@@ -647,9 +647,9 @@ export function getStoredExtensionIds(): {
   datalayer_extension_id?: string;
 } {
   return {
-    analytics_extension_id: sessionStorage.getItem('analytics_extension_id') || undefined,
-    plugins_extension_id: sessionStorage.getItem('plugins_extension_id') || undefined,
-    datalayer_extension_id: sessionStorage.getItem('datalayer_extension_id') || undefined
+    analytics_extension_id: sessionStorage.getItem('analytics_extension_id') ?? undefined,
+    plugins_extension_id: sessionStorage.getItem('plugins_extension_id') ?? undefined,
+    datalayer_extension_id: sessionStorage.getItem('datalayer_extension_id') ?? undefined
   };
 }
 

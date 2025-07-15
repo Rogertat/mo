@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { FolderOpen, Target, BarChart3, Download, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
+import { FolderOpen, Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type

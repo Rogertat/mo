@@ -1,4 +1,4 @@
-import { ApiClient, ApiResponse } from '../api-config';
+import { ApiClient } from '../api-config';
 
 export interface Goal {
   id: number;

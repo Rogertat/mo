@@ -13,11 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Save, ArrowRight, Database, Settings } from "lucide-react";
+import { ArrowRight, Database, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
 import { API_CONFIG } from "@/lib/api-config";
-import { useTips } from '@/context/tips-context'
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
