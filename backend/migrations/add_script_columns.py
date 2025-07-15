@@ -34,9 +34,9 @@ def add_script_columns():
         }
         
         # Connect to database
-        logger.info(f"Connecting to MySQL database:")
-        logger.info(f"Host: {db_config['host']}:{db_config['port']}")
-        logger.info(f"Database: {db_config['database']}")
+        logger.info("Connecting to MySQL database:")
+        logger.info("Host: %s:%s", db_config['host'], db_config['port'])
+        logger.info("Database: %s", db_config['database'])
         
         connection = pymysql.connect(**db_config)
         cursor = connection.cursor()
@@ -55,17 +55,17 @@ def add_script_columns():
         # Add columns to autotag table
         for column_name, column_type, description in autotag_columns:
             try:
-                alter_query = f"""
+                alter_query = """
                 ALTER TABLE autotag 
-                ADD COLUMN {column_name} {column_type} 
-                COMMENT '{description}'
-                """
+                ADD COLUMN %s %s 
+                COMMENT '%s'
+                """ % (column_name, column_type, description)
                 cursor.execute(alter_query)
                 connection.commit()
-                logger.info(f"Added column to autotag: {column_name}")
+                logger.info("Added column to autotag: %s", column_name)
             except pymysql.err.OperationalError as e:
                 if "Duplicate column name" in str(e):
-                    logger.warning(f"Column already exists in autotag: {column_name}")
+                    logger.warning("Column already exists in autotag: %s", column_name)
                 else:
                     raise e
         
@@ -81,17 +81,17 @@ def add_script_columns():
         # Add columns to autotag_configure table
         for column_name, column_type, description in configure_columns:
             try:
-                alter_query = f"""
+                alter_query = """
                 ALTER TABLE autotag_configure 
-                ADD COLUMN {column_name} {column_type} 
-                COMMENT '{description}'
-                """
+                ADD COLUMN %s %s 
+                COMMENT '%s'
+                """ % (column_name, column_type, description)
                 cursor.execute(alter_query)
                 connection.commit()
-                logger.info(f"Added column to autotag_configure: {column_name}")
+                logger.info("Added column to autotag_configure: %s", column_name)
             except pymysql.err.OperationalError as e:
                 if "Duplicate column name" in str(e):
-                    logger.warning(f"Column already exists in autotag_configure: {column_name}")
+                    logger.warning("Column already exists in autotag_configure: %s", column_name)
                 else:
                     raise e
         
@@ -99,7 +99,7 @@ def add_script_columns():
         return True
         
     except Exception as e:
-        logger.error(f"Error during migration: {e}")
+        logger.error("Error during migration: %s", e)
         if 'connection' in locals():
             connection.rollback()
         return False
@@ -151,13 +151,13 @@ def rollback_script_columns():
         # Remove columns from autotag table
         for column_name in autotag_columns:
             try:
-                alter_query = f"ALTER TABLE autotag DROP COLUMN {column_name}"
+                alter_query = "ALTER TABLE autotag DROP COLUMN %s" % column_name
                 cursor.execute(alter_query)
                 connection.commit()
-                logger.info(f"Removed column from autotag: {column_name}")
+                logger.info("Removed column from autotag: %s", column_name)
             except pymysql.err.OperationalError as e:
                 if "check that column/key exists" in str(e).lower():
-                    logger.warning(f"Column doesn't exist in autotag: {column_name}")
+                    logger.warning("Column doesn't exist in autotag: %s", column_name)
                 else:
                     raise e
         
@@ -173,13 +173,13 @@ def rollback_script_columns():
         # Remove columns from autotag_configure table
         for column_name in configure_columns:
             try:
-                alter_query = f"ALTER TABLE autotag_configure DROP COLUMN {column_name}"
+                alter_query = "ALTER TABLE autotag_configure DROP COLUMN %s" % column_name
                 cursor.execute(alter_query)
                 connection.commit()
-                logger.info(f"Removed column from autotag_configure: {column_name}")
+                logger.info("Removed column from autotag_configure: %s", column_name)
             except pymysql.err.OperationalError as e:
                 if "check that column/key exists" in str(e).lower():
-                    logger.warning(f"Column doesn't exist in autotag_configure: {column_name}")
+                    logger.warning("Column doesn't exist in autotag_configure: %s", column_name)
                 else:
                     raise e
         
@@ -187,7 +187,7 @@ def rollback_script_columns():
         return True
         
     except Exception as e:
-        logger.error(f"Error during rollback: {e}")
+        logger.error("Error during rollback: %s", e)
         if 'connection' in locals():
             connection.rollback()
         return False

@@ -79,7 +79,7 @@ class AsyncXrapper:
                             urls.append(full_url)
             
             except Exception as e:
-                logging.error(f"Error in extract_links: {e}")
+                logging.error("Error in extract_links: %s", e)
             
             finally:
                 await browser.close()
@@ -105,13 +105,13 @@ class AsyncDataLayerService:
         try:
             if self.log_capture:
                 self.log_capture.add_log("INFO: Analytics testing job started")
-                self.log_capture.add_log(f"INFO: Target Base URL: {website_url}/")
-                self.log_capture.add_log(f"INFO: Entry URL: {website_url}")
-                self.log_capture.add_log(f"INFO: Headless mode: {self.headless}")
-                self.log_capture.add_log(f"INFO: Platform: {platform.system()}")
-                self.log_capture.add_log(f"INFO: Script directory: {os.getcwd()}")
-                self.log_capture.add_log(f"INFO: Current directory: {os.getcwd()}")
-                self.log_capture.add_log(f"INFO: Enhanced mode: GUI={not self.headless}, Debug=True")
+                self.log_capture.add_log("INFO: Target Base URL: %s/" % website_url)
+                self.log_capture.add_log("INFO: Entry URL: %s" % website_url)
+                self.log_capture.add_log("INFO: Headless mode: %s" % self.headless)
+                self.log_capture.add_log("INFO: Platform: %s" % platform.system())
+                self.log_capture.add_log("INFO: Script directory: %s" % os.getcwd())
+                self.log_capture.add_log("INFO: Current directory: %s" % os.getcwd())
+                self.log_capture.add_log("INFO: Enhanced mode: GUI=%s, Debug=True" % (not self.headless))
                 
                 self.log_capture.add_log("INFO: Checking required dependencies...")
                 self.log_capture.add_log("INFO: ✅ Playwright available")
@@ -135,12 +135,12 @@ class AsyncDataLayerService:
                 self.log_capture.add_log("INFO: ✅ Playwright initialization successful")
                 self.log_capture.add_log("INFO: Starting data collection process...")
                 self.log_capture.add_log("INFO: Initializing URL extraction...")
-                self.log_capture.add_log(f"INFO: Found {total_url} URLs to test: {url_list}")
+                self.log_capture.add_log("INFO: Found %s URLs to test: %s" % (total_url, url_list))
             
             for url in url_list:
                 countt = countt + 1
                 if self.log_capture:
-                    self.log_capture.add_log(f"INFO: Testing page {countt}/{total_url}: {url}")
+                    self.log_capture.add_log("INFO: Testing page %s/%s: %s" % (countt, total_url, url))
                 self.url_url = url
                 
                 async with async_playwright() as p:
@@ -154,7 +154,7 @@ class AsyncDataLayerService:
                     try:
                         if self.log_capture:
                             self.log_capture.add_log("INFO: 🔧 Injecting validation fixes...")
-                            self.log_capture.add_log(f"INFO: Loading page: {url}")
+                            self.log_capture.add_log("INFO: Loading page: %s" % url)
                         
                         await page.goto(url)
                         await page.wait_for_load_state("load")
@@ -164,7 +164,7 @@ class AsyncDataLayerService:
                         timestamp = datetime.now().strftime("%H%M%S")
                         
                         if self.log_capture:
-                            self.log_capture.add_log(f"INFO: 📸 Screenshot saved: /tmp/screenshot_{screenshot_id}_initial_load_{countt}_{timestamp}.png")
+                            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_initial_load_%s_%s.png" % (screenshot_id, countt, timestamp))
                             self.log_capture.add_log("INFO: ⏳ Waiting for analytics initialization...")
                             self.log_capture.add_log("INFO: ✅ Analytics objects detected")
                         
@@ -180,10 +180,10 @@ class AsyncDataLayerService:
                         
                         if input_count >= 2:
                             if self.log_capture:
-                                self.log_capture.add_log(f"INFO: Testing {input_count} form inputs")
+                                self.log_capture.add_log("INFO: Testing %s form inputs" % input_count)
                             await self._form_validation(page, input_count, context)
                             if self.log_capture:
-                                self.log_capture.add_log(f"INFO: 📸 Screenshot saved: /tmp/screenshot_{screenshot_id}_form_filled_{countt}_{timestamp}.png")
+                                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_form_filled_%s_%s.png" % (screenshot_id, countt, timestamp))
                             data = {"url": url, "formtype": {"Form": "Yes"}}
                             self.console.append(data)
                         else:
@@ -194,10 +194,10 @@ class AsyncDataLayerService:
                         button_count = await page.locator("button,a").count()
                         if button_count != 0:
                             if self.log_capture:
-                                self.log_capture.add_log(f"INFO: Testing {button_count} button interactions")
+                                self.log_capture.add_log("INFO: Testing %s button interactions" % button_count)
                             await self._interaction(page, button_count, context)
                             if self.log_capture:
-                                self.log_capture.add_log(f"INFO: 📸 Screenshot saved: /tmp/screenshot_{screenshot_id}_buttons_clicked_{countt}_{timestamp}.png")
+                                self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_buttons_clicked_%s_%s.png" % (screenshot_id, countt, timestamp))
                         
                         # Get adobe data layer
                         demo = await page.evaluate("() => window.adobeDataLayer || null")
@@ -208,8 +208,8 @@ class AsyncDataLayerService:
                         self.console.append(data)
                         
                         if self.log_capture:
-                            self.log_capture.add_log(f"INFO: 📸 Screenshot saved: /tmp/screenshot_{screenshot_id}_final_state_{countt}_{timestamp}.png")
-                            self.log_capture.add_log(f"INFO: ✅ Completed testing page {countt}/{total_url}")
+                            self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_final_state_%s_%s.png" % (screenshot_id, countt, timestamp))
+                            self.log_capture.add_log("INFO: ✅ Completed testing page %s/%s" % (countt, total_url))
                         
                     finally:
                         await browser.close()
@@ -221,7 +221,7 @@ class AsyncDataLayerService:
             final_output = self._process_console_data()
             
             if self.log_capture:
-                self.log_capture.add_log(f"INFO: ✅ Data collection completed. Found {total_url} pages")
+                self.log_capture.add_log("INFO: ✅ Data collection completed. Found %s pages" % total_url)
                 self.log_capture.add_log("INFO: Starting data validation against expected configuration...")
             
             print(total_url)
@@ -231,7 +231,7 @@ class AsyncDataLayerService:
             return total_url, countt, final_output
             
         except Exception as e:
-            logging.error(f"Error in data layer extraction: {e}")
+            logging.error("Error in data layer extraction: %s", e)
             raise
 
     async def _interaction_click(self, interaction_element, context):
@@ -245,14 +245,14 @@ class AsyncDataLayerService:
             await interaction_element.wait_for(state="visible", timeout=5000)
             await asyncio.sleep(1)
         except Exception as scroll_err:
-            print(f"[Scroll Error] Couldn't scroll to element: {scroll_err}")
+            print("[Scroll Error] Couldn't scroll to element: %s" % scroll_err)
             return []
 
         try:
             async with context.expect_page(timeout=10000) as new_tab_info:
                 await interaction_element.click(modifiers=["Control"], timeout=10000, force=True)
         except Exception as click_err:
-            print(f"[Click Error] Element not clickable: {click_err}")
+            print("[Click Error] Element not clickable: %s" % click_err)
             return []
 
         try:
@@ -265,14 +265,14 @@ class AsyncDataLayerService:
             try:
                 adobe_data_layer = await new_tab.evaluate("() => window.adobeDataLayer || []")
             except Exception as eval_err:
-                print(f"[Eval Error] Failed to get adobeDataLayer from {page_url}: {eval_err}")
+                print("[Eval Error] Failed to get adobeDataLayer from %s: %s" % (page_url, eval_err))
                 adobe_data_layer = []
 
             await new_tab.close()
             return adobe_data_layer
 
         except Exception as tab_err:
-            print(f"[Tab Error] Failed to load new tab: {tab_err}")
+            print("[Tab Error] Failed to load new tab: %s" % tab_err)
             return []
 
     async def _interaction(self, page, button_count, context):
@@ -302,7 +302,7 @@ class AsyncDataLayerService:
                                     print(data)
                                     self.console.append(data)
             except Exception as e:
-                logging.warning(f"Error in interaction element {i}: {e}")
+                logging.warning("Error in interaction element %s: %s", i, e)
                 continue
 
     def _log_adobe_request(self, request):
@@ -447,24 +447,24 @@ class ExactValidationService:
                 row = cursor.fetchone()
 
                 if row is None:
-                    print(f"ERROR: No project found with ID: {project_id}")
+                    print("ERROR: No project found with ID: %s" % project_id)
                     connection.close()
                     # Return default validation results instead of raising error
                     return self._generate_default_summary(total_pages, scanned_pages)
 
-                print(f"SUCCESS: Project found. Row length: {len(row)}")
+                print("SUCCESS: Project found. Row length: %s" % len(row))
                 
                 # Check if columns 16 and 17 exist and have data
                 res_output = row[16] if len(row) > 16 and row[16] else '{"events": []}'
                 res_output1 = row[17] if len(row) > 17 and row[17] else '{"goals": []}'
                 
-                print(f"INFO: Column 16 (res_output): {res_output}")
-                print(f"INFO: Column 17 (res_output1): {res_output1}")
+                print("INFO: Column 16 (res_output): %s" % res_output)
+                print("INFO: Column 17 (res_output1): %s" % res_output1)
 
                 connection.close()
 
             except Exception as db_error:
-                print(f"DATABASE ERROR: {str(db_error)}")
+                print("DATABASE ERROR: %s" % str(db_error))
                 # Return default validation results instead of failing
                 return self._generate_default_summary(total_pages, scanned_pages)
 
@@ -477,14 +477,14 @@ class ExactValidationService:
                 excel_layer = excel_layers.get("goals", [])
 
             except json.JSONDecodeError as json_error:
-                print(f"JSON PARSE ERROR: {str(json_error)}")
+                print("JSON PARSE ERROR: %s" % str(json_error))
                 # Return default validation results
                 return self._generate_default_summary(total_pages, scanned_pages)
 
             try:
                 # Parse web data with error handling
                 web_data_layers = json.loads(web_data.replace("'", '"'))
-                print(f"SUCCESS: Successfully parsed web_data_layers with {len(web_data_layers)} URLs")
+                print("SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
 
                 # Run validation logic only if we have data
                 if data_layer and excel_layer and web_data_layers:
@@ -493,7 +493,7 @@ class ExactValidationService:
                     print("WARNING: Missing validation data, skipping validation")
 
             except json.JSONDecodeError as web_data_error:
-                print(f"WEB DATA PARSE ERROR: {str(web_data_error)}")
+                print("WEB DATA PARSE ERROR: %s" % str(web_data_error))
                 # Continue with empty validation
 
             if self.log_capture:
@@ -501,7 +501,7 @@ class ExactValidationService:
                 
                 # Count pages with errors for final log
                 failed_count = len(set(item['url'] for item in self.negative_log)) if self.negative_log else 0
-                self.log_capture.add_log(f"INFO: Validation completed: {total_pages} pages tested, {failed_count} pages with errors")
+                self.log_capture.add_log("INFO: Validation completed: %s pages tested, %s pages with errors" % (total_pages, failed_count))
                 self.log_capture.add_log("SUCCESS: Analytics testing job completed successfully!")
 
             # Generate summary
@@ -509,8 +509,8 @@ class ExactValidationService:
             return results
 
         except Exception as e:
-            print(f"VALIDATION ERROR: {str(e)}")
-            logging.error(f"Error in validation: {e}")
+            print("VALIDATION ERROR: %s" % str(e))
+            logging.error("Error in validation: %s", e)
             # Return default validation results instead of raising error
             return self._generate_default_summary(total_pages, scanned_pages)
 
@@ -537,16 +537,16 @@ class ExactValidationService:
                                                             if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                                                 pass
                                                             else:
-                                                                data = {"url": key, "issue": f"Event name is missing for {console_data_value['event']}"}
+                                                                data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
                                                                 self.negative_log.append(data)
                                                 else:
-                                                    data = {"url": key, "issue": f"Dimension values is missing for {console_data_value['event']}"}
+                                                    data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
                                                     self.negative_log.append(data)
                                             else:
-                                                data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer for {xdr_data_vaue['event']}"}
+                                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for %s" % xdr_data_vaue['event']}
                                                 self.negative_log.append(data)
                                         else:
-                                            data = {"url": key, "issue": f"Dimension is missing from the Datalayer Since dimension is in the Website for {xdr_data_vaue['event']}"}
+                                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website for %s" % xdr_data_vaue['event']}
                                             self.negative_log.append(data)
                             else:
                                 data = {"url": key, "issue": "Formload is missing since it is form page"}
@@ -570,16 +570,16 @@ class ExactValidationService:
                                                             if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                                                 pass
                                                             else:
-                                                                data = {"url": key, "issue": f"Event name is missing for {console_data_value['event']}"}
+                                                                data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
                                                                 self.negative_log.append(data)
                                                 else:
-                                                    data = {"url": key, "issue": f"Dimension values is missing for {console_data_value['event']}"}
+                                                    data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
                                                     self.negative_log.append(data)
                                             else:
-                                                data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer {xdr_data_vaue['event']}"}
+                                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % xdr_data_vaue['event']}
                                                 self.negative_log.append(data)
                                         else:
-                                            data = {"url": key, "issue": f"Dimension is missing from the Datalayer Since dimension is in the Website {xdr_data_vaue['event']}"}
+                                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % xdr_data_vaue['event']}
                                             self.negative_log.append(data)
                             else:
                                 data = {"url": key, "issue": "FormStart is missing since it is form page"}
@@ -602,19 +602,19 @@ class ExactValidationService:
                                                     if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                                         pass
                                                     else:
-                                                        data = {"url": key, "issue": f"Event name is missing for CTA:{str(internal_click)}"}
+                                                        data = {"url": key, "issue": "Event name is missing for CTA:%s" % str(internal_click)}
                                                         self.negative_log.append(data)
                                         else:
-                                            data = {"url": key, "issue": f"Dimension values is missing for {str(internal_click)}"}
+                                            data = {"url": key, "issue": "Dimension values is missing for %s" % str(internal_click)}
                                             self.negative_log.append(data)
                                     else:
-                                        data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer {str(internal_click)}"}
+                                        data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % str(internal_click)}
                                         self.negative_log.append(data)
                                 else:
-                                    data = {"url": key, "issue": f"Dimension is missing from the Datalayer Since dimension is in the Website {str(internal_click)}"}
+                                    data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % str(internal_click)}
                                     self.negative_log.append(data)
                 else:
-                    data={"url":key,"issue":f"Internal campaign clicks is missing in the datalayer"}
+                    data={"url":key,"issue": "Internal campaign clicks is missing in the datalayer"}
                     self.negative_log.append(data)
             # No interaction clicks validation
             if "no_interaction_clicks" in str(value):
@@ -632,11 +632,11 @@ class ExactValidationService:
                         seen.add(identifier)
                         unique_href.append(item)
 
-                link_descriptions = [f'{x["text"]} ({x["href"]})' for x in unique_href]
+                link_descriptions = ['%s (%s)' % (x["text"], x["href"]) for x in unique_href]
 
                 data = {
                     "url": key,
-                    "issue": f"No Button interaction for these links: {link_descriptions} from the URL"
+                    "issue": "No Button interaction for these links: %s from the URL" % link_descriptions
                 }
                 self.negative_log.append(data)
 
@@ -656,16 +656,16 @@ class ExactValidationService:
                                                         if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                                             pass
                                                         else:
-                                                            data = {"url": key, "issue": f"Event name is missing for {console_data_value['event']}"}
+                                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
                                                             self.negative_log.append(data)
                                             else:
-                                                data = {"url": key, "issue": f"Dimension values is missing for {console_data_value['pageInfo']}"}
+                                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
                                                 self.negative_log.append(data)
                                         else:
-                                            data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer {console_data_value['pageInfo']}"}
+                                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
                                             self.negative_log.append(data)
                                     else:
-                                        data = {"url": key, "issue": f"Dimension is missing from the Datalayer Since dimension is in the Website {console_data_value['pageInfo']}"}
+                                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
                                         self.negative_log.append(data)
                         else:
                             data = {"url": key, "issue": "PageLoad is missing in the Url"}
@@ -710,7 +710,7 @@ class ExactValidationService:
     def _generate_exact_summary(self, total_pages: int, scanned_pages: int):
         """Generate exact summary like original"""
         
-        print(f"SUCCESS: Validation completed. Found {len(self.negative_log)} issues")
+        print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
 
         if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
@@ -775,7 +775,7 @@ logger = logging.getLogger(__name__)
 # Add custom handler to capture logs
 class CustomLogHandler(logging.Handler):
     def emit(self, record):
-        log_capture.add_log(f"{record.levelname}: {record.getMessage()}")
+        log_capture.add_log("%s: %s" % (record.levelname, record.getMessage()))
 
 custom_handler = CustomLogHandler()
 logger.addHandler(custom_handler)
