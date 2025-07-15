@@ -153,7 +153,7 @@ export async function createAnalyticsPluginsExtension(propertyId: string): Promi
         attributes: {
           delegate_descriptor_id: "common-analytics-plugins::extensionConfiguration::config",
           revision: false,
-          settings: "{\"ns\":{\"id\":\"ns\",\"obj\":\"window\",\"desc\":\"The Numbers Suite is a series of plugins that allow for...\<ol\>\<li\>zeroPad - a number of zeroes to the beginning of a number\</li\>\<li\>randomNumber - generate a random number with a specific number of digits\</li\>\<li\>twoDecimals - round a number to the closest hundreth (for currency)\</li\>\</ol\>\<p\>This plugin suite is depricated.\</p\>\",\"name\":\"Numbers Suite\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html\",\"version\":\"1.0\",\"depricated\":true},\"pt\":{\"id\":\"pt\",\"obj\":\"tracker\",\"desc\":\"Executes a function on a list of Adobe Analytics variables.\",\"name\":\"pt\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html\",\"version\":\"3.0\",\"depricated\":false}}"
+          settings: "{\"ns\":{\"id\":\"ns\",\"obj\":\"window\",\"desc\":\"The Numbers Suite is a series of plugins that allow for...<ol><li>zeroPad - a number of zeroes to the beginning of a number</li><li>randomNumber - generate a random number with a specific number of digits</li><li>twoDecimals - round a number to the closest hundreth (for currency)</li></ol><p>This plugin suite is depricated.</p>\",\"name\":\"Numbers Suite\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html\",\"version\":\"1.0\",\"depricated\":true},\"pt\":{\"id\":\"pt\",\"obj\":\"tracker\",\"desc\":\"Executes a function on a list of Adobe Analytics variables.\",\"name\":\"pt\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html\",\"version\":\"3.0\",\"depricated\":false}}"
         },
         relationships: {
           extension_package: {
@@ -634,7 +634,7 @@ export async function createExtensionsWithProgress(
     
   } catch (error) {
     console.error("💥 Extension workflow failed:", error);
-    throw error;
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 
