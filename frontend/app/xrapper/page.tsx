@@ -3,7 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
+// import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
 import { useEffect, useState, useMemo } from "react"
@@ -78,11 +78,11 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800"
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800"
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800"
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800"
     default:
       return "bg-gray-100 text-gray-800"
@@ -163,7 +163,7 @@ export default function XrapperPage() {
       
       // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
       const xrapperEligibleProjects = fetchedProjects.filter(project => {
-        const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+        const isEligible = project.stage === "Deploy" || project.stage === "Complete";
         console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
         return isEligible;
       });
@@ -213,7 +213,7 @@ export default function XrapperPage() {
           
           // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
           const xrapperEligibleProjects = fetchedProjects.filter(project => {
-            const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
+            const isEligible = project.stage === "Deploy" || project.stage === "Complete";
             console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
             return isEligible;
           });
@@ -341,13 +341,13 @@ export default function XrapperPage() {
       <div className="space-y-1">
         <div className="flex items-center space-x-4">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+            <h2 className="text-3xl font-bold tracking-tight">Validate Dashboard</h2>
           </div>
           {pythonServiceConnected !== null && (
             <div className="flex items-center space-x-2">
               <div className={`w-2 h-2 rounded-full ${pythonServiceConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
               <span className="text-sm text-muted-foreground">
-                Python Service: {pythonServiceConnected ? 'Connected' : 'Disconnected'}
+                Validation: {pythonServiceConnected ? 'Activated' : 'Deactivated'}
               </span>
             </div>
           )}
@@ -741,7 +741,7 @@ export default function XrapperPage() {
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Validation Projects</h3>
+            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">
@@ -869,7 +869,7 @@ export default function XrapperPage() {
                 <TableHead>Platform</TableHead>
                 <TableHead>Industry</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Progress</TableHead>
+                {/* <TableHead>Progress</TableHead> */}
                 <TableHead>Created Date</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
@@ -884,12 +884,12 @@ export default function XrapperPage() {
                   <TableCell>
                     <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
                   </TableCell>
-                  <TableCell>
+                  {/* <TableCell>
                     <div className="flex items-center gap-2">
                       <Progress value={project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25} className="w-16" />
                       <span className="text-xs text-muted-foreground">{project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25}%</span>
                     </div>
-                  </TableCell>
+                  </TableCell> */}
                   <TableCell>{project.createdDate}</TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-2">

@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tag, Target } from "lucide-react";
+import { Tag, Target, Trash2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { CreateProjectForm } from "@/components/create-project-form";
 import { useEffect, useState } from "react";
 import {
@@ -20,8 +31,10 @@ import {
   type ProjectStatus,
   getDashboardCounts,
 } from "@/app/actions";
+import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { TipCard } from "@/components/ui/tip-card";
+import { useToast } from "@/hooks/use-toast";
 import { BentoGrid, BentoGridItem } from "@/components/ui/bento-grid";
 import { WelcomeCard } from "@/components/welcome-card";
 import { RecentProjectsSummary } from "@/components/recent-projects-summary";
@@ -103,6 +116,8 @@ export default function Dashboard() {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
 
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
 
@@ -180,6 +195,51 @@ export default function Dashboard() {
   };
 
   const { enableTips } = useTips();
+  const { toast } = useToast();
+
+  const handleDeleteProject = (id: number) => {
+    setProjectToDelete(id);
+    setShowDeleteConfirmation(true);
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete) return;
+
+    try {
+      await ProjectsApi.deleteProject(projectToDelete);
+      
+      // Update local state to remove the deleted project
+      setProjects(prev => prev.filter(p => p.id !== projectToDelete));
+      
+      // Update dashboard counts immediately
+      setDashboardCounts(prev => ({
+        ...prev,
+        total_projects: Math.max(0, prev.total_projects - 1)
+      }));
+      
+      // Close all dialogs
+      setShowDeleteConfirmation(false);
+      setIsDetailsModalOpen(false);
+      setProjectToDelete(null);
+      setSelectedProject(null);
+      
+      // Show success toast
+      toast({
+        title: "Project Deleted",
+        description: "The project has been successfully deleted.",
+        variant: "default",
+      });
+      
+    } catch (error) {
+      console.error("Failed to delete project:", error);
+      toast({
+        title: "Error",
+        description: "Failed to delete the project. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+  
 
   const handleGetStarted = () => {
     setIsWelcomeModalOpen(false);
@@ -281,137 +341,164 @@ export default function Dashboard() {
 
       {/* Project Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
-        <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
-            <DialogDescription>
-              Detailed information and actions for this project.
-            </DialogDescription>
-          </DialogHeader>
-          {loadingDetails ? (
-            <div className="flex items-center justify-center h-48">
-              <p>Loading project details...</p>
+  <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+    <DialogHeader>
+      <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
+      <DialogDescription>
+        Detailed information and actions for this project.
+      </DialogDescription>
+    </DialogHeader>
+
+    {loadingDetails ? (
+      <div className="flex items-center justify-center h-48">
+        <p>Loading project details...</p>
+      </div>
+    ) : detailsError ? (
+      <div className="flex items-center justify-center h-48">
+        <p className="text-red-500">{detailsError}</p>
+      </div>
+    ) : selectedProject ? (
+      <div className="space-y-6 py-4">
+        {/* Project Details */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Project Details</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <p className="text-sm text-muted-foreground">Project Name</p>
+              <p className="font-medium">{selectedProject.name}</p>
             </div>
-          ) : detailsError ? (
-            <div className="flex items-center justify-center h-48">
-              <p className="text-red-500">{detailsError}</p>
+            <div>
+              <p className="text-sm text-muted-foreground">Analytics Tool</p>
+              <p className="font-medium">{selectedProject.analyticsTool}</p>
             </div>
-          ) : selectedProject ? (
-            <div className="space-y-6 py-4">
-              {/* Project Details */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Project Details</CardTitle>
-                </CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Project Name</p>
-                    <p className="font-medium">{selectedProject.name}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
-                    <p className="font-medium">{selectedProject.analyticsTool}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Platform</p>
-                    <p className="font-medium">{selectedProject.platform}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Industry</p>
-                    <p className="font-medium">{selectedProject.industry || "N/A"}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Stage</p>
-                    <Badge className={getStageColor(selectedProject.stage)}>
-                      {selectedProject.stage}
-                    </Badge>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Status</p>
-                    <Badge className={getStatusColor(selectedProject.status)}>
-                      {selectedProject.status}
-                    </Badge>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Created Date</p>
-                    <p className="font-medium">{selectedProject.createdDate}</p>
-                  </div>
-                  {selectedProject.domain && (
+            <div>
+              <p className="text-sm text-muted-foreground">Platform</p>
+              <p className="font-medium">{selectedProject.platform}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Industry</p>
+              <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Stage</p>
+              <Badge className={getStageColor(selectedProject.stage)}>
+                {selectedProject.stage}
+              </Badge>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Status</p>
+              <Badge className={getStatusColor(selectedProject.status)}>
+                {selectedProject.status}
+              </Badge>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Created Date</p>
+              <p className="font-medium">{selectedProject.createdDate}</p>
+            </div>
+            {selectedProject.domain && (
+              <div>
+                <p className="text-sm text-muted-foreground">Domain</p>
+                <p className="font-medium">{selectedProject.domain}</p>
+              </div>
+            )}
+            {selectedProject.description && (
+              <div className="md:col-span-2 lg:col-span-3">
+                <p className="text-sm text-muted-foreground">Description</p>
+                <p className="font-medium">{selectedProject.description}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Goal Definition */}
+        {selectedProject.goals && selectedProject.goals.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Goal Definition</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {selectedProject.goals.map((goal, index) => (
+                <div key={index} className="border-b pb-4 last:border-b-0 last:pb-0">
+                  <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <p className="text-sm text-muted-foreground">Domain</p>
-                      <p className="font-medium">{selectedProject.domain}</p>
+                      <p className="text-sm text-muted-foreground">KPI Category</p>
+                      <p className="font-medium">{goal.kpiCategory}</p>
                     </div>
-                  )}
-                  {selectedProject.description && (
-                    <div className="md:col-span-2 lg:col-span-3">
-                      <p className="text-sm text-muted-foreground">Description</p>
-                      <p className="font-medium">{selectedProject.description}</p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* Goal Definition */}
-              {selectedProject.goals && selectedProject.goals.length > 0 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Goal Definition</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {selectedProject.goals.map((goal, index) => (
-                      <div
-                        key={index}
-                        className="border-b pb-4 last:border-b-0 last:pb-0"
-                      >
-                        <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <p className="text-sm text-muted-foreground">KPI Category</p>
-                            <p className="font-medium">{goal.kpiCategory}</p>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">KPIs</p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.kpis.map((kpi) => (
-                                <Badge key={kpi} variant="outline">
-                                  {kpi}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">Metrics</p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.metrics.map((metric) => (
-                                <Badge key={metric} variant="outline">
-                                  {metric}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">Dimensions</p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.dimensions.map((dimension) => (
-                                <Badge key={dimension} variant="outline">
-                                  {dimension}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">KPIs</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.kpis.map((kpi) => (
+                          <Badge key={kpi} variant="outline">
+                            {kpi}
+                          </Badge>
+                        ))}
                       </div>
-                    ))}
-                  </CardContent>
-                </Card>
-              )}
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Metrics</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.metrics.map((metric) => (
+                          <Badge key={metric} variant="outline">
+                            {metric}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Dimensions</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.dimensions.map((dimension) => (
+                          <Badge key={dimension} variant="outline">
+                            {dimension}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
+        {/* Delete Button */}
+        <div className="flex justify-end gap-4">
+          <Button
+            variant="destructive"
+            onClick={() => handleDeleteProject(selectedProject.id)}
+          >
+            Delete Project
+          </Button>
+        </div>
+      </div>
+    ) : null}
+  </DialogContent>
+</Dialog>
 
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
-
+{/* Delete Confirmation Dialog */}
+<AlertDialog open={showDeleteConfirmation} onOpenChange={setShowDeleteConfirmation}>
+  <AlertDialogContent>
+    <AlertDialogHeader>
+      <AlertDialogTitle>Delete</AlertDialogTitle>
+      <AlertDialogDescription>
+        Are you sure you want to delete this project? This action cannot be undone and will permanently remove all project data, goals, and configurations.
+      </AlertDialogDescription>
+    </AlertDialogHeader>
+    <AlertDialogFooter>
+      <AlertDialogCancel>Cancel</AlertDialogCancel>
+      <AlertDialogAction
+        onClick={confirmDeleteProject}
+        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+      >
+        <Trash2 className="mr-2 h-4 w-4" />
+        Delete
+      </AlertDialogAction>
+    </AlertDialogFooter>
+  </AlertDialogContent>
+</AlertDialog>
 
     </div>
   );
