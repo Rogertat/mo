@@ -1916,11 +1916,6 @@ async def startup_event():
     logger.info("  POST /preview-implementation - Preview implementation")
     logger.info("  GET /docs - API documentation")
 
-# @app.on_event("shutdown")
-# async def shutdown_event():
-#     """Shutdown event handler"""
-#     logger.info("Adobe Launch Autotag Implementation Service shutting down")
-
 # ===========================
 # EXCEPTION HANDLERS
 # ===========================

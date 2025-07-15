@@ -423,11 +423,6 @@ def main():
     # Run examples
     try:
         example_1_explore_templates()
-        # example_2_single_data_element_autotag()
-        # example_3_single_data_element_dynamic()
-        # example_4_adobe_format()
-        # example_5_bulk_creation()
-        # example_6_template_based_creation()
         
         print("\n" + "=" * 60)
         print("🎉 Examples completed!")
