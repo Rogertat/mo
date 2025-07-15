@@ -14,7 +14,11 @@ interface ProgressContextType {
 
 const ProgressContext = createContext<ProgressContextType | undefined>(undefined)
 
-export function ProgressProvider({ children }: { children: ReactNode }) {
+interface ProgressProviderProps {
+  readonly children: ReactNode;
+}
+
+export function ProgressProvider({ children }: ProgressProviderProps) {
   const [currentMainStep, setCurrentMainStep] = useState<MainStepKey>(null)
   const [currentSubStep, setCurrentSubStep] = useState<SubStepKey>(null)
 

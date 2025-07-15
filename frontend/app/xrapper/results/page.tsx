@@ -12,7 +12,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 export default function XrapperResultsPage() {
   const router = useRouter()
   const [logs, setLogs] = useState<string[]>([])
-  const [results, setResults] = useState<any | null>(null)
+  const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(true)
   const [showCTAs, setShowCTAs] = useState(false)
   const [projectName, setProjectName] = useState<string>("")
@@ -125,7 +125,6 @@ export default function XrapperResultsPage() {
         logLines.some(line => /Data collection completed|Validator created|Processing collected data/i.test(line))
       
       if (completionLine || timeBasedCompletion) {
-        console.log('🎉 Validation detected as completed:', completionLine || 'Time-based completion with substantial logs')
         setValidationCompleted(true)
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)

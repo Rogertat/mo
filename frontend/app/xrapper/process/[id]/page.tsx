@@ -26,7 +26,7 @@ export default function XrapperProcessPage() {
   const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
   const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
-  const [results, setResults] = useState<any | null>(null)
+  const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(false)
   const [showCTAs, setShowCTAs] = useState(false)
   const [liveViewCountdown, setLiveViewCountdown] = useState(0)

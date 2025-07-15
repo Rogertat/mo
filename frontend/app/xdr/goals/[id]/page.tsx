@@ -14,7 +14,6 @@ import {
   ArrowLeft,
   Download,
   Target,
-  Plus,
   Trash2,
   Edit,
   Loader2,
@@ -44,14 +43,12 @@ import {
   getKpiRelationships,
   saveProjectCompleteDetailsAction,
   getProjectCompleteDetailsAction,
-  checkProjectHasDetails,
   getEvents,
   getEVars,
   resetProjectAction,
   updateProjectStatus,
 } from "@/app/actions";
 import {
-  KpiApi,
   type Dimension,
   type Goal,
   type Kpi,
@@ -87,9 +84,6 @@ import {
   Paragraph,
   HeadingLevel,
   Table,
-  TableCell,
-  TableRow,
-  WidthType,
   TextRun,
   AlignmentType,
 } from "docx";
@@ -105,7 +99,6 @@ import {
   CommandInput,
   CommandItem,
 } from "@/components/ui/command";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
@@ -2716,7 +2709,7 @@ function EditItemModal({
             ...listItem,
             events: listItem.events.map((e: any) =>
               e.id === newValue
-                ? { ...e, id: previousItem?.id, name: previousItem?.name || "" }
+                ? { ...e, id: previousItem?.id, name: previousItem?.name ?? "" }
                 : e
             ),
           };
@@ -2743,7 +2736,7 @@ function EditItemModal({
             ...listItem,
             events: listItem.events.map((e: any) =>
               e.id === newValue
-                ? { ...e, id: previousItem?.id, name: previousItem?.name || "" }
+                ? { ...e, id: previousItem?.id, name: previousItem?.name ?? "" }
                 : e
             ),
           };
@@ -2875,7 +2868,7 @@ function EditItemModal({
             ...listItem,
             evars: listItem.evars.map((e: any) =>
               e.id === newValue
-                ? { ...e, id: previousItem?.id, name: previousItem?.name || "" }
+                ? { ...e, id: previousItem?.id, name: previousItem?.name ?? "" }
                 : e
             ),
           };

@@ -9,7 +9,7 @@ import { GlobalStatusBar } from "@/components/global-status-bar"
 
 
 interface ClientLayoutProps {
-  children: React.ReactNode
+  readonly children: React.ReactNode
 }
 
 export default function ClientLayout({ children }: ClientLayoutProps) {
