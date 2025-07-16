@@ -112,36 +112,56 @@ export function AutoTagConfigureForm({
 
   // Tips are now managed by the TipsProvider
 
+  // Helper function to parse schema details safely
+  const parseSchemaDetails = (schemaDetailsString: string) => {
+    try {
+      return JSON.parse(schemaDetailsString || '{}');
+    } catch (error) {
+      console.warn('Failed to parse schema details:', error);
+      return {};
+    }
+  };
+
+  // Helper function to set form state from schema details
+  const setFormStateFromSchema = (schemaDetails: any) => {
+    setClientId(schemaDetails.client_id || '');
+    setClientSecret(schemaDetails.client_secret || '');
+    setScope(schemaDetails.scope || defaultScope);
+    setOrganizationId(schemaDetails.organization_id || '');
+    setCompanyId(schemaDetails.company_id || '');
+  };
+
+  // Helper function to store schema details in session storage
+  const storeSchemaInSession = (schemaDetails: any) => {
+    sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
+    sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
+    sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
+    sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
+    sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
+  };
+
+  // Helper function to load configuration data
+  const loadExistingConfiguration = async () => {
+    const existingConfig = await getAutotagByProject(projectId);
+    
+    if (!existingConfig?.configurations?.[0]) {
+      return;
+    }
+
+    const latestConfig = existingConfig.configurations[0];
+    const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
+    
+    setFormStateFromSchema(schemaDetails);
+    storeSchemaInSession(schemaDetails);
+  };
+
   // Initialize form and clean up old data
   useEffect(() => {
     const initializeForm = async () => {
       try {
         setLoading(true);
-        
-        // Clean up old data and prepare for new project
         await prepareNewAutotagProject(projectId);
-        
-        // Load any existing configuration
-        const existingConfig = await getAutotagByProject(projectId);
-        if (existingConfig) {
-          // Load the most recent configuration if it exists
-          const latestConfig = existingConfig.configurations[0];
-          if (latestConfig) {
-            const schemaDetails = JSON.parse(latestConfig.auto_tag_schema_details || '{}');
-            setClientId(schemaDetails.client_id || '');
-            setClientSecret(schemaDetails.client_secret || '');
-            setScope(schemaDetails.scope || defaultScope);
-            setOrganizationId(schemaDetails.organization_id || '');
-            setCompanyId(schemaDetails.company_id || '');
-            
-            // Store loaded data in session
-            sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
-            sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
-            sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
-            sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
-            sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
-          }
-        }
+        await loadExistingConfiguration();
       } catch (error) {
         console.error('Error initializing form:', error);
         toast({
@@ -280,7 +300,7 @@ export function AutoTagConfigureForm({
       try {
         const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 100 });
         if (!statusResult.success) {
-          console.warn("⚠️ Project status update failed:", statusResult.message);
+          console.warn("⚠️ Project status update failed:", 'message' in statusResult ? statusResult.message : 'Unknown error');
         }
       } catch (statusError) {
         console.warn("⚠️ Project status update failed:", statusError);

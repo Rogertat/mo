@@ -559,86 +559,79 @@ export async function updateProjectTagConfig(projectId: number, formData: FormDa
   }
 }
 
+// Helper function to broadcast project status updates
+function broadcastStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+  if (typeof window === 'undefined') return;
+  
+  try {
+    const channel = new BroadcastChannel('project-updates');
+    channel.postMessage({
+      type: 'PROJECT_STATUS_UPDATED',
+      projectId,
+      statusUpdate,
+      timestamp: new Date().toISOString()
+    });
+    channel.close();
+  } catch (broadcastError) {
+    console.warn('⚠️ Failed to broadcast status update:', broadcastError);
+  }
+}
+
+// Helper function to handle fallback API call
+async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+  console.log('🔄 Trying fallback direct fetch...');
+  const { API_CONFIG } = await import('@/lib/api-config');
+  
+  const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(statusUpdate),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
+  }
+
+  const result = await response.json();
+  console.log('✅ Fallback status update successful:', result);
+  
+  broadcastStatusUpdate(projectId, statusUpdate);
+  return { success: true, data: result };
+}
+
+// Helper function to handle error formatting
+function formatErrorResponse(error: unknown): { success: false; message: string } {
+  if (error instanceof Error) {
+    return { success: false, message: error.message };
+  } else if (typeof error === 'object' && error !== null && 'message' in error) {
+    return { success: false, message: String(error.message) };
+  } else {
+    return { success: false, message: 'Failed to update project status' };
+  }
+}
+
 export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
   try {
     console.log(`🔄 Updating project ${projectId} status:`, statusUpdate);
     
-    // Use the API client with proper base URL
     const { ApiClient } = await import('@/lib/api-config');
-    
     const result = await ApiClient.put(`/projects/${projectId}/status`, statusUpdate);
     
     console.log('✅ Status update successful:', result);
-    
-    // Broadcast the status update to other components
-    if (typeof window !== 'undefined') {
-      try {
-        const channel = new BroadcastChannel('project-updates');
-        channel.postMessage({
-          type: 'PROJECT_STATUS_UPDATED',
-          projectId,
-          statusUpdate,
-          timestamp: new Date().toISOString()
-        });
-        channel.close();
-      } catch (broadcastError) {
-        console.warn('⚠️ Failed to broadcast status update:', broadcastError);
-        // Don't fail the entire operation if broadcast fails
-      }
-    }
+    broadcastStatusUpdate(projectId, statusUpdate);
     
     return { success: true, data: result };
   } catch (error) {
     console.error('❌ Error updating project status:', error);
     
-    // Try fallback with direct fetch if API client fails
     try {
-      console.log('🔄 Trying fallback direct fetch...');
-      const { API_CONFIG } = await import('@/lib/api-config');
-      const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(statusUpdate),
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
-      }
-
-      const result = await response.json();
-      console.log('✅ Fallback status update successful:', result);
-      
-      // Broadcast the status update to other components
-      if (typeof window !== 'undefined') {
-        try {
-          const channel = new BroadcastChannel('project-updates');
-          channel.postMessage({
-            type: 'PROJECT_STATUS_UPDATED',
-            projectId,
-            statusUpdate,
-            timestamp: new Date().toISOString()
-          });
-          channel.close();
-        } catch (broadcastError) {
-          console.warn('⚠️ Failed to broadcast status update:', broadcastError);
-        }
-      }
-      
-      return { success: true, data: result };
+      return await attemptFallbackStatusUpdate(projectId, statusUpdate);
     } catch (fallbackError) {
       console.error('❌ Fallback also failed:', fallbackError);
-      
-      // Handle different types of errors
-      if (error instanceof Error) {
-        return { success: false, message: error.message };
-      } else if (typeof error === 'object' && error !== null && 'message' in error) {
-        return { success: false, message: String(error.message) };
-      } else {
-        return { success: false, message: 'Failed to update project status' };
-      }
+      return formatErrorResponse(error);
     }
   }
 }

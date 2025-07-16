@@ -56,6 +56,8 @@ import {
 import { useProgress } from "@/context/progress-context";
 import { ProjectPagination } from "@/components/project-pagination";
 
+// Helper functions to reduce nesting levels
+
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
@@ -88,6 +90,78 @@ const getStageColor = (stage: ProjectStage) => {
   }
 };
 
+const filterEligibleProjects = (projects: Project[]) => {
+  return projects.filter((project) => {
+    const isEligible = project.stage === "Deploy" || project.stage === "Complete";
+    console.log(
+      `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
+    );
+    return isEligible;
+  });
+};
+
+const logProjectsData = (projects: Project[], label: string) => {
+  console.log(
+    label,
+    projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      stage: p.stage,
+      status: p.status,
+    }))
+  );
+};
+
+const logEligibleProjects = (projects: Project[]) => {
+  console.log(
+    "✅ Updated Deploy eligible projects:",
+    projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      stage: p.stage,
+    }))
+  );
+};
+
+const createProjectDetails = (project: Project) => {
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "2-digit",
+    });
+  };
+
+  return {
+    project_title: project.name,
+    project_domain: project.domain,
+    project_platform: project.platform,
+    project_details: null,
+  };
+};
+
+const createFullProjectDetails = (project: Project, details: any) => {
+  const formatDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    return date.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "2-digit",
+    });
+  };
+
+  return {
+    project_id: project.id,
+    project_title: project.name,
+    project_platform: project.platform,
+    project_domain: project.domain,
+    details,
+    created_date: formatDate(project.createdDate || ""),
+    updated_date: formatDate(project.createdDate || ""),
+  };
+};
+
 export default function AutoTagPage() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isConfigureModalOpen, setIsConfigureModalOpen] = useState(false); // New state for configure modal
@@ -115,34 +189,11 @@ export default function AutoTagPage() {
     const fetchProjects = async () => {
       console.log("🔄 Fetching projects for Auto-Tag dashboard...");
       const fetchedProjects = await getProjects();
-      console.log(
-        "📋 All fetched projects:",
-        fetchedProjects.map((p) => ({
-          id: p.id,
-          name: p.name,
-          stage: p.stage,
-          status: p.status,
-        }))
-      );
+      logProjectsData(fetchedProjects, "📋 All fetched projects:");
 
       // Filter projects to show only those where Design is complete (xdr_status >= 100)
-      const autoTagEligibleProjects = fetchedProjects.filter((project) => {
-        const isEligible =
-          project.stage === "Deploy" || project.stage === "Complete";
-        console.log(
-          `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
-        );
-        return isEligible;
-      });
-
-      console.log(
-        "✅ Deploy eligible projects:",
-        autoTagEligibleProjects.map((p) => ({
-          id: p.id,
-          name: p.name,
-          stage: p.stage,
-        }))
-      );
+      const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
+      logEligibleProjects(autoTagEligibleProjects);
       setAllProjects(autoTagEligibleProjects);
     };
     fetchProjects();
@@ -160,34 +211,11 @@ export default function AutoTagPage() {
         // Refresh the projects list when status is updated
         const fetchProjects = async () => {
           const fetchedProjects = await getProjects();
-          console.log(
-            "📋 Refreshed projects:",
-            fetchedProjects.map((p) => ({
-              id: p.id,
-              name: p.name,
-              stage: p.stage,
-              status: p.status,
-            }))
-          );
+          logProjectsData(fetchedProjects, "📋 Refreshed projects:");
 
           // Filter projects to show only those where Design is complete (xdr_status >= 100)
-          const autoTagEligibleProjects = fetchedProjects.filter((project) => {
-            const isEligible =
-              project.stage === "Deploy" || project.stage === "Complete";
-            console.log(
-              `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
-            );
-            return isEligible;
-          });
-
-          console.log(
-            "✅ Updated Deploy eligible projects:",
-            autoTagEligibleProjects.map((p) => ({
-              id: p.id,
-              name: p.name,
-              stage: p.stage,
-            }))
-          );
+          const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
+          logEligibleProjects(autoTagEligibleProjects);
           setAllProjects(autoTagEligibleProjects);
         };
         fetchProjects();
@@ -309,34 +337,16 @@ export default function AutoTagPage() {
       const { ProjectsApi } = await import("@/lib/api/projects-api");
       const projectCompleteDetails =
         await ProjectsApi.getProjectCompleteDetails(project.id);
-      // Format date as 'Month DD, YYYY'
-      const formatDate = (dateStr: string) => {
-        const date = new Date(dateStr);
-        return date.toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "long",
-          day: "2-digit",
-        });
-      };
+      
       // Build the structure exactly as required
       const goals =
         projectCompleteDetails.details?.goals ?? projectCompleteDetails.goals ?? [];
       const details = {
         goals,
-        project_title: project.name,
-        project_domain: project.domain,
-        project_platform: project.platform,
-        project_details: null,
+        ...createProjectDetails(project),
       };
-      const fullDetails = {
-        project_id: project.id,
-        project_title: project.name,
-        project_platform: project.platform,
-        project_domain: project.domain,
-        details,
-        created_date: formatDate(project.createdDate || ""),
-        updated_date: formatDate(project.createdDate || ""),
-      };
+      const fullDetails = createFullProjectDetails(project, details);
+      
       // Store the complete details in session storage
       sessionStorage.setItem(
         "project_complete_details",

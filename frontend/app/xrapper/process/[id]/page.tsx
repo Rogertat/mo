@@ -179,7 +179,7 @@ export default function XrapperProcessPage() {
       try {
         const statusResult = await updateProjectStatus(projectId, { tagxpert_status: hasErrors ? 90 : 100 });
         if (!statusResult.success) {
-          console.warn("⚠️ Project status update failed:", statusResult.message);
+          console.warn("⚠️ Project status update failed:", 'message' in statusResult ? statusResult.message : 'Unknown error');
         }
       } catch (statusError) {
         console.warn("⚠️ Project status update failed:", statusError);

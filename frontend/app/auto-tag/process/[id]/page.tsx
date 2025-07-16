@@ -101,107 +101,97 @@ export default function AutoTagProcessPage() {
     setLogs((prevLogs) => [...prevLogs, newLog]);
   };
 
+  // Helper function to check if a step is completed
+  const isStepCompleted = (steps: any[], stepName: string): boolean => {
+    return steps?.some(
+      (step) =>
+        step.name.toLowerCase().includes(stepName.toLowerCase()) &&
+        step.status === "completed"
+    ) || false;
+  };
+
+  // Helper function to create process status
+  const createProcessStatus = (response: any): ProcessStatus => {
+    return {
+      status: response.status,
+      error: response.error ?? "",
+      progress: response.progress ?? 0,
+      steps: {
+        property_created: isStepCompleted(response.steps, "property"),
+        extension_created: isStepCompleted(response.steps, "extension"),
+        data_element_created: isStepCompleted(response.steps, "data element"),
+        rules_created: isStepCompleted(response.steps, "rule"),
+      },
+      logs: response.logs || [],
+    };
+  };
+
+  // Helper function to handle completion logic
+  const handleCompletion = async (implementationId: string) => {
+    setIsCompleted(true);
+
+    try {
+      const pollResponse = await pollImplementationStatus(implementationId);
+      setPollData(pollResponse);
+
+      const headTagScripts = pollResponse.head_tag_scripts;
+      if (headTagScripts?.development) {
+        setEmbedCode(headTagScripts.development);
+      }
+    } catch (pollError) {
+      console.warn("Could not poll for script data:", pollError);
+    }
+  };
+
+  // Helper function to handle error processing
+  const handleError = (response: any) => {
+    const lastErrorLog = response.logs
+      ?.filter((log: any) => log.level === "ERROR")
+      .pop();
+    const errorMessage = lastErrorLog
+      ? lastErrorLog.message
+      : response.error ?? "An unknown error occurred during implementation";
+
+    setError(errorMessage);
+  };
+
   // Monitor implementation progress
   const monitorImplementation = async () => {
     if (!implementationId) return;
 
-    // Ensure this only runs on the client side
     if (typeof window === "undefined") {
       console.warn("Monitoring attempted on server side, skipping...");
       return;
     }
 
-    // Don't monitor if already completed or errored
     if (isCompleted || error) {
       return;
     }
 
-
     try {
       const response = await getImplementationStatus(implementationId);
-      console.log("Implementation status response:", response); // Debug log
+      console.log("Implementation status response:", response);
 
-      // Update implementation status
       setImplementationStatus(response);
 
-      // Update logs if they exist
       if (response.logs && Array.isArray(response.logs)) {
         setLogs(response.logs);
       }
 
-      // Update process status
-      const newStatus: ProcessStatus = {
-        status: response.status,
-        error: response.error ?? "",
-        progress: response.progress ?? 0,
-        steps: {
-          property_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("property") &&
-                step.status === "completed"
-            ) || false,
-          extension_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("extension") &&
-                step.status === "completed"
-            ) || false,
-          data_element_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("data element") &&
-                step.status === "completed"
-            ) || false,
-          rules_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("rule") &&
-                step.status === "completed"
-            ) || false,
-        },
-        logs: response.logs || [],
-      };
+      const newStatus = createProcessStatus(response);
       setStatus(newStatus);
 
-      // Check if process is completed
       if (response.status === "completed") {
-        setIsCompleted(true);
-
-        // Try to poll for additional script data
-        try {
-          const pollResponse = await pollImplementationStatus(implementationId);
-          setPollData(pollResponse);
-
-          // Extract script data for embed code
-          const headTagScripts = pollResponse.head_tag_scripts;
-
-          if (headTagScripts?.development) {
-            setEmbedCode(headTagScripts.development);
-          }
-        } catch (pollError) {
-          console.warn("Could not poll for script data:", pollError);
-        }
+        await handleCompletion(implementationId);
       } else if (response.status === "error") {
-        // Find the last error log entry for a more detailed message
-        const lastErrorLog = response.logs
-          ?.filter((log) => log.level === "ERROR")
-          .pop();
-        const errorMessage = lastErrorLog
-          ? lastErrorLog.message
-          : response.error ?? "An unknown error occurred during implementation";
-
-        setError(errorMessage);
+        handleError(response);
       }
     } catch (err) {
       console.error("Error monitoring implementation:", err);
 
-      // Immediately set error state and stop monitoring
       const errorMessage =
         err instanceof Error ? err.message : "An unknown error occurred";
       setError(`Failed to monitor implementation status: ${errorMessage}`);
-
-      // No need for retry count/backoff here; the useEffect handles re-polling if error is cleared
     }
   };
 
