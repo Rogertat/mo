@@ -83,6 +83,30 @@ export default function XrapperResultsPage() {
     fetchLogs() // initial fetch
   }
 
+  // Helper function to add logs with streaming effect (reduces nesting)
+  const addLogsWithDelay = (newLogs: string[]) => {
+    newLogs.forEach((logLine, index) => {
+      setTimeout(() => {
+        if (!isAborted) {
+          setLogs(prevLogs => [...prevLogs, logLine])
+        }
+      }, index * 300)
+    })
+  }
+
+  // Helper function to check if validation is complete
+  const isValidationComplete = (logLines: string[]) => {
+    const completionLine = logLines.find(line =>
+      /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully|✅ Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
+    )
+    
+    const hasSubstantialLogs = logLines.length > 15
+    const timeBasedCompletion = hasSubstantialLogs && 
+      logLines.some(line => /Data collection completed|Validator created|Processing collected data/i.test(line))
+    
+    return completionLine || timeBasedCompletion
+  }
+
   const fetchLogs = async () => {
     if (isAborted) return
     try {
@@ -97,28 +121,11 @@ export default function XrapperResultsPage() {
         const newLogs = logLines.slice(lastLogIndexRef.current)
         console.log('🆕 New logs to display:', newLogs.length)
         
-        // Add new logs one by one with a delay for streaming effect
-        newLogs.forEach((logLine, index) => {
-          setTimeout(() => {
-            if (!isAborted) {
-              setLogs(prevLogs => [...prevLogs, logLine])
-            }
-          }, index * 300) // 300ms delay between each log line
-        })
-        
+        addLogsWithDelay(newLogs)
         lastLogIndexRef.current = logLines.length;
       }
-      // Detect completion by log line
-      const completionLine = logLines.find(line =>
-        /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully|✅ Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
-      )
-      
-      // Also add a simple fallback - if we have substantial logs and the last few don't show new activity
-      const hasSubstantialLogs = logLines.length > 15
-      const timeBasedCompletion = hasSubstantialLogs && 
-        logLines.some(line => /Data collection completed|Validator created|Processing collected data/i.test(line))
-      
-      if (completionLine || timeBasedCompletion) {
+
+      if (isValidationComplete(logLines)) {
         setValidationCompleted(true)
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
@@ -159,54 +166,61 @@ export default function XrapperResultsPage() {
     }
   }
 
-    const handleRerun = async () => {
+  // Helper function to reset validation state
+  const resetValidationState = () => {
+    setLogs([])
+    setResults(null)
+    setIsProcessRunning(true)
+    setShowCTAs(false)
+    setValidationCompleted(false)
+    lastLogIndexRef.current = 0;
+    
+    if (pollingRef.current) {
+      clearInterval(pollingRef.current)
+      pollingRef.current = null
+    }
+  }
+
+  // Helper function to save domain to session storage
+  const saveDomainToSession = (domain: string) => {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("xrapper_project_name", domain)
+      if (projectDomainUrl) {
+        sessionStorage.setItem("xrapper_project_domain", projectDomainUrl)
+      }
+    }
+  }
+
+  const handleRerun = async () => {
     console.log("storedProjectId:", storedProjectId);
 
-    if (storedProjectId) { 
-      try { 
-        setLogs([])
-        setResults(null)
-        setIsProcessRunning(true)
-        setShowCTAs(false)
-        setValidationCompleted(false)
-        lastLogIndexRef.current = 0;
-        if (pollingRef.current) {
-          clearInterval(pollingRef.current)
-          pollingRef.current = null
-        }
+    if (!storedProjectId) return;
 
-        // Use domain input, then project domain URL, then project name as fallback
-        const domain = projectDomainUrl || projectName;
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem("xrapper_project_name", domain)
-          if (projectDomainUrl) {
-            sessionStorage.setItem("xrapper_project_domain", projectDomainUrl)
-          }
-        }
-        const normalizedUrl = normalizeUrl(domain);
+    try { 
+      resetValidationState()
 
-        const validationPayload = {
-          project_id: storedProjectId ?? undefined,
-          website_url: normalizedUrl || undefined,
-          headless: true
-        }
-        
-        console.log("🚀 Starting validation with payload:", validationPayload)
-        
-        // Call the validation API (fire and forget) - same as Proceed Xrapper
-        ValidationApi.validateSync(validationPayload)
-        
-        // Start polling for logs immediately like the original flow
-        startPollingLogs()
-        
-      } catch (error) {
-        console.error("❌ Validation failed:", error)
-        setIsProcessRunning(false)
-        setShowCTAs(true)
-        if (pollingRef.current) {
-          clearInterval(pollingRef.current)
-          pollingRef.current = null
-        }
+      const domain = projectDomainUrl || projectName;
+      saveDomainToSession(domain)
+      const normalizedUrl = normalizeUrl(domain);
+
+      const validationPayload = {
+        project_id: storedProjectId ?? undefined,
+        website_url: normalizedUrl || undefined,
+        headless: true
+      }
+      
+      console.log("🚀 Starting validation with payload:", validationPayload)
+      
+      ValidationApi.validateSync(validationPayload)
+      startPollingLogs()
+      
+    } catch (error) {
+      console.error("❌ Validation failed:", error)
+      setIsProcessRunning(false)
+      setShowCTAs(true)
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current)
+        pollingRef.current = null
       }
     }
   }
