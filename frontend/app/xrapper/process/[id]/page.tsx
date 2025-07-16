@@ -2,13 +2,13 @@
 
 import { useEffect, useState, useRef } from "react"
 import { useParams } from "next/navigation"
-import { getProjectById, type Project, updateProjectStatus } from "@/app/actions"
+import { getProjectById, type Project } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ArrowLeft, Play, CheckCircle, XCircle } from "lucide-react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
-import { AnalyticsApi, type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
+import { type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
 import { ValidationApi } from "@/lib/api/validation-api"
 
 export default function XrapperProcessPage() {
@@ -21,14 +21,11 @@ export default function XrapperProcessPage() {
   const [projectError, setProjectError] = useState<string | null>(null)
 
   // Analytics API state
-  const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
-  const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
+  const [jobResults] = useState<AnalyticsResults | null>(null)
+  const [jobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
   const [isProcessRunning, setIsProcessRunning] = useState(false)
 
-  const statusIntervalRef = useRef<NodeJS.Timeout | null>(null)
-  const logsIntervalRef = useRef<NodeJS.Timeout | null>(null)
-  const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null)
 
   const LIVE_VIEW_DURATION_SECONDS = 25 // Increased for real analytics testing
 

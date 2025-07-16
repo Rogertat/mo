@@ -109,7 +109,7 @@ export default function XrapperResultsPage() {
     const timeBasedCompletion = hasSubstantialLogs && 
       logLines.some(line => /Data collection completed|Validator created|Processing collected data/i.test(line))
     
-    return completionLine || timeBasedCompletion
+    return completionLine ?? timeBasedCompletion
   }
 
   const fetchLogs = async () => {
