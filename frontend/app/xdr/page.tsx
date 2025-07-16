@@ -221,12 +221,6 @@ const fetchDashboardData = async () => {
     }
   }, [filteredAndSortedProjects, totalPages]);
 
-  // const handleProjectCreated = async () => {
-  //   setIsCreateModalOpen(false)
-  //   // Manually refetch projects since we're not using server actions
-  //   const updatedProjects = await getProjects()
-  //   setProjects(updatedProjects)
-  // }
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
@@ -308,15 +302,6 @@ const fetchDashboardData = async () => {
             <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
           </CardContent>
         </Card>
-        {/* <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">XDR Downloads</CardTitle>
-            <Download className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">34</div>
-          </CardContent>
-        </Card> */}
       </div>
 
       {/* Projects List */}
@@ -353,11 +338,15 @@ const fetchDashboardData = async () => {
                   <DropdownMenuSubContent>
                     <DropdownMenuRadioGroup value={filterIndustry} onValueChange={setFilterIndustry}>
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
-                      {uniqueIndustries.map((industry) => (
-                        <DropdownMenuRadioItem key={industry} value={industry || ""}>
-                          {industry || "Unknown"}
-                        </DropdownMenuRadioItem>
-                      ))}
+                      {uniqueIndustries.map((industry) => {
+                        const industryValue = industry || "";
+                        const industryLabel = industry || "Unknown";
+                        return (
+                          <DropdownMenuRadioItem key={industry} value={industryValue}>
+                            {industryLabel}
+                          </DropdownMenuRadioItem>
+                        );
+                      })}
                     </DropdownMenuRadioGroup>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>

@@ -229,9 +229,9 @@ const Login = () => {
                 </label>
               </div>
               <div className="text-sm">
-                <a href="#" className="text-gray-600 hover:text-indigo-500">
+                <button type="button" className="text-gray-600 hover:text-indigo-500 underline bg-transparent border-none p-0 cursor-pointer">
                   Forgot password?
-                </a>
+                </button>
               </div>
             </div>
             

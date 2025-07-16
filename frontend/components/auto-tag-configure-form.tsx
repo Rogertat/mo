@@ -89,15 +89,12 @@ export function AutoTagConfigureForm({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
 
   // Form states for credentials (Step 1)
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
-  const [bearerToken, setBearerToken] = useState("");
-  const [secretKey, setSecretKey] = useState("");
 
   // Form states for tag configuration (Step 2)
   const [propertyName, setPropertyName] = useState("");
@@ -107,7 +104,6 @@ export function AutoTagConfigureForm({
   const [reportSuiteName1, setReportSuiteName1] = useState("");
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
-  const [dataLayerName, setDataLayerName] = useState("");
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
@@ -174,20 +170,19 @@ export function AutoTagConfigureForm({
           setDomain(projectDomain)
           
           // Auto-generate property name using the new naming convention
-          if (projectDomain && fetchedProject.platform) {
+          if (projectDomain && fetchedProject?.platform) {
             const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
             setPropertyName(generatedPropertyName)
             console.log('✅ Domain extracted from project:', projectDomain)
             console.log('✅ Property name auto-generated:', generatedPropertyName)
           } else {
-            console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject.platform })
+            console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
           }
         } else {
-          setError("Project not found.")
+          console.warn("Project not found.")
         }
       } catch (err) {
-        setError("Failed to load project details.")
-        console.error(err)
+        console.error("Failed to load project details.", err)
       } finally {
         setLoading(false)
       }
@@ -322,41 +317,6 @@ export function AutoTagConfigureForm({
     }
   };
 
-  const sessionData = getSessionData();
-
-  // Clear session data
-  const clearSessionData = () => {
-    // Clear all autotag session data
-    const autotagKeys = [
-      'autotag_complete_session_data',
-      'autotag_property_id',
-      'autotag_report_suite_dev',
-      'autotag_report_suite_staging',
-      'autotag_report_suite_prod',
-      'autotag_project_id',
-      'autotag_config_id',
-      'autotag_access_token',
-      'autotag_client_id',
-      'autotag_organization_id',
-      'autotag_company_id',
-      'autotag_step1_clientId',
-      'autotag_step1_clientSecret',
-      'autotag_step1_scope',
-      'autotag_step1_organizationId',
-      'autotag_step1_companyId',
-      'autotag_property_name',
-      'autotag_step1_token'
-    ];
-    
-    autotagKeys.forEach(key => sessionStorage.removeItem(key));
-    
-    toast({
-      title: "Session Data Cleared",
-      description: "All autotag session data has been cleared",
-      variant: "default",
-    });
-  };
-
   // Add onBlur handlers to save data to session storage for configure API
   const handleClientIdBlur = () => {
     if (clientId.trim()) {
@@ -418,13 +378,6 @@ export function AutoTagConfigureForm({
     if (propertyName.trim()) {
       sessionStorage.setItem('autotag_property_name', propertyName.trim());
       console.log('✅ Property Name saved to session:', propertyName.trim());
-    }
-  };
-
-  const handleTokenBlur = () => {
-    if (token && token.trim()) {
-      sessionStorage.setItem('autotag_step1_token', token.trim());
-      console.log('✅ Token saved to session');
     }
   };
 

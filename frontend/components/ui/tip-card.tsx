@@ -33,9 +33,6 @@ export function TipCard({
     dismissTip(id)
   }
 
-  const handleDontShowAgain = () => {
-    disableTips()
-  }
 
   const getPositionClasses = () => {
     switch (position) {
