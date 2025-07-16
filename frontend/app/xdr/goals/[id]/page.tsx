@@ -2180,13 +2180,13 @@ function Combobox({
   usedItems = [], // Add this prop to track used items
   itemType = "item", // Add this to customize messaging
 }: {
-  options: { value: number; label: string }[];
-  value: number | undefined;
-  onChange: (value: number | undefined) => void;
-  placeholder: string;
-  searchPlaceholder: string;
-  usedItems?: number[]; // IDs of items already in use
-  itemType?: string; // "event" or "eVar"
+  readonly options: { value: number; label: string }[];
+  readonly value: number | undefined;
+  readonly onChange: (value: number | undefined) => void;
+  readonly placeholder: string;
+  readonly searchPlaceholder: string;
+  readonly usedItems?: number[]; // IDs of items already in use
+  readonly itemType?: string; // "event" or "eVar"
 }) {
   const [open, setOpen] = useState(false);
 
@@ -2269,19 +2269,19 @@ function EditItemModal({
   allKpiRelationships,
   onGlobalUpdate,
 }: {
-  isOpen: boolean;
-  onClose: () => void;
-  item: {
+  readonly isOpen: boolean;
+  readonly onClose: () => void;
+  readonly item: {
     type: "metric" | "dimension";
     currentItem: any;
     allItems: any[];
     kpiId: number;
   } | null;
-  onSave: (updatedList: any[]) => void;
-  availableEvents: AnalyticsEvent[];
-  availableEVars: AnalyticsEVar[];
-  allKpiRelationships: Record<number, KpiRelationshipData>;
-  onGlobalUpdate: (
+  readonly onSave: (updatedList: any[]) => void;
+  readonly availableEvents: AnalyticsEvent[];
+  readonly availableEVars: AnalyticsEVar[];
+  readonly allKpiRelationships: Record<number, KpiRelationshipData>;
+  readonly onGlobalUpdate: (
     updatedRelationships: Record<number, KpiRelationshipData>
   ) => void;
 }) {
@@ -2553,32 +2553,39 @@ function EditItemModal({
       !isSameKpiSwap &&
       usedByMetric
     ) {
+      const createEventSwapUpdate = (
+        metric: any,
+        targetEventId: number,
+        replacementEventId: number
+      ) => {
+        const swappedEvents = metric.events.map((e: any) => {
+          if (e.id === targetEventId) {
+            const prevItem = availableEvents.find(
+              (ae) => ae.id === replacementEventId
+            );
+            return prevItem
+              ? { ...prevItem }
+              : { ...e, id: undefined, name: "" };
+          }
+          return e;
+        });
+        return { ...metric, events: swappedEvents };
+      };
+
+      const updateKpiMetrics = (kpiMetrics: any[]) => {
+        return kpiMetrics.map((metric) => {
+          if (metric.metric_id === usedByMetric.metric_id && metric.events) {
+            return createEventSwapUpdate(metric, newValue!, previousValueInSlot);
+          }
+          return metric;
+        });
+      };
+
       const swapUpdates: Record<number, KpiRelationshipData> = {};
       if (allKpiRelationships[usedByKpiId]) {
         swapUpdates[usedByKpiId] = {
           ...allKpiRelationships[usedByKpiId],
-          metrics: allKpiRelationships[usedByKpiId].metrics.map((metric) => {
-            if (metric.metric_id === usedByMetric.metric_id && metric.events) {
-              // Find the slot where the event is used in the other metric
-              const swappedEvents = metric.events.map((e: any) => {
-                if (e.id === newValue) {
-                  // Swap in the previous value from the current metric
-                  const prevItem = availableEvents.find(
-                    (ae) => ae.id === previousValueInSlot
-                  );
-                  return prevItem
-                    ? { ...prevItem }
-                    : { ...e, id: undefined, name: "" };
-                }
-                return e;
-              });
-              return {
-                ...metric,
-                events: swappedEvents,
-              };
-            }
-            return metric;
-          }),
+          metrics: updateKpiMetrics(allKpiRelationships[usedByKpiId].metrics),
         };
       }
       setPendingGlobalUpdates(swapUpdates);
@@ -2694,37 +2701,42 @@ function EditItemModal({
       !isSameKpiSwap &&
       usedByDimension
     ) {
+      const createEVarSwapUpdate = (
+        dimension: any,
+        targetEVarId: number,
+        replacementEVarId: number
+      ) => {
+        const swappedEVars = dimension.evars.map((e: any) => {
+          if (e.id === targetEVarId) {
+            const prevItem = availableEVars.find(
+              (av) => av.id === replacementEVarId
+            );
+            return prevItem
+              ? { ...prevItem }
+              : { ...e, id: undefined, name: "" };
+          }
+          return e;
+        });
+        return { ...dimension, evars: swappedEVars };
+      };
+
+      const updateKpiDimensions = (kpiDimensions: any[]) => {
+        return kpiDimensions.map((dimension) => {
+          if (
+            dimension.dimension_id === usedByDimension.dimension_id &&
+            dimension.evars
+          ) {
+            return createEVarSwapUpdate(dimension, newValue!, previousValueInSlot);
+          }
+          return dimension;
+        });
+      };
+
       const swapUpdates: Record<number, KpiRelationshipData> = {};
       if (allKpiRelationships[usedByKpiId]) {
         swapUpdates[usedByKpiId] = {
           ...allKpiRelationships[usedByKpiId],
-          dimensions: allKpiRelationships[usedByKpiId].dimensions.map(
-            (dimension) => {
-              if (
-                dimension.dimension_id === usedByDimension.dimension_id &&
-                dimension.evars
-              ) {
-                // Find the slot where the eVar is used in the other dimension
-                const swappedEVars = dimension.evars.map((e: any) => {
-                  if (e.id === newValue) {
-                    // Swap in the previous value from the current dimension
-                    const prevItem = availableEVars.find(
-                      (av) => av.id === previousValueInSlot
-                    );
-                    return prevItem
-                      ? { ...prevItem }
-                      : { ...e, id: undefined, name: "" };
-                  }
-                  return e;
-                });
-                return {
-                  ...dimension,
-                  evars: swappedEVars,
-                };
-              }
-              return dimension;
-            }
-          ),
+          dimensions: updateKpiDimensions(allKpiRelationships[usedByKpiId].dimensions),
         };
       }
       setPendingGlobalUpdates(swapUpdates);

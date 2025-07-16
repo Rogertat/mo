@@ -195,7 +195,8 @@ export class AnalyticsApi {
 
   // Get job logs
   static async getJobLogs(jobId: string, limit?: number): Promise<AnalyticsLogs> {
-    const url = `/api/v1/analytics/logs/${jobId}${limit ? `?limit=${limit}` : ''}`;
+    const baseUrl = `/api/v1/analytics/logs/${jobId}`;
+    const url = limit ? `${baseUrl}?limit=${limit}` : baseUrl;
     const response = await ApiClient.get<AnalyticsLogs>(url);
     return response;
   }
