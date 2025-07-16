@@ -326,16 +326,6 @@ export function AutoTagConfigureForm({
     }
   };
 
-  // Get session data for display
-  const getSessionData = () => {
-    try {
-      const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
-      return sessionDataStr ? JSON.parse(sessionDataStr) : null;
-    } catch (error) {
-      console.error('Error parsing session data:', error);
-      return null;
-    }
-  };
 
   // Add onBlur handlers to save data to session storage for configure API
   const handleClientIdBlur = () => {

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { ValidationApi, ValidationResponse, ValidationResults, ValidationLogs } from "@/lib/api/validation-api"
+import { ValidationApi } from "@/lib/api/validation-api"
 import { CheckCircle, RotateCcw, Play } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 
@@ -83,14 +83,19 @@ export default function XrapperResultsPage() {
     fetchLogs() // initial fetch
   }
 
+  // Helper function to create delayed log update
+  const createDelayedLogUpdate = (logLine: string, delay: number) => {
+    setTimeout(() => {
+      if (!isAborted) {
+        setLogs(prevLogs => [...prevLogs, logLine])
+      }
+    }, delay)
+  }
+
   // Helper function to add logs with streaming effect (reduces nesting)
   const addLogsWithDelay = (newLogs: string[]) => {
     newLogs.forEach((logLine, index) => {
-      setTimeout(() => {
-        if (!isAborted) {
-          setLogs(prevLogs => [...prevLogs, logLine])
-        }
-      }, index * 300)
+      createDelayedLogUpdate(logLine, index * 300)
     })
   }
 
@@ -112,7 +117,7 @@ export default function XrapperResultsPage() {
     try {
       const logsResponse = await ValidationApi.getLogs()
       console.log('🔍 Raw logs response:', logsResponse)
-      const logLines = logsResponse.logs || []
+      const logLines = logsResponse.logs ?? []
       console.log('📋 Parsed log lines:', logLines)
       console.log('📊 Log lines length:', logLines.length)
       console.log('📈 Last log index:', lastLogIndexRef.current)
@@ -345,19 +350,21 @@ export default function XrapperResultsPage() {
                       <p className="text-green-600">No issues found. All pages passed validation.</p>
                     ) : (
                       <Accordion type="multiple" className="w-full">
-                        {Object.entries(results.errors).map(([url, issues], idx) => (
-                          console.log(url, issues),
-                          <AccordionItem value={url} key={url}>
-                            <AccordionTrigger>{url}</AccordionTrigger>
-                            <AccordionContent>
-                              <ul className="list-disc list-inside text-sm text-red-600 ml-2">
-                                {(issues as any[]).map((issue, i) => (
-                                  <li key={i}>{issue.issue}</li>
-                                ))}
-                              </ul>
-                            </AccordionContent>
-                          </AccordionItem>
-                        ))}
+                        {Object.entries(results.errors).map(([url, issues], idx) => {
+                          console.log(url, issues);
+                          return (
+                            <AccordionItem value={url} key={url}>
+                              <AccordionTrigger>{url}</AccordionTrigger>
+                              <AccordionContent>
+                                <ul className="list-disc list-inside text-sm text-red-600 ml-2">
+                                  {(issues as any[]).map((issue, i) => (
+                                    <li key={`${url}-issue-${i}-${issue.issue?.slice(0, 20) || i}`}>{issue.issue}</li>
+                                  ))}
+                                </ul>
+                              </AccordionContent>
+                            </AccordionItem>
+                          );
+                        })}
                       </Accordion>
                     )}
                     

@@ -22,7 +22,6 @@ export default function XrapperProcessPage() {
 
   // Analytics API state
   const [jobId, setJobId] = useState<string | null>(null)
-  const [jobStatus, setJobStatus] = useState<AnalyticsJobStatus | null>(null)
   const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
   const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
@@ -64,8 +63,6 @@ export default function XrapperProcessPage() {
       setLogs(logsResponse.logs || [])
       // Fetch results
       const resultsResponse = await ValidationApi.getResults()
-      // Map backend response to UI structure
-      const summary = resultsResponse.results?.summary || {}
       setIsProcessRunning(false)
     } catch (error) {
       setIsProcessRunning(false)
@@ -74,62 +71,10 @@ export default function XrapperProcessPage() {
     }
   }
 
-  const startAnalyticsProcess = async () => {
-    try {
-      setLogs([])
-      setIsProcessRunning(true)
-      setLiveViewCountdown(LIVE_VIEW_DURATION_SECONDS)
-
-      // Prepare the analytics test payload
-      const payload: AnalyticsTestRequest = {
-        base_url: "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/",
-        entry_url: "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/index.html",
-        headless: true
-      }
-
-      // Start the analytics test
-      const testResponse = await AnalyticsApi.startAnalyticsTest(payload)
-      const newJobId = testResponse.job_id
-
-      // Project status is already set to 100 when "Proceed Xrapper" was clicked
-      // No need to update status here as it's already in the correct state
-
-      // Store job_id in session storage
-      sessionStorage.setItem(`analytics_job_id_${projectId}`, newJobId)
-      setJobId(newJobId)
-
-      // Add initial log
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] INFO: Analytics testing started with job ID: ${newJobId}`])
-
-      // Start countdown
-      countdownIntervalRef.current = setInterval(() => {
-        setLiveViewCountdown((prev) => {
-          if (prev <= 1) {
-            if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current)
-            return 0
-          }
-          return prev - 1
-        })
-      }, 1000)
-
-      // Start polling for status and logs
-      await pollJobStatus(newJobId)
-      await pollJobLogs(newJobId)
-
-    } catch (error) {
-      console.error("Error starting analytics process:", error)
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ERROR: Failed to start analytics test: ${error}`])
-      setIsProcessRunning(false)
-    }
-  }
-
-
-
   const pollJobStatus = async (jobId: string) => {
     const pollStatus = async () => {
       try {
         const status = await AnalyticsApi.getJobStatus(jobId)
-        setJobStatus(status)
         
         if (status.status === "completed") {
           setIsProcessRunning(false)

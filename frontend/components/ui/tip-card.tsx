@@ -22,8 +22,8 @@ export function TipCard({
   position = 'top-right',
   className = '',
   showDontShowAgain = false
-}: TipCardProps) {
-  const { isTipVisible, dismissTip, disableTips } = useTips()
+}: Readonly<TipCardProps>) {
+  const { isTipVisible, dismissTip } = useTips()
 
   if (!isTipVisible(id)) {
     return null
