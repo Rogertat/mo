@@ -153,28 +153,60 @@ export default function XrapperPage() {
     }
   }
 
+  // Helper function to filter eligible projects for Xrapper
+  const filterEligibleProjects = (fetchedProjects: Project[]) => {
+    return fetchedProjects.filter(project => {
+      const isEligible = project.stage === "Deploy" || project.stage === "Complete";
+      console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+      return isEligible;
+    });
+  };
+
+  // Helper function to log projects data
+  const logProjectsData = (projects: Project[], label: string) => {
+    console.log(label, projects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+  };
+
+  // Helper function to log eligible projects
+  const logEligibleProjects = (projects: Project[]) => {
+    console.log('✅ Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+  };
+
+  // Helper function to fetch and process projects
+  const fetchAndProcessProjects = async () => {
+    console.log('🔄 Fetching projects for Xrapper dashboard...');
+    const fetchedProjects = await getProjects();
+    logProjectsData(fetchedProjects, '📋 All fetched projects:');
+    
+    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
+    logEligibleProjects(xrapperEligibleProjects);
+    setProjects(xrapperEligibleProjects);
+  };
+
+  // Helper function to refresh projects (used in broadcast listener)
+  const refreshProjectsData = async () => {
+    const fetchedProjects = await getProjects();
+    logProjectsData(fetchedProjects, '📋 Refreshed projects:');
+    
+    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
+    console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+    setProjects(xrapperEligibleProjects);
+  };
+
+  // Helper function to handle broadcast messages
+  const handleBroadcastMessage = (event: MessageEvent) => {
+    console.log('📡 Xrapper dashboard received broadcast:', event.data);
+    if (event.data.type === 'PROJECT_STATUS_UPDATED') {
+      console.log('🔄 Refreshing Xrapper dashboard due to status update...');
+      refreshProjectsData();
+    }
+  };
 
   useEffect(() => {
-    const fetchProjects = async () => {
-      console.log('🔄 Fetching projects for Xrapper dashboard...');
-      const fetchedProjects = await getProjects()
-      console.log('📋 All fetched projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-      
-      // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
-      const xrapperEligibleProjects = fetchedProjects.filter(project => {
-        const isEligible = project.stage === "Deploy" || project.stage === "Complete";
-        console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-        return isEligible;
-      });
-      
-      console.log('✅ Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-      setProjects(xrapperEligibleProjects)
-    }
-    
-    fetchProjects()
-    setCurrentMainStep("xrapper")
-    setCurrentSubStep("run-xrapper")
-  }, [])
+    fetchAndProcessProjects();
+    setCurrentMainStep("xrapper");
+    setCurrentSubStep("run-xrapper");
+  }, []);
 
   // Separate effect for testing Python connection when validationApi is ready
   useEffect(() => {
@@ -193,36 +225,15 @@ export default function XrapperPage() {
         console.error('❌ Python service connection test failed:', error);
         setPythonServiceConnected(false);
       }
-    }
+    };
     
-    testPythonConnection()
-  }, [validationApi.isReady])
+    testPythonConnection();
+  }, [validationApi.isReady]);
 
   // Listen for project status updates
   useEffect(() => {
     const channel = new BroadcastChannel('project-updates');
-    channel.onmessage = (event) => {
-      console.log('📡 Xrapper dashboard received broadcast:', event.data);
-      if (event.data.type === 'PROJECT_STATUS_UPDATED') {
-        console.log('🔄 Refreshing Xrapper dashboard due to status update...');
-        // Refresh the projects list when status is updated
-        const fetchProjects = async () => {
-          const fetchedProjects = await getProjects()
-          console.log('📋 Refreshed projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-          
-          // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
-          const xrapperEligibleProjects = fetchedProjects.filter(project => {
-            const isEligible = project.stage === "Deploy" || project.stage === "Complete";
-            console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-            return isEligible;
-          });
-          
-          console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-          setProjects(xrapperEligibleProjects)
-        }
-        fetchProjects()
-      }
-    };
+    channel.onmessage = handleBroadcastMessage;
 
     return () => {
       channel.close();

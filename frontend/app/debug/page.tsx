@@ -63,35 +63,37 @@ export default function DebugPage() {
     }
   };
 
-  const loadStorageData = () => {
-    // Get session storage data
-    const sessionItems: Record<string, any> = {};
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
+  // Helper function to safely parse storage values
+  const parseStorageValue = (value: string | null): any => {
+    if (!value) return value;
+    
+    try {
+      return JSON.parse(value);
+    } catch (e) {
+      return value;
+    }
+  };
+
+  // Helper function to extract items from a storage object
+  const extractStorageItems = (storage: Storage): Record<string, any> => {
+    const items: Record<string, any> = {};
+    
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
       if (key) {
-        try {
-          const value = sessionStorage.getItem(key);
-          sessionItems[key] = value ? JSON.parse(value) : value;
-        } catch (e) {
-          sessionItems[key] = sessionStorage.getItem(key);
-        }
+        const value = storage.getItem(key);
+        items[key] = parseStorageValue(value);
       }
     }
+    
+    return items;
+  };
+
+  const loadStorageData = () => {
+    const sessionItems = extractStorageItems(sessionStorage);
     setSessionData(sessionItems);
 
-    // Get local storage data
-    const localItems: Record<string, any> = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key) {
-        try {
-          const value = localStorage.getItem(key);
-          localItems[key] = value ? JSON.parse(value) : value;
-        } catch (e) {
-          localItems[key] = localStorage.getItem(key);
-        }
-      }
-    }
+    const localItems = extractStorageItems(localStorage);
     setLocalData(localItems);
   };
 
