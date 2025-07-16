@@ -38,7 +38,6 @@ import {
   type ProjectStatus,
 } from "@/app/actions";
 import { Input } from "@/components/ui/input";
-// import { useRouter } from "next/navigation";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"; // Import the new component
 import {
   DropdownMenu,
@@ -123,16 +122,17 @@ const logEligibleProjects = (projects: Project[]) => {
   );
 };
 
-const createProjectDetails = (project: Project) => {
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "2-digit",
-    });
-  };
+// Shared utility function for date formatting
+const formatDate = (dateStr: string) => {
+  const date = new Date(dateStr);
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "2-digit",
+  });
+};
 
+const createProjectDetails = (project: Project) => {
   return {
     project_title: project.name,
     project_domain: project.domain,
@@ -142,15 +142,6 @@ const createProjectDetails = (project: Project) => {
 };
 
 const createFullProjectDetails = (project: Project, details: any) => {
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "2-digit",
-    });
-  };
-
   return {
     project_id: project.id,
     project_title: project.name,
@@ -177,7 +168,6 @@ export default function AutoTagPage() {
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">(
     "newest"
   );
-  // const router = useRouter();
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
@@ -364,12 +354,6 @@ export default function AutoTagPage() {
       // Still open the modal even if API call fails
       setSelectedProjectForConfigure(project);
       setIsConfigureModalOpen(true);
-      // You might want to show a toast notification here
-      // toast({
-      //   title: "Warning",
-      //   description: "Failed to fetch project details. Some features may be limited.",
-      //   variant: "destructive",
-      // });
     }
   };
 

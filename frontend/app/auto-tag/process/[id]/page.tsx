@@ -448,27 +448,31 @@ export default function AutoTagProcessPage() {
           </CardHeader>
           <CardContent>
             <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
-              {logs.map((log, index) => (
-                <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
-                  <span className="text-gray-500">
-                    [{new Date(log.timestamp).toLocaleTimeString()}]
-                  </span>{" "}
-                  <span
-                    className={`font-semibold ${
-                      log.level === "ERROR"
-                        ? "text-red-600"
-                        : log.level === "WARNING"
-                        ? "text-yellow-600"
-                        : log.level === "SUCCESS"
-                        ? "text-green-600"
-                        : "text-blue-600"
-                    }`}
-                  >
-                    {log.level}:
-                  </span>{" "}
-                  {log.message}
-                </div>
-              ))}
+              {logs.map((log, index) => {
+                // Extract nested ternary operation for log level styling
+                let logLevelColor;
+                if (log.level === "ERROR") {
+                  logLevelColor = "text-red-600";
+                } else if (log.level === "WARNING") {
+                  logLevelColor = "text-yellow-600";
+                } else if (log.level === "SUCCESS") {
+                  logLevelColor = "text-green-600";
+                } else {
+                  logLevelColor = "text-blue-600";
+                }
+
+                return (
+                  <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
+                    <span className="text-gray-500">
+                      [{new Date(log.timestamp).toLocaleTimeString()}]
+                    </span>{" "}
+                    <span className={`font-semibold ${logLevelColor}`}>
+                      {log.level}:
+                    </span>{" "}
+                    {log.message}
+                  </div>
+                );
+              })}
             </div>
           </CardContent>
         </Card>

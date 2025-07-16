@@ -101,34 +101,47 @@ function testEndpoint(environment, endpoint) {
 }
 
 /**
- * Test all environments
+ * Helper function to test endpoints for a single environment
  */
-async function testAllEnvironments() {
-  console.log('🔧 Testing API endpoints across all environments...\n');
+async function testEnvironmentEndpoints(envKey, envConfig) {
+  console.log(`\n📡 Testing ${envConfig.name} (${envConfig.apiUrl})`);
+  console.log('─'.repeat(60));
   
-  const results = {};
+  const envResults = {};
   
-  for (const [envKey, envConfig] of Object.entries(ENVIRONMENTS)) {
-    console.log(`\n📡 Testing ${envConfig.name} (${envConfig.apiUrl})`);
-    console.log('─'.repeat(60));
+  for (const endpoint of TEST_ENDPOINTS) {
+    process.stdout.write(`  ${endpoint.padEnd(25)} ... `);
     
-    results[envKey] = {};
+    const result = await testEndpoint(envKey, endpoint);
+    envResults[endpoint] = result;
     
-    for (const endpoint of TEST_ENDPOINTS) {
-      process.stdout.write(`  ${endpoint.padEnd(25)} ... `);
-      
-      const result = await testEndpoint(envKey, endpoint);
-      results[envKey][endpoint] = result;
-      
-      if (result.success) {
-        console.log(`✅ ${result.status} (${result.responseSize}B)`);
-      } else {
-        console.log(`❌ ${result.message}`);
-      }
+    if (result.success) {
+      console.log(`✅ ${result.status} (${result.responseSize}B)`);
+    } else {
+      console.log(`❌ ${result.message}`);
     }
   }
   
-  // Summary
+  return envResults;
+}
+
+/**
+ * Helper function to determine status icon based on success rate
+ */
+function getStatusIcon(successRate) {
+  if (successRate === 100) {
+    return '✅';
+  } else if (successRate >= 50) {
+    return '⚠️ ';
+  } else {
+    return '❌';
+  }
+}
+
+/**
+ * Helper function to print environment summary
+ */
+function printEnvironmentSummary(results) {
   console.log('\n' + '='.repeat(80));
   console.log('📊 SUMMARY');
   console.log('='.repeat(80));
@@ -139,30 +152,59 @@ async function testAllEnvironments() {
     const successfulTests = Object.values(envResults).filter(r => r.success).length;
     const successRate = Math.round((successfulTests / totalTests) * 100);
     
-    const status = successRate === 100 ? '✅' : 
-                   successRate >= 50 ? '⚠️ ' : '❌';
+    // Extract nested ternary operation into independent statement
+    const status = getStatusIcon(successRate);
     
     console.log(`${status} ${envConfig.name.padEnd(20)} ${successfulTests}/${totalTests} (${successRate}%)`);
   }
-  
-  // Validation service specific test
+}
+
+/**
+ * Helper function to print validation service status
+ */
+function printValidationServiceStatus(results) {
   console.log('\n🔍 Python Validation Service Status:');
   console.log('─'.repeat(40));
   
   for (const [envKey, envConfig] of Object.entries(ENVIRONMENTS)) {
     const validationResult = results[envKey]['/api/validation/status'];
     if (validationResult) {
+      // Extract nested ternary operation into independent statement
       const status = validationResult.success ? '✅ Available' : '❌ Unavailable';
       console.log(`  ${envConfig.name.padEnd(15)} ${status}`);
     }
   }
-  
+}
+
+/**
+ * Helper function to print usage instructions
+ */
+function printUsageInstructions() {
   console.log('\n💡 For local development, make sure to run:');
   console.log('   cd backend && python start_backend.py');
   console.log('\n🔧 To fix frontend connection issues:');
   console.log('   1. Copy frontend/env.example to frontend/.env.local');
   console.log('   2. Uncomment the LOCAL DEVELOPMENT section');
   console.log('   3. Restart your frontend development server');
+}
+
+/**
+ * Test all environments
+ */
+async function testAllEnvironments() {
+  console.log('🔧 Testing API endpoints across all environments...\n');
+  
+  const results = {};
+  
+  // Test each environment
+  for (const [envKey, envConfig] of Object.entries(ENVIRONMENTS)) {
+    results[envKey] = await testEnvironmentEndpoints(envKey, envConfig);
+  }
+  
+  // Print summary and status information
+  printEnvironmentSummary(results);
+  printValidationServiceStatus(results);
+  printUsageInstructions();
 }
 
 // Run the tests

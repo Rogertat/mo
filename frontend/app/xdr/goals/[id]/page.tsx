@@ -429,14 +429,14 @@ const processEventSameKpiSwap = (
 // Helper function to extract context from datalayer path
 const extractContextFromDatalayerPath = (metric: any): string => {
   const datalayerPaths =
-    metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    metric.events?.flatMap((event: any) => event.datalayer_path ?? []) ?? [];
 
   const contextCounts: Record<string, number> = {};
   datalayerPaths.forEach((path: string) => {
     if (typeof path === "string" && path.includes(".")) {
       const contextPart = path.split(".")[0];
-      if (contextPart && contextPart.trim()) {
-        contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] || 0) + 1;
+      if (contextPart?.trim()) {
+        contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] ?? 0) + 1;
       }
     }
   });
@@ -451,10 +451,10 @@ const extractContextFromDatalayerPath = (metric: any): string => {
 // Helper function to build dynamic properties from dimensions  
 const buildDynamicPropertiesFromDimensions = (dimensions: any[], metric: any): Record<string, string> => {
   const properties: Record<string, string> = {};
-  if (!dimensions || dimensions.length === 0) return properties;
+  if (!dimensions?.length) return properties;
 
   const metricDatalayerPaths =
-    metric.events?.flatMap((event: any) => event.datalayer_path || []) || [];
+    metric.events?.flatMap((event: any) => event.datalayer_path ?? []) ?? [];
 
   const availablePropertyKeys: string[] = [];
   metricDatalayerPaths.forEach((path: string) => {
@@ -467,7 +467,7 @@ const buildDynamicPropertiesFromDimensions = (dimensions: any[], metric: any): R
   });
 
   availablePropertyKeys.forEach((propertyKey, index) => {
-    const dimension = dimensions[index] || dimensions[0];
+    const dimension = dimensions[index] ?? dimensions[0];
     if (dimension) {
       properties[propertyKey] = `<${dimension.dimension_name}>`;
     }
@@ -490,33 +490,32 @@ const shouldFlattenContext = (contextWrapper: string, properties: Record<string,
 // Helper function to get event name with multiple fallback options
 const getEventName = (metric: any, events: any[] = []): string => {
   // Method 1: Check if metric has datalayer_event_name field directly
-  if (metric.datalayer_event_name && typeof metric.datalayer_event_name === "string") {
+  if (metric.datalayer_event_name?.trim()) {
     return metric.datalayer_event_name.trim();
   }
 
   // Method 2: Check if metric has events with datalayer_event_name
-  if (metric.events && metric.events.length > 0) {
+  if (metric.events?.length > 0) {
     const firstEvent = metric.events[0];
-    if (firstEvent.datalayer_event_name && typeof firstEvent.datalayer_event_name === "string") {
+    if (firstEvent.datalayer_event_name?.trim()) {
       return firstEvent.datalayer_event_name.trim();
     }
   }
 
   // Method 3: Look for the metric in the database events data by metric_name
-  if (events && events.length > 0 && metric.metric_name) {
+  if (events?.length > 0 && metric.metric_name) {
     const dbEvent = events.find(
       (e) =>
-        e.tech_spec_trigger &&
-        e.tech_spec_trigger.toLowerCase().includes(metric.metric_name.toLowerCase())
+        e.tech_spec_trigger?.toLowerCase().includes(metric.metric_name.toLowerCase())
     );
 
-    if (dbEvent && dbEvent.datalayer_event_name) {
+    if (dbEvent?.datalayer_event_name) {
       return dbEvent.datalayer_event_name.trim();
     }
   }
 
   // Fallback: Transform metric name to lowercase with no spaces
-  if (metric.metric_name && typeof metric.metric_name === "string") {
+  if (metric.metric_name?.trim()) {
     const fallbackName = metric.metric_name
       .toLowerCase()
       .replace(/[^a-zA-Z0-9\s]/g, "")
@@ -1131,7 +1130,7 @@ export default function GoalDefinition() {
         } else {
           console.error(
             "❌ Failed to update XDR status:",
-            statusResult.message
+            'message' in statusResult ? statusResult.message : 'Unknown error'
           );
         }
 
@@ -1488,7 +1487,6 @@ export default function GoalDefinition() {
     ["bg-yellow-100", "border-yellow-300"],
     ["bg-green-100", "border-green-300"],
     ["bg-orange-100", "border-orange-300"],
-    // ...add more as needed
   ];
 
   // Map goalId to color index (order of selection)
@@ -1704,7 +1702,7 @@ export default function GoalDefinition() {
       } else {
         console.error(
           "❌ Failed to update TagXpert status:",
-          statusResult.message
+          'message' in statusResult ? statusResult.message : 'Unknown error'
         );
       }
 
@@ -1767,11 +1765,53 @@ export default function GoalDefinition() {
   };
 
   const handleGoalChecked = (goalId: number) => {
-    handleGoalChange(goalId, true);
+    setSelectedGoals((prev) => [...prev, goalId]);
   };
 
   const handleGoalUnchecked = (goalId: number) => {
-    handleGoalChange(goalId, false);
+    // When unchecking a goal, remove all associated items
+
+    // 1. Find all mapping IDs for this goal
+    const mappingIdsForGoal = kpiCategories
+      .filter((cat) => cat.associated_goal_id === goalId)
+      .map((cat) => cat.mapping_id);
+
+    // 2. Find all KPI category IDs for this goal
+    const categoryIdsForGoal = kpiCategories
+      .filter((cat) => cat.associated_goal_id === goalId)
+      .map((cat) => cat.kpi_category_id);
+
+    // 3. Find all KPI IDs for this goal
+    const kpiIdsForGoal = kpis
+      .filter((kpi) => kpi.kpi_goal_id === goalId)
+      .map((kpi) => kpi.kpi_id);
+
+    console.log("Removing for goal:", goalId);
+    console.log("Mapping IDs to remove:", mappingIdsForGoal);
+    console.log("Category IDs to remove:", categoryIdsForGoal);
+    console.log("KPI IDs to remove:", kpiIdsForGoal);
+
+    // 4. Remove from selectedMappings
+    setSelectedMappings((prev) =>
+      prev.filter((mappingId) => !mappingIdsForGoal.includes(mappingId))
+    );
+
+    // 5. Remove from selectedKpis
+    setSelectedKpis((prev) =>
+      prev.filter((kpiId) => !kpiIdsForGoal.includes(kpiId))
+    );
+
+    // 6. Remove KPI relationships
+    setKpiRelationships((prev) => {
+      const updated = { ...prev };
+      kpiIdsForGoal.forEach((kpiId) => {
+        delete updated[kpiId];
+      });
+      return updated;
+    });
+
+    // 7. Remove from selectedGoals
+    setSelectedGoals((prev) => prev.filter((gid) => gid !== goalId));
   };
 
   if (loadingProject)
@@ -2350,7 +2390,6 @@ export default function GoalDefinition() {
               </Button>
               <Dialog
                 open={isConfigureModalOpen}
-                // onOpenChange={setIsConfigureModalOpen}
                 onOpenChange={(open) => {
                   if (!open) {
                     handleCloseAutoTagModal(); // Use the new handler
@@ -2462,74 +2501,28 @@ function Combobox({
   readonly usedItems?: number[]; // IDs of items already in use
   readonly itemType?: string; // "event" or "eVar"
 }) {
-  const [open, setOpen] = useState(false);
-
+  // Remove custom popover and open state
   const selectedLabel = options.find((option) => option.value === value)?.label;
-
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          className="w-full justify-between"
-        >
-          {value ? selectedLabel : placeholder}
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-[--radix-popover-trigger-width] p-0">
-        <Command
-          filter={(value, search) => {
-            if (value.toLowerCase().includes(search.toLowerCase())) return 1;
-            return 0;
-          }}
-        >
-          <CommandInput placeholder={searchPlaceholder} />
-          <CommandEmpty>No item found.</CommandEmpty>
-          <CommandGroup
-            onWheelCapture={(e) => e.stopPropagation()}
-            className="max-h-48 overflow-y-auto"
-          >
-            {options.map((option) => {
-              const isUsed = usedItems.includes(option.value);
-              const isCurrentlySelected = value === option.value;
-
-              return (
-                <CommandItem
-                  key={option.value}
-                  value={option.label}
-                  onSelect={() => {
-                    onChange(option.value === value ? undefined : option.value);
-                    setOpen(false);
-                  }}
-                  className={cn(
-                    "flex items-center justify-between",
-                    isUsed && !isCurrentlySelected && "opacity-60"
-                  )}
-                >
-                  <div className="flex items-center">
-                    <Check
-                      className={cn(
-                        "mr-2 h-4 w-4",
-                        value === option.value ? "opacity-100" : "opacity-0"
-                      )}
-                    />
-                    {option.label}
-                  </div>
-                  {isUsed && !isCurrentlySelected && (
-                    <Badge variant="secondary" className="ml-2 text-xs">
-                      In Use
-                    </Badge>
-                  )}
-                </CommandItem>
-              );
-            })}
-          </CommandGroup>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <>
+      <input
+        type="text"
+        list={`combobox-options-${placeholder.replace(/\s+/g, '-')}`}
+        value={selectedLabel || ''}
+        onChange={e => {
+          const selectedOption = options.find(option => option.label === e.target.value);
+          onChange(selectedOption ? selectedOption.value : undefined);
+        }}
+        placeholder={placeholder}
+        className="w-full border rounded px-2 py-1"
+        aria-label={placeholder}
+      />
+      <datalist id={`combobox-options-${placeholder.replace(/\s+/g, '-')}`}>
+        {options.map(option => (
+          <option key={option.value} value={option.label} />
+        ))}
+      </datalist>
+    </>
   );
 }
 
@@ -2955,7 +2948,6 @@ function EditItemModal({
       open={isOpen}
       modal={true}
       onOpenChange={(open) => {
-        // if (!open) onClose();
         if (!open) handleCancel();
       }}
     >
@@ -2966,7 +2958,7 @@ function EditItemModal({
         <DialogHeader>
           <DialogTitle>
             Edit {item.type === "metric" ? "Metric" : "Dimension"}:{" "}
-            {itemToEdit.metric_name || itemToEdit.dimension_name}
+            {itemToEdit.metric_name ?? itemToEdit.dimension_name}
           </DialogTitle>
           <DialogDescription>
             Make changes to your item here. Click save when you're done.
@@ -3020,7 +3012,7 @@ function EditItemModal({
             <Label htmlFor="name">Name</Label>
             <Input
               id="name"
-              value={itemToEdit.metric_name || itemToEdit.dimension_name || ""}
+              value={itemToEdit.metric_name ?? itemToEdit.dimension_name ?? ""}
               onChange={(e) => handleNameChange(e.target.value)}
             />
             {nameError && (
@@ -3034,7 +3026,7 @@ function EditItemModal({
               <Label>Events</Label>
               <div className="space-y-2">
                 {itemToEdit.events.map((event: any, index: number) => (
-                  <div key={index} className="flex items-center space-x-2">
+                  <div key={event.id ?? `event-${index}-${event.name || ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
                       <Combobox
                         options={availableEvents.map((ae) => ({
@@ -3070,7 +3062,7 @@ function EditItemModal({
               <Label>eVars</Label>
               <div className="space-y-2">
                 {itemToEdit.evars?.map((evar: any, index: number) => (
-                  <div key={index} className="flex items-center space-x-2">
+                  <div key={evar.id ?? `evar-${index}-${evar.name || ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
                       <Combobox
                         options={availableEVars.map((av) => ({
@@ -3583,90 +3575,7 @@ const generateDatalayerDoc = async (
     return "data"; // fallback only
   };
 
-  // Helper function to dynamically extract property keys from datalayer_path
-  const extractPropertyKeyFromDatalayerPath = (
-    dimension: any,
-    metric: any
-  ): string | null => {
-    console.log(
-      "Extracting property key for dimension:",
-      dimension.dimension_name
-    );
 
-            // Get all datalayer paths from the metric's events
-        const eventDatalayerPaths =
-          metric.events?.flatMap((event: any) => event.datalayer_path ?? []) ?? [];
-
-            // Get all datalayer paths from the dimension's evars
-        const evarDatalayerPaths =
-          dimension.evars?.flatMap((evar: any) => evar.data_layer_path ?? []) ?? [];
-
-    // Combine all paths
-    const allDatalayerPaths = [...eventDatalayerPaths, ...evarDatalayerPaths];
-
-    console.log("All available datalayer paths:", allDatalayerPaths);
-
-    if (allDatalayerPaths.length === 0) {
-      console.log("No datalayer paths found, using dimension name as fallback");
-      return (
-        dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") ||
-        "property"
-      );
-    }
-
-    // Extract all property keys from all paths
-    const allPropertyKeys = allDatalayerPaths
-      .filter((path) => typeof path === "string" && path.includes("."))
-      .map((path) => {
-        const parts = path.split(".");
-        return parts[parts.length - 1]; // Get the last part (property name)
-      })
-      .filter((key) => key && key.trim());
-
-    console.log("Extracted property keys:", allPropertyKeys);
-
-    // If we have property keys, try to find the best match for this dimension
-    if (allPropertyKeys.length > 0) {
-      const dimensionNameLower =
-        dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") || "";
-
-      // Look for exact or partial matches
-      for (const propertyKey of allPropertyKeys) {
-        const propertyKeyLower = propertyKey.toLowerCase().replace(/\s+/g, "");
-
-        // Try various matching strategies
-        if (
-          propertyKeyLower === dimensionNameLower ||
-          propertyKeyLower.includes(dimensionNameLower) ||
-          dimensionNameLower.includes(propertyKeyLower) ||
-          // Check for semantic matches (remove common words)
-          dimensionNameLower
-            .replace(/form|field|error|name|with/g, "")
-            .includes(propertyKeyLower) ||
-          propertyKeyLower
-            .replace(/form|field|error|name|with/g, "")
-            .includes(dimensionNameLower)
-        ) {
-          console.log(
-            `Matched dimension "${dimension.dimension_name}" with property key "${propertyKey}"`
-          );
-          return propertyKey;
-        }
-      }
-
-      // If no specific match found, return the first property key
-      console.log(
-        `No specific match found for "${dimension.dimension_name}", using first property key: "${allPropertyKeys[0]}"`
-      );
-      return allPropertyKeys[0];
-    }
-
-    // Final fallback: use dimension name
-    console.log("No property keys found, using dimension name as fallback");
-    return (
-      dimension.dimension_name?.toLowerCase().replace(/\s+/g, "") || "property"
-    );
-  };
 
 
 
@@ -3887,13 +3796,6 @@ const generateTechSpec = async (
 
   // --- DYNAMIC: Generate sections for each KPI/Metric/Dimension ---
   data.forEach((kpiData, idx) => {
-    // children.push(
-    //   new Paragraph({
-    //     text: `${idx + 1}. ${kpiData.kpiName}`,
-    //     heading: HeadingLevel.HEADING_2,
-    //     spacing: { before: 300, after: 150 },
-    //   })
-    // );
 
     // Metrics section
     if (kpiData.metrics && kpiData.metrics.length > 0) {
