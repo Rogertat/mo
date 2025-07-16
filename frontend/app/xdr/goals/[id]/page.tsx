@@ -2433,7 +2433,7 @@ function Combobox({
       <input
         type="text"
         list={`combobox-options-${placeholder.replace(/\s+/g, '-')}`}
-        value={selectedLabel || ''}
+        value={selectedLabel ?? ''}
         onChange={e => {
           const selectedOption = options.find(option => option.label === e.target.value);
           onChange(selectedOption ? selectedOption.value : undefined);
@@ -2669,7 +2669,7 @@ function EditItemModal({
     newEvents[eventIndex] = {
       ...newEvents[eventIndex],
       id: selectedItem?.id,
-      name: selectedItem?.name || "",
+      name: selectedItem?.name ?? "",
     };
 
     // Handle same KPI swap using helper function
@@ -2768,7 +2768,7 @@ function EditItemModal({
     newEVars[evarIndex] = {
       ...newEVars[evarIndex],
       id: selectedItem?.id,
-      name: selectedItem?.name || "",
+      name: selectedItem?.name ?? "",
     };
 
     // Handle same KPI swap using helper function
@@ -2819,54 +2819,6 @@ function EditItemModal({
     }
   };
 
-  const addEvent = () => {
-    const updatedListData = listData.map((i) => {
-      if (i.metric_id === itemToEdit.metric_id) {
-        return { ...i, events: [...i.events, { id: undefined, name: "" }] };
-      }
-      return i;
-    });
-    setListData(updatedListData);
-  };
-
-  const removeEvent = (eventIndex: number) => {
-    const updatedListData = listData.map((i) => {
-      if (i.metric_id === itemToEdit.metric_id) {
-        return {
-          ...i,
-          events: i.events.filter((_: any, idx: number) => idx !== eventIndex),
-        };
-      }
-      return i;
-    });
-    setListData(updatedListData);
-  };
-
-  const addEVar = () => {
-    const updatedListData = listData.map((i) => {
-      if (i.dimension_id === itemToEdit.dimension_id) {
-        return {
-          ...i,
-          evars: [...(i.evars || []), { id: undefined, name: "" }],
-        };
-      }
-      return i;
-    });
-    setListData(updatedListData);
-  };
-
-  const removeEVar = (evarIndex: number) => {
-    const updatedListData = listData.map((i) => {
-      if (i.dimension_id === itemToEdit.dimension_id) {
-        return {
-          ...i,
-          evars: i.evars.filter((_: any, idx: number) => idx !== evarIndex),
-        };
-      }
-      return i;
-    });
-    setListData(updatedListData);
-  };
 
   return (
     <Dialog

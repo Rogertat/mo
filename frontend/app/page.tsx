@@ -247,117 +247,21 @@ export default function Dashboard() {
     localStorage.setItem("xelera:welcome_shown", "true");
   };
 
-
-
-
-
-  return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
-      {/* Bento Grid Layout */}
-      <div className="grid grid-cols-12 gap-6">
-        {/* Welcome Card - Large section (8 columns) */}
-        <div className="col-span-12 lg:col-span-8">
-          <BentoGridItem className="min-h-[300px]">
-            <WelcomeCard 
-              dashboardCounts={dashboardCounts} 
-              onCreateProject={() => setIsCreateModalOpen(true)}
-            />
-          </BentoGridItem>
-          </div>
-
-        {/* Status Dashboard Cards - Right sidebar (4 columns) */}
-        <div className="col-span-12 lg:col-span-4 space-y-4">
-          {/* Module Status Cards */}
-          <BentoGridItem className="min-h-[140px]" icon={<Target />} title="Design Status">
-            <div className="space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Projects Created</span>
-                <span className="font-bold">{dashboardCounts.total_projects}</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Goals Defined</span>
-                <span className="font-bold">{dashboardCounts.total_goals}</span>
-              </div>
-            </div>
-          </BentoGridItem>
-
-          <BentoGridItem className="min-h-[140px]" icon={<Tag />} title="Deploy Status">
-            <div className="space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Total Configurations</span>
-                <span className="font-bold">--</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Active</span>
-                <span className="font-bold">--</span>
-              </div>
-          </div>
-          </BentoGridItem>
-        </div>
-       
-        {/* Recent Projects Summary - Full width second row */}
-        <div className="col-span-12">
-          <BentoGridItem className="min-h-[400px]">
-            <RecentProjectsSummary 
-              projects={projects} 
-              onViewProject={handleViewProject}
-            />
-          </BentoGridItem>
-        </div>
-      </div>
-
-      {/* Hidden Create Project Modal */}
-          <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>
-                  Fill in the details below to create a new analytics project.
-                </DialogDescription>
-              </DialogHeader>
-              <CreateProjectForm onSuccess={handleProjectCreated} />
-            </DialogContent>
-          </Dialog>
-
-      {/* Tip Card for Dashboard */}
-          <TipCard
-            id="dashboard-create-project"
-            title="Create your first or next project with ease"
-            position="top-right"
-            showDontShowAgain={true}
-          >
-            <ul className="space-y-2">
-              <li>
-                Whether this is your first time or you're setting up a new site,
-                begin by entering a project name, selecting the platform you
-                use, and connecting your domain.
-              </li>
-              <li>
-                Once saved, your project will appear at the top of the list
-                below, ready for integration, tracking, and validation.
-              </li>
-            </ul>
-          </TipCard>
-
-      {/* Project Details Modal */}
-      <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
-  <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-    <DialogHeader>
-      <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
-      <DialogDescription>
-        Detailed information and actions for this project.
-      </DialogDescription>
-    </DialogHeader>
-
-    {loadingDetails ? (
+  let projectDetailsContent = null;
+  if (loadingDetails) {
+    projectDetailsContent = (
       <div className="flex items-center justify-center h-48">
         <p>Loading project details...</p>
       </div>
-    ) : detailsError ? (
+    );
+  } else if (detailsError) {
+    projectDetailsContent = (
       <div className="flex items-center justify-center h-48">
         <p className="text-red-500">{detailsError}</p>
       </div>
-    ) : selectedProject ? (
+    );
+  } else if (selectedProject) {
+    projectDetailsContent = (
       <div className="space-y-6 py-4">
         {/* Project Details */}
         <Card>
@@ -474,7 +378,108 @@ export default function Dashboard() {
           </Button>
         </div>
       </div>
-    ) : null}
+    );
+  }
+
+  return (
+    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
+      {/* Bento Grid Layout */}
+      <div className="grid grid-cols-12 gap-6">
+        {/* Welcome Card - Large section (8 columns) */}
+        <div className="col-span-12 lg:col-span-8">
+          <BentoGridItem className="min-h-[300px]">
+            <WelcomeCard 
+              dashboardCounts={dashboardCounts} 
+              onCreateProject={() => setIsCreateModalOpen(true)}
+            />
+          </BentoGridItem>
+          </div>
+
+        {/* Status Dashboard Cards - Right sidebar (4 columns) */}
+        <div className="col-span-12 lg:col-span-4 space-y-4">
+          {/* Module Status Cards */}
+          <BentoGridItem className="min-h-[140px]" icon={<Target />} title="Design Status">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Projects Created</span>
+                <span className="font-bold">{dashboardCounts.total_projects}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Goals Defined</span>
+                <span className="font-bold">{dashboardCounts.total_goals}</span>
+              </div>
+            </div>
+          </BentoGridItem>
+
+          <BentoGridItem className="min-h-[140px]" icon={<Tag />} title="Deploy Status">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Total Configurations</span>
+                <span className="font-bold">--</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Active</span>
+                <span className="font-bold">--</span>
+              </div>
+          </div>
+          </BentoGridItem>
+        </div>
+       
+        {/* Recent Projects Summary - Full width second row */}
+        <div className="col-span-12">
+          <BentoGridItem className="min-h-[400px]">
+            <RecentProjectsSummary 
+              projects={projects} 
+              onViewProject={handleViewProject}
+            />
+          </BentoGridItem>
+        </div>
+      </div>
+
+      {/* Hidden Create Project Modal */}
+          <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Create New Project</DialogTitle>
+                <DialogDescription>
+                  Fill in the details below to create a new analytics project.
+                </DialogDescription>
+              </DialogHeader>
+              <CreateProjectForm onSuccess={handleProjectCreated} />
+            </DialogContent>
+          </Dialog>
+
+      {/* Tip Card for Dashboard */}
+          <TipCard
+            id="dashboard-create-project"
+            title="Create your first or next project with ease"
+            position="top-right"
+            showDontShowAgain={true}
+          >
+            <ul className="space-y-2">
+              <li>
+                Whether this is your first time or you're setting up a new site,
+                begin by entering a project name, selecting the platform you
+                use, and connecting your domain.
+              </li>
+              <li>
+                Once saved, your project will appear at the top of the list
+                below, ready for integration, tracking, and validation.
+              </li>
+            </ul>
+          </TipCard>
+
+      {/* Project Details Modal */}
+      <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
+  <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+    <DialogHeader>
+      <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
+      <DialogDescription>
+        Detailed information and actions for this project.
+      </DialogDescription>
+    </DialogHeader>
+
+    {projectDetailsContent}
   </DialogContent>
 </Dialog>
 
