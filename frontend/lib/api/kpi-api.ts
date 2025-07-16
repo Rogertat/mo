@@ -135,10 +135,10 @@ export class KpiApi {
       const categoryToGoalMapping: Record<string, number> = {};
       const processedCategories = new Set();
       
-      if (response && response.goals) {
+      if (response?.goals) {
         Object.entries(response.goals).forEach(([goalIdStr, goalData]: [string, any]) => {
           const goalId = Number.parseInt(goalIdStr);
-          if (goalData.kpi_categories && Array.isArray(goalData.kpi_categories)) {
+          if (goalData?.kpi_categories && Array.isArray(goalData.kpi_categories)) {
             goalData.kpi_categories.forEach((category: any) => {
               // Create unique key using mapping_id
               const categoryKey = `${category.mapping_id}_${category.kpi_category_id}`;
@@ -227,7 +227,7 @@ export class KpiApi {
       let dimensionsList: Dimension[] = [];
       
       // Check if response has the expected structure
-      if (response && response.success && response.data) {
+      if (response?.success && response?.data) {
         console.log('Response has success and data');
         
         // Process each KPI in the data
@@ -284,7 +284,7 @@ export class KpiApi {
             });
           }
         });
-      } else if (response && response.kpis) {
+      } else if (response?.kpis) {
         // Handle the case where response has direct arrays (as shown in your logs)
         console.log('Response has direct arrays');
         kpiList = response.kpis.map((kpi: any) => ({

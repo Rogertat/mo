@@ -221,7 +221,11 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                   </FormControl>
                   <SelectContent>
                     {industries.map((industry) => (
-                      <SelectItem key={industry.id} value={industry.name}>
+                      <SelectItem 
+                        key={industry.id} 
+                        value={industry.name}
+                        disabled={industry.name !== "Banking"}
+                      >
                         {industry.name}
                       </SelectItem>
                     ))}

@@ -199,7 +199,7 @@ const fetchDashboardData = async () => {
   }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
 
   // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry))], [projects])
+  const uniqueIndustries = useMemo(() => ["Banking"], [])
   const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
@@ -337,16 +337,11 @@ const fetchDashboardData = async () => {
                   <DropdownMenuSubTrigger>Industry</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
                     <DropdownMenuRadioGroup value={filterIndustry} onValueChange={setFilterIndustry}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
-                      {uniqueIndustries.map((industry) => {
-                        const industryValue = industry || "";
-                        const industryLabel = industry || "Unknown";
-                        return (
-                          <DropdownMenuRadioItem key={industry} value={industryValue}>
-                            {industryLabel}
-                          </DropdownMenuRadioItem>
-                        );
-                      })}
+                      {uniqueIndustries.map((industry) => (
+                        <DropdownMenuRadioItem key={industry} value={industry}>
+                          {industry}
+                        </DropdownMenuRadioItem>
+                      ))}
                     </DropdownMenuRadioGroup>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
