@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { ArrowLeft, Play, CheckCircle, XCircle } from "lucide-react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
-import { AnalyticsApi, type AnalyticsTestRequest, type AnalyticsJobStatus, type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
+import { AnalyticsApi, type AnalyticsResults, type AnalyticsLogs } from "@/lib/api/analytics-api"
 import { ValidationApi } from "@/lib/api/validation-api"
 
 export default function XrapperProcessPage() {

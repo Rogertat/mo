@@ -17,8 +17,6 @@ import {
   Trash2,
   Edit,
   Loader2,
-  Check,
-  ChevronsUpDown,
 } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useMemo } from "react";
@@ -87,18 +85,7 @@ import {
   TextRun,
   AlignmentType,
 } from "docx";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-} from "@/components/ui/command";
+
 import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
@@ -894,57 +881,6 @@ export default function GoalDefinition() {
     };
     fetchRelationships();
   }, [selectedKpis, kpiRelationships]);
-
-  const handleGoalChange = (goalId: number, checked: boolean) => {
-    if (!checked) {
-      // When unchecking a goal, remove all associated items
-
-      // 1. Find all mapping IDs for this goal
-      const mappingIdsForGoal = kpiCategories
-        .filter((cat) => cat.associated_goal_id === goalId)
-        .map((cat) => cat.mapping_id);
-
-      // 2. Find all KPI category IDs for this goal
-      const categoryIdsForGoal = kpiCategories
-        .filter((cat) => cat.associated_goal_id === goalId)
-        .map((cat) => cat.kpi_category_id);
-
-      // 3. Find all KPI IDs for this goal
-      const kpiIdsForGoal = kpis
-        .filter((kpi) => kpi.kpi_goal_id === goalId)
-        .map((kpi) => kpi.kpi_id);
-
-      console.log("Removing for goal:", goalId);
-      console.log("Mapping IDs to remove:", mappingIdsForGoal);
-      console.log("Category IDs to remove:", categoryIdsForGoal);
-      console.log("KPI IDs to remove:", kpiIdsForGoal);
-
-      // 4. Remove from selectedMappings
-      setSelectedMappings((prev) =>
-        prev.filter((mappingId) => !mappingIdsForGoal.includes(mappingId))
-      );
-
-      // 5. Remove from selectedKpis
-      setSelectedKpis((prev) =>
-        prev.filter((kpiId) => !kpiIdsForGoal.includes(kpiId))
-      );
-
-      // 6. Remove KPI relationships
-      setKpiRelationships((prev) => {
-        const updated = { ...prev };
-        kpiIdsForGoal.forEach((kpiId) => {
-          delete updated[kpiId];
-        });
-        return updated;
-      });
-
-      // 7. Remove from selectedGoals
-      setSelectedGoals((prev) => prev.filter((gid) => gid !== goalId));
-    } else {
-      // When checking a goal, just add it to selectedGoals
-      setSelectedGoals((prev) => [...prev, goalId]);
-    }
-  };
 
   const handleKpiCategoryChange = (mappingId: number, checked: boolean) => {
     if (!checked) {
