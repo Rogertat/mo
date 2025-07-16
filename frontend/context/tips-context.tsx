@@ -29,7 +29,7 @@ const TIPS_ENABLED_KEY = 'xelera:tips_enabled'
 const DISMISSED_TIPS_KEY = 'xelera:dismissed_tips'
 const DONT_SHOW_AGAIN_KEY = 'xelera:dont_show_again'
 
-export function TipsProvider({ children }: { children: ReactNode }) {
+export function TipsProvider({ children }: Readonly<{ children: ReactNode }>) {
   const [tipsEnabled, setTipsEnabled] = useState(false)
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set())
 
