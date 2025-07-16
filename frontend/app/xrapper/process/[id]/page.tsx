@@ -21,12 +21,10 @@ export default function XrapperProcessPage() {
   const [projectError, setProjectError] = useState<string | null>(null)
 
   // Analytics API state
-  const [jobId, setJobId] = useState<string | null>(null)
   const [jobResults, setJobResults] = useState<AnalyticsResults | null>(null)
   const [jobLogs, setJobLogs] = useState<AnalyticsLogs | null>(null)
   const [logs, setLogs] = useState<string[]>([])
   const [isProcessRunning, setIsProcessRunning] = useState(false)
-  const [liveViewCountdown, setLiveViewCountdown] = useState(0)
 
   const statusIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const logsIntervalRef = useRef<NodeJS.Timeout | null>(null)
@@ -62,7 +60,6 @@ export default function XrapperProcessPage() {
       const logsResponse = await ValidationApi.getLogs()
       setLogs(logsResponse.logs || [])
       // Fetch results
-      const resultsResponse = await ValidationApi.getResults()
       setIsProcessRunning(false)
     } catch (error) {
       setIsProcessRunning(false)
@@ -70,90 +67,6 @@ export default function XrapperProcessPage() {
       console.error('Failed to fetch logs/results:', error)
     }
   }
-
-  const pollJobStatus = async (jobId: string) => {
-    const pollStatus = async () => {
-      try {
-        const status = await AnalyticsApi.getJobStatus(jobId)
-        
-        if (status.status === "completed") {
-          setIsProcessRunning(false)
-          if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
-          if (logsIntervalRef.current) clearInterval(logsIntervalRef.current)
-          if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current)
-          
-          // Fetch final results
-          await fetchJobResults(jobId)
-          await fetchJobLogs(jobId)
-        }
-      } catch (error) {
-        console.error("Error polling job status:", error)
-      }
-    }
-
-    // Poll immediately then every 2 seconds
-    await pollStatus()
-    statusIntervalRef.current = setInterval(pollStatus, 2000)
-  }
-
-  const pollJobLogs = async (jobId: string) => {
-    const pollLogs = async () => {
-      try {
-        const logsResponse = await AnalyticsApi.getJobLogs(jobId)
-        setJobLogs(logsResponse)
-        setLogs(logsResponse.logs)
-      } catch (error) {
-        console.error("Error polling job logs:", error)
-      }
-    }
-
-    // Poll immediately then every 1 second for real-time logs
-    await pollLogs()
-    logsIntervalRef.current = setInterval(pollLogs, 1000)
-  }
-
-  const fetchJobResults = async (jobId: string) => {
-    try {
-      const results = await AnalyticsApi.getJobResults(jobId)
-      setJobResults(results)
-      
-      // Update project status based on results
-      const hasErrors = Object.values(results.validation_errors).some(errors => errors.length > 0)
-      
-      // Update project status to indicate Xrapper process is complete
-      try {
-        const statusResult = await updateProjectStatus(projectId, { tagxpert_status: hasErrors ? 90 : 100 });
-        if (!statusResult.success) {
-          console.warn("⚠️ Project status update failed:", 'message' in statusResult ? statusResult.message : 'Unknown error');
-        }
-      } catch (statusError) {
-        console.warn("⚠️ Project status update failed:", statusError);
-        // Continue with the process even if status update fails
-      }
-      
-      setProject(prevProject => {
-        if (!prevProject) return null
-        return {
-          ...prevProject,
-          status: hasErrors ? "In Progress" : "Validated"
-        }
-      })
-    } catch (error) {
-      console.error("Error fetching job results:", error)
-    }
-  }
-
-  const fetchJobLogs = async (jobId: string) => {
-    try {
-      const logsResponse = await AnalyticsApi.getJobLogs(jobId)
-      setJobLogs(logsResponse)
-      setLogs(logsResponse.logs)
-    } catch (error) {
-      console.error("Error fetching job logs:", error)
-    }
-  }
-
-
 
   if (loadingProject) {
     return (
@@ -189,11 +102,11 @@ export default function XrapperProcessPage() {
           </Button>
         </Link>
         <h2 className="text-3xl font-bold tracking-tight">Analytics Test: {project.name}</h2>
-        {jobId && (
+        {/* jobId && (
           <Badge variant="outline" className="ml-auto">
             Job ID: {jobId.substring(0, 8)}...
           </Badge>
-        )}
+        ) */}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-200px)]">
@@ -229,7 +142,7 @@ export default function XrapperProcessPage() {
             <CardDescription>
               {(() => {
                 if (isProcessRunning) {
-                  return `Testing analytics on demo website (${liveViewCountdown}s remaining)`;
+                  return `Testing analytics on demo website (${LIVE_VIEW_DURATION_SECONDS}s remaining)`;
                 }
                 if (jobResults) {
                   return `Analytics test completed - View results below`;

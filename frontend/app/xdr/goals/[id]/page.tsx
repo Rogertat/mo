@@ -566,8 +566,6 @@ export default function GoalDefinition() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [nameError, setNameError] = useState<string | null>(null);
-  const [selectionError, setSelectionError] = useState<string | null>(null);
 
   const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
   const [showStepTip, setShowStepTip] = useState(true); // Step 1 tip card state
@@ -1817,15 +1815,6 @@ export default function GoalDefinition() {
               Preview
             </Button>
           </CardHeader>
-
-          {/* Add error message display */}
-          {selectionError && (
-            <div className="px-6 pb-4">
-              <div className="bg-red-50 border border-red-200 rounded-md p-3">
-                <p className="text-sm text-red-700">{selectionError}</p>
-              </div>
-            </div>
-          )}
 
           <CardContent>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">

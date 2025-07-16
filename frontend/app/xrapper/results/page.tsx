@@ -151,9 +151,9 @@ export default function XrapperResultsPage() {
       const summaryArr = resultsResponse.results?.summary || []
       const summary = summaryArr[0] || {}
       const errors = resultsResponse.results?.errors || {}
-      const total_pages = Number(summary["Total Number of Page"] || 0)
-      const failed_pages = Number(summary["Failed Status (no. of pages)"] || 0)
-      const passed_pages = Number(summary["Passed Status (no. of pages)"] || 0)
+      const total_pages = Number(summary["Total Number of Page"] ?? 0)
+      const failed_pages = Number(summary["Failed Status (no. of pages)"] ?? 0)
+      const passed_pages = Number(summary["Passed Status (no. of pages)"] ?? 0)
       const scanned_pages = total_pages
       setResults({
         total_pages,
@@ -204,7 +204,7 @@ export default function XrapperResultsPage() {
     try { 
       resetValidationState()
 
-      const domain = projectDomainUrl || projectName;
+      const domain = projectDomainUrl ?? projectName;
       saveDomainToSession(domain)
       const normalizedUrl = normalizeUrl(domain);
 
