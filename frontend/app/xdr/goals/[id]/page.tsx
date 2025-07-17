@@ -572,6 +572,17 @@ export default function GoalDefinition() {
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
+
+  useEffect(() => {
+    if (showStepTip) {
+      const timer = setTimeout(() => {
+        setShowStepTip(false);
+      }, 5000); // 5 seconds
+
+      return () => clearTimeout(timer); // Cleanup
+    }
+  }, [showStepTip]);
+
   // Reset initialization when project changes
   useEffect(() => {
     console.log("Project changed, resetting initialization state");
@@ -880,52 +891,39 @@ export default function GoalDefinition() {
     fetchRelationships();
   }, [selectedKpis, kpiRelationships]);
 
-  const handleKpiCategoryChange = (mappingId: number, checked: boolean) => {
-    if (!checked) {
-      // When unchecking a KPI category, remove all associated KPIs and their relationships
+  const addKpiCategory = (mappingId: number) => {
+    setSelectedMappings((prev) => [...prev, mappingId]);
+  };
 
-      // 1. Find the category info for this mapping
-      const categoryInfo = kpiCategories.find(
-        (cat) => cat.mapping_id === mappingId
+  const removeKpiCategory = (mappingId: number) => {
+    // Find the category info for this mapping
+    const categoryInfo = kpiCategories.find(
+      (cat) => cat.mapping_id === mappingId
+    );
+    if (categoryInfo) {
+      // Find all KPI IDs that belong to this category AND goal combination
+      const kpiIdsToRemove = kpis
+        .filter(
+          (kpi) =>
+            kpi.kpi_category_id === categoryInfo.kpi_category_id &&
+            kpi.kpi_goal_id === categoryInfo.associated_goal_id
+        )
+        .map((kpi) => kpi.kpi_id);
+      // Remove from selectedKpis
+      setSelectedKpis((prev) =>
+        prev.filter((kpiId) => !kpiIdsToRemove.includes(kpiId))
       );
-
-      if (categoryInfo) {
-        console.log("Unchecking category:", categoryInfo.kpi_category_name);
-        console.log("Category ID:", categoryInfo.kpi_category_id);
-        console.log("Goal ID:", categoryInfo.associated_goal_id);
-
-        // 2. Find all KPI IDs that belong to this category AND goal combination
-        const kpiIdsToRemove = kpis
-          .filter(
-            (kpi) =>
-              kpi.kpi_category_id === categoryInfo.kpi_category_id &&
-              kpi.kpi_goal_id === categoryInfo.associated_goal_id
-          )
-          .map((kpi) => kpi.kpi_id);
-
-        console.log("KPI IDs to remove:", kpiIdsToRemove);
-
-        // 3. Remove from selectedKpis
-        setSelectedKpis((prev) =>
-          prev.filter((kpiId) => !kpiIdsToRemove.includes(kpiId))
-        );
-
-        // 4. Remove KPI relationships
-        setKpiRelationships((prev) => {
-          const updated = { ...prev };
-          kpiIdsToRemove.forEach((kpiId) => {
-            delete updated[kpiId];
-          });
-          return updated;
+      // Remove KPI relationships
+      setKpiRelationships((prev) => {
+        const updated = { ...prev };
+        kpiIdsToRemove.forEach((kpiId) => {
+          delete updated[kpiId];
         });
-      }
-
-      // 5. Remove from selectedMappings
-      setSelectedMappings((prev) => prev.filter((id) => id !== mappingId));
-    } else {
-      // When checking a KPI category, just add it to selectedMappings
-      setSelectedMappings((prev) => [...prev, mappingId]);
+        return updated;
+      });
     }
+    // Remove from selectedMappings
+    setSelectedMappings((prev) => prev.filter((id) => id !== mappingId));
   };
 
   const handleKpiChange = (kpiId: number, checked: boolean) => {
@@ -1870,10 +1868,7 @@ export default function GoalDefinition() {
                                 category.mapping_id
                               )}
                               onCheckedChange={(checked) =>
-                                handleKpiCategoryChange(
-                                  category.mapping_id,
-                                  checked as boolean
-                                )
+                                checked ? addKpiCategory(category.mapping_id) : removeKpiCategory(category.mapping_id)
                               }
                             />
                             <label
@@ -2503,6 +2498,8 @@ function EditItemModal({
     }
   }, [item]);
 
+  
+
   const showMessage = (message: string) => {
     setSwapMessage(message);
     setIsAnimating(true);
@@ -2546,8 +2543,8 @@ function EditItemModal({
 
   const itemToEdit = listData.find((i) =>
     item.type === "metric"
-      ? i.metric_id === item.currentItem.metric_id
-      : i.dimension_id === item.currentItem.dimension_id
+      ? i.metric_id === item?.currentItem?.metric_id
+      : i.dimension_id === item?.currentItem?.dimension_id
   );
 
   if (!itemToEdit) return null;
@@ -3686,7 +3683,7 @@ const generateTechSpec = async (
         );
 
         // Output all events for this metric
-        if (metric.events && metric.events.length > 0) {
+        if (metric.events?.length > 0) {
           metric.events.forEach((event) => {
             children.push(
               new Paragraph({
@@ -3718,10 +3715,10 @@ const generateTechSpec = async (
         }
 
         // Output all eVars for this metric's dimensions
-        if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+        if (kpiData.dimensions?.length > 0) {
           console.log("DIMENSIONS DATA---->", kpiData.dimensions);
           kpiData.dimensions.forEach((dimension) => {
-            if (dimension.evars && dimension.evars.length > 0) {
+            if (dimension.evars?.length > 0) {
               dimension.evars.forEach((evar) => {
                 children.push(
                   new Paragraph({
@@ -3858,7 +3855,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
 
       // Get datalayer event name from database, fallback to generated camelCase
       const firstEventForDatalayer =
-        metric.events && metric.events.length > 0 ? metric.events[0] : null;
+        metric.events?.length > 0 ? metric.events[0] : null;
       const eventName =
         firstEventForDatalayer && firstEventForDatalayer.datalayer_event_name
           ? firstEventForDatalayer.datalayer_event_name
@@ -3910,7 +3907,7 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
       if (!metric.metric_name) return;
 
       // Process each dimension for this metric
-      if (kpiData.dimensions && kpiData.dimensions.length > 0) {
+      if (kpiData.dimensions?.length > 0) {
         kpiData.dimensions.forEach((dimension) => {
           if (!dimension.dimension_name) return;
 
@@ -3920,12 +3917,12 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
 
           // Get event info - use the actual name from database, not just ID
           const firstEvent =
-            metric.events && metric.events.length > 0 ? metric.events[0] : null;
+            metric.events?.length > 0 ? metric.events[0] : null;
           const eventCode = firstEvent ? firstEvent.name : "";
 
           // Get datalayer event name from database, fallback to generated camelCase
           const eventName =
-            firstEvent && firstEvent.datalayer_event_name
+            firstEvent?.datalayer_event_name
               ? firstEvent.datalayer_event_name
               : metric.metric_name
                   .toLowerCase()
@@ -3935,7 +3932,7 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
 
           // Get eVar info - use the actual name from database, not just ID
           const firstEVar =
-            dimension.evars && dimension.evars.length > 0
+            dimension.evars?.length > 0
               ? dimension.evars[0]
               : null;
           const evarName = firstEVar ? firstEVar.name : "";
@@ -3980,11 +3977,11 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
           processedItems.add(itemKey);
 
           const firstEvent =
-            metric.events && metric.events.length > 0 ? metric.events[0] : null;
+            metric.events?.length > 0 ? metric.events[0] : null;
           const eventCode = firstEvent ? firstEvent.name : "";
 
           const eventName =
-            firstEvent && firstEvent.datalayer_event_name
+            firstEvent?.datalayer_event_name
               ? firstEvent.datalayer_event_name
               : metric.metric_name
                   .toLowerCase()

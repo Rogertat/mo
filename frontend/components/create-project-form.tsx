@@ -251,7 +251,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                     </FormControl>
                     <SelectContent>
                       {platforms.map((platform) => (
-                        <SelectItem key={platform.id} value={platform.name}>
+                        <SelectItem key={platform.id} value={platform.name} disabled={platform.name !== "Web"}>
                           {platform.name}
                         </SelectItem>
                       ))}
@@ -318,7 +318,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                   </FormControl>
                   <SelectContent>
                     {analyticsTools.map((tool) => (
-                      <SelectItem key={tool.id} value={tool.name}>
+                      <SelectItem key={tool.id} value={tool.name} disabled={tool.name !== "Adobe Analytics"}>
                         {tool.name}
                       </SelectItem>
                     ))}

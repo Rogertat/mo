@@ -1,6 +1,6 @@
 "use client"
 
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { X } from 'lucide-react'
@@ -32,6 +32,13 @@ export function TipCard({
   const handleClose = () => {
     dismissTip(id)
   }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      handleClose()
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [id])
 
 
   const getPositionClasses = () => {
