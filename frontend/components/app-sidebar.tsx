@@ -134,7 +134,7 @@ export function AppSidebar() {
             </Button>
             <div className="flex items-center gap-2">
               <img 
-                src="https://devxelera.xerago.com/quantix_logo.png" 
+                src="/quantix_logo.png" 
                 alt="QuantiX Logo" 
                 className="rounded-lg object-contain"
               />
