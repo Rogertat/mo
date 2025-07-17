@@ -451,6 +451,42 @@ export function AutoTagConfigureForm({
     setConfigSaved(true);
   };
 
+  // Helper function to build credentials object
+  const buildCredentials = (schemaDetails: any) => {
+    return {
+      client_secret: schemaDetails.client_secret || '',
+      api_key: schemaDetails.client_id || '',
+      ims_org: schemaDetails.organization_id || '',
+      technical_account_id: schemaDetails.company_id || '',
+      ims: "ims-na1.adobelogin.com",
+      scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+      company_id: schemaDetails.company_id || ''
+    };
+  };
+
+  // Helper function to build XDR config object
+  const buildXdrConfig = (projectDetails: any) => {
+    return {
+      project_id: projectDetails.project_id || projectId,
+      created_date: new Date().toISOString(),
+      updated_date: new Date().toISOString(),
+      project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
+      project_domain: projectDetails.project_domain || project?.domain || '',
+      project_platform: projectDetails.project_platform || project?.platform || 'Web',
+      details: projectDetails.details || null,
+      goals: projectDetails.goals || [],
+      project_details: projectDetails.project_details || null
+    };
+  };
+
+  // Helper function to validate configuration data
+  const validateConfiguration = (configurations: any[]) => {
+    if (!configurations || configurations.length === 0) {
+      throw new Error('No configuration found for this project. Please save configuration first.');
+    }
+    return configurations[0];
+  };
+
   // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     setIsSavingConfig(true);
@@ -509,76 +545,36 @@ export function AutoTagConfigureForm({
   const handleProcessConfiguration = async () => {
     setIsProcessing(true);
     try {
-      // Step 1: Get the latest configuration for this project
+      // Step 1: Get and validate the latest configuration
       const result = await getAutotagByProject(projectId);
-      const configurations = result.configurations || [];
-
-      if (!configurations || configurations.length === 0) {
-        throw new Error('No configuration found for this project. Please save configuration first.');
-      }
-
-      // Get the latest configuration
-      const latestConfig = configurations[0];
+      const latestConfig = validateConfiguration(result.configurations || []);
       console.log('📋 Using configuration:', latestConfig);
 
-      // Step 2: Extract auto_tag_schema_details and auto_tag_project_details
+      // Step 2: Extract schema and project details
       const schemaDetails = latestConfig.auto_tag_schema_details || {};
       const projectDetails = latestConfig.auto_tag_project_details || {};
 
       console.log('🔧 Schema Details:', schemaDetails);
       console.log('📊 Project Details:', projectDetails);
 
-      // Step 3: Update config files with the extracted data
+      // Step 3: Build configuration objects using helper functions
+      const credentials = buildCredentials(schemaDetails);
+      const xdrConfig = buildXdrConfig(projectDetails);
+
+      // Step 4: Update config files with the extracted data
       const configUpdateResult = await updateConfigDirect({
-        credentials: {
-          client_secret: schemaDetails.client_secret || '',
-          api_key: schemaDetails.client_id || '',
-          ims_org: schemaDetails.organization_id || '',
-          technical_account_id: schemaDetails.company_id || '',
-          ims: "ims-na1.adobelogin.com",
-          scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-          company_id: schemaDetails.company_id || ''
-        },
-        xdr_config: {
-          project_id: projectDetails.project_id || projectId,
-          created_date: new Date().toISOString(),
-          updated_date: new Date().toISOString(),
-          project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-          project_domain: projectDetails.project_domain || project?.domain || '',
-          project_platform: projectDetails.project_platform || project?.platform || 'Web',
-          details: projectDetails.details || null,
-          goals: projectDetails.goals || [],
-          project_details: null
-        }
+        credentials,
+        xdr_config: { ...xdrConfig, project_details: null }
       });
 
       console.log('✅ Config files updated:', configUpdateResult);
 
-      // Step 4: Trigger dynamic implementation with autotag_integrated.py
+      // Step 5: Trigger dynamic implementation
       const dynamicResult = await triggerDynamicImplementation({
-        xdr_config: {
-          project_id: projectDetails.project_id || projectId,
-          created_date: new Date().toISOString(),
-          updated_date: new Date().toISOString(),
-          project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-          project_domain: projectDetails.project_domain || project?.domain || '',
-          project_platform: projectDetails.project_platform || project?.platform || 'Web',
-          details: projectDetails.details || null,
-          goals: projectDetails.goals || [],
-          project_details: projectDetails.project_details || null
-        },
-        credentials: {
-          client_secret: schemaDetails.client_secret || '',
-          api_key: schemaDetails.client_id || '',
-          ims_org: schemaDetails.organization_id || '',
-          technical_account_id: schemaDetails.company_id || '',
-          ims: "ims-na1.adobelogin.com",
-          scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-          company_id: schemaDetails.company_id || ''
-        },
+        xdr_config: xdrConfig,
+        credentials,
         config_structure: 'auto',
         credentials_structure: 'auto',
-        // Pass the current form report suite values
         report_suite_dev: reportSuiteName1,
         report_suite_staging: reportSuiteName2,
         report_suite_prod: reportSuiteName3
@@ -592,7 +588,7 @@ export function AutoTagConfigureForm({
         variant: "default",
       });
       
-      // redirect to process page with implementation id
+      // Redirect to process page with implementation id
       router.push(`/auto-tag/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
       
     } catch (error) {

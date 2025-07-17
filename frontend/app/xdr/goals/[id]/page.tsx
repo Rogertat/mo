@@ -802,6 +802,147 @@ const updateEventData = (
   return newEvents;
 };
 
+// Helper function to process KPI categories for goal details
+const processKpiCategoriesForGoal = (
+  categories: Record<number, number[]>,
+  goalId: number,
+  kpiCategories: any[],
+  kpis: any[],
+  kpiRelationships: Record<number, KpiRelationshipData>
+) => {
+  return Object.entries(categories).map(([categoryIdStr, kpiIds]) => {
+    const categoryId = parseInt(categoryIdStr, 10);
+    const category = kpiCategories.find(
+      (c) =>
+        c.kpi_category_id === categoryId &&
+        c.associated_goal_id === goalId
+    );
+
+    const kpiDetails: KpiDetailsCreate[] = kpiIds.map((kpiId) => 
+      createKpiDetails(kpiId, kpis, kpiRelationships)
+    );
+
+    return {
+      kpi_category_id: category!.kpi_category_id,
+      kpi_category_name: category!.kpi_category_name,
+      kpis: kpiDetails,
+    };
+  });
+};
+
+// Helper function to process metrics with dimensions for Excel
+const processMetricWithDimensions = (
+  kpiData: any,
+  metric: any,
+  processedItems: Set<string>,
+  excelData: any[]
+) => {
+  if (kpiData.dimensions?.length > 0) {
+    kpiData.dimensions.forEach((dimension: any) => {
+      if (!dimension.dimension_name) return;
+
+      const itemKey = `${kpiData.kpiId}-${metric.metric_id}-${dimension.dimension_id}`;
+      if (processedItems.has(itemKey)) return;
+      processedItems.add(itemKey);
+
+      // Get event info - use the actual name from database, not just ID
+      const firstEvent = metric.events?.length > 0 ? metric.events[0] : null;
+      const eventCode = firstEvent ? firstEvent.name : "";
+
+      // Get datalayer event name from database, fallback to generated camelCase
+      const eventName = firstEvent?.datalayer_event_name
+        ? firstEvent.datalayer_event_name
+        : toCamelCase(metric.metric_name);
+
+      // Get eVar info - use the actual name from database, not just ID
+      const firstEVar = dimension.evars?.length > 0 ? dimension.evars[0] : null;
+      const evarName = firstEVar ? firstEVar.name : "";
+
+      const excelRow = {
+        Goal: kpiData.goalName || "",
+        "KPI Category": kpiData.kpiCategoryName || "",
+        KPI: kpiData.kpiName || "",
+        Metrics: metric.metric_name || "",
+        Dimensions: dimension.dimension_name || "",
+        Evar: evarName,
+        "Adobe Analytics Name": dimension.dimension_name || "",
+        Allocation: "Most Recent (Last)",
+        Expiration: "Visit",
+        Type: "Text String",
+        Status: "Enabled",
+        Event: eventCode,
+        Name: metric.metric_name || "",
+        "Type.1": "Counter",
+        Visibility: "Visible Everywhere",
+        "Unique Event Recording": "Always Record Event",
+        "Tech Spec Trigger": `On ${metric.metric_name}`,
+        "Tech Spec Metric": `s.events="${eventCode}"`,
+        "Tech Spec Dimension": `s.${evarName}`,
+        "Datalayer Trigger": metric.metric_name || "",
+        "Datalayer event name": eventName,
+        "Datalayer path": `${dimension.dimension_name
+          ?.toLowerCase()
+          .replace(/\s+/g, ".")}.${dimension.dimension_name
+          ?.toLowerCase()
+          .replace(/\s+/g, "")}`,
+        "Event Scope": "Multiple",
+        "Event Trigger Type": "Page Load",
+      };
+
+      excelData.push(excelRow);
+    });
+  }
+};
+
+// Helper function to process metrics without dimensions for Excel
+const processMetricWithoutDimensions = (
+  kpiData: any,
+  metric: any,
+  processedItems: Set<string>,
+  excelData: any[]
+) => {
+  const itemKey = `${kpiData.kpiId}-${metric.metric_id}-no-dimension`;
+  if (!processedItems.has(itemKey)) {
+    processedItems.add(itemKey);
+
+    const firstEvent = metric.events?.length > 0 ? metric.events[0] : null;
+    const eventCode = firstEvent ? firstEvent.name : "";
+
+    const eventName = firstEvent?.datalayer_event_name
+      ? firstEvent.datalayer_event_name
+      : toCamelCase(metric.metric_name);
+
+    const excelRow = {
+      Goal: kpiData.goalName || "",
+      "KPI Category": kpiData.kpiCategoryName || "",
+      KPI: kpiData.kpiName || "",
+      Metrics: metric.metric_name || "",
+      Dimensions: null,
+      Evar: null,
+      "Adobe Analytics Name": null,
+      Allocation: null,
+      Expiration: null,
+      Type: null,
+      Status: null,
+      Event: eventCode,
+      Name: metric.metric_name || "",
+      "Type.1": "Counter",
+      Visibility: "Visible Everywhere",
+      "Unique Event Recording": "Always Record Event",
+      "Tech Spec Trigger": `On ${metric.metric_name}`,
+      "Tech Spec Metric": `s.events="${eventCode}"`,
+      "Tech Spec Dimension": null,
+      "Datalayer Trigger": metric.metric_name || "",
+      "Datalayer event name": eventName,
+      "Datalayer path": null,
+      "Event Scope": "Multiple",
+      "Event Trigger Type": "Page Load",
+    };
+
+    excelData.push(excelRow);
+  }
+};
+
 // Helper function to get event name with multiple fallback options
 const getEventName = (metric: any, events: any[] = []): string => {
   // Method 1: Check if metric has datalayer_event_name field directly
@@ -1275,26 +1416,13 @@ export default function GoalDefinition() {
         const goalId = parseInt(goalIdStr, 10);
         const goal = goals.find((g) => g.id === goalId);
 
-        const kpiCategoryDetails: KpiCategoryDetailsCreate[] = Object.entries(
-          categories
-        ).map(([categoryIdStr, kpiIds]) => {
-          const categoryId = parseInt(categoryIdStr, 10);
-          const category = kpiCategories.find(
-            (c) =>
-              c.kpi_category_id === categoryId &&
-              c.associated_goal_id === goalId
-          );
-
-          const kpiDetails: KpiDetailsCreate[] = kpiIds.map((kpiId) => 
-            createKpiDetails(kpiId, kpis, kpiRelationships)
-          );
-
-          return {
-            kpi_category_id: category!.kpi_category_id,
-            kpi_category_name: category!.kpi_category_name,
-            kpis: kpiDetails,
-          };
-        });
+        const kpiCategoryDetails: KpiCategoryDetailsCreate[] = processKpiCategoriesForGoal(
+          categories,
+          goalId,
+          kpiCategories,
+          kpis,
+          kpiRelationships
+        );
 
         return {
           goal_id: goal!.id,
@@ -3222,49 +3350,7 @@ const generateSdrExcel = (
 ): Blob => {
   const wb = XLSX.utils.book_new();
 
-  // Helper function to safely get nested properties
-  const safeGet = (obj: any, path: string, defaultValue: any = "") => {
-    return path.split(".").reduce((current, key) => {
-      return current && current[key] !== undefined
-        ? current[key]
-        : defaultValue;
-    }, obj);
-  };
 
-  // Helper function to get description with multiple fallback options
-  const getDescription = (
-    item: any,
-    type: "event" | "evar",
-    itemName: string
-  ) => {
-    // Try multiple possible description field names
-    const possibleDescriptions = [
-      "description",
-      "desc",
-      "event_description",
-      "evar_description",
-      "adobe_description",
-      "notes",
-      "comment",
-    ];
-
-    for (const field of possibleDescriptions) {
-      if (
-        item[field] &&
-        typeof item[field] === "string" &&
-        item[field].trim()
-      ) {
-        return item[field].trim();
-      }
-    }
-
-    // Generate default description based on type and name
-    if (type === "event") {
-      return `Tracks when ${itemName.toLowerCase()} occurs`;
-    } else {
-      return `Captures ${itemName.toLowerCase()} information`;
-    }
-  };
 
   // Helper function to apply basic worksheet styles
   const applyBasicStyles = (ws: any, dataLength: number) => {
@@ -3970,15 +4056,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
   const datalayerEvents: any[] = [];
   const processedEvents = new Set<string>();
 
-  // Helper function to convert metric name to camelCase event name
-  const toCamelCase = (str: string): string => {
-    if (!str || typeof str !== "string") return "customEvent";
-    return str
-      .toLowerCase()
-      .replace(/[^a-zA-Z0-9\s]/g, "")
-      .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-      .replace(/^\w/, (char) => char.toLowerCase());
-  };
+
 
   // Helper function to detect context wrapper from dimensions
   const detectContextWrapper = (
@@ -4097,110 +4175,11 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
     kpiData.metrics.forEach((metric) => {
       if (!metric.metric_name) return;
 
-      // Process each dimension for this metric
+      // Process metrics with or without dimensions
       if (kpiData.dimensions?.length > 0) {
-        kpiData.dimensions.forEach((dimension) => {
-          if (!dimension.dimension_name) return;
-
-          const itemKey = `${kpiData.kpiId}-${metric.metric_id}-${dimension.dimension_id}`;
-          if (processedItems.has(itemKey)) return;
-          processedItems.add(itemKey);
-
-          // Get event info - use the actual name from database, not just ID
-          const firstEvent =
-            metric.events?.length > 0 ? metric.events[0] : null;
-          const eventCode = firstEvent ? firstEvent.name : "";
-
-          // Get datalayer event name from database, fallback to generated camelCase
-          const eventName =
-            firstEvent?.datalayer_event_name
-              ? firstEvent.datalayer_event_name
-              : toCamelCase(metric.metric_name);
-
-          // Get eVar info - use the actual name from database, not just ID
-          const firstEVar =
-            dimension.evars?.length > 0
-              ? dimension.evars[0]
-              : null;
-          const evarName = firstEVar ? firstEVar.name : "";
-
-          const excelRow = {
-            Goal: kpiData.goalName || "",
-            "KPI Category": kpiData.kpiCategoryName || "",
-            KPI: kpiData.kpiName || "",
-            Metrics: metric.metric_name || "",
-            Dimensions: dimension.dimension_name || "",
-            Evar: evarName,
-            "Adobe Analytics Name": dimension.dimension_name || "",
-            Allocation: "Most Recent (Last)",
-            Expiration: "Visit",
-            Type: "Text String",
-            Status: "Enabled",
-            Event: eventCode,
-            Name: metric.metric_name || "",
-            "Type.1": "Counter",
-            Visibility: "Visible Everywhere",
-            "Unique Event Recording": "Always Record Event",
-            "Tech Spec Trigger": `On ${metric.metric_name}`,
-            "Tech Spec Metric": `s.events="${eventCode}"`,
-            "Tech Spec Dimension": `s.${evarName}`,
-            "Datalayer Trigger": metric.metric_name || "",
-            "Datalayer event name": eventName,
-            "Datalayer path": `${dimension.dimension_name
-              ?.toLowerCase()
-              .replace(/\s+/g, ".")}.${dimension.dimension_name
-              ?.toLowerCase()
-              .replace(/\s+/g, "")}`,
-            "Event Scope": "Multiple",
-            "Event Trigger Type": "Page Load",
-          };
-
-          excelData.push(excelRow);
-        });
+        processMetricWithDimensions(kpiData, metric, processedItems, excelData);
       } else {
-        // Handle metrics without dimensions
-        const itemKey = `${kpiData.kpiId}-${metric.metric_id}-no-dimension`;
-        if (!processedItems.has(itemKey)) {
-          processedItems.add(itemKey);
-
-          const firstEvent =
-            metric.events?.length > 0 ? metric.events[0] : null;
-          const eventCode = firstEvent ? firstEvent.name : "";
-
-          const eventName =
-            firstEvent?.datalayer_event_name
-              ? firstEvent.datalayer_event_name
-              : toCamelCase(metric.metric_name);
-
-          const excelRow = {
-            Goal: kpiData.goalName || "",
-            "KPI Category": kpiData.kpiCategoryName || "",
-            KPI: kpiData.kpiName || "",
-            Metrics: metric.metric_name || "",
-            Dimensions: null,
-            Evar: null,
-            "Adobe Analytics Name": null,
-            Allocation: null,
-            Expiration: null,
-            Type: null,
-            Status: null,
-            Event: eventCode,
-            Name: metric.metric_name || "",
-            "Type.1": "Counter",
-            Visibility: "Visible Everywhere",
-            "Unique Event Recording": "Always Record Event",
-            "Tech Spec Trigger": `On ${metric.metric_name}`,
-            "Tech Spec Metric": `s.events="${eventCode}"`,
-            "Tech Spec Dimension": null,
-            "Datalayer Trigger": metric.metric_name || "",
-            "Datalayer event name": eventName,
-            "Datalayer path": null,
-            "Event Scope": "Multiple",
-            "Event Trigger Type": "Page Load",
-          };
-
-          excelData.push(excelRow);
-        }
+        processMetricWithoutDimensions(kpiData, metric, processedItems, excelData);
       }
     });
   });
