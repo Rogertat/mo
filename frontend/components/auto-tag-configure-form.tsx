@@ -391,54 +391,76 @@ export function AutoTagConfigureForm({
     }
   };
 
+  // Helper function to build auto tag schema details
+  const buildAutoTagSchemaDetails = () => {
+    return {
+      // Step 1 data (Adobe credentials) - use current form values
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: scope,
+      access_token: token,
+      organization_id: organizationId,
+      company_id: companyId,
+      
+      // Step 2 data (Property configuration) - use current form values
+      property_name: propertyName,
+      property_id: `mock_property_${Date.now()}`,
+      domain: domain,
+      
+      // Report suites - use current form values
+      report_suite_dev: reportSuiteName1,
+      report_suite_staging: reportSuiteName2,
+      report_suite_prod: reportSuiteName3,
+      
+      // Project metadata
+      project_id: projectId,
+      project_name: project?.name || `Project ${projectId}`,
+      created_at: new Date().toISOString()
+    };
+  };
+
+  // Helper function to handle API response processing
+  const processApiResponse = async (response: Response) => {
+    console.log('📥 Response status:', response.status);
+    console.log('📥 Response headers:', Object.fromEntries(response.headers.entries()));
+    
+    if (!response.ok) {
+      let errorData;
+      try {
+        errorData = await response.json();
+      } catch (e) {
+        errorData = { detail: `HTTP ${response.status}: ${response.statusText}` };
+      }
+      console.error('❌ Backend error response:', errorData);
+      throw new Error(errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
+    }
+    
+    return await response.json();
+  };
+
+  // Helper function to store session data after successful save
+  const storeSuccessSessionData = (autoTagSchemaDetails: any, resultId: string) => {
+    const completeSessionData = {
+      ...autoTagSchemaDetails,
+      config_id: `config_${resultId}`,
+      status: 'saved',
+      progress: 0
+    };
+    
+    sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+    setConfigSaved(true);
+  };
+
   // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     setIsSavingConfig(true);
     try {
-      // Use current form values instead of session storage
-      const currentClientId = clientId;
-      const currentClientSecret = clientSecret;
-      const currentScope = scope;
-      const currentToken = token;
-      const currentOrganizationId = organizationId;
-      const currentCompanyId = companyId;
-      
-      // Use current report suite values
-      const currentReportSuiteDev = reportSuiteName1;
-      const currentReportSuiteStaging = reportSuiteName2;
-      const currentReportSuiteProd = reportSuiteName3;
-      
       // Get project complete details from session storage
       const projectDetailsStr = sessionStorage.getItem('project_complete_details');
+      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
       
       // Create auto_tag_schema_details from current form data
-      const autoTagSchemaDetails = {
-        // Step 1 data (Adobe credentials) - use current form values
-        client_id: currentClientId,
-        client_secret: currentClientSecret,
-        scope: currentScope,
-        access_token: currentToken,
-        organization_id: currentOrganizationId,
-        company_id: currentCompanyId,
-        
-        // Step 2 data (Property configuration) - use current form values
-        property_name: propertyName,
-        property_id: `mock_property_${Date.now()}`,
-        domain: domain,
-        
-        // Report suites - use current form values
-        report_suite_dev: currentReportSuiteDev,
-        report_suite_staging: currentReportSuiteStaging,
-        report_suite_prod: currentReportSuiteProd,
-        
-        // Project metadata
-        project_id: projectId,
-        project_name: project?.name || `Project ${projectId}`,
-        created_at: new Date().toISOString()
-      };
-      
-      // Parse project details if available
-      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
+      const autoTagSchemaDetails = buildAutoTagSchemaDetails();
       
       // Prepare the payload
       const payload = {
@@ -459,35 +481,11 @@ export function AutoTagConfigureForm({
         body: JSON.stringify(payload),
       });
       
-      console.log('📥 Response status:', response.status);
-      console.log('📥 Response headers:', Object.fromEntries(response.headers.entries()));
-      
-      if (!response.ok) {
-        let errorData;
-        try {
-          errorData = await response.json();
-        } catch (e) {
-          errorData = { detail: `HTTP ${response.status}: ${response.statusText}` };
-        }
-        console.error('❌ Backend error response:', errorData);
-        throw new Error(errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
-      }
-      
-      const result = await response.json();
+      const result = await processApiResponse(response);
       console.log('✅ Configuration saved:', result);
       
-      // Set configSaved to true when we get a successful response (201)
-      setConfigSaved(true);
-      
-      // Also store the complete session data for future use
-      const completeSessionData = {
-        ...autoTagSchemaDetails,
-        config_id: `config_${result.id}`,
-        status: 'saved',
-        progress: 0
-      };
-      
-      sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+      // Store session data and update state
+      storeSuccessSessionData(autoTagSchemaDetails, result.id);
       
       toast({
         title: "Configuration Saved",

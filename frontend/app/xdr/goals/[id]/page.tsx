@@ -474,6 +474,334 @@ const shouldFlattenContext = (contextWrapper: string, properties: Record<string,
   return false;
 };
 
+// Helper function to get description with multiple fallback options
+const getDescription = (
+  item: any,
+  type: "event" | "evar",
+  itemName: string
+) => {
+  // Try multiple possible description field names
+  const possibleDescriptions = [
+    "description",
+    "desc",
+    "event_description",
+    "evar_description",
+    "adobe_description",
+    "notes",
+    "comment",
+  ];
+
+  for (const field of possibleDescriptions) {
+    if (
+      item[field] &&
+      typeof item[field] === "string" &&
+      item[field].trim()
+    ) {
+      return item[field].trim();
+    }
+  }
+
+  // Generate default description based on type and name
+  if (type === "event") {
+    return `Tracks when ${itemName.toLowerCase()} occurs`;
+  } else {
+    return `Captures ${itemName.toLowerCase()} information`;
+  }
+};
+
+// Helper function to convert metric name to camelCase
+const toCamelCase = (str: string): string => {
+  if (!str || typeof str !== "string") return "customEvent";
+  return str
+    .toLowerCase()
+    .replace(/[^a-zA-Z0-9\s]/g, "")
+    .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
+    .replace(/^\w/, (char) => char.toLowerCase());
+};
+
+// Helper function to process individual events for Excel data
+const processEventForExcel = (
+  event: any,
+  eventName: string,
+  goalName: string,
+  categoryName: string,
+  kpiName: string,
+  metricName: string,
+  processedEvents: Set<string>
+) => {
+  const eventKey = `${goalName}-${categoryName}-${kpiName}-${metricName}-${eventName}`;
+
+  // Avoid duplicates
+  if (processedEvents.has(eventKey)) {
+    return null;
+  }
+  processedEvents.add(eventKey);
+
+  return [
+    goalName,
+    categoryName,
+    kpiName,
+    metricName,
+    eventName,
+    event.adobe_analytics_name || eventName,
+    event.type || "Custom Event",
+    event.visibility || "Visible",
+    event.unique_event_recording || "Once Per Visit",
+    getDescription(event, "event", eventName),
+  ];
+};
+
+// Helper function to process individual eVars for Excel data
+const processEVarForExcel = (
+  evar: any,
+  evarName: string,
+  goalName: string,
+  categoryName: string,
+  kpiName: string,
+  dimensionName: string,
+  processedEVars: Set<string>
+) => {
+  const evarKey = `${goalName}-${categoryName}-${kpiName}-${dimensionName}-${evarName}`;
+
+  // Avoid duplicates
+  if (processedEVars.has(evarKey)) {
+    return null;
+  }
+  processedEVars.add(evarKey);
+
+  return [
+    goalName,
+    categoryName,
+    kpiName,
+    dimensionName,
+    evarName,
+    evar.adobe_analytics_name || `eVar${evar.id || ""}`,
+    evar.allocation || "Most Recent (Last)",
+    evar.expiration || "Visit",
+    evar.type || "Text String",
+    evar.status || "Enabled",
+    getDescription(evar, "evar", evarName),
+  ];
+};
+
+// Helper function to process KPI categories for initialization
+const processKpiCategory = (
+  category: any,
+  savedKpiIds: number[],
+  initialRelationships: Record<number, KpiRelationshipData>
+) => {
+  if (category.kpis?.length > 0) {
+    category.kpis.forEach((kpi: any) => {
+      savedKpiIds.push(kpi.kpi_id);
+
+      // Transform saved data into the state's format using helper functions
+      const metrics: Metric[] = kpi.metrics.map((m: any) => transformMetricData(m, kpi.kpi_id));
+      const dimensions: Dimension[] = kpi.dimensions.map((d: any) => transformDimensionData(d, kpi.kpi_id));
+
+      initialRelationships[kpi.kpi_id] = {
+        kpis: [], // This part seems unused by the rest of the component
+        metrics,
+        dimensions,
+      };
+    });
+  }
+};
+
+// Helper function to filter categories for mapping selection
+const getCategoriesForMapping = (
+  categories: any[],
+  savedCategoryGoalPairs: { categoryId: number; goalId: number }[]
+) => {
+  return categories
+    .filter((cat) =>
+      savedCategoryGoalPairs.some(
+        (saved) =>
+          saved.categoryId === cat.kpi_category_id &&
+          saved.goalId === cat.associated_goal_id
+      )
+    )
+    .map((cat) => cat.mapping_id);
+};
+
+// Helper function to check if KPI belongs to selected mappings
+const kpiBelongsToMapping = (
+  kpi: any,
+  mappingId: number,
+  kpiCategories: any[]
+) => {
+  const category = kpiCategories.find(
+    (cat) =>
+      cat.mapping_id === mappingId &&
+      cat.kpi_category_id === kpi.kpi_category_id &&
+      cat.associated_goal_id === kpi.kpi_goal_id
+  );
+  return category !== undefined;
+};
+
+// Helper function to create KPI details for saving
+const createKpiDetails = (
+  kpiId: number,
+  kpis: any[],
+  kpiRelationships: Record<number, KpiRelationshipData>
+): KpiDetailsCreate => {
+  const kpi = kpis.find((k) => k.kpi_id === kpiId);
+  const relationships = kpiRelationships[kpiId];
+
+  const metrics: MetricDetailsCreate[] =
+    relationships?.metrics
+      .filter((m) => m.kpi_id === kpiId)
+      .map((m) => ({
+        metric_id: m.metric_id,
+        metric_name: m.metric_name,
+        events: m.events.map((e) => ({
+          event_id: e.id,
+          event_name: e.name,
+          event_scope: e.event_scope || "Global",
+          event_trigger_type: e.event_trigger_type || "Pageload",
+          datalayer_path: e.datalayer_path || [],
+          datalayer_event_name: e.datalayer_event_name,
+        })),
+      })) || [];
+
+  const dimensions: DimensionDetailsCreate[] =
+    relationships?.dimensions
+      .filter((d) => d.kpi_id === kpiId)
+      .map((d) => ({
+        dimension_id: d.dimension_id,
+        dimension_name: d.dimension_name,
+        evars: d.evars.map((ev) => ({
+          evar_id: ev.id,
+          evar_name: ev.name,
+          data_layer_path: ev.datalayer_path || [],
+        })),
+        properties: d.properties.map((p) => ({
+          property_id: p.id,
+          property_name: p.name,
+        })),
+      })) || [];
+
+  return {
+    kpi_id: kpi!.kpi_id,
+    kpi_name: kpi!.kpi_name,
+    metrics,
+    dimensions,
+  };
+};
+
+// Helper function to process dimensions for tech spec
+const processDimensionsForTechSpec = (
+  dimensions: any[],
+  children: (Paragraph | Table)[]
+) => {
+  dimensions.forEach((dimension) => {
+    if (dimension.evars?.length > 0) {
+      dimension.evars.forEach((evar: any) => {
+        children.push(
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: `s.${evar.name} = "<${dimension.dimension_name}>"`,
+                font: "Courier New",
+                size: 20,
+              }),
+            ],
+            spacing: { after: 50 },
+          })
+        );
+      });
+    }
+  });
+};
+
+// Helper function to collect events from a single metric
+const collectEventsFromMetric = (
+  metric: any,
+  currentMetricId: number,
+  usedEvents: number[]
+) => {
+  // Skip the current metric being edited
+  if (metric.metric_id === currentMetricId) return;
+
+  if (metric.events) {
+    metric.events.forEach((event: any) => {
+      if (event.id) usedEvents.push(event.id);
+    });
+  }
+};
+
+// Helper function to collect eVars from a single dimension
+const collectEVarsFromDimension = (
+  dimension: any,
+  currentDimensionId: number,
+  usedEVars: number[]
+) => {
+  // Skip the current dimension being edited
+  if (dimension.dimension_id === currentDimensionId) return;
+
+  if (dimension.evars) {
+    dimension.evars.forEach((evar: any) => {
+      if (evar.id) usedEVars.push(evar.id);
+    });
+  }
+};
+
+// Helper function to handle event conflict detection
+const detectEventConflict = (
+  newValue: number | undefined,
+  previousValueInSlot: number,
+  itemToEdit: any,
+  listData: any[],
+  allKpiRelationships: Record<number, KpiRelationshipData>,
+  showMessage: (message: string) => void
+) => {
+  let usedByMetric: any = null;
+  let usedByKpiId: number | null = null;
+  let isSameKpiSwap = false;
+
+  // First check if it's used within the same KPI
+  const sameKpiMetric = listData.find(
+    (metric) =>
+      metric.metric_id !== itemToEdit.metric_id &&
+      metric.events?.some((e: any) => e.id === newValue)
+  );
+
+  if (sameKpiMetric) {
+    usedByMetric = sameKpiMetric;
+    isSameKpiSwap = true;
+    showMessage(
+      `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
+    );
+  } else {
+    // Different KPI swap - use helper function
+    const result = findUsedEventInRelationships(newValue!, itemToEdit.metric_id, allKpiRelationships);
+    usedByMetric = result.usedByMetric;
+    usedByKpiId = result.usedByKpiId;
+
+    if (usedByMetric) {
+      showMessage(
+        `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
+      );
+    }
+  }
+
+  return { usedByMetric, usedByKpiId, isSameKpiSwap };
+};
+
+// Helper function to update event data
+const updateEventData = (
+  itemToEdit: any,
+  eventIndex: number,
+  selectedItem: any,
+  newEvents: any[]
+) => {
+  newEvents[eventIndex] = {
+    ...newEvents[eventIndex],
+    id: selectedItem?.id,
+    name: selectedItem?.name ?? "",
+  };
+  return newEvents;
+};
+
 // Helper function to get event name with multiple fallback options
 const getEventName = (metric: any, events: any[] = []): string => {
   // Method 1: Check if metric has datalayer_event_name field directly
@@ -728,21 +1056,7 @@ export default function GoalDefinition() {
                 goalId: goal.goal_id,
               });
 
-                              if (category.kpis?.length > 0) {
-                category.kpis.forEach((kpi) => {
-                  savedKpiIds.push(kpi.kpi_id);
-
-                  // Transform saved data into the state's format using helper functions
-                  const metrics: Metric[] = kpi.metrics.map((m) => transformMetricData(m, kpi.kpi_id));
-                  const dimensions: Dimension[] = kpi.dimensions.map((d) => transformDimensionData(d, kpi.kpi_id));
-
-                  initialRelationships[kpi.kpi_id] = {
-                    kpis: [], // This part seems unused by the rest of the component
-                    metrics,
-                    dimensions,
-                  };
-                });
-              }
+              processKpiCategory(category, savedKpiIds, initialRelationships);
             });
           }
         });
@@ -787,15 +1101,7 @@ export default function GoalDefinition() {
             console.log("Setting up mappings from saved data...");
             console.log("Available categories:", categories);
 
-            const mappingsToSelect = categories
-              .filter((cat) =>
-                savedCategoryGoalPairs.some(
-                  (saved) =>
-                    saved.categoryId === cat.kpi_category_id &&
-                    saved.goalId === cat.associated_goal_id
-                )
-              )
-              .map((cat) => cat.mapping_id);
+            const mappingsToSelect = getCategoriesForMapping(categories, savedCategoryGoalPairs);
 
             console.log("Setting selected mappings:", mappingsToSelect);
             setSelectedMappings(mappingsToSelect);
@@ -979,50 +1285,9 @@ export default function GoalDefinition() {
               c.associated_goal_id === goalId
           );
 
-          const kpiDetails: KpiDetailsCreate[] = kpiIds.map((kpiId) => {
-            const kpi = kpis.find((k) => k.kpi_id === kpiId);
-            const relationships = kpiRelationships[kpiId];
-
-            const metrics: MetricDetailsCreate[] =
-              relationships?.metrics
-                .filter((m) => m.kpi_id === kpiId)
-                .map((m) => ({
-                  metric_id: m.metric_id,
-                  metric_name: m.metric_name,
-                  events: m.events.map((e) => ({
-                    event_id: e.id,
-                    event_name: e.name,
-                    event_scope: e.event_scope || "Global",
-                    event_trigger_type: e.event_trigger_type || "Pageload",
-                    datalayer_path: e.datalayer_path || [], // Added datalayer_path
-                    datalayer_event_name: e.datalayer_event_name,
-                  })),
-                })) || [];
-
-            const dimensions: DimensionDetailsCreate[] =
-              relationships?.dimensions
-                .filter((d) => d.kpi_id === kpiId)
-                .map((d) => ({
-                  dimension_id: d.dimension_id,
-                  dimension_name: d.dimension_name,
-                  evars: d.evars.map((ev) => ({
-                    evar_id: ev.id,
-                    evar_name: ev.name,
-                    data_layer_path: ev.datalayer_path || [], // Added datalayer_path
-                  })),
-                  properties: d.properties.map((p) => ({
-                    property_id: p.id,
-                    property_name: p.name,
-                  })),
-                })) || [];
-
-            return {
-              kpi_id: kpi!.kpi_id,
-              kpi_name: kpi!.kpi_name,
-              metrics,
-              dimensions,
-            };
-          });
+          const kpiDetails: KpiDetailsCreate[] = kpiIds.map((kpiId) => 
+            createKpiDetails(kpiId, kpis, kpiRelationships)
+          );
 
           return {
             kpi_category_id: category!.kpi_category_id,
@@ -1267,15 +1532,9 @@ export default function GoalDefinition() {
 
     // Get visible KPIs (those that belong to selected mappings)
     const visibleKpis = kpis.filter((kpi) => {
-      return selectedMappings.some((mappingId) => {
-        const category = kpiCategories.find(
-          (cat) =>
-            cat.mapping_id === mappingId &&
-            cat.kpi_category_id === kpi.kpi_category_id &&
-            cat.associated_goal_id === kpi.kpi_goal_id
-        );
-        return category !== undefined;
-      });
+      return selectedMappings.some((mappingId) => 
+        kpiBelongsToMapping(kpi, mappingId, kpiCategories)
+      );
     });
 
     // Check if any visible KPI Category is not selected
@@ -2557,14 +2816,7 @@ function EditItemModal({
     Object.values(allKpiRelationships).forEach((relationship) => {
       if (relationship?.metrics) {
         relationship.metrics.forEach((metric) => {
-          // Skip the current metric being edited
-          if (metric.metric_id === itemToEdit.metric_id) return;
-
-          if (metric.events) {
-            metric.events.forEach((event: any) => {
-              if (event.id) usedEvents.push(event.id);
-            });
-          }
+          collectEventsFromMetric(metric, itemToEdit.metric_id, usedEvents);
         });
       }
     });
@@ -2579,14 +2831,7 @@ function EditItemModal({
     Object.values(allKpiRelationships).forEach((relationship) => {
       if (relationship?.dimensions) {
         relationship.dimensions.forEach((dimension) => {
-          // Skip the current dimension being edited
-          if (dimension.dimension_id === itemToEdit.dimension_id) return;
-
-          if (dimension.evars) {
-            dimension.evars.forEach((evar: any) => {
-              if (evar.id) usedEVars.push(evar.id);
-            });
-          }
+          collectEVarsFromDimension(dimension, itemToEdit.dimension_id, usedEVars);
         });
       }
     });
@@ -2632,42 +2877,24 @@ function EditItemModal({
     let isSameKpiSwap = false;
 
     if (isAlreadyUsed && newValue !== previousValueInSlot) {
-      // First check if it's used within the same KPI
-      const sameKpiMetric = listData.find(
-        (metric) =>
-          metric.metric_id !== itemToEdit.metric_id &&
-          metric.events?.some((e: any) => e.id === newValue)
+      const conflictResult = detectEventConflict(
+        newValue,
+        previousValueInSlot,
+        itemToEdit,
+        listData,
+        allKpiRelationships,
+        showMessage
       );
-
-      if (sameKpiMetric) {
-        usedByMetric = sameKpiMetric;
-        isSameKpiSwap = true;
-        showMessage(
-          `This event is currently used by "${usedByMetric?.metric_name}" in the same goal. Selecting it will swap the assignments.`
-        );
-      } else {
-        // Different KPI swap - use helper function
-        const result = findUsedEventInRelationships(newValue!, itemToEdit.metric_id, allKpiRelationships);
-        usedByMetric = result.usedByMetric;
-        usedByKpiId = result.usedByKpiId;
-
-        if (usedByMetric) {
-          showMessage(
-            `This event is currently used by "${usedByMetric?.metric_name}" in another goal. Selecting it will swap the assignments.`
-          );
-        }
-      }
+      usedByMetric = conflictResult.usedByMetric;
+      usedByKpiId = conflictResult.usedByKpiId;
+      isSameKpiSwap = conflictResult.isSameKpiSwap;
     } else {
       setShowSwapMessage(false);
       setPendingGlobalUpdates(null);
     }
 
     // Update current event
-    newEvents[eventIndex] = {
-      ...newEvents[eventIndex],
-      id: selectedItem?.id,
-      name: selectedItem?.name ?? "",
-    };
+    updateEventData(itemToEdit, eventIndex, selectedItem, newEvents);
 
     // Handle same KPI swap using helper function
     if (isSameKpiSwap && usedByMetric) {
@@ -3122,28 +3349,19 @@ const generateSdrExcel = (
         // Process each event
         metric.events.forEach((event) => {
           const eventName = event.name || "Unknown Event";
-          const eventKey = `${goalName}-${categoryName}-${kpiName}-${metricName}-${eventName}`;
-
-          // Avoid duplicates
-          if (processedEvents.has(eventKey)) {
-            return;
-          }
-          processedEvents.add(eventKey);
-
-          const row = [
+          const row = processEventForExcel(
+            event,
+            eventName,
             goalName,
             categoryName,
             kpiName,
             metricName,
-            eventName,
-            safeGet(event, "adobe_analytics_name", eventName),
-            safeGet(event, "type", "Custom Event"),
-            safeGet(event, "visibility", "Visible"),
-            safeGet(event, "unique_event_recording", "Once Per Visit"),
-            getDescription(event, "event", eventName),
-          ];
-
-          eventWorksheetData.push(row);
+            processedEvents
+          );
+          
+          if (row) {
+            eventWorksheetData.push(row);
+          }
         });
       });
     });
@@ -3254,29 +3472,19 @@ const generateSdrExcel = (
         // Process each eVar
         dimension.evars.forEach((evar) => {
           const evarName = evar.name || "Unknown eVar";
-          const evarKey = `${goalName}-${categoryName}-${kpiName}-${dimensionName}-${evarName}`;
-
-          // Avoid duplicates
-          if (processedEVars.has(evarKey)) {
-            return;
-          }
-          processedEVars.add(evarKey);
-
-          const row = [
+          const row = processEVarForExcel(
+            evar,
+            evarName,
             goalName,
             categoryName,
             kpiName,
             dimensionName,
-            evarName,
-            safeGet(evar, "adobe_analytics_name", `eVar${evar.id || ""}`),
-            safeGet(evar, "allocation", "Most Recent (Last)"),
-            safeGet(evar, "expiration", "Visit"),
-            safeGet(evar, "type", "Text String"),
-            safeGet(evar, "status", "Enabled"),
-            getDescription(evar, "evar", evarName),
-          ];
-
-          evarWorksheetData.push(row);
+            processedEVars
+          );
+          
+          if (row) {
+            evarWorksheetData.push(row);
+          }
         });
       });
     });
@@ -3717,24 +3925,7 @@ const generateTechSpec = async (
         // Output all eVars for this metric's dimensions
         if (kpiData.dimensions?.length > 0) {
           console.log("DIMENSIONS DATA---->", kpiData.dimensions);
-          kpiData.dimensions.forEach((dimension) => {
-            if (dimension.evars?.length > 0) {
-              dimension.evars.forEach((evar) => {
-                children.push(
-                  new Paragraph({
-                    children: [
-                      new TextRun({
-                        text: `s.${evar.name} = "<${dimension.dimension_name}>"`,
-                        font: "Courier New",
-                        size: 20,
-                      }),
-                    ],
-                    spacing: { after: 50 },
-                  })
-                );
-              });
-            }
-          });
+          processDimensionsForTechSpec(kpiData.dimensions, children);
         }
 
         // Add blank line after each metric section
@@ -3924,11 +4115,7 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
           const eventName =
             firstEvent?.datalayer_event_name
               ? firstEvent.datalayer_event_name
-              : metric.metric_name
-                  .toLowerCase()
-                  .replace(/[^a-zA-Z0-9\s]/g, "")
-                  .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-                  .replace(/^\w/, (char) => char.toLowerCase());
+              : toCamelCase(metric.metric_name);
 
           // Get eVar info - use the actual name from database, not just ID
           const firstEVar =
@@ -3983,11 +4170,7 @@ const generateExcelJson = (data: PreviewKpiData[]) => {
           const eventName =
             firstEvent?.datalayer_event_name
               ? firstEvent.datalayer_event_name
-              : metric.metric_name
-                  .toLowerCase()
-                  .replace(/[^a-zA-Z0-9\s]/g, "")
-                  .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-                  .replace(/^\w/, (char) => char.toLowerCase());
+              : toCamelCase(metric.metric_name);
 
           const excelRow = {
             Goal: kpiData.goalName || "",
