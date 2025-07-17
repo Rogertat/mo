@@ -734,33 +734,41 @@ class ExactValidationService:
 
     def _validate_page_load(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate page load events"""
-        if "pageload" in str(data_layer).lower():
-            for xdr_data_vaue in data_layer:
-                if xdr_data_vaue["event"] == console_data_value["event"]:
-                    page_load_dimension = xdr_data_vaue["pageInfo"]
-                    if all(str(k).lower() in str(page_load_dimension).lower() for k in console_data_value["pageInfo"].keys()):
-                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
-                            if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
-                                for xdr_coredb_value in excel_layer:
-                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
-                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                            # Event found in tracking - validation successful
-                                            continue
-                                        else:
-                                            data = {"url": key, "issue": EVENT_NAME_MISSING_MSG % console_data_value['event']}
-                                            self.negative_log.append(data)
-                            else:
-                                data = {"url": key, "issue": DIMENSION_VALUES_MISSING_MSG % console_data_value['pageInfo']}
-                                self.negative_log.append(data)
-                        else:
-                            data = {"url": key, "issue": DIMENSION_MISSING_WEBSITE_MSG % console_data_value['pageInfo']}
-                            self.negative_log.append(data)
-                    else:
-                        data = {"url": key, "issue": DIMENSION_MISSING_DATALAYER_MSG % console_data_value['pageInfo']}
-                        self.negative_log.append(data)
-        else:
-            data = {"url": key, "issue": "PageLoad is missing in the Url"}
+        def _append_issue(msg, arg):
+            data = {"url": key, "issue": msg % arg}
             self.negative_log.append(data)
+
+        def _has_all_keys(subset, superset):
+            return all(str(k).lower() in str(superset).lower() for k in subset.keys())
+
+        def _has_all_values_filled(d):
+            return all(str(v).strip() != "" for v in d.values())
+
+        if "pageload" not in str(data_layer).lower():
+            self.negative_log.append({"url": key, "issue": "PageLoad is missing in the Url"})
+            return
+
+        for xdr_data_vaue in data_layer:
+            if xdr_data_vaue["event"] != console_data_value["event"]:
+                continue
+            page_load_dimension = xdr_data_vaue["pageInfo"]
+            if not _has_all_keys(console_data_value["pageInfo"], page_load_dimension):
+                _append_issue(DIMENSION_MISSING_DATALAYER_MSG, console_data_value['pageInfo'])
+                continue
+            if not _has_all_keys(page_load_dimension, console_data_value["pageInfo"]):
+                _append_issue(DIMENSION_MISSING_WEBSITE_MSG, console_data_value['pageInfo'])
+                continue
+            if not _has_all_values_filled(console_data_value["pageInfo"]):
+                _append_issue(DIMENSION_VALUES_MISSING_MSG, console_data_value['pageInfo'])
+                continue
+            found_event = False
+            for xdr_coredb_value in excel_layer:
+                if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
+                    if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                        found_event = True
+                        break
+            if not found_event:
+                _append_issue(EVENT_NAME_MISSING_MSG, console_data_value['event'])
 
     def _run_exact_validation(self, web_data_layers, data_layer, excel_layer):
         """Run the complete validation logic from jsonvalidation.py"""
@@ -839,34 +847,28 @@ class ExactValidationService:
 
     def _generate_exact_summary(self, total_pages: int, scanned_pages: int):
         """Generate exact summary like original"""
-        
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
 
-        if len(self.negative_log) != 0:
+        def group_issues(negative_log):
             grouped_data = defaultdict(list)
-
-            for item in self.negative_log:
+            for item in negative_log:
                 url = item['url']
                 issue = item['issue']
-
-                # Check if issue already exists for the URL
                 if issue not in [i['issue'] for i in grouped_data[url]]:
                     grouped_data[url].append({'issue': issue})
+            return dict(grouped_data)
 
-            # Convert to normal dict and write to JSON
-            grouped_output = dict(grouped_data)
+        def write_json_file(path, data):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+
+        if self.negative_log:
+            grouped_output = group_issues(self.negative_log)
             failed_pages = len(grouped_output)
-
-            # Ensure output directory exists
             os.makedirs('output', exist_ok=True)
-            with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
-                json.dump(grouped_output, f, indent=2, ensure_ascii=False)
-
+            write_json_file("output/final_Error_log1.json", grouped_output)
             print("SUCCESS: Grouped data saved to final_Error_log1.json")
-
-            # Calculate passed pages: Total pages - Failed pages
             passed_pages = total_pages - failed_pages
-
             data = {
                 self.TOTAL_PAGES_KEY: str(total_pages),
                 self.FAILED_PAGES_KEY: str(failed_pages),
@@ -874,7 +876,6 @@ class ExactValidationService:
             }
             self.summary.append(data)
         else:
-            # No errors found, all pages passed
             data = {
                 self.TOTAL_PAGES_KEY: str(total_pages),
                 self.FAILED_PAGES_KEY: "0",
@@ -882,16 +883,16 @@ class ExactValidationService:
             }
             self.summary.append(data)
 
-        with open("output/summary_report.json", "w", encoding="utf-8") as f:
-            json.dump(self.summary, f, indent=2, ensure_ascii=False)
-
+        write_json_file("output/summary_report.json", self.summary)
         print("SUCCESS: Summary report saved to summary_report.json")
 
+        failed_pages = len(self.summary[-1][self.FAILED_PAGES_KEY]) if self.negative_log else 0
+        passed_pages = len(self.summary[-1][self.PASSED_PAGES_KEY]) if self.negative_log else total_pages
         return {
             "total_pages": total_pages,
             "scanned_pages": scanned_pages,
-            "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
-            "passed_pages": passed_pages if len(self.negative_log) != 0 else total_pages,
+            "failed_pages": failed_pages if self.negative_log else 0,
+            "passed_pages": passed_pages if self.negative_log else total_pages,
             "issues_count": len(self.negative_log)
         }
 
