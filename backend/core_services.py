@@ -309,7 +309,7 @@ class AsyncDataLayerService:
         excluded_domains = ["facebook", "instagram", "youtube", "twitter", "x"]
         return all(x not in str(href) for x in excluded_domains)
 
-    async def _process_interaction_element(self, interaction_element, href: str, text: str, context):
+    async def _process_interaction_element(self, interaction_element, href: str, text: str, context, i: int):
         """Process a single interaction element"""
         if not await interaction_element.is_visible() or not await interaction_element.is_enabled():
             return
@@ -339,7 +339,7 @@ class AsyncDataLayerService:
                 print(text.encode('ascii', 'ignore').decode())
                 
                 if self._should_process_element(href, text):
-                    await self._process_interaction_element(interaction_element, href, text, context)
+                    await self._process_interaction_element(interaction_element, href, text, context, i)
             except Exception as e:
                 logging.warning("Error in interaction element %s: %s", i, e)
                 continue
@@ -594,119 +594,94 @@ class ExactValidationService:
 
     def _validate_form_load(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate form load events"""
-        def _append_issue(msg, arg):
-            data = {"url": key, "issue": msg % arg}
+        if "formload" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    form_load_dimension = xdr_data_vaue["form"]
+                    if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["form"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for %s" % xdr_data_vaue['event']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website for %s" % xdr_data_vaue['event']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "Formload is missing since it is form page"}
             self.negative_log.append(data)
-
-        def _has_all_keys(subset, superset):
-            return all(str(k).lower() in str(superset).lower() for k in subset.keys())
-
-        def _has_all_values_filled(d):
-            return all(str(v).strip() != "" for v in d.values())
-
-        if "formload" not in str(data_layer).lower():
-            self.negative_log.append({"url": key, "issue": "Formload is missing since it is form page"})
-            return
-
-        for xdr_data_vaue in data_layer:
-            if xdr_data_vaue["event"] != console_data_value["event"]:
-                continue
-            form_load_dimension = xdr_data_vaue["form"]
-            if not _has_all_keys(console_data_value["form"], form_load_dimension):
-                _append_issue(DIMENSION_MISSING_DATALAYER_MSG, xdr_data_vaue['event'])
-                continue
-            if not _has_all_keys(form_load_dimension, console_data_value["form"]):
-                _append_issue(DIMENSION_MISSING_WEBSITE_MSG, xdr_data_vaue['event'])
-                continue
-            if not _has_all_values_filled(console_data_value["form"]):
-                _append_issue(DIMENSION_VALUES_MISSING_MSG, console_data_value['event'])
-                continue
-            found_event = False
-            for xdr_coredb_value in excel_layer:
-                if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
-                    if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                        found_event = True
-                        break
-            if not found_event:
-                _append_issue(EVENT_NAME_MISSING_MSG, console_data_value['event'])
 
     def _validate_form_start(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate form start events"""
-        def _append_issue(msg, arg):
-            data = {"url": key, "issue": msg % arg}
+        if "formstart" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    form_load_dimension = xdr_data_vaue["form"]
+                    if all(str(k).lower() in str(form_load_dimension).lower() for k in console_data_value["form"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in form_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["form"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['event']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % xdr_data_vaue['event']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % xdr_data_vaue['event']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "FormStart is missing since it is form page"}
             self.negative_log.append(data)
-
-        def _has_all_keys(subset, superset):
-            return all(str(k).lower() in str(superset).lower() for k in subset.keys())
-
-        def _has_all_values_filled(d):
-            return all(str(v).strip() != "" for v in d.values())
-
-        if "formstart" not in str(data_layer).lower():
-            self.negative_log.append({"url": key, "issue": "FormStart is missing since it is form page"})
-            return
-
-        for xdr_data_vaue in data_layer:
-            if xdr_data_vaue["event"] != console_data_value["event"]:
-                continue
-            form_load_dimension = xdr_data_vaue["form"]
-            if not _has_all_keys(console_data_value["form"], form_load_dimension):
-                _append_issue(DIMENSION_MISSING_DATALAYER_MSG, xdr_data_vaue['event'])
-                continue
-            if not _has_all_keys(form_load_dimension, console_data_value["form"]):
-                _append_issue(DIMENSION_MISSING_WEBSITE_MSG, xdr_data_vaue['event'])
-                continue
-            if not _has_all_values_filled(console_data_value["form"]):
-                _append_issue(DIMENSION_VALUES_MISSING_MSG, console_data_value['event'])
-                continue
-            found_event = False
-            for xdr_coredb_value in excel_layer:
-                if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Form Load":
-                    if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                        found_event = True
-                        break
-            if not found_event:
-                _append_issue(EVENT_NAME_MISSING_MSG, console_data_value['event'])
 
     def _validate_internal_campaign_clicks(self, key, value, data_layer, excel_layer):
         """Validate internal campaign clicks"""
-        def _append_issue(msg, arg):
-            data = {"url": key, "issue": msg % arg}
+        if "internalcampaign" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == "internalCampaignClick":
+                    xdr_cta_dimension = xdr_data_vaue["internalCampaign"]
+                    for internal_click in value["internal_campaign_clicks"]:
+                        if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
+                            if all(str(k).lower() in str(internal_click["data"]["internalCampaign"]).lower() for k in xdr_cta_dimension.keys() if k != "href"):
+                                if all(str(v).strip() != "" for k, v in internal_click["data"]["internalCampaign"].items() if k != "href"):
+                                    for xdr_coredb_value in excel_layer:
+                                        if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Internal Campaign Click":
+                                            if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                                # Event found in tracking - validation successful
+                                                continue
+                                            else:
+                                                data = {"url": key, "issue": "Event name is missing for CTA:%s" % str(internal_click)}
+                                                self.negative_log.append(data)
+                                else:
+                                    data = {"url": key, "issue": "Dimension values is missing for %s" % str(internal_click)}
+                                    self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % str(internal_click)}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % str(internal_click)}
+                            self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "Internal campaign clicks is missing in the datalayer"}
             self.negative_log.append(data)
-
-        def _has_all_keys(subset, superset):
-            return all(str(k).lower() in str(superset).lower() for k in subset.keys() if k != "href")
-
-        def _has_all_values_filled(d):
-            return all(str(v).strip() != "" for k, v in d.items() if k != "href")
-
-        if "internalcampaign" not in str(data_layer).lower():
-            self.negative_log.append({"url": key, "issue": "Internal campaign clicks is missing in the datalayer"})
-            return
-
-        for xdr_data_vaue in data_layer:
-            if xdr_data_vaue["event"] != "internalCampaignClick":
-                continue
-            xdr_cta_dimension = xdr_data_vaue["internalCampaign"]
-            for internal_click in value["internal_campaign_clicks"]:
-                click_data = internal_click["data"]["internalCampaign"]
-                if not _has_all_keys(click_data, xdr_cta_dimension):
-                    _append_issue(DIMENSION_MISSING_DATALAYER_MSG, str(internal_click))
-                    continue
-                if not _has_all_keys(xdr_cta_dimension, click_data):
-                    _append_issue(DIMENSION_MISSING_WEBSITE_MSG, str(internal_click))
-                    continue
-                if not _has_all_values_filled(click_data):
-                    _append_issue(DIMENSION_VALUES_MISSING_MSG, str(internal_click))
-                    continue
-                found_event = False
-                for xdr_coredb_value in excel_layer:
-                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Internal Campaign Click":
-                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                            found_event = True
-                            break
-                if not found_event:
-                    _append_issue(EVENT_NAME_MISSING_MSG, str(internal_click))
 
     def _validate_no_interaction_clicks(self, key, value):
         """Validate no interaction clicks"""
@@ -734,45 +709,40 @@ class ExactValidationService:
 
     def _validate_page_load(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate page load events"""
-        def _append_issue(msg, arg):
-            data = {"url": key, "issue": msg % arg}
+        if "pageload" in str(data_layer).lower():
+            for xdr_data_vaue in data_layer:
+                if xdr_data_vaue["event"] == console_data_value["event"]:
+                    page_load_dimension = xdr_data_vaue["pageInfo"]
+                    if all(str(k).lower() in str(page_load_dimension).lower() for k in console_data_value["pageInfo"].keys()):
+                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
+                            if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
+                                for xdr_coredb_value in excel_layer:
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
+                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
+                                            # Event found in tracking - validation successful
+                                            continue
+                                        else:
+                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
+                                            self.negative_log.append(data)
+                            else:
+                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
+                                self.negative_log.append(data)
+                        else:
+                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
+                            self.negative_log.append(data)
+                    else:
+                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
+                        self.negative_log.append(data)
+        else:
+            data = {"url": key, "issue": "PageLoad is missing in the Url"}
             self.negative_log.append(data)
-
-        def _has_all_keys(subset, superset):
-            return all(str(k).lower() in str(superset).lower() for k in subset.keys())
-
-        def _has_all_values_filled(d):
-            return all(str(v).strip() != "" for v in d.values())
-
-        if "pageload" not in str(data_layer).lower():
-            self.negative_log.append({"url": key, "issue": "PageLoad is missing in the Url"})
-            return
-
-        for xdr_data_vaue in data_layer:
-            if xdr_data_vaue["event"] != console_data_value["event"]:
-                continue
-            page_load_dimension = xdr_data_vaue["pageInfo"]
-            if not _has_all_keys(console_data_value["pageInfo"], page_load_dimension):
-                _append_issue(DIMENSION_MISSING_DATALAYER_MSG, console_data_value['pageInfo'])
-                continue
-            if not _has_all_keys(page_load_dimension, console_data_value["pageInfo"]):
-                _append_issue(DIMENSION_MISSING_WEBSITE_MSG, console_data_value['pageInfo'])
-                continue
-            if not _has_all_values_filled(console_data_value["pageInfo"]):
-                _append_issue(DIMENSION_VALUES_MISSING_MSG, console_data_value['pageInfo'])
-                continue
-            found_event = False
-            for xdr_coredb_value in excel_layer:
-                if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
-                    if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                        found_event = True
-                        break
-            if not found_event:
-                _append_issue(EVENT_NAME_MISSING_MSG, console_data_value['event'])
 
     def _run_exact_validation(self, web_data_layers, data_layer, excel_layer):
         """Run the complete validation logic from jsonvalidation.py"""
-        def _validate_form_events(key, value):
+        
+        for key, value in web_data_layers.items():
+            
+            # Form validation
             if value["formtype"][0]["Form"] == "Yes":
                 # FormLoad validation
                 if "formload" in str(value["console_data"]).lower():
@@ -780,7 +750,8 @@ class ExactValidationService:
                         if console_data_value["event"] == "formLoad":
                             self._validate_form_load(key, value, data_layer, excel_layer, console_data_value)
                 else:
-                    self.negative_log.append({"url": key, "issue": "Formload is missing since it is form page"})
+                    data = {"url": key, "issue": "Formload is missing since it is form page"}
+                    self.negative_log.append(data)
 
                 # FormStart validation
                 if "formstart" in str(value["console_data"]).lower():
@@ -788,29 +759,25 @@ class ExactValidationService:
                         if console_data_value["event"] == "formStart":
                             self._validate_form_start(key, value, data_layer, excel_layer, console_data_value)
                 else:
-                    self.negative_log.append({"url": key, "issue": "FormStart is missing since it is form page"})
+                    data = {"url": key, "issue": "FormStart is missing since it is form page"}
+                    self.negative_log.append(data)
 
-        def _validate_internal_campaign(key, value):
+            # Internal campaign clicks validation
             if "internal_campaign_clicks" in str(value):
                 self._validate_internal_campaign_clicks(key, value, data_layer, excel_layer)
-
-        def _validate_no_interaction(key, value):
+                
+            # No interaction clicks validation
             if "no_interaction_clicks" in str(value):
                 self._validate_no_interaction_clicks(key, value)
 
-        def _validate_page_load(key, value):
+            # PageLoad validation
             if "pageload" in str(value["console_data"]).lower():
                 for console_data_value in value["console_data"]:
                     if console_data_value["event"] == "pageLoad":
                         self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
             else:
-                self.negative_log.append({"url": key, "issue": "PageLoad is missing in the Url"})
-
-        for key, value in web_data_layers.items():
-            _validate_form_events(key, value)
-            _validate_internal_campaign(key, value)
-            _validate_no_interaction(key, value)
-            _validate_page_load(key, value)
+                data = {"url": key, "issue": "PageLoad is missing in the Url"}
+                self.negative_log.append(data)
 
     def _generate_default_summary(self, total_pages: int, scanned_pages: int):
         """Generate default summary when validation fails or no data is found"""
@@ -847,28 +814,34 @@ class ExactValidationService:
 
     def _generate_exact_summary(self, total_pages: int, scanned_pages: int):
         """Generate exact summary like original"""
+        
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
 
-        def group_issues(negative_log):
+        if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
-            for item in negative_log:
+
+            for item in self.negative_log:
                 url = item['url']
                 issue = item['issue']
+
+                # Check if issue already exists for the URL
                 if issue not in [i['issue'] for i in grouped_data[url]]:
                     grouped_data[url].append({'issue': issue})
-            return dict(grouped_data)
 
-        def write_json_file(path, data):
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-
-        if self.negative_log:
-            grouped_output = group_issues(self.negative_log)
+            # Convert to normal dict and write to JSON
+            grouped_output = dict(grouped_data)
             failed_pages = len(grouped_output)
+
+            # Ensure output directory exists
             os.makedirs('output', exist_ok=True)
-            write_json_file("output/final_Error_log1.json", grouped_output)
+            with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
+                json.dump(grouped_output, f, indent=2, ensure_ascii=False)
+
             print("SUCCESS: Grouped data saved to final_Error_log1.json")
+
+            # Calculate passed pages: Total pages - Failed pages
             passed_pages = total_pages - failed_pages
+
             data = {
                 self.TOTAL_PAGES_KEY: str(total_pages),
                 self.FAILED_PAGES_KEY: str(failed_pages),
@@ -876,6 +849,7 @@ class ExactValidationService:
             }
             self.summary.append(data)
         else:
+            # No errors found, all pages passed
             data = {
                 self.TOTAL_PAGES_KEY: str(total_pages),
                 self.FAILED_PAGES_KEY: "0",
@@ -883,16 +857,16 @@ class ExactValidationService:
             }
             self.summary.append(data)
 
-        write_json_file("output/summary_report.json", self.summary)
+        with open("output/summary_report.json", "w", encoding="utf-8") as f:
+            json.dump(self.summary, f, indent=2, ensure_ascii=False)
+
         print("SUCCESS: Summary report saved to summary_report.json")
 
-        failed_pages = len(self.summary[-1][self.FAILED_PAGES_KEY]) if self.negative_log else 0
-        passed_pages = len(self.summary[-1][self.PASSED_PAGES_KEY]) if self.negative_log else total_pages
         return {
             "total_pages": total_pages,
             "scanned_pages": scanned_pages,
-            "failed_pages": failed_pages if self.negative_log else 0,
-            "passed_pages": passed_pages if self.negative_log else total_pages,
+            "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
+            "passed_pages": passed_pages if len(self.negative_log) != 0 else total_pages,
             "issues_count": len(self.negative_log)
         }
 
@@ -913,9 +887,3 @@ logger.addHandler(custom_handler)
 
 # Ensure output directory exists
 os.makedirs('output', exist_ok=True)
-
-# String literal constants for validation messages
-EVENT_NAME_MISSING_MSG = "Event name is missing for %s"
-DIMENSION_VALUES_MISSING_MSG = "Dimension values is missing for %s"
-DIMENSION_MISSING_WEBSITE_MSG = "Dimension is missing from the Website Since dimension is in the Data layer %s"
-DIMENSION_MISSING_DATALAYER_MSG = "Dimension is missing from the Datalayer Since dimension is in the Website %s"
