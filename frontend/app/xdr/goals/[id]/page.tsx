@@ -810,7 +810,7 @@ export default function GoalDefinition() {
         setKpiCategories([]);
         setSelectedMappings([]);
         // If no goals are selected and we have no saved data, mark as initialized
-        if (!completeDetails || !completeDetails.goals) {
+        if (!completeDetails?.goals) {
           setIsInitialized(true);
         }
       }
@@ -853,7 +853,7 @@ export default function GoalDefinition() {
         setKpis([]);
         // Only clear selectedKpis if we're not in the middle of initialization
         // and we don't have saved data to restore
-        if (isInitialized && (!completeDetails || !completeDetails.goals)) {
+        if (isInitialized && !completeDetails?.goals) {
           setSelectedKpis([]);
         }
       }
@@ -1161,7 +1161,7 @@ export default function GoalDefinition() {
     // Get all metrics from all relationships
     const allMetrics: Metric[] = [];
     Object.values(kpiRelationships).forEach((relationship) => {
-      if (relationship && relationship.metrics) {
+      if (relationship?.metrics) {
         allMetrics.push(...relationship.metrics);
       }
     });
@@ -1191,7 +1191,7 @@ export default function GoalDefinition() {
     // Get all dimensions from all relationships
     const allDimensions: Dimension[] = [];
     Object.values(kpiRelationships).forEach((relationship) => {
-      if (relationship && relationship.dimensions) {
+      if (relationship?.dimensions) {
         allDimensions.push(...relationship.dimensions);
       }
     });
@@ -2555,7 +2555,7 @@ function EditItemModal({
 
     // Check all KPI relationships
     Object.values(allKpiRelationships).forEach((relationship) => {
-      if (relationship && relationship.metrics) {
+      if (relationship?.metrics) {
         relationship.metrics.forEach((metric) => {
           // Skip the current metric being edited
           if (metric.metric_id === itemToEdit.metric_id) return;
@@ -2577,7 +2577,7 @@ function EditItemModal({
 
     // Check all KPI relationships
     Object.values(allKpiRelationships).forEach((relationship) => {
-      if (relationship && relationship.dimensions) {
+      if (relationship?.dimensions) {
         relationship.dimensions.forEach((dimension) => {
           // Skip the current dimension being edited
           if (dimension.dimension_id === itemToEdit.dimension_id) return;
@@ -3806,7 +3806,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       datalayerPaths.forEach((path: string) => {
         if (typeof path === "string" && path.includes(".")) {
           const contextPart = path.split(".")[0];
-          if (contextPart && contextPart.trim()) {
+          if (contextPart?.trim()) {
             contextCounts[contextPart.trim()] =
               (contextCounts[contextPart.trim()] || 0) + 1;
           }
@@ -3857,7 +3857,7 @@ const generateDatalayerJson = (data: PreviewKpiData[]) => {
       const firstEventForDatalayer =
         metric.events?.length > 0 ? metric.events[0] : null;
       const eventName =
-        firstEventForDatalayer && firstEventForDatalayer.datalayer_event_name
+        firstEventForDatalayer?.datalayer_event_name
           ? firstEventForDatalayer.datalayer_event_name
           : toCamelCase(metric.metric_name);
       const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;

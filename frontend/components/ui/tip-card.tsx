@@ -25,10 +25,6 @@ export function TipCard({
 }: Readonly<TipCardProps>) {
   const { isTipVisible, dismissTip } = useTips()
 
-  if (!isTipVisible(id)) {
-    return null
-  }
-
   const handleClose = () => {
     dismissTip(id)
   }
@@ -39,6 +35,10 @@ export function TipCard({
     }, 5000)
     return () => clearTimeout(timer)
   }, [id])
+
+  if (!isTipVisible(id)) {
+    return null
+  }
 
 
   const getPositionClasses = () => {

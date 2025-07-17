@@ -156,58 +156,58 @@ export function AutoTagConfigureForm({
   };
 
   // Initialize form and clean up old data
-  useEffect(() => {
-    const initializeForm = async () => {
-      try {
-        setLoading(true);
-        await prepareNewAutotagProject(projectId);
-        await loadExistingConfiguration();
-      } catch (error) {
-        console.error('Error initializing form:', error);
-        toast({
-          title: "Error",
-          description: "Failed to initialize form. Please try again.",
-          variant: "destructive",
-        });
-      } finally {
-        setLoading(false);
-      }
-    };
+  const initializeForm = async () => {
+    try {
+      setLoading(true);
+      await prepareNewAutotagProject(projectId);
+      await loadExistingConfiguration();
+    } catch (error) {
+      console.error('Error initializing form:', error);
+      toast({
+        title: "Error",
+        description: "Failed to initialize form. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
 
+  useEffect(() => {
     initializeForm();
   }, [projectId]);
 
-  useEffect(() => {
-    const fetchProject = async () => {
-      try {
-        setLoading(true)
-        const fetchedProject = await getProjectById(projectId)
-        if (fetchedProject) {
-          setProject(fetchedProject)
-          
-          // Initialize domain from project data
-          const projectDomain = fetchedProject.domain || ""
-          setDomain(projectDomain)
-          
-          // Auto-generate property name using the new naming convention
-          if (projectDomain && fetchedProject?.platform) {
-            const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
-            setPropertyName(generatedPropertyName)
-            console.log('✅ Domain extracted from project:', projectDomain)
-            console.log('✅ Property name auto-generated:', generatedPropertyName)
-          } else {
-            console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
-          }
+  const fetchProject = async () => {
+    try {
+      setLoading(true)
+      const fetchedProject = await getProjectById(projectId)
+      if (fetchedProject) {
+        setProject(fetchedProject)
+        
+        // Initialize domain from project data
+        const projectDomain = fetchedProject.domain || ""
+        setDomain(projectDomain)
+        
+        // Auto-generate property name using the new naming convention
+        if (projectDomain && fetchedProject?.platform) {
+          const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
+          setPropertyName(generatedPropertyName)
+          console.log('✅ Domain extracted from project:', projectDomain)
+          console.log('✅ Property name auto-generated:', generatedPropertyName)
         } else {
-          console.warn("Project not found.")
+          console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
         }
-      } catch (err) {
-        console.error("Failed to load project details.", err)
-      } finally {
-        setLoading(false)
+      } else {
+        console.warn("Project not found.")
       }
+    } catch (err) {
+      console.error("Failed to load project details.", err)
+    } finally {
+      setLoading(false)
     }
+  }
 
+  useEffect(() => {
     if (projectId) {
       fetchProject()
     }

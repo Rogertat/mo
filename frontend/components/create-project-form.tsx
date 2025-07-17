@@ -38,7 +38,7 @@ const formSchema = z.object({
     .min(3, "Project name must be at least 3 characters")
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-    .refine((val) => !/^(\s+)|(\s+)$/.test(val), "Project name cannot start or end with spaces")
+    .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces")
     .refine(async (name) => {
       if (!name || name.trim() === '') return false;
       
