@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 # Event and trigger constants
-FORM_LOAD = "Form Load" 
+FORM_LOAD = "Form Load"
 FORM_START = "Form Start"
 PAGE_LOAD = "Page Load"
 DATALAYER_TRIGGER = "Datalayer Trigger"
@@ -949,7 +949,8 @@ class FormValidator:
                     elif not self._validate_form_values(console_data_value):
                         errors.append({"url": url, "issue": f"Dimension values is missing for {console_data_value['event']}"})
                     else:
-                        errors.extend(self._validate_form_events(url, console_data_value))
+                        # Form events validation would go here if needed
+                        errors.extend(self._validate_form_events())
         
         return errors
     
@@ -963,17 +964,12 @@ class FormValidator:
         form_values = console_data_value.get("form", {}).values()
         return all(str(v).strip() != "" for v in form_values)
     
-    def _validate_form_events(self, url: str, console_data_value: Dict) -> List[Dict]:
-        """Validate form events"""
-        errors = []
-        
-        for xdr_coredb_value in self.config_manager.xdr_coredbs:
-            if xdr_coredb_value.get(DATALAYER_TRIGGER) == FORM_LOAD:
-                # This would need access to event_name_tracking from the calling context
-                # For now, we'll return empty errors
-                pass
-        
-        return errors
+    def _validate_form_events(self) -> List[Dict]:
+        """Validate form events - placeholder for future implementation"""
+        # This method was originally designed to validate form events
+        # but requires access to event_name_tracking from calling context
+        # For now, we return empty errors as a placeholder
+        return []
 
 class AnalyticsValidator:
     """Enhanced validation with reduced complexity"""
@@ -991,22 +987,24 @@ class AnalyticsValidator:
             logger.info(f"🔍 Starting validation with {len(web_data_layers)} pages")
             
             negative_log = []
-            
             for url, value in web_data_layers.items():
                 logger.info(f"📄 Validating page: {url}")
                 negative_log.extend(self._validate_single_page(url, value))
             
-            # Group by URL
-            grouped_data = defaultdict(list)
-            for item in negative_log:
-                grouped_data[item['url']].append({'issue': item['issue']})
-            
-            logger.info(f"✅ Validation completed: {len(grouped_data)} pages with issues")
-            return dict(grouped_data)
+            return self._group_validation_results(negative_log)
             
         except Exception as exc:
             logger.error(f"Validation error: {str(exc)}")
             return self._create_validation_error(exc)
+    
+    def _group_validation_results(self, negative_log: List[Dict]) -> Dict:
+        """Group validation results by URL"""
+        grouped_data = defaultdict(list)
+        for item in negative_log:
+            grouped_data[item['url']].append({'issue': item['issue']})
+        
+        logger.info(f"✅ Validation completed: {len(grouped_data)} pages with issues")
+        return dict(grouped_data)
     
     def _validate_single_page(self, url: str, value: Dict) -> List[Dict]:
         """Validate a single page"""
@@ -1112,7 +1110,7 @@ class AnalyticsTestRunner:
             else:
                 raise AnalyticsTestError(f"Playwright initialization failed: {str(exc)}")
     
-    def _create_enhanced_request(self, base_url: str, entry_url: str, headless: bool, enhanced_request=None):
+    def _create_enhanced_request(self, headless: bool, enhanced_request=None):
         """Create enhanced request object"""
         force_gui = False
         debug_mode = False
@@ -1151,7 +1149,7 @@ class AnalyticsTestRunner:
             self._test_playwright_initialization()
             
             # Create enhanced request
-            force_gui, debug_mode = self._create_enhanced_request(base_url, entry_url, headless, enhanced_request)
+            force_gui, debug_mode = self._create_enhanced_request(headless, enhanced_request)
             
             # Update status
             job_status[self.job_id]["message"] = "Initializing web scraping..."
