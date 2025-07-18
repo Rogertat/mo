@@ -586,7 +586,7 @@ export default function AutoTagProcessPage() {
               onClick={handleProceedToXrapper}
               className="bg-green-600 hover:bg-green-700 text-white px-6"
             >
-              I'm Done, Proceed to Xrapper
+              I'm Done, Proceed to Validation
             </Button>
           </DialogFooter>
         </DialogContent>
