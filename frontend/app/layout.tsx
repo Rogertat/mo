@@ -8,11 +8,11 @@ import { LayoutWrapper } from "@/components/layout-wrapper"
 
 const inter = Inter({ subsets: ["latin"] })
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+interface RootLayoutProps {
+  readonly children: React.ReactNode;
+}
+
+export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
@@ -28,8 +28,8 @@ export default function RootLayout({
 }
 
 export const metadata: Metadata = {
-  title: "Xelera - Analytics Tag Manager",
-  description: "Xelera - Web analytics and tag management platform",
+  title: "Quantix - Analytics Tag Manager",
+  description: "Quantix - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

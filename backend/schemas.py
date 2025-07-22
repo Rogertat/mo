@@ -179,7 +179,6 @@ class ProjectBase(BaseModel):
     is_active: Optional[bool] = None
 
 class ProjectCreate(ProjectBase):
-    pass
     is_active: Optional[bool] = True
     project_industry_id: Optional[int] = None
 
@@ -445,6 +444,7 @@ class EventDetailsCreate(BaseModel):
     event_details: Optional[Dict[str, Any]] = None
     event_scope: Optional[str] = None
     event_trigger_type: Optional[str] = None
+    datalayer_event_name: Optional[str] = None
 
 class PropertyDetailsCreate(BaseModel):
     property_id: int

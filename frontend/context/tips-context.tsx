@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useState, useEffect, type ReactNode, useCallback } from "react"
+import { createContext, useContext, useState, useEffect, type ReactNode, useCallback, useMemo } from "react"
 
 interface TipCard {
   id: string
@@ -29,7 +29,7 @@ const TIPS_ENABLED_KEY = 'xelera:tips_enabled'
 const DISMISSED_TIPS_KEY = 'xelera:dismissed_tips'
 const DONT_SHOW_AGAIN_KEY = 'xelera:dont_show_again'
 
-export function TipsProvider({ children }: { children: ReactNode }) {
+export function TipsProvider({ children }: Readonly<{ children: ReactNode }>) {
   const [tipsEnabled, setTipsEnabled] = useState(false)
   const [dismissedTips, setDismissedTips] = useState<Set<string>>(new Set())
 
@@ -127,20 +127,20 @@ export function TipsProvider({ children }: { children: ReactNode }) {
     sessionStorage.removeItem(TIPS_ENABLED_KEY)
   }, [])
 
+  const contextValue = useMemo(() => ({
+    tipsEnabled,
+    dismissedTips,
+    enableTips,
+    disableTips,
+    dismissTip,
+    isTipVisible,
+    showTip,
+    hideTip,
+    resetTips
+  }), [tipsEnabled, dismissedTips, enableTips, disableTips, dismissTip, isTipVisible, showTip, hideTip, resetTips])
+
   return (
-    <TipsContext.Provider
-      value={{
-        tipsEnabled,
-        dismissedTips,
-        enableTips,
-        disableTips,
-        dismissTip,
-        isTipVisible,
-        showTip,
-        hideTip,
-        resetTips
-      }}
-    >
+    <TipsContext.Provider value={contextValue}>
       {children}
     </TipsContext.Provider>
   )

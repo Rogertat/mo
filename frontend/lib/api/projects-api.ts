@@ -102,7 +102,7 @@ export class ProjectsApi {
       created_date: new Date().toISOString(),
       xdr_status: 40,
       tagxpert_status: 40,
-      project_type: projectData.platform || "Web",
+      project_type: projectData.platform ?? "Web",
       project_name: projectData.projectName,
       project_description: projectData.description,
       project_industry: projectData.industry,
@@ -117,8 +117,8 @@ export class ProjectsApi {
     return {
       ...response,
       id: response.id || id,
-      name: response.name || response.project_name || projectData.projectName || '',
-      title: response.title || response.project_name || projectData.projectName || ''
+      name: response.name ?? response.project_name ?? projectData.projectName ?? '',
+      title: response.title ?? response.project_name ?? projectData.projectName ?? ''
     };
   }
 
@@ -166,7 +166,7 @@ export class ProjectsApi {
   // Reset project - clear all goal definitions and details
   static async resetProject(projectId: number): Promise<{ success: boolean; message: string }> {
     try {
-      const response = await ApiClient.delete(`/projects/${projectId}/complete-details`);
+      await ApiClient.delete(`/projects/${projectId}/complete-details`);
       return { success: true, message: "Project reset successfully" };
     } catch (error) {
       console.error('Error resetting project:', error);

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useActionState } from "react"
 import { getProjectById, updateProjectTagConfig, type Project } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -11,7 +11,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArrowLeft, Save, ArrowRight } from "lucide-react"
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import { useActionState } from "react"
 import { toast } from "@/hooks/use-toast"
 
 const getStageColor = (stage: string) => {
@@ -62,15 +61,15 @@ export default function AutoTagConfigurePage() {
         if (fetchedProject) {
           setProject(fetchedProject)
           // Initialize form fields with existing data
-          setBearerToken(fetchedProject.analyticsToolCredentials?.bearerToken || "")
-          setOrganizationId(fetchedProject.analyticsToolCredentials?.organizationId || "")
-          setCompanyId(fetchedProject.analyticsToolCredentials?.companyId || "")
-          setSecretKey(fetchedProject.analyticsToolCredentials?.secretKey || "")
+          setBearerToken(fetchedProject.analyticsToolCredentials?.bearerToken ?? "")
+          setOrganizationId(fetchedProject.analyticsToolCredentials?.organizationId ?? "")
+          setCompanyId(fetchedProject.analyticsToolCredentials?.companyId ??"")
+          setSecretKey(fetchedProject.analyticsToolCredentials?.secretKey ?? "")
 
-          setPropertyName(fetchedProject.tagConfig?.propertyName || "")
-          setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 || "")
-          setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 || "")
-          setDataLayerName(fetchedProject.tagConfig?.dataLayerName || "")
+          setPropertyName(fetchedProject.tagConfig?.propertyName ?? "")
+          setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 ?? "")
+          setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 ?? "")
+          setDataLayerName(fetchedProject.tagConfig?.dataLayerName ?? "")
         } else {
           setError("Project not found.")
         }
@@ -136,7 +135,6 @@ export default function AutoTagConfigurePage() {
   }
 
   const isGA4 = project.analyticsTool === "GA4"
-  const isAdobe = project.analyticsTool === "Adobe"
   const isMatomo = project.analyticsTool === "Matomo"
 
   return (
@@ -145,10 +143,10 @@ export default function AutoTagConfigurePage() {
         <Link href="/auto-tag">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Auto-Tag Dashboard
+            Back to Deploy Dashboard
           </Button>
         </Link>
-        <h2 className="text-3xl font-bold tracking-tight">Configure Auto-Tag: {project.name}</h2>
+        <h2 className="text-3xl font-bold tracking-tight">Configure Deploy: {project.name}</h2>
       </div>
 
       {/* Project Summary */}
@@ -305,7 +303,7 @@ export default function AutoTagConfigurePage() {
             {isPending ? "Saving..." : "Save Configuration"}
           </Button>
           <Button variant="outline" onClick={() => router.push(`/auto-tag/process/${projectId}`)}>
-            Create Auto-Tag
+            Create Deploy
             <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </div>

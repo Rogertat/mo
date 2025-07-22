@@ -77,8 +77,6 @@ for key, value in web_data_layers.items():
     
     if "internal_campaign_clicks" in str(value):
 
-        # for internal_click in value["internal_campaign_clicks"]:
-        #     print(internal_click)
         for xdr_data_vaue in xdr_datas_layer:
             if xdr_data_vaue["label"]=="Internal Campaign Clicks":
                 xdr_cta_dimension=xdr_data_vaue["CTA"]
@@ -90,8 +88,6 @@ for key, value in web_data_layers.items():
                         if all(str(value).strip() != "" for key, value in internal_click.items() if key != "href"):
                             for xdr_coredb_value in xdr_coredbs:
                                 if xdr_coredb_value["Datalayer Trigger"]=="Internal Campaign Click":
-                                    # print(value["event_name_tracking"])
-                                    # print(xdr_coredb_value["Event"])
                                     if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                         
                                         pass   

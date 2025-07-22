@@ -18,9 +18,54 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/adobe", tags=["Adobe AEP Integration"])
 
-# Constants
+# ============================================================================
+# CONSTANTS - Addressing repeated literals issue
+# ============================================================================
+
+# URL and API Constants
 REACTOR_BASE_URL = "https://reactor.adobe.io"
 IMS_URL = "https://ims-na1.adobelogin.com/ims/token/v2"
+
+# Request Header Constants
+ACCEPT_HEADER = "application/vnd.api+json;revision=1"
+CONTENT_TYPE_HEADER = "application/vnd.api+json"
+
+# Field Description Constants
+AUTOTAG_CONFIG_ID_DESC = "Autotag configuration ID to use"
+DATA_ELEMENT_NAME_DESC = "Name of the data element"
+DATA_ELEMENT_ENABLED_DESC = "Whether the data element is enabled"
+CLEAN_TEXT_DESC = "Whether to clean text"
+FORCE_LOWERCASE_DESC = "Whether to force lowercase"
+STORAGE_DURATION_DESC = "Storage duration"
+DEFAULT_VALUE_DESC = "Default value"
+DELEGATE_DESCRIPTOR_ID_DESC = "Delegate descriptor ID"
+JSON_SETTINGS_DESC = "JSON string containing settings"
+EXTENSION_ID_LINK_DESC = "Extension ID to link to"
+
+# Adobe API Field Constants
+BEARER_TOKEN_DESC = "Adobe Bearer/Access Token"
+API_KEY_DESC = "Adobe API Key / Client ID"
+IMS_ORG_DESC = "Adobe IMS Organization ID"
+
+# Validation Constants
+BEARER_TOKEN_EMPTY_ERROR = 'Bearer token cannot be empty'
+BEARER_PREFIX = 'Bearer '
+IMS_ORG_EMPTY_ERROR = 'IMS Organization ID cannot be empty'
+DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+
+# Response Constants
+HIDDEN_VALUE = "***HIDDEN***"
+TOKEN_SUCCESS_MESSAGE = "Token retrieved successfully"
+
+# Adobe Delegate Descriptor Constants
+DATALAYER_COMPUTED_STATE_DESC = "gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state"
+CORE_PAGE_INFO_DESC = "core::dataElements::page-info"
+
+# Log Message Constants
+EXTENSION_CREATION_SUCCESS = "🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS"
+
+# Error Message Constants
+AUTOTAG_CONFIG_NOT_FOUND = "Autotag configuration not found"
 
 # Comprehensive Pydantic Models for Adobe AEP API
 class TokenResponse(BaseModel):
@@ -76,11 +121,11 @@ class CreatePropertyRequest(BaseModel):
     domain: str = Field(..., description="Domain name (e.g., demo.xerago.com)")
     platform: str = Field(default="web", description="Platform type: web or mobile")
     property_name: Optional[str] = Field(None, description="Custom property name (optional)")
-    autotag_config_id: Optional[int] = Field(None, description="Autotag configuration ID to use")
+    autotag_config_id: Optional[int] = Field(None, description=AUTOTAG_CONFIG_ID_DESC)
     
     @validator('domain')
     def validate_domain(cls, v):
-        if not v or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', v):
+        if not v or not re.match(DOMAIN_REGEX, v):
             raise ValueError('Invalid domain format')
         return v.lower().strip()
     
@@ -95,30 +140,27 @@ class AdobeFormatPropertyRequest(BaseModel):
 
 # Pydantic Models for Dynamic Property Creation
 class DynamicPropertyParams(BaseModel):
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
     
     @validator('bearer_token')
     def validate_bearer_token(cls, v):
         if not v.strip():
-            raise ValueError('Bearer token cannot be empty')
-        # Remove 'Bearer ' prefix if present
-        return v.replace('Bearer ', '').strip()
+            raise ValueError(BEARER_TOKEN_EMPTY_ERROR)
+        return v.replace(BEARER_PREFIX, '').strip()
     
     @validator('ims_org')
     def validate_ims_org(cls, v):
         if not v.strip():
-            raise ValueError('IMS Organization ID cannot be empty')
+            raise ValueError(IMS_ORG_EMPTY_ERROR)
         return v.strip()
 
 class DynamicPropertyRequest(BaseModel):
-    # Adobe credentials
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID") 
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC) 
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
     
-    # Property details
     domain: str = Field(..., description="Domain name (e.g., demo.xerago.com)")
     platform: str = Field(default="web", description="Platform type: web or mobile")
     property_name: Optional[str] = Field(None, description="Custom property name (optional)")
@@ -126,13 +168,12 @@ class DynamicPropertyRequest(BaseModel):
     @validator('bearer_token')
     def validate_bearer_token(cls, v):
         if not v.strip():
-            raise ValueError('Bearer token cannot be empty')
-        # Remove 'Bearer ' prefix if present
-        return v.replace('Bearer ', '').strip()
+            raise ValueError(BEARER_TOKEN_EMPTY_ERROR)
+        return v.replace(BEARER_PREFIX, '').strip()
     
     @validator('domain')
     def validate_domain(cls, v):
-        if not v or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', v):
+        if not v or not re.match(DOMAIN_REGEX, v):
             raise ValueError('Invalid domain format')
         return v.lower().strip()
     
@@ -145,35 +186,33 @@ class DynamicPropertyRequest(BaseModel):
     @validator('ims_org')
     def validate_ims_org(cls, v):
         if not v.strip():
-            raise ValueError('IMS Organization ID cannot be empty')
+            raise ValueError(IMS_ORG_EMPTY_ERROR)
         return v.strip()
 
 class DynamicAdobeFormatPropertyRequest(BaseModel):
-    # Adobe credentials
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
     
-    # Property data in Adobe format
     data: PropertyRequest
     
     @validator('bearer_token')
     def validate_bearer_token(cls, v):
         if not v.strip():
-            raise ValueError('Bearer token cannot be empty')
-        return v.replace('Bearer ', '').strip()
+            raise ValueError(BEARER_TOKEN_EMPTY_ERROR)
+        return v.replace(BEARER_PREFIX, '').strip()
     
     @validator('ims_org')
     def validate_ims_org(cls, v):
         if not v.strip():
-            raise ValueError('IMS Organization ID cannot be empty')
+            raise ValueError(IMS_ORG_EMPTY_ERROR)
         return v.strip()
 
 class PropertyWithExtensionsRequest(BaseModel):
     domain: str = Field(..., description="Domain name")
     platform: str = Field(default="web", description="Platform type")
     property_name: Optional[str] = Field(None, description="Custom property name")
-    autotag_config_id: int = Field(..., description="Autotag configuration ID to use")
+    autotag_config_id: int = Field(..., description=AUTOTAG_CONFIG_ID_DESC)
     create_extensions: bool = Field(default=True, description="Create default extensions")
     extension_types: List[str] = Field(
         default=["adobe_client_data_layer", "common_analytics_plugins"],
@@ -182,7 +221,7 @@ class PropertyWithExtensionsRequest(BaseModel):
 
 class AdobeFormatWithExtensionsRequest(BaseModel):
     data: PropertyRequest
-    autotag_config_id: int = Field(..., description="Autotag configuration ID")
+    autotag_config_id: int = Field(..., description=AUTOTAG_CONFIG_ID_DESC)
     create_extensions: bool = Field(default=True, description="Automatically create default extensions")
     extension_types: Optional[List[str]] = Field(
         default=["adobe_client_data_layer", "common_analytics_plugins"], 
@@ -232,7 +271,7 @@ class TokenRequestParams(BaseModel):
         default="https://ims-na1.adobelogin.com", 
         description="IMS URL (default: https://ims-na1.adobelogin.com)"
     )
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
+    api_key: str = Field(..., description=API_KEY_DESC)
     client_secret: str = Field(..., description="Adobe Client Secret")
     scopes: str = Field(
         default="AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
@@ -263,7 +302,6 @@ class AdobeAuthService:
     @staticmethod
     async def get_access_token_dynamic(token_params: TokenRequestParams) -> str:
         """Get access token using dynamic parameters from client"""
-        # Create a unique key based on client_id for token storage
         token_key = f"dynamic_token_{token_params.api_key}"
         
         if AdobeAuthService._is_dynamic_token_valid(token_key):
@@ -345,7 +383,6 @@ class AdobeAuthService:
             "scope": token_params.scopes
         }
         
-        # Construct the IMS URL with /ims/token/v2 endpoint
         ims_url = f"{token_params.ims}/ims/token/v2"
         
         async with httpx.AsyncClient() as client:
@@ -403,18 +440,10 @@ class AdobePropertyService:
     @staticmethod
     def generate_property_name(domain: str, platform: str = "web") -> str:
         """Generate property name with format: 01|domain|platform"""
-        import re
-        
-        # Remove protocol if present
         clean_domain = re.sub(r'^https?://', '', domain)
-        
-        # Remove www. prefix
         clean_domain = re.sub(r'^www\.', '', clean_domain)
-        
-        # Clean the domain (remove any trailing slashes or paths)
         clean_domain = clean_domain.split('/')[0]
         
-        # Use the new naming convention: staticvalue|domain_name without www.|platform
         return f"01|{clean_domain}|{platform}"
     
     @staticmethod
@@ -443,8 +472,8 @@ class AdobePropertyService:
         }
         
         headers = {
-            "Accept": "application/vnd.api+json;revision=1",
-            "Content-Type": "application/vnd.api+json",
+            "Accept": ACCEPT_HEADER,
+            "Content-Type": CONTENT_TYPE_HEADER,
             "Authorization": f"Bearer {access_token}",
             "X-Api-Key": autotag_config.client_id,
             "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -514,8 +543,8 @@ class AdobePropertyService:
         }
         
         headers = {
-            "Accept": "application/vnd.api+json;revision=1",
-            "Content-Type": "application/vnd.api+json",
+            "Accept": ACCEPT_HEADER,
+            "Content-Type": CONTENT_TYPE_HEADER,
             "Authorization": f"Bearer {bearer_token}",
             "X-Api-Key": api_key,
             "X-Gw-Ims-Org-Id": ims_org
@@ -561,7 +590,6 @@ class AdobePropertyService:
             return response_data
 
 class AdobeExtensionService:
-    # Comprehensive extension templates from the original app.py
     EXTENSION_TEMPLATES = {
         "adobe_client_data_layer": ExtensionTemplate(
             name="Adobe Client Data Layer",
@@ -603,9 +631,8 @@ class AdobeExtensionService:
                 if result.success:
                     return result
                     
-                # If not successful and not the last attempt, wait before retrying
                 if attempt < max_retries - 1:
-                    wait_time = 2 ** attempt  # Exponential backoff
+                    wait_time = 2 ** attempt
                     logger.warning(f"Extension {extension_type} creation failed (attempt {attempt + 1}), retrying in {wait_time}s...")
                     await asyncio.sleep(wait_time)
                 else:
@@ -648,7 +675,7 @@ class AdobeExtensionService:
             template = templates[extension_type]
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
-            logger.info(f"📋 Extension Details:")
+            logger.info("📋 Extension Details:")
             logger.info(f"   - Name: {template.name}")
             logger.info(f"   - Package ID: {template.extension_package_id}")
             logger.info(f"   - Descriptor: {template.delegate_descriptor_id}")
@@ -673,8 +700,8 @@ class AdobeExtensionService:
             }
             
             headers = {
-                "Accept": "application/vnd.api+json;revision=1",
-                "Content-Type": "application/vnd.api+json",
+                "Accept": ACCEPT_HEADER,
+                "Content-Type": CONTENT_TYPE_HEADER,
                 "Authorization": f"Bearer {access_token}",
                 "X-Api-Key": autotag_config.client_id,
                 "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -692,7 +719,6 @@ class AdobeExtensionService:
                 if response.status_code in [200, 201]:
                     response_data = response.json()
                     extension_id = response_data.get("data", {}).get("id")
-                    extension_name = response_data.get("data", {}).get("attributes", {}).get("name")
                     display_name = response_data.get("data", {}).get("attributes", {}).get("display_name")
                     version = response_data.get("data", {}).get("attributes", {}).get("version")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
@@ -731,52 +757,52 @@ class AdobeExtensionService:
         
         if extension_type == "adobe_client_data_layer":
             logger.info("=" * 80)
-            logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
+            logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("📊 Ext 2: Adobe DataLayer API Configuration - LOG CREATION FOR EXT 2 CONFIG")
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Client Data Layer")
+            logger.info("🏷️ Extension Type: Adobe Client Data Layer")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info("⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
             logger.info("=" * 80)
-            logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
+            logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("🔌 Ext 3: Common Analytics Plugins - LOG CREATION FOR EXT 3 CONFIG")
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Common Analytics Plugins")
+            logger.info("🏷️ Extension Type: Common Analytics Plugins")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
+            logger.info("🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
             logger.info("=" * 80)
             
         elif extension_type == "adobe_analytics":
             logger.info("=" * 80)
-            logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
+            logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("📈 Ext 1: Adobe Analytics API Configuration - LOG CREATION FOR EXT 1 CONFIG")
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Analytics")
+            logger.info("🏷️ Extension Type: Adobe Analytics")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Library Type: managed, Report Suites: configured")
+            logger.info("⚙️ Configuration: Library Type: managed, Report Suites: configured")
             logger.info("=" * 80)
             
         else:
             logger.info("=" * 80)
-            logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
+            logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info(f"🔧 Extension: {display_name} - LOG CREATION SUCCESS")
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
@@ -811,10 +837,8 @@ class AdobeExtensionService:
             else:
                 logger.error(f"❌ Extension {i} failed: {result.error_message}")
             
-            # Add a small delay between requests to avoid rate limiting
             await asyncio.sleep(0.5)
         
-        # Summary log
         successful = [r for r in results if r.success]
         failed = [r for r in results if not r.success]
         
@@ -846,7 +870,7 @@ class AdobeExtensionService:
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
             headers = {
-                "Accept": "application/vnd.api+json;revision=1",
+                "Accept": ACCEPT_HEADER,
                 "Authorization": f"Bearer {access_token}",
                 "X-Api-Key": autotag_config.client_id,
                 "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -868,8 +892,6 @@ class AdobeExtensionService:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-# Enhanced Workflow Service
-# Adobe Rule Service for managing rules
 class AdobeRuleService:
     @staticmethod
     async def create_rule(
@@ -883,8 +905,8 @@ class AdobeRuleService:
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
             headers = {
-                "Content-Type": "application/vnd.api+json",
-                "Accept": "application/vnd.api+json;revision=1",
+                "Content-Type": CONTENT_TYPE_HEADER,
+                "Accept": ACCEPT_HEADER,
                 "Authorization": f"Bearer {access_token}",
                 "X-Api-Key": autotag_config.client_id,
                 "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -938,8 +960,8 @@ class AdobeRuleService:
         """Create a rule in a property using dynamic credentials"""
         try:
             headers = {
-                "Content-Type": "application/vnd.api+json",
-                "Accept": "application/vnd.api+json;revision=1",
+                "Content-Type": CONTENT_TYPE_HEADER,
+                "Accept": ACCEPT_HEADER,
                 "Authorization": f"Bearer {bearer_token}",
                 "X-Api-Key": api_key,
                 "X-Gw-Ims-Org-Id": ims_org
@@ -981,7 +1003,115 @@ class AdobeRuleService:
             logger.error(f"❌ Error creating rule: {str(e)}")
             raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
 
+# ============================================================================
+# WORKFLOW SERVICE - Reduced Cognitive Complexity
+# ============================================================================
+
+class WorkflowStepResult:
+    """Container for workflow step results"""
+    def __init__(self, success: bool, data: Any = None, error: str = None):
+        self.success = success
+        self.data = data
+        self.error = error
+
 class AdobeWorkflowService:
+    @staticmethod
+    async def _create_property_step(
+        domain: str, 
+        platform: str, 
+        property_name: Optional[str], 
+        autotag_config: AutotagDB
+    ) -> WorkflowStepResult:
+        """Step 1: Create property"""
+        try:
+            logger.info("📋 STEP 1: Creating Adobe Launch Property...")
+            property_result = await AdobePropertyService.create_property(
+                domain=domain,
+                platform=platform,
+                autotag_config=autotag_config,
+                custom_name=property_name
+            )
+            
+            property_id = property_result.get("data", {}).get("id")
+            if not property_id:
+                return WorkflowStepResult(False, error="Failed to extract property ID from response")
+            
+            return WorkflowStepResult(True, property_result)
+            
+        except Exception as e:
+            return WorkflowStepResult(False, error=str(e))
+    
+    @staticmethod
+    async def _create_extensions_step(
+        property_id: str, 
+        extension_types: List[str], 
+        autotag_config: AutotagDB
+    ) -> WorkflowStepResult:
+        """Step 2: Create extensions"""
+        try:
+            logger.info("📋 STEP 2: Creating Extensions for Property...")
+            extension_results = await AdobeExtensionService.create_extensions_batch(
+                property_id, extension_types, autotag_config
+            )
+            
+            successful_extensions = [r for r in extension_results if r.success]
+            failed_extensions = [r for r in extension_results if not r.success]
+            
+            logger.info(f"Extension creation completed: {len(successful_extensions)} successful, {len(failed_extensions)} failed")
+            
+            for failed in failed_extensions:
+                logger.error(f"Failed to create extension {failed.extension_name}: {failed.error_message}")
+            
+            return WorkflowStepResult(True, extension_results)
+            
+        except Exception as e:
+            return WorkflowStepResult(False, error=str(e))
+    
+    @staticmethod
+    def _generate_workflow_summary(
+        property_result: Dict[str, Any],
+        extension_results: List[ExtensionCreationResult],
+        domain: str,
+        platform: str
+    ) -> Dict[str, Any]:
+        """Generate workflow summary"""
+        property_id = property_result.get("data", {}).get("id")
+        
+        return {
+            "property_id": property_id,
+            "property_name": property_result.get("data", {}).get("attributes", {}).get("name"),
+            "domain": domain,
+            "platform": platform,
+            "extensions_requested": len(extension_results),
+            "extensions_successful": len([r for r in extension_results if r.success]),
+            "extensions_failed": len([r for r in extension_results if not r.success]),
+            "total_time": "N/A"
+        }
+    
+    @staticmethod
+    def _determine_workflow_success(
+        property_result: Dict[str, Any],
+        extension_results: List[ExtensionCreationResult],
+        extension_types: List[str]
+    ) -> tuple[bool, str]:
+        """Determine overall workflow success and message"""
+        property_id = property_result.get("data", {}).get("id")
+        
+        overall_success = (
+            property_result is not None and 
+            (not extension_types or len([r for r in extension_results if not r.success]) == 0)
+        )
+        
+        message = f"Property '{property_id}' created successfully"
+        if extension_types:
+            successful_count = len([r for r in extension_results if r.success])
+            if len([r for r in extension_results if not r.success]) == 0:
+                message += f" with all {successful_count} extensions"
+            else:
+                message += f" with {successful_count} of {len(extension_types)} extensions"
+        
+        return overall_success, message
+    
     @staticmethod
     async def create_property_with_extensions(
         domain: str, 
@@ -991,8 +1121,6 @@ class AdobeWorkflowService:
         autotag_config: AutotagDB = None
     ) -> Dict[str, Any]:
         """Complete workflow: Create property and extensions in one operation"""
-        property_result = None
-        extension_results = []
         
         try:
             logger.info("🚀" * 20)
@@ -1004,60 +1132,37 @@ class AdobeWorkflowService:
             logger.info(f"🔧 Extensions: {', '.join(extension_types)}")
             logger.info("🚀" * 20)
             
-            # Step 1: Create the property
-            logger.info("📋 STEP 1: Creating Adobe Launch Property...")
-            property_result = await AdobePropertyService.create_property(
-                domain=domain,
-                platform=platform,
-                autotag_config=autotag_config,
-                custom_name=property_name
+            # Step 1: Create property
+            property_step = await AdobeWorkflowService._create_property_step(
+                domain, platform, property_name, autotag_config
             )
             
-            # Extract property ID
-            property_id = property_result.get("data", {}).get("id")
-            if not property_id:
-                raise HTTPException(400, "Failed to extract property ID from response")
+            if not property_step.success:
+                raise HTTPException(400, property_step.error)
             
-            # Step 2: Create extensions using the same property ID
+            property_result = property_step.data
+            property_id = property_result.get("data", {}).get("id")
+            
+            # Step 2: Create extensions
+            extension_results = []
             if extension_types:
-                logger.info("📋 STEP 2: Creating Extensions for Property...")
-                extension_results = await AdobeExtensionService.create_extensions_batch(
+                extension_step = await AdobeWorkflowService._create_extensions_step(
                     property_id, extension_types, autotag_config
                 )
                 
-                # Log extension creation results
-                successful_extensions = [r for r in extension_results if r.success]
-                failed_extensions = [r for r in extension_results if not r.success]
-                
-                logger.info(f"Extension creation completed: {len(successful_extensions)} successful, {len(failed_extensions)} failed")
-                
-                for failed in failed_extensions:
-                    logger.error(f"Failed to create extension {failed.extension_name}: {failed.error_message}")
+                if extension_step.success:
+                    extension_results = extension_step.data
+                else:
+                    logger.error(f"Extension creation failed: {extension_step.error}")
             
-            # Step 3: Generate summary
-            summary = {
-                "property_id": property_id,
-                "property_name": property_result.get("data", {}).get("attributes", {}).get("name"),
-                "domain": domain,
-                "platform": platform,
-                "extensions_requested": len(extension_types),
-                "extensions_successful": len([r for r in extension_results if r.success]),
-                "extensions_failed": len([r for r in extension_results if not r.success]),
-                "total_time": "N/A"  # Could add timing if needed
-            }
-            
-            # Determine overall success
-            overall_success = (
-                property_result is not None and 
-                (not extension_types or len([r for r in extension_results if not r.success]) == 0)
+            # Step 3: Generate summary and result
+            summary = AdobeWorkflowService._generate_workflow_summary(
+                property_result, extension_results, domain, platform
             )
             
-            message = f"Property '{property_id}' created successfully"
-            if extension_types:
-                if summary["extensions_failed"] == 0:
-                    message += f" with all {summary['extensions_successful']} extensions"
-                else:
-                    message += f" with {summary['extensions_successful']} of {summary['extensions_requested']} extensions"
+            overall_success, message = AdobeWorkflowService._determine_workflow_success(
+                property_result, extension_results, extension_types
+            )
             
             # Final success log
             logger.info("🎉" * 20)
@@ -1090,12 +1195,12 @@ class AdobeWorkflowService:
 # Helper function to get autotag config
 def get_autotag_config(autotag_id: int, db: Session) -> AutotagDB:
     """Get autotag configuration by ID"""
-    autotag_config = db.get(AutotagDB, autotag_id)
-    if not autotag_config:
-        raise HTTPException(status_code=404, detail=f"Autotag configuration {autotag_id} not found")
-    if not autotag_config.is_active:
+    config = db.get(AutotagDB, autotag_id)
+    if not config:
+        raise HTTPException(status_code=404, detail=AUTOTAG_CONFIG_NOT_FOUND)
+    if not config.is_active:
         raise HTTPException(status_code=400, detail=f"Autotag configuration {autotag_id} is not active")
-    return autotag_config
+    return config
 
 # =============================================================================
 # API ENDPOINTS - COMPREHENSIVE ADOBE AEP INTEGRATION
@@ -1104,34 +1209,22 @@ def get_autotag_config(autotag_id: int, db: Session) -> AutotagDB:
 # Authentication Endpoints
 @router.post("/auth/token/dynamic", response_model=dict)
 async def get_access_token_dynamic(token_params: TokenRequestParams):
-    """🔑 Get OAuth access token from Adobe IMS using dynamic client parameters
-    
-    Creates token using the URL format: https://{{IMS}}/ims/token/v2?grant_type=client_credentials&client_id={{API_KEY}}&client_secret={{CLIENT_SECRET}}&scope={{SCOPES}}
-    
-    Required parameters:
-    - api_key: Adobe API Key / Client ID
-    - client_secret: Adobe Client Secret
-    
-    Optional parameters (with defaults):
-    - ims: IMS URL (default: https://ims-na1.adobelogin.com)
-    - scopes: OAuth Scopes (default: standard Adobe scopes)
-    """
+    """🔑 Get OAuth access token from Adobe IMS using dynamic client parameters"""
     try:
         access_token = await AdobeAuthService.get_access_token_dynamic(token_params)
         
-        # Build the final API URL for reference
         final_url = f"{token_params.ims}/ims/token/v2?grant_type=client_credentials&client_id={token_params.api_key}&client_secret={token_params.client_secret}&scope={token_params.scopes}"
         
         return {
             "access_token": access_token,
             "token_type": "Bearer",
-            "message": "Token retrieved successfully using dynamic parameters",
+            "message": TOKEN_SUCCESS_MESSAGE + " using dynamic parameters",
             "final_api_url": final_url,
             "parameters_used": {
                 "ims": token_params.ims,
                 "api_key": token_params.api_key,
                 "scopes": token_params.scopes,
-                "client_secret": "***HIDDEN***"
+                "client_secret": HIDDEN_VALUE
             }
         }
     except Exception as e:
@@ -1141,12 +1234,12 @@ async def get_access_token_dynamic(token_params: TokenRequestParams):
 async def get_access_token_for_config(autotag_id: int, db: Session = Depends(get_db)):
     """Get OAuth access token from Adobe IMS using autotag configuration"""
     try:
-        autotag_config = get_autotag_config(autotag_id, db)
-        access_token = await AdobeAuthService.get_access_token(autotag_config)
+        config = get_autotag_config(autotag_id, db)
+        access_token = await AdobeAuthService.get_access_token(config)
         return {
             "access_token": access_token,
             "token_type": "Bearer",
-            "message": "Token retrieved successfully",
+            "message": TOKEN_SUCCESS_MESSAGE,
             "autotag_config_id": autotag_id
         }
     except Exception as e:
@@ -1174,7 +1267,7 @@ async def token_status_for_dynamic(api_key: str):
 @router.get("/token/status/{autotag_id}")
 async def token_status_for_config(autotag_id: int, db: Session = Depends(get_db)):
     """Check current token status for specific autotag configuration"""
-    autotag_config = get_autotag_config(autotag_id, db)
+    get_autotag_config(autotag_id, db)
     token_key = f"token_{autotag_id}"
     
     if token_key not in token_storage:
@@ -1195,14 +1288,13 @@ async def token_status_for_config(autotag_id: int, db: Session = Depends(get_db)
 async def create_property_with_extensions_workflow(request: PropertyWithExtensionsRequest, db: Session = Depends(get_db)):
     """🚀 MAIN WORKFLOW: Create property and extensions in one API call"""
     try:
-        autotag_config = get_autotag_config(request.autotag_config_id, db)
+        config = get_autotag_config(request.autotag_config_id, db)
         
         if not request.create_extensions:
-            # Just create property without extensions
             property_result = await AdobePropertyService.create_property(
                 domain=request.domain,
                 platform=request.platform,
-                autotag_config=autotag_config,
+                autotag_config=config,
                 custom_name=request.property_name
             )
             
@@ -1219,13 +1311,12 @@ async def create_property_with_extensions_workflow(request: PropertyWithExtensio
                 message="Property created successfully (no extensions requested)"
             )
         
-        # Create property with extensions
         result = await AdobeWorkflowService.create_property_with_extensions(
             domain=request.domain,
             platform=request.platform,
             property_name=request.property_name,
             extension_types=request.extension_types or ["adobe_client_data_layer", "common_analytics_plugins"],
-            autotag_config=autotag_config
+            autotag_config=config
         )
         
         return PropertyWithExtensionsResponse(**result)
@@ -1239,16 +1330,14 @@ async def create_property_with_extensions_workflow(request: PropertyWithExtensio
 async def create_property_with_extensions_adobe_format(company_id: str, request: AdobeFormatWithExtensionsRequest, db: Session = Depends(get_db)):
     """🚀 ADOBE FORMAT WORKFLOW: Create property and extensions using Adobe API format"""
     try:
-        autotag_config = get_autotag_config(request.autotag_config_id, db)
+        config = get_autotag_config(request.autotag_config_id, db)
         
-        # Validate company ID
-        if company_id != autotag_config.company_id:
+        if company_id != config.company_id:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid company ID. Expected: {autotag_config.company_id}"
+                detail=f"Invalid company ID. Expected: {config.company_id}"
             )
         
-        # Extract data from Adobe format
         if not request.data.attributes.domains:
             raise HTTPException(status_code=400, detail="At least one domain is required")
         
@@ -1256,19 +1345,17 @@ async def create_property_with_extensions_adobe_format(company_id: str, request:
         platform = request.data.attributes.platform
         custom_name = request.data.attributes.name
         
-        # Validate inputs
-        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
+        if not domain or not re.match(DOMAIN_REGEX, domain):
             raise HTTPException(status_code=400, detail="Invalid domain format")
         
         if platform.lower() not in ['web', 'mobile']:
             raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
         
         if not request.create_extensions:
-            # Just create property without extensions
             property_result = await AdobePropertyService.create_property(
                 domain=domain.lower().strip(),
                 platform=platform.lower(),
-                autotag_config=autotag_config,
+                autotag_config=config,
                 custom_name=custom_name
             )
             
@@ -1285,13 +1372,12 @@ async def create_property_with_extensions_adobe_format(company_id: str, request:
                 message="Property created successfully (no extensions requested)"
             )
         
-        # Create property with extensions
         result = await AdobeWorkflowService.create_property_with_extensions(
             domain=domain.lower().strip(),
             platform=platform.lower(),
             property_name=custom_name,
             extension_types=request.extension_types or ["adobe_client_data_layer", "common_analytics_plugins"],
-            autotag_config=autotag_config
+            autotag_config=config
         )
         
         return PropertyWithExtensionsResponse(**result)
@@ -1304,18 +1390,7 @@ async def create_property_with_extensions_adobe_format(company_id: str, request:
 # Property Management Endpoints
 @router.post("/properties/dynamic/{company_id}", response_model=dict)
 async def create_property_dynamic_endpoint(company_id: str, request: DynamicPropertyRequest):
-    """🏗️ Create a new property using dynamic parameters (Bearer token, API key, IMS org)
-    
-    Request body includes:
-    - bearer_token: Adobe Bearer/Access Token
-    - api_key: Adobe API Key / Client ID
-    - ims_org: Adobe IMS Organization ID
-    - domain: Domain name for the property
-    - platform: Platform type (web/mobile)
-    - property_name: Optional custom property name
-    
-    Company ID is passed as path parameter.
-    """
+    """🏗️ Create a new property using dynamic parameters"""
     try:
         result = await AdobePropertyService.create_property_dynamic(
             domain=request.domain,
@@ -1333,7 +1408,7 @@ async def create_property_dynamic_endpoint(company_id: str, request: DynamicProp
                 "company_id": company_id,
                 "api_key": request.api_key,
                 "ims_org": request.ims_org,
-                "bearer_token": "***HIDDEN***",
+                "bearer_token": HIDDEN_VALUE,
                 "domain": request.domain,
                 "platform": request.platform
             },
@@ -1358,7 +1433,6 @@ async def create_adobe_property(
 ):
     """Create a new Adobe Launch property"""
     try:
-        # Check if we have the token in the session or use the provided header
         bearer_token = None
         api_key = None
         
@@ -1366,7 +1440,7 @@ async def create_adobe_property(
             bearer_token = request.session["adobe_tokens"].get("access_token")
             api_key = request.session["adobe_tokens"].get("api_key")
         elif authorization and x_api_key:
-            bearer_token = authorization.replace("Bearer ", "")
+            bearer_token = authorization.replace(BEARER_PREFIX, "")
             api_key = x_api_key
         else:
             raise HTTPException(
@@ -1374,21 +1448,18 @@ async def create_adobe_property(
                 detail="No authentication token found. Please authenticate first."
             )
             
-        # Construct the Adobe Launch API URL
         api_url = f"https://reactor.adobe.io/companies/{company_id}/properties"
         
-        # Prepare the request headers
         headers = {
             "Authorization": f"Bearer {bearer_token}",
             "X-Api-Key": api_key,
-            "Content-Type": "application/vnd.api+json",
-            "Accept": "application/vnd.api+json;revision=1"
+            "Content-Type": CONTENT_TYPE_HEADER,
+            "Accept": ACCEPT_HEADER
         }
         
         if x_gw_ims_org_id:
             headers["X-Gw-Ims-Org-Id"] = x_gw_ims_org_id
         
-        # Prepare the request payload
         payload = {
             "data": {
                 "attributes": {
@@ -1400,21 +1471,18 @@ async def create_adobe_property(
             }
         }
         
-        # Log the request for debugging
         logger.info(f"Making request to Adobe API: {api_url}")
         logger.info(f"Headers: {headers}")
         logger.info(f"Payload: {payload}")
         
-        # Make the actual request to Adobe Launch API
         async with httpx.AsyncClient() as client:
             response = await client.post(
                 api_url, 
                 headers=headers,
                 json=payload,
-                timeout=30.0  # Increase timeout to 30 seconds
+                timeout=30.0
             )
             
-            # Log the response for debugging
             logger.info(f"Adobe API response status: {response.status_code}")
             logger.info(f"Adobe API response: {response.text}")
             
@@ -1426,7 +1494,6 @@ async def create_adobe_property(
             
             property_response = response.json()
             
-            # Store the property ID in the session
             if not hasattr(request.session, "adobe_properties"):
                 request.session["adobe_properties"] = {}
                 
@@ -1449,35 +1516,31 @@ async def create_adobe_property(
 async def create_property_with_company_id(company_id: str, request: AdobeFormatPropertyRequest, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
     """Create a new property using Adobe API format with company ID in path"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
+        config = get_autotag_config(autotag_config_id, db)
         
-        # Validate company ID matches configuration
-        if company_id != autotag_config.company_id:
+        if company_id != config.company_id:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid company ID. Expected: {autotag_config.company_id}"
+                detail=f"Invalid company ID. Expected: {config.company_id}"
             )
         
-        # Extract domain from the domains array
         if not request.data.attributes.domains:
             raise HTTPException(status_code=400, detail="At least one domain is required")
         
-        domain = request.data.attributes.domains[0]  # Take first domain
+        domain = request.data.attributes.domains[0]
         platform = request.data.attributes.platform
         custom_name = request.data.attributes.name
         
-        # Validate domain
-        if not domain or not re.match(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', domain):
+        if not domain or not re.match(DOMAIN_REGEX, domain):
             raise HTTPException(status_code=400, detail="Invalid domain format")
         
-        # Validate platform
         if platform.lower() not in ['web', 'mobile']:
             raise HTTPException(status_code=400, detail="Platform must be either 'web' or 'mobile'")
         
         result = await AdobePropertyService.create_property(
             domain=domain.lower().strip(),
             platform=platform.lower(),
-            autotag_config=autotag_config,
+            autotag_config=config,
             custom_name=custom_name
         )
         
@@ -1492,20 +1555,19 @@ async def create_property_with_company_id(company_id: str, request: AdobeFormatP
 async def create_property_endpoint(request: CreatePropertyRequest, db: Session = Depends(get_db)):
     """Create a new property using simplified request body"""
     try:
-        autotag_config = None
+        config = None
         if request.autotag_config_id:
-            autotag_config = get_autotag_config(request.autotag_config_id, db)
+            config = get_autotag_config(request.autotag_config_id, db)
         else:
-            # Get first active autotag config if none specified
             statement = select(AutotagDB).where(AutotagDB.is_active == True)
-            autotag_config = db.exec(statement).first()
-            if not autotag_config:
+            config = db.exec(statement).first()
+            if not config:
                 raise HTTPException(status_code=400, detail="No active autotag configuration found. Please specify autotag_config_id.")
         
         result = await AdobePropertyService.create_property(
             domain=request.domain,
             platform=request.platform,
-            autotag_config=autotag_config,
+            autotag_config=config,
             custom_name=request.property_name
         )
         return result
@@ -1514,164 +1576,6 @@ async def create_property_endpoint(request: CreatePropertyRequest, db: Session =
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-# API Endpoints
-@router.get("/autotag-configs", response_model=List[Autotag])
-async def get_adobe_ready_configs(db: Session = Depends(get_db)):
-    """Get autotag configurations that are ready for Adobe AEP integration"""
-    statement = select(AutotagDB).where(
-        AutotagDB.is_active == True,
-        AutotagDB.ims.is_not(None),
-        AutotagDB.client_id.is_not(None),
-        AutotagDB.client_secret.is_not(None),
-        AutotagDB.company_id.is_not(None)
-    )
-    
-    configs = db.exec(statement).all()
-    return configs
-
-@router.post("/token/{autotag_id}")
-async def get_access_token(autotag_id: int, db: Session = Depends(get_db)):
-    """Get OAuth access token using autotag configuration"""
-    autotag = db.get(AutotagDB, autotag_id)
-    if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    
-    if not autotag.is_active:
-        raise HTTPException(status_code=400, detail="Autotag configuration is not active")
-    
-    try:
-        access_token = await AdobeAuthService.get_access_token(autotag)
-        return {
-            "access_token": access_token,
-            "token_type": "Bearer",
-            "autotag_id": autotag_id,
-            "message": "Token retrieved successfully"
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/properties")
-async def create_property(
-    request: CreatePropertyRequest,
-    db: Session = Depends(get_db)
-):
-    """Create a new Adobe AEP property using autotag configuration"""
-    # Get autotag configuration
-    if request.autotag_config_id:
-        autotag = db.get(AutotagDB, request.autotag_config_id)
-        if not autotag:
-            raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    else:
-        # Get first active autotag config
-        statement = select(AutotagDB).where(AutotagDB.is_active == True)
-        autotag = db.exec(statement).first()
-        if not autotag:
-            raise HTTPException(status_code=404, detail="No active autotag configuration found")
-    
-    try:
-        result = await AdobePropertyService.create_property(
-            domain=request.domain,
-            platform=request.platform,
-            autotag_config=autotag,
-            custom_name=request.property_name
-        )
-        
-        return {
-            "property": result,
-            "autotag_config_used": {
-                "id": autotag.id,
-                "ims": autotag.ims,
-                "company_id": autotag.company_id
-            },
-            "success": True,
-            "message": "Property created successfully"
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/workflow/property-with-extensions")
-async def create_property_with_extensions_workflow(
-    request: PropertyWithExtensionsRequest,
-    db: Session = Depends(get_db)
-):
-    """Complete workflow: Create property and extensions using autotag configuration"""
-    # Get autotag configuration
-    autotag = db.get(AutotagDB, request.autotag_config_id)
-    if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    
-    if not autotag.is_active:
-        raise HTTPException(status_code=400, detail="Autotag configuration is not active")
-    
-    try:
-        # Step 1: Create property
-        property_result = await AdobePropertyService.create_property(
-            domain=request.domain,
-            platform=request.platform,
-            autotag_config=autotag,
-            custom_name=request.property_name
-        )
-        
-        property_id = property_result.get("data", {}).get("id")
-        
-        # For now, just return property creation result
-        # Extension creation would require additional Adobe API integration
-        
-        return {
-            "property": property_result,
-            "extensions": [],  # Would be implemented with extension creation logic
-            "autotag_config_used": {
-                "id": autotag.id,
-                "ims": autotag.ims,
-                "company_id": autotag.company_id,
-                "property_id": autotag.property_id
-            },
-            "summary": {
-                "property_id": property_id,
-                "domain": request.domain,
-                "platform": request.platform,
-                "extensions_requested": len(request.extension_types) if request.create_extensions else 0,
-                "extensions_created": 0  # Would be updated when extensions are implemented
-            },
-            "success": True,
-            "message": f"Property '{property_id}' created successfully using autotag configuration {autotag.id}"
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/config/{autotag_id}/status")
-async def check_autotag_adobe_status(autotag_id: int, db: Session = Depends(get_db)):
-    """Check if autotag configuration is ready for Adobe AEP integration"""
-    autotag = db.get(AutotagDB, autotag_id)
-    if not autotag:
-        raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    
-    required_fields = {
-        "ims": autotag.ims,
-        "client_id": autotag.client_id,
-        "client_secret": autotag.client_secret,
-        "company_id": autotag.company_id,
-        "scopes": autotag.scopes
-    }
-    
-    missing_fields = [field for field, value in required_fields.items() if not value]
-    is_ready = len(missing_fields) == 0 and autotag.is_active
-    
-    return {
-        "autotag_id": autotag_id,
-        "is_ready": is_ready,
-        "is_active": autotag.is_active,
-        "missing_fields": missing_fields,
-        "status": "ready" if is_ready else "incomplete",
-        "message": "Configuration ready for Adobe AEP integration" if is_ready else f"Missing required fields: {', '.join(missing_fields)}"
-    }
 
 # Extension Management Endpoints
 @router.get("/extensions/templates", response_model=dict)
@@ -1703,8 +1607,8 @@ async def get_available_extension_templates():
 async def create_single_extension(property_id: str, extension_type: str, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
     """Create a single extension for an existing property using predefined templates"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        result = await AdobeExtensionService.create_extension_with_retry(property_id, extension_type, autotag_config)
+        config = get_autotag_config(autotag_config_id, db)
+        result = await AdobeExtensionService.create_extension_with_retry(property_id, extension_type, config)
         
         if not result.success:
             raise HTTPException(
@@ -1723,9 +1627,9 @@ async def create_single_extension(property_id: str, extension_type: str, autotag
 async def create_extensions_batch_endpoint(property_id: str, request: ExtensionBatchRequest, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
     """Create multiple extensions for an existing property"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
+        config = get_autotag_config(autotag_config_id, db)
         results = await AdobeExtensionService.create_extensions_batch(
-            property_id, request.extension_types, autotag_config
+            property_id, request.extension_types, config
         )
         
         successful = [r for r in results if r.success]
@@ -1745,13 +1649,13 @@ async def create_extensions_batch_endpoint(property_id: str, request: ExtensionB
 
 @router.post("/properties/{property_id}/extensions/all", response_model=ExtensionBatchResponse)
 async def create_all_default_extensions(property_id: str, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
-    """Create all default extensions (adobe_client_data_layer and common_analytics_plugins) for a property"""
+    """Create all default extensions for a property"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
+        config = get_autotag_config(autotag_config_id, db)
         default_extensions = ["adobe_client_data_layer", "common_analytics_plugins"]
         
         results = await AdobeExtensionService.create_extensions_batch(
-            property_id, default_extensions, autotag_config
+            property_id, default_extensions, config
         )
         
         successful = [r for r in results if r.success]
@@ -1773,523 +1677,27 @@ async def create_all_default_extensions(property_id: str, autotag_config_id: int
 async def get_property_extensions_endpoint(property_id: str, autotag_config_id: int = Query(...), db: Session = Depends(get_db)):
     """Get all extensions for a property"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        return await AdobeExtensionService.get_property_extensions(property_id, autotag_config)
+        config = get_autotag_config(autotag_config_id, db)
+        return await AdobeExtensionService.get_property_extensions(property_id, config)
         
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-# Logging endpoints
-@router.get("/logs/recent")
-async def get_recent_logs(lines: int = 50):
-    """Get recent log entries from system log file"""
-    try:
-        log_path = Path("adobe_aep_integration.log")
-        if not log_path.exists():
-            return {"logs": [], "message": "Log file not found"}
-        
-        with open(log_path, 'r') as f:
-            all_lines = f.readlines()
-            recent_lines = all_lines[-lines:] if len(all_lines) > lines else all_lines
-        
-        return {
-            "logs": [line.strip() for line in recent_lines],
-            "total_lines": len(all_lines),
-            "returned_lines": len(recent_lines)
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/health")
-async def adobe_aep_health():
-    """Adobe AEP integration health check with comprehensive endpoint listing"""
-    return {
-        "service": "Adobe AEP Integration API",
-        "status": "healthy",
-        "version": "3.0.0",
-        "features": [
-            "Property Management",
-            "Extension Management", 
-            "Rule Management",
-            "Data Element Management",
-            "OAuth Token Management with Dynamic Parameters",
-            "Client-Side Parameter Support",
-            "Automated Workflows",
-            "Batch Processing",
-            "Retry Logic",
-            "Enhanced Logging",
-            "Autotag Configuration Integration",
-            "Template-based Creation",
-            "Bulk Operations"
-        ],
-        "main_endpoints": {
-            "dynamic_auth": "/api/adobe/auth/token/dynamic",
-            "dynamic_property": "/api/adobe/properties/dynamic/{company_id}",
-            "dynamic_property_adobe_format": "/api/adobe/companies/{company_id}/properties/dynamic",
-            "workflow": "/api/adobe/workflow/property-with-extensions",
-            "adobe_format_workflow": "/api/adobe/workflow/companies/{company_id}/property-with-extensions",
-            "properties": "/api/adobe/properties",
-            "extensions": "/api/adobe/properties/{property_id}/extensions",
-            "extension_templates": "/api/adobe/extensions/templates",
-            "data_elements": "/api/adobe/properties/{property_id}/data-elements",
-            "data_element_templates": "/api/adobe/data-elements/templates",
-            "rules": "/api/adobe/properties/{property_id}/rules",
-            "rules_dynamic": "/api/adobe/properties/{property_id}/rules/dynamic",
-            "rules_simple": "/api/adobe/properties/{property_id}/rules/simple",
-            "rules_fallback": "/api/adobe/properties/{property_id}/rules/fallback",
-            "token_autotag": "/api/adobe/auth/token/{autotag_id}",
-            "configs": "/api/adobe/autotag-configs"
-        },
-        "authentication": [
-            "POST /api/adobe/auth/token/dynamic - Get OAuth token with dynamic parameters",
-            "GET /api/adobe/token/status/dynamic/{api_key} - Check dynamic token status",
-            "POST /api/adobe/auth/token/{autotag_id} - Get OAuth token with autotag config",
-            "GET /api/adobe/token/status/{autotag_id} - Check autotag token status"
-        ],
-        "property_management": [
-            "POST /api/adobe/properties/dynamic/{company_id} - Create property (dynamic params)",
-            "POST /api/adobe/companies/{company_id}/properties/dynamic - Create property (Adobe format + dynamic)",
-            "POST /api/adobe/properties - Create property (simplified with autotag)",
-            "POST /api/adobe/companies/{company_id}/properties - Create property (Adobe format with autotag)",
-            "POST /api/adobe/workflow/property-with-extensions - Complete workflow"
-        ],
-        "extension_management": [
-            "GET /api/adobe/extensions/templates - Get available templates",
-            "GET /api/adobe/properties/{property_id}/extensions - Get property extensions",
-            "POST /api/adobe/properties/{property_id}/extensions/{type} - Create single extension",
-            "POST /api/adobe/properties/{property_id}/extensions/batch - Create multiple extensions",
-            "POST /api/adobe/properties/{property_id}/extensions/all - Create default extensions"
-        ],
-        "data_element_management": [
-            "GET /api/adobe/data-elements/templates - Get all data element templates",
-            "GET /api/adobe/data-elements/templates/category/{category} - Get templates by category",
-            "GET /api/adobe/data-elements/templates/extension/{extension_type} - Get templates by extension type",
-            "GET /api/adobe/properties/{property_id}/data-elements - Get property data elements",
-            "POST /api/adobe/properties/{property_id}/data-elements - Create single data element (autotag)",
-            "POST /api/adobe/properties/{property_id}/data-elements/adobe-format - Create data element (Adobe format)",
-            "POST /api/adobe/properties/{property_id}/data-elements/dynamic - Create data element (dynamic credentials)",
-            "POST /api/adobe/properties/{property_id}/data-elements/batch - Create multiple data elements (autotag)",
-            "POST /api/adobe/properties/{property_id}/data-elements/batch-dynamic - Create multiple data elements (dynamic)",
-            "POST /api/adobe/properties/{property_id}/data-elements/from-template/{template_key} - Create from template"
-        ],
-        "rule_management": [
-            "POST /api/adobe/properties/{property_id}/rules - Create rule with autotag config",
-            "POST /api/adobe/properties/{property_id}/rules/dynamic - Create rule with dynamic credentials",
-            "POST /api/adobe/properties/{property_id}/rules/simple - Create rule with credentials in body",
-            "POST /api/adobe/properties/{property_id}/rules/fallback - Super flexible rule creation (JSON, form, headers)"
-        ],
-        "templates_and_utilities": [
-            "GET /api/adobe/data-elements/templates - Available data element templates",
-            "GET /api/adobe/extensions/templates - Available extension templates",
-            "Categories: datalayer, page_info, analytics",
-            "Extension Types: adobe_client_data_layer, core, common_analytics_plugins"
-        ],
-        "bulk_operations": [
-            "POST /api/adobe/properties/{property_id}/data-elements/batch - Bulk data element creation",
-            "POST /api/adobe/properties/{property_id}/data-elements/batch-dynamic - Bulk data element creation (dynamic)",
-            "POST /api/adobe/properties/{property_id}/extensions/batch - Bulk extension creation",
-            "Support for 6+ data elements in single request"
-        ],
-        "logging": [
-            "GET /api/adobe/logs/recent - Get recent system logs"
-        ],
-        "message": "Adobe AEP API Integration with comprehensive property, extension, data element, and rule management using autotag configurations and dynamic credentials. Full support for bulk operations and template-based creation."
-    } 
-
-class AdobeAuthRequest(BaseModel):
-    ims: str
-    api_key: str
-    client_secret: str
-    scopes: str
-
-@router.post("/auth/token/dynamic", response_model=Dict)
-async def get_adobe_auth_token(
-    auth_data: AdobeAuthRequest,
-    request: Request,
-    db: Session = Depends(get_db)
-):
-    """Generate Adobe authentication token using provided credentials"""
-    try:
-        # Construct the actual Adobe IMS API URL
-        ims_url = f"{auth_data.ims}/ims/token/v2"
-        
-        # Prepare the request parameters
-        params = {
-            "grant_type": "client_credentials",
-            "client_id": auth_data.api_key,
-            "client_secret": auth_data.client_secret,
-            "scope": auth_data.scopes
-        }
-        
-        # Make the actual request to Adobe IMS API
-        async with httpx.AsyncClient() as client:
-            response = await client.post(ims_url, params=params)
-            
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=response.status_code,
-                    detail=f"Adobe IMS API error: {response.text}"
-                )
-            
-            token_data = response.json()
-            
-            # Store the token in the session
-            if not hasattr(request.session, "adobe_tokens"):
-                request.session["adobe_tokens"] = {}
-                
-            request.session["adobe_tokens"]["access_token"] = token_data.get("access_token")
-            request.session["adobe_tokens"]["token_type"] = token_data.get("token_type")
-            request.session["adobe_tokens"]["api_key"] = auth_data.api_key
-            request.session["adobe_tokens"]["expires_at"] = datetime.now().timestamp() + token_data.get("expires_in", 86400)
-            
-            # Return the token response with additional information
-            return {
-                "access_token": token_data.get("access_token"),
-                "token_type": token_data.get("token_type", "Bearer"),
-                "message": "Token retrieved successfully using dynamic parameters",
-                "final_api_url": f"{ims_url}?grant_type=client_credentials&client_id={auth_data.api_key}&client_secret=***HIDDEN***&scope={auth_data.scopes}",
-                "parameters_used": {
-                    "ims": auth_data.ims,
-                    "api_key": auth_data.api_key,
-                    "scopes": auth_data.scopes,
-                    "client_secret": "***HIDDEN***"
-                }
-            }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error generating Adobe authentication token: {str(e)}"
-        )
-
-@router.post("/auth", response_model=Dict)
-async def get_adobe_auth_token(
-    auth_data: AdobeAuthRequest,
-    request: Request,
-    db: Session = Depends(get_db)
-):
-    """Get Adobe Auth Token using client credentials"""
-    try:
-        # Create token params
-        token_params = TokenRequestParams(
-            ims=auth_data.ims,
-            api_key=auth_data.api_key,
-            client_secret=auth_data.client_secret,
-            scopes=auth_data.scopes
-        )
-        
-        access_token = await AdobeAuthService.get_access_token_dynamic(token_params)
-        
-        return {
-            "access_token": access_token,
-            "token_type": "Bearer",
-            "message": "Token retrieved successfully",
-            "api_key": auth_data.api_key
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error getting Adobe auth token: {str(e)}")
-
-# Rule Endpoints
-@router.post("/properties/{property_id}/rules", response_model=Dict)
-async def create_rule(
-    property_id: str, 
-    rule_data: RuleData, 
-    autotag_config_id: int = Query(...), 
-    db: Session = Depends(get_db)
-):
-    """Create a new rule for a property using autotag configuration"""
-    try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        
-        rule_name = rule_data.data.attributes.name
-        enabled = rule_data.data.attributes.enabled
-        
-        result = await AdobeRuleService.create_rule(
-            property_id=property_id,
-            rule_name=rule_name,
-            enabled=enabled,
-            autotag_config=autotag_config
-        )
-        
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
-
-@router.post("/properties/{property_id}/rules/dynamic", response_model=Dict)
-async def create_rule_dynamic(
-    request: Request,
-    property_id: str,
-    rule_data: RuleData,
-    bearer_token: str = Header(..., alias="Bearer-Token"),
-    x_api_key: str = Header(..., alias="X-Api-Key"),
-    x_gw_ims_org_id: str = Header(..., alias="X-Gw-Ims-Org-Id")
-):
-    """Create a new rule for a property using dynamic credentials from headers"""
-    try:
-        # Log all headers for debugging
-        logger.info("Received headers:")
-        for header_name, header_value in request.headers.items():
-            # Mask sensitive values
-            if header_name.lower() in ['authorization', 'x-api-key', 'bearer-token']:
-                logger.info(f"  {header_name}: {'*' * 10}")
-            else:
-                logger.info(f"  {header_name}: {header_value}")
-        
-        # Use bearer_token directly from header
-        bearer_token_val = bearer_token
-        if bearer_token_val and bearer_token_val.startswith("Bearer "):
-            bearer_token_val = bearer_token_val[7:]
-        
-        rule_name = rule_data.data.attributes.name
-        enabled = rule_data.data.attributes.enabled
-        
-        logger.info(f"Creating rule '{rule_name}' for property {property_id} with dynamic credentials")
-        logger.info(f"API Key: {x_api_key}")
-        logger.info(f"IMS Org: {x_gw_ims_org_id}")
-        
-        result = await AdobeRuleService.create_rule_dynamic(
-            property_id=property_id,
-            rule_name=rule_name,
-            enabled=enabled,
-            bearer_token=bearer_token_val,
-            api_key=x_api_key,
-            ims_org=x_gw_ims_org_id
-        )
-        
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
-
-# New model for simplified rule creation with credentials in body
-class RuleWithCredentialsRequest(BaseModel):
-    rule_name: str = Field(..., description="Name of the rule")
-    enabled: bool = Field(default=True, description="Whether the rule is enabled")
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
-
-@router.post("/properties/{property_id}/rules/simple", response_model=Dict)
-async def create_rule_simple(
-    property_id: str,
-    request_data: RuleWithCredentialsRequest
-):
-    """Create a new rule for a property using credentials provided in the request body"""
-    try:
-        logger.info(f"Creating rule '{request_data.rule_name}' for property {property_id} with simplified endpoint")
-        logger.info(f"API Key: {request_data.api_key}")
-        logger.info(f"IMS Org: {request_data.ims_org}")
-        
-        # Extract bearer token if it has Bearer prefix
-        bearer_token = request_data.bearer_token
-        if bearer_token and bearer_token.startswith("Bearer "):
-            bearer_token = bearer_token[7:]
-        
-        result = await AdobeRuleService.create_rule_dynamic(
-            property_id=property_id,
-            rule_name=request_data.rule_name,
-            enabled=request_data.enabled,
-            bearer_token=bearer_token,
-            api_key=request_data.api_key,
-            ims_org=request_data.ims_org
-        )
-        
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
-
-@router.post("/properties/{property_id}/rules/fallback", response_model=Dict)
-async def create_rule_fallback(
-    request: Request,
-    property_id: str
-):
-    """Fallback endpoint for creating rules that accepts any form of input (JSON, form, headers)"""
-    try:
-        logger.info(f"Creating rule for property {property_id} with fallback endpoint")
-        
-        # Initialize variables
-        rule_name = None
-        enabled = True
-        bearer_token = None
-        api_key = None
-        ims_org = None
-        
-        # Try to get data from headers
-        headers = {k.lower(): v for k, v in request.headers.items()}
-        
-        # Get authorization from header
-        authorization = headers.get('authorization') or headers.get('bearer')
-        if authorization:
-            logger.info("Found authorization in headers")
-            bearer_token = authorization
-            if bearer_token.startswith("Bearer "):
-                bearer_token = bearer_token[7:]
-        
-        # Get API key from header
-        api_key_header = headers.get('x-api-key')
-        if api_key_header:
-            logger.info("Found API key in headers")
-            api_key = api_key_header
-            
-        # Get IMS org from header
-        ims_org_header = headers.get('x-gw-ims-org-id')
-        if ims_org_header:
-            logger.info("Found IMS org ID in headers")
-            ims_org = ims_org_header
-        
-        # Try to get data from body (JSON)
-        try:
-            content_type = headers.get('content-type', '')
-            
-            if 'application/json' in content_type:
-                # Parse JSON body
-                body = await request.json()
-                logger.info(f"Parsed JSON body: {body}")
-                
-                # Extract fields from various possible formats
-                if isinstance(body, dict):
-                    # Direct fields
-                    if 'rule_name' in body:
-                        rule_name = body['rule_name']
-                    elif 'name' in body:
-                        rule_name = body['name']
-                        
-                    if 'enabled' in body:
-                        enabled = body['enabled']
-                        
-                    if 'bearer_token' in body and not bearer_token:
-                        bearer_token = body['bearer_token']
-                    elif 'access_token' in body and not bearer_token:
-                        bearer_token = body['access_token']
-                        
-                    if 'api_key' in body and not api_key:
-                        api_key = body['api_key']
-                    elif 'client_id' in body and not api_key:
-                        api_key = body['client_id']
-                        
-                    if 'ims_org' in body and not ims_org:
-                        ims_org = body['ims_org']
-                    elif 'organization_id' in body and not ims_org:
-                        ims_org = body['organization_id']
-                    
-                    # Adobe API format
-                    if 'data' in body and isinstance(body['data'], dict):
-                        data = body['data']
-                        
-                        if 'attributes' in data and isinstance(data['attributes'], dict):
-                            attributes = data['attributes']
-                            
-                            if 'name' in attributes and not rule_name:
-                                rule_name = attributes['name']
-                                
-                            if 'enabled' in attributes:
-                                enabled = attributes['enabled']
-            
-            elif 'application/x-www-form-urlencoded' in content_type or 'multipart/form-data' in content_type:
-                # Parse form data
-                form = await request.form()
-                logger.info(f"Parsed form data: {form}")
-                
-                if 'rule_name' in form:
-                    rule_name = form['rule_name']
-                elif 'name' in form:
-                    rule_name = form['name']
-                    
-                if 'enabled' in form:
-                    enabled_val = form['enabled']
-                    enabled = enabled_val.lower() in ['true', '1', 'yes', 'y']
-                    
-                if 'bearer_token' in form and not bearer_token:
-                    bearer_token = form['bearer_token']
-                elif 'access_token' in form and not bearer_token:
-                    bearer_token = form['access_token']
-                    
-                if 'api_key' in form and not api_key:
-                    api_key = form['api_key']
-                elif 'client_id' in form and not api_key:
-                    api_key = form['client_id']
-                    
-                if 'ims_org' in form and not ims_org:
-                    ims_org = form['ims_org']
-                elif 'organization_id' in form and not ims_org:
-                    ims_org = form['organization_id']
-                
-        except Exception as e:
-            logger.error(f"Error parsing request body: {str(e)}")
-            # Continue with what we have from headers
-        
-        # Validate required fields
-        if not rule_name:
-            rule_name = f"Rule created via fallback API - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
-            logger.info(f"No rule name provided, using default: {rule_name}")
-            
-        if not bearer_token:
-            raise HTTPException(
-                status_code=400,
-                detail="Bearer token is required. Provide it in the Authorization header or in the request body."
-            )
-            
-        if not api_key:
-            raise HTTPException(
-                status_code=400,
-                detail="API key is required. Provide it in the X-Api-Key header or in the request body."
-            )
-            
-        if not ims_org:
-            raise HTTPException(
-                status_code=400,
-                detail="IMS organization ID is required. Provide it in the X-Gw-Ims-Org-Id header or in the request body."
-            )
-        
-        # Log the final values
-        logger.info(f"Creating rule with the following parameters:")
-        logger.info(f"  Property ID: {property_id}")
-        logger.info(f"  Rule Name: {rule_name}")
-        logger.info(f"  Enabled: {enabled}")
-        logger.info(f"  API Key: {api_key}")
-        logger.info(f"  IMS Org: {ims_org}")
-        
-        # Create the rule
-        result = await AdobeRuleService.create_rule_dynamic(
-            property_id=property_id,
-            rule_name=rule_name,
-            enabled=enabled,
-            bearer_token=bearer_token,
-            api_key=api_key,
-            ims_org=ims_org
-        )
-        
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
 
 # =============================================================================
 # DATA ELEMENT MODELS AND SERVICES
 # =============================================================================
 
-# Data Element Models
 class DataElementAttributes(BaseModel):
-    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID for the data element")
-    name: str = Field(..., description="Name of the data element")
-    settings: str = Field(..., description="JSON string containing data element settings")
-    enabled: bool = Field(default=True, description="Whether the data element is enabled")
-    clean_text: bool = Field(default=False, description="Whether to clean text")
-    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
-    default_value: Optional[str] = Field(None, description="Default value for the data element")
-    storage_duration: Optional[str] = Field(None, description="Storage duration")
+    delegate_descriptor_id: str = Field(..., description=DELEGATE_DESCRIPTOR_ID_DESC)
+    name: str = Field(..., description=DATA_ELEMENT_NAME_DESC)
+    settings: str = Field(..., description=JSON_SETTINGS_DESC)
+    enabled: bool = Field(default=True, description=DATA_ELEMENT_ENABLED_DESC)
+    clean_text: bool = Field(default=False, description=CLEAN_TEXT_DESC)
+    force_lowercase: bool = Field(default=False, description=FORCE_LOWERCASE_DESC)
+    default_value: Optional[str] = Field(None, description=DEFAULT_VALUE_DESC)
+    storage_duration: Optional[str] = Field(None, description=STORAGE_DURATION_DESC)
 
 class DataElementRelationshipExtension(BaseModel):
     id: str = Field(..., description="Extension ID")
@@ -2306,80 +1714,72 @@ class DataElementRequest(BaseModel):
 class DataElementData(BaseModel):
     data: DataElementRequest
 
-# Simplified Data Element Request Models
 class SimpleDataElementRequest(BaseModel):
-    name: str = Field(..., description="Name of the data element")
-    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
-    settings: str = Field(..., description="JSON string containing settings")
-    extension_id: str = Field(..., description="Extension ID to link to")
-    enabled: bool = Field(default=True, description="Whether the data element is enabled")
-    clean_text: bool = Field(default=False, description="Whether to clean text")
-    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
-    default_value: Optional[str] = Field(None, description="Default value")
-    storage_duration: Optional[str] = Field(None, description="Storage duration")
+    name: str = Field(..., description=DATA_ELEMENT_NAME_DESC)
+    delegate_descriptor_id: str = Field(..., description=DELEGATE_DESCRIPTOR_ID_DESC)
+    settings: str = Field(..., description=JSON_SETTINGS_DESC)
+    extension_id: str = Field(..., description=EXTENSION_ID_LINK_DESC)
+    enabled: bool = Field(default=True, description=DATA_ELEMENT_ENABLED_DESC)
+    clean_text: bool = Field(default=False, description=CLEAN_TEXT_DESC)
+    force_lowercase: bool = Field(default=False, description=FORCE_LOWERCASE_DESC)
+    default_value: Optional[str] = Field(None, description=DEFAULT_VALUE_DESC)
+    storage_duration: Optional[str] = Field(None, description=STORAGE_DURATION_DESC)
 
-# Dynamic Data Element Request with Credentials
 class DynamicDataElementRequest(BaseModel):
-    # Adobe credentials
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
     
-    # Data element details
-    name: str = Field(..., description="Name of the data element")
-    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
-    settings: str = Field(..., description="JSON string containing settings")
-    extension_id: str = Field(..., description="Extension ID to link to")
-    enabled: bool = Field(default=True, description="Whether the data element is enabled")
-    clean_text: bool = Field(default=False, description="Whether to clean text")
-    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
-    default_value: Optional[str] = Field(None, description="Default value")
-    storage_duration: Optional[str] = Field(None, description="Storage duration")
+    name: str = Field(..., description=DATA_ELEMENT_NAME_DESC)
+    delegate_descriptor_id: str = Field(..., description=DELEGATE_DESCRIPTOR_ID_DESC)
+    settings: str = Field(..., description=JSON_SETTINGS_DESC)
+    extension_id: str = Field(..., description=EXTENSION_ID_LINK_DESC)
+    enabled: bool = Field(default=True, description=DATA_ELEMENT_ENABLED_DESC)
+    clean_text: bool = Field(default=False, description=CLEAN_TEXT_DESC)
+    force_lowercase: bool = Field(default=False, description=FORCE_LOWERCASE_DESC)
+    default_value: Optional[str] = Field(None, description=DEFAULT_VALUE_DESC)
+    storage_duration: Optional[str] = Field(None, description=STORAGE_DURATION_DESC)
     
     @validator('bearer_token')
     def validate_bearer_token(cls, v):
         if not v.strip():
-            raise ValueError('Bearer token cannot be empty')
-        return v.replace('Bearer ', '').strip()
+            raise ValueError(BEARER_TOKEN_EMPTY_ERROR)
+        return v.replace(BEARER_PREFIX, '').strip()
     
     @validator('ims_org')
     def validate_ims_org(cls, v):
         if not v.strip():
-            raise ValueError('IMS Organization ID cannot be empty')
+            raise ValueError(IMS_ORG_EMPTY_ERROR)
         return v.strip()
 
-# Bulk Data Element Creation Models
 class BulkDataElementItem(BaseModel):
-    name: str = Field(..., description="Name of the data element")
-    delegate_descriptor_id: str = Field(..., description="Delegate descriptor ID")
-    settings: str = Field(..., description="JSON string containing settings")
-    extension_id: str = Field(..., description="Extension ID to link to")
-    enabled: bool = Field(default=True, description="Whether the data element is enabled")
-    clean_text: bool = Field(default=False, description="Whether to clean text")
-    force_lowercase: bool = Field(default=False, description="Whether to force lowercase")
-    default_value: Optional[str] = Field(None, description="Default value")
-    storage_duration: Optional[str] = Field(None, description="Storage duration")
+    name: str = Field(..., description=DATA_ELEMENT_NAME_DESC)
+    delegate_descriptor_id: str = Field(..., description=DELEGATE_DESCRIPTOR_ID_DESC)
+    settings: str = Field(..., description=JSON_SETTINGS_DESC)
+    extension_id: str = Field(..., description=EXTENSION_ID_LINK_DESC)
+    enabled: bool = Field(default=True, description=DATA_ELEMENT_ENABLED_DESC)
+    clean_text: bool = Field(default=False, description=CLEAN_TEXT_DESC)
+    force_lowercase: bool = Field(default=False, description=FORCE_LOWERCASE_DESC)
+    default_value: Optional[str] = Field(None, description=DEFAULT_VALUE_DESC)
+    storage_duration: Optional[str] = Field(None, description=STORAGE_DURATION_DESC)
 
 class BulkDataElementRequest(BaseModel):
     data_elements: List[BulkDataElementItem] = Field(..., description="List of data elements to create")
-    autotag_config_id: int = Field(..., description="Autotag configuration ID to use")
+    autotag_config_id: int = Field(..., description=AUTOTAG_CONFIG_ID_DESC)
 
 class BulkDataElementDynamicRequest(BaseModel):
-    # Adobe credentials
-    bearer_token: str = Field(..., description="Adobe Bearer/Access Token")
-    api_key: str = Field(..., description="Adobe API Key / Client ID")
-    ims_org: str = Field(..., description="Adobe IMS Organization ID")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
     
-    # Data elements list
     data_elements: List[BulkDataElementItem] = Field(..., description="List of data elements to create")
     
     @validator('bearer_token')
     def validate_bearer_token(cls, v):
         if not v.strip():
-            raise ValueError('Bearer token cannot be empty')
-        return v.replace('Bearer ', '').strip()
+            raise ValueError(BEARER_TOKEN_EMPTY_ERROR)
+        return v.replace(BEARER_PREFIX, '').strip()
 
-# Data Element Creation Result Models
 class DataElementCreationResult(BaseModel):
     data_element_name: str
     data_element_id: Optional[str] = None
@@ -2395,22 +1795,19 @@ class BulkDataElementResponse(BaseModel):
     results: List[DataElementCreationResult]
     success: bool
 
-# Predefined Data Element Templates
 class DataElementTemplate(BaseModel):
     name: str
     delegate_descriptor_id: str
     settings: str
     description: str
-    extension_type: str  # Which extension this belongs to
-    category: str  # e.g., "datalayer", "page_info", "analytics"
+    extension_type: str
+    category: str
 
 class AdobeDataElementService:
-    # Comprehensive data element templates based on your cURL examples
     DATA_ELEMENT_TEMPLATES = {
-        # Adobe Client Data Layer Templates
         "datalayer_computed_state": DataElementTemplate(
             name="Data Layer - Computed State",
-            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            delegate_descriptor_id=DATALAYER_COMPUTED_STATE_DESC,
             settings='{"path":"form.name"}',
             description="Adobe Client Data Layer computed state data element",
             extension_type="adobe_client_data_layer",
@@ -2418,7 +1815,7 @@ class AdobeDataElementService:
         ),
         "datalayer_form_name": DataElementTemplate(
             name="Form Name",
-            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            delegate_descriptor_id=DATALAYER_COMPUTED_STATE_DESC,
             settings='{"path":"form.name"}',
             description="Form name from data layer",
             extension_type="adobe_client_data_layer",
@@ -2426,7 +1823,7 @@ class AdobeDataElementService:
         ),
         "datalayer_page_name": DataElementTemplate(
             name="Page Name",
-            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            delegate_descriptor_id=DATALAYER_COMPUTED_STATE_DESC,
             settings='{"path":"page.name"}',
             description="Page name from data layer",
             extension_type="adobe_client_data_layer",
@@ -2434,17 +1831,15 @@ class AdobeDataElementService:
         ),
         "datalayer_user_id": DataElementTemplate(
             name="User ID",
-            delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+            delegate_descriptor_id=DATALAYER_COMPUTED_STATE_DESC,
             settings='{"path":"user.id"}',
             description="User ID from data layer",
             extension_type="adobe_client_data_layer",
             category="datalayer"
         ),
-        
-        # Core Extension Templates (Page Info)
         "page_info_url": DataElementTemplate(
             name="Page Info - URL",
-            delegate_descriptor_id="core::dataElements::page-info",
+            delegate_descriptor_id=CORE_PAGE_INFO_DESC,
             settings='{"attribute":"url"}',
             description="Current page URL",
             extension_type="core",
@@ -2452,7 +1847,7 @@ class AdobeDataElementService:
         ),
         "page_info_hostname": DataElementTemplate(
             name="Page Info - Hostname",
-            delegate_descriptor_id="core::dataElements::page-info",
+            delegate_descriptor_id=CORE_PAGE_INFO_DESC,
             settings='{"attribute":"hostname"}',
             description="Current page hostname",
             extension_type="core",
@@ -2460,7 +1855,7 @@ class AdobeDataElementService:
         ),
         "page_info_pathname": DataElementTemplate(
             name="Page Info - Pathname",
-            delegate_descriptor_id="core::dataElements::page-info",
+            delegate_descriptor_id=CORE_PAGE_INFO_DESC,
             settings='{"attribute":"pathname"}',
             description="Current page pathname",
             extension_type="core",
@@ -2468,7 +1863,7 @@ class AdobeDataElementService:
         ),
         "page_info_protocol": DataElementTemplate(
             name="Page Info - Protocol",
-            delegate_descriptor_id="core::dataElements::page-info",
+            delegate_descriptor_id=CORE_PAGE_INFO_DESC,
             settings='{"attribute":"protocol"}',
             description="Current page protocol",
             extension_type="core",
@@ -2476,14 +1871,12 @@ class AdobeDataElementService:
         ),
         "page_info_title": DataElementTemplate(
             name="Page Info - Title",
-            delegate_descriptor_id="core::dataElements::page-info",
+            delegate_descriptor_id=CORE_PAGE_INFO_DESC,
             settings='{"attribute":"title"}',
             description="Current page title",
             extension_type="core",
             category="page_info"
         ),
-        
-        # Query String Parameter
         "query_param": DataElementTemplate(
             name="Query Parameter",
             delegate_descriptor_id="core::dataElements::query-string-parameter",
@@ -2492,8 +1885,6 @@ class AdobeDataElementService:
             extension_type="core",
             category="page_info"
         ),
-        
-        # Cookie
         "cookie": DataElementTemplate(
             name="Cookie",
             delegate_descriptor_id="core::dataElements::cookie",
@@ -2502,8 +1893,6 @@ class AdobeDataElementService:
             extension_type="core",
             category="page_info"
         ),
-        
-        # Local Storage
         "local_storage": DataElementTemplate(
             name="Local Storage",
             delegate_descriptor_id="core::dataElements::local-storage",
@@ -2512,8 +1901,6 @@ class AdobeDataElementService:
             extension_type="core",
             category="page_info"
         ),
-        
-        # Session Storage
         "session_storage": DataElementTemplate(
             name="Session Storage",
             delegate_descriptor_id="core::dataElements::session-storage",
@@ -2522,8 +1909,6 @@ class AdobeDataElementService:
             extension_type="core",
             category="page_info"
         ),
-        
-        # JavaScript Variable
         "javascript_variable": DataElementTemplate(
             name="JavaScript Variable",
             delegate_descriptor_id="core::dataElements::javascript-variable",
@@ -2532,8 +1917,6 @@ class AdobeDataElementService:
             extension_type="core",
             category="page_info"
         ),
-        
-        # Custom Code
         "custom_code": DataElementTemplate(
             name="Custom Code",
             delegate_descriptor_id="core::dataElements::custom-code",
@@ -2577,7 +1960,6 @@ class AdobeDataElementService:
         try:
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
-            # Build the data element payload
             data_element_data = {
                 "data": {
                     "type": "data_elements",
@@ -2600,7 +1982,6 @@ class AdobeDataElementService:
                 }
             }
             
-            # Add optional attributes if provided
             if data_element_request.default_value is not None:
                 data_element_data["data"]["attributes"]["default_value"] = data_element_request.default_value
             
@@ -2608,8 +1989,8 @@ class AdobeDataElementService:
                 data_element_data["data"]["attributes"]["storage_duration"] = data_element_request.storage_duration
             
             headers = {
-                "Accept": "application/vnd.api+json;revision=1",
-                "Content-Type": "application/vnd.api+json",
+                "Accept": ACCEPT_HEADER,
+                "Content-Type": CONTENT_TYPE_HEADER,
                 "Authorization": f"Bearer {access_token}",
                 "X-Api-Key": autotag_config.client_id,
                 "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -2617,7 +1998,7 @@ class AdobeDataElementService:
             
             url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
             
-            logger.info(f"📋 Data Element Details:")
+            logger.info("📋 Data Element Details:")
             logger.info(f"   - Name: {data_element_request.name}")
             logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
             logger.info(f"   - Extension ID: {data_element_request.extension_id}")
@@ -2633,10 +2014,8 @@ class AdobeDataElementService:
                 if response.status_code in [200, 201]:
                     response_data = response.json()
                     data_element_id = response_data.get("data", {}).get("id")
-                    data_element_name = response_data.get("data", {}).get("attributes", {}).get("name")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
                     
-                    # ✅ LOG CREATION FOR DATA ELEMENTS
                     AdobeDataElementService._log_data_element_creation(
                         data_element_request.name, data_element_id, data_element_request.delegate_descriptor_id,
                         created_at, property_id, data_element_request.extension_id, data_element_request.settings
@@ -2675,7 +2054,6 @@ class AdobeDataElementService:
         logger.info(f"🔧 Creating data element (dynamic): {data_element_request.name} for property: {property_id}")
         
         try:
-            # Build the data element payload
             data_element_data = {
                 "data": {
                     "type": "data_elements",
@@ -2698,7 +2076,6 @@ class AdobeDataElementService:
                 }
             }
             
-            # Add optional attributes if provided
             if data_element_request.default_value is not None:
                 data_element_data["data"]["attributes"]["default_value"] = data_element_request.default_value
             
@@ -2706,8 +2083,8 @@ class AdobeDataElementService:
                 data_element_data["data"]["attributes"]["storage_duration"] = data_element_request.storage_duration
             
             headers = {
-                "Accept": "application/vnd.api+json;revision=1",
-                "Content-Type": "application/vnd.api+json",
+                "Accept": ACCEPT_HEADER,
+                "Content-Type": CONTENT_TYPE_HEADER,
                 "Authorization": f"Bearer {data_element_request.bearer_token}",
                 "X-Api-Key": data_element_request.api_key,
                 "X-Gw-Ims-Org-Id": data_element_request.ims_org
@@ -2715,7 +2092,7 @@ class AdobeDataElementService:
             
             url = f"{REACTOR_BASE_URL}/properties/{property_id}/data_elements"
             
-            logger.info(f"📋 Data Element Details (Dynamic):")
+            logger.info("📋 Data Element Details (Dynamic):")
             logger.info(f"   - Name: {data_element_request.name}")
             logger.info(f"   - Descriptor: {data_element_request.delegate_descriptor_id}")
             logger.info(f"   - Extension ID: {data_element_request.extension_id}")
@@ -2731,10 +2108,8 @@ class AdobeDataElementService:
                 if response.status_code in [200, 201]:
                     response_data = response.json()
                     data_element_id = response_data.get("data", {}).get("id")
-                    data_element_name = response_data.get("data", {}).get("attributes", {}).get("name")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
                     
-                    # ✅ LOG CREATION FOR DATA ELEMENTS (Dynamic)
                     AdobeDataElementService._log_data_element_creation(
                         data_element_request.name, data_element_id, data_element_request.delegate_descriptor_id,
                         created_at, property_id, data_element_request.extension_id, data_element_request.settings
@@ -2765,149 +2140,6 @@ class AdobeDataElementService:
             )
     
     @staticmethod
-    async def create_data_elements_batch(
-        property_id: str,
-        data_elements: List[BulkDataElementItem],
-        autotag_config: AutotagDB
-    ) -> List[DataElementCreationResult]:
-        """Create multiple data elements for a property sequentially"""
-        logger.info("=" * 80)
-        logger.info("🚀 STARTING BATCH DATA ELEMENT CREATION")
-        logger.info("=" * 80)
-        logger.info(f"🏠 Property ID: {property_id}")
-        logger.info(f"🔧 Data elements to create: {len(data_elements)}")
-        logger.info("=" * 80)
-        
-        results = []
-        
-        for i, data_element_item in enumerate(data_elements, 1):
-            logger.info(f"🔄 Creating data element {i}/{len(data_elements)}: {data_element_item.name}")
-            
-            # Convert to SimpleDataElementRequest
-            simple_request = SimpleDataElementRequest(
-                name=data_element_item.name,
-                delegate_descriptor_id=data_element_item.delegate_descriptor_id,
-                settings=data_element_item.settings,
-                extension_id=data_element_item.extension_id,
-                enabled=data_element_item.enabled,
-                clean_text=data_element_item.clean_text,
-                force_lowercase=data_element_item.force_lowercase,
-                default_value=data_element_item.default_value,
-                storage_duration=data_element_item.storage_duration
-            )
-            
-            result = await AdobeDataElementService.create_data_element(property_id, simple_request, autotag_config)
-            results.append(result)
-            
-            if result.success:
-                logger.info(f"✅ Data element {i} created successfully: {result.data_element_id}")
-            else:
-                logger.error(f"❌ Data element {i} failed: {result.error_message}")
-            
-            # Add a small delay between requests to avoid rate limiting
-            await asyncio.sleep(0.5)
-        
-        # Summary log
-        successful = [r for r in results if r.success]
-        failed = [r for r in results if not r.success]
-        
-        logger.info("=" * 80)
-        logger.info("📊 BATCH DATA ELEMENT CREATION SUMMARY")
-        logger.info("=" * 80)
-        logger.info(f"✅ Successful: {len(successful)}")
-        logger.info(f"❌ Failed: {len(failed)}")
-        logger.info(f"📈 Success Rate: {(len(successful)/len(data_elements)*100):.1f}%")
-        
-        if successful:
-            logger.info("✅ Successfully created data elements:")
-            for result in successful:
-                logger.info(f"   - {result.data_element_name} ({result.data_element_id})")
-        
-        if failed:
-            logger.error("❌ Failed data elements:")
-            for result in failed:
-                logger.error(f"   - {result.data_element_name}: {result.error_message}")
-        
-        logger.info("=" * 80)
-        
-        return results
-    
-    @staticmethod
-    async def create_data_elements_batch_dynamic(
-        property_id: str,
-        data_elements: List[BulkDataElementItem],
-        bearer_token: str,
-        api_key: str,
-        ims_org: str
-    ) -> List[DataElementCreationResult]:
-        """Create multiple data elements for a property using dynamic credentials"""
-        logger.info("=" * 80)
-        logger.info("🚀 STARTING BATCH DATA ELEMENT CREATION (DYNAMIC)")
-        logger.info("=" * 80)
-        logger.info(f"🏠 Property ID: {property_id}")
-        logger.info(f"🔧 Data elements to create: {len(data_elements)}")
-        logger.info(f"🔑 API Key: {api_key}")
-        logger.info(f"🏛️ IMS Org: {ims_org}")
-        logger.info("=" * 80)
-        
-        results = []
-        
-        for i, data_element_item in enumerate(data_elements, 1):
-            logger.info(f"🔄 Creating data element {i}/{len(data_elements)}: {data_element_item.name}")
-            
-            # Convert to DynamicDataElementRequest
-            dynamic_request = DynamicDataElementRequest(
-                bearer_token=bearer_token,
-                api_key=api_key,
-                ims_org=ims_org,
-                name=data_element_item.name,
-                delegate_descriptor_id=data_element_item.delegate_descriptor_id,
-                settings=data_element_item.settings,
-                extension_id=data_element_item.extension_id,
-                enabled=data_element_item.enabled,
-                clean_text=data_element_item.clean_text,
-                force_lowercase=data_element_item.force_lowercase,
-                default_value=data_element_item.default_value,
-                storage_duration=data_element_item.storage_duration
-            )
-            
-            result = await AdobeDataElementService.create_data_element_dynamic(property_id, dynamic_request)
-            results.append(result)
-            
-            if result.success:
-                logger.info(f"✅ Data element {i} created successfully: {result.data_element_id}")
-            else:
-                logger.error(f"❌ Data element {i} failed: {result.error_message}")
-            
-            # Add a small delay between requests to avoid rate limiting
-            await asyncio.sleep(0.5)
-        
-        # Summary log
-        successful = [r for r in results if r.success]
-        failed = [r for r in results if not r.success]
-        
-        logger.info("=" * 80)
-        logger.info("📊 BATCH DATA ELEMENT CREATION SUMMARY (DYNAMIC)")
-        logger.info("=" * 80)
-        logger.info(f"✅ Successful: {len(successful)}")
-        logger.info(f"❌ Failed: {len(failed)}")
-        logger.info(f"📈 Success Rate: {(len(successful)/len(data_elements)*100):.1f}%")
-        
-        if successful:
-            logger.info("✅ Successfully created data elements:")
-            for result in successful:
-                logger.info(f"   - {result.data_element_name} ({result.data_element_id})")
-        
-        if failed:
-            logger.error("❌ Failed data elements:")
-            for result in failed:
-                logger.error(f"   - {result.data_element_name}: {result.error_message}")
-        
-        logger.info("=" * 80)
-        
-        return results
-    
-    @staticmethod
     def _log_data_element_creation(
         data_element_name: str, data_element_id: str, delegate_descriptor_id: str,
         created_at: str, property_id: str, extension_id: str, settings: str
@@ -2932,7 +2164,7 @@ class AdobeDataElementService:
             access_token = await AdobeAuthService.get_access_token(autotag_config)
             
             headers = {
-                "Accept": "application/vnd.api+json;revision=1",
+                "Accept": ACCEPT_HEADER,
                 "Authorization": f"Bearer {access_token}",
                 "X-Api-Key": autotag_config.client_id,
                 "X-Gw-Ims-Org-Id": autotag_config.ims
@@ -2954,327 +2186,186 @@ class AdobeDataElementService:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-# =============================================================================
-# DATA ELEMENT API ENDPOINTS
-# =============================================================================
+# API Endpoints
+@router.get("/autotag-configs", response_model=List[Autotag])
+async def get_adobe_ready_configs(db: Session = Depends(get_db)):
+    """Get autotag configurations that are ready for Adobe AEP integration"""
+    statement = select(AutotagDB).where(
+        AutotagDB.is_active == True,
+        AutotagDB.ims.is_not(None),
+        AutotagDB.client_id.is_not(None),
+        AutotagDB.client_secret.is_not(None),
+        AutotagDB.company_id.is_not(None)
+    )
+    
+    configs = db.exec(statement).all()
+    return configs
 
-# Data Element Templates Endpoint
-@router.get("/data-elements/templates", response_model=dict)
-async def get_available_data_element_templates():
-    """🔧 Get all available data element templates"""
+@router.post("/token/{autotag_id}")
+async def get_access_token(autotag_id: int, db: Session = Depends(get_db)):
+    """Get OAuth access token using autotag configuration"""
+    config = db.get(AutotagDB, autotag_id)
+    if not config:
+        raise HTTPException(status_code=404, detail=AUTOTAG_CONFIG_NOT_FOUND)
+    
+    if not config.is_active:
+        raise HTTPException(status_code=400, detail="Autotag configuration is not active")
+    
     try:
-        templates = AdobeDataElementService.get_data_element_templates()
-        
-        template_info = {}
-        for key, template in templates.items():
-            template_info[key] = {
-                "name": template.name,
-                "delegate_descriptor_id": template.delegate_descriptor_id,
-                "settings": template.settings,
-                "description": template.description,
-                "extension_type": template.extension_type,
-                "category": template.category
-            }
-        
-        # Group by categories
-        categories = {}
-        for key, template in templates.items():
-            category = template.category
-            if category not in categories:
-                categories[category] = []
-            categories[category].append(key)
-        
+        access_token = await AdobeAuthService.get_access_token(config)
         return {
-            "available_templates": template_info,
-            "total_count": len(templates),
-            "template_keys": list(templates.keys()),
-            "categories": categories,
-            "extension_types": list(set(template.extension_type for template in templates.values()))
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "autotag_id": autotag_id,
+            "message": TOKEN_SUCCESS_MESSAGE
         }
-        
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/data-elements/templates/category/{category}", response_model=dict)
-async def get_data_element_templates_by_category(category: str):
-    """🔧 Get data element templates filtered by category"""
-    try:
-        templates = AdobeDataElementService.get_templates_by_category(category)
-        
-        if not templates:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No templates found for category: {category}"
-            )
-        
-        template_info = {}
-        for key, template in templates.items():
-            template_info[key] = {
-                "name": template.name,
-                "delegate_descriptor_id": template.delegate_descriptor_id,
-                "settings": template.settings,
-                "description": template.description,
-                "extension_type": template.extension_type,
-                "category": template.category
-            }
-        
-        return {
-            "category": category,
-            "templates": template_info,
-            "count": len(templates)
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+@router.get("/config/{autotag_id}/status")
+async def check_autotag_adobe_status(autotag_id: int, db: Session = Depends(get_db)):
+    """Check if autotag configuration is ready for Adobe AEP integration"""
+    config = db.get(AutotagDB, autotag_id)
+    if not config:
+        raise HTTPException(status_code=404, detail=AUTOTAG_CONFIG_NOT_FOUND)
+    
+    required_fields = {
+        "ims": config.ims,
+        "client_id": config.client_id,
+        "client_secret": config.client_secret,
+        "company_id": config.company_id,
+        "scopes": config.scopes
+    }
+    
+    missing_fields = [field for field, value in required_fields.items() if not value]
+    is_ready = len(missing_fields) == 0 and config.is_active
+    
+    return {
+        "autotag_id": autotag_id,
+        "is_ready": is_ready,
+        "is_active": config.is_active,
+        "missing_fields": missing_fields,
+        "status": "ready" if is_ready else "incomplete",
+        "message": "Configuration ready for Adobe AEP integration" if is_ready else f"Missing required fields: {', '.join(missing_fields)}"
+    }
 
-@router.get("/data-elements/templates/extension/{extension_type}", response_model=dict)
-async def get_data_element_templates_by_extension(extension_type: str):
-    """🔧 Get data element templates filtered by extension type"""
-    try:
-        templates = AdobeDataElementService.get_templates_by_extension_type(extension_type)
-        
-        if not templates:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No templates found for extension type: {extension_type}"
-            )
-        
-        template_info = {}
-        for key, template in templates.items():
-            template_info[key] = {
-                "name": template.name,
-                "delegate_descriptor_id": template.delegate_descriptor_id,
-                "settings": template.settings,
-                "description": template.description,
-                "extension_type": template.extension_type,
-                "category": template.category
-            }
-        
-        return {
-            "extension_type": extension_type,
-            "templates": template_info,
-            "count": len(templates)
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# Single Data Element Creation Endpoints
-@router.post("/properties/{property_id}/data-elements", response_model=DataElementCreationResult)
-async def create_data_element_endpoint(
+# Rule Endpoints
+@router.post("/properties/{property_id}/rules", response_model=Dict)
+async def create_rule(
     property_id: str, 
-    request: SimpleDataElementRequest, 
+    rule_data: RuleData, 
     autotag_config_id: int = Query(...), 
     db: Session = Depends(get_db)
 ):
-    """🔧 Create a single data element for a property using autotag configuration"""
+    """Create a new rule for a property using autotag configuration"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        result = await AdobeDataElementService.create_data_element(property_id, request, autotag_config)
+        config = get_autotag_config(autotag_config_id, db)
         
-        if not result.success:
-            raise HTTPException(
-                status_code=400,
-                detail=result.error_message
-            )
+        rule_name = rule_data.data.attributes.name
+        enabled = rule_data.data.attributes.enabled
         
-        return result
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/properties/{property_id}/data-elements/adobe-format", response_model=DataElementCreationResult)
-async def create_data_element_adobe_format(
-    property_id: str, 
-    request: DataElementData, 
-    autotag_config_id: int = Query(...), 
-    db: Session = Depends(get_db)
-):
-    """🔧 Create a single data element using Adobe API format"""
-    try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        
-        # Extract extension ID from the relationships
-        extension_id = request.data.relationships.extension["data"].id
-        
-        # Convert Adobe format to SimpleDataElementRequest
-        simple_request = SimpleDataElementRequest(
-            name=request.data.attributes.name,
-            delegate_descriptor_id=request.data.attributes.delegate_descriptor_id,
-            settings=request.data.attributes.settings,
-            extension_id=extension_id,
-            enabled=request.data.attributes.enabled,
-            clean_text=request.data.attributes.clean_text,
-            force_lowercase=request.data.attributes.force_lowercase,
-            default_value=request.data.attributes.default_value,
-            storage_duration=request.data.attributes.storage_duration
-        )
-        
-        result = await AdobeDataElementService.create_data_element(property_id, simple_request, autotag_config)
-        
-        if not result.success:
-            raise HTTPException(
-                status_code=400,
-                detail=result.error_message
-            )
-        
-        return result
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/properties/{property_id}/data-elements/dynamic", response_model=DataElementCreationResult)
-async def create_data_element_dynamic_endpoint(
-    property_id: str, 
-    request: DynamicDataElementRequest
-):
-    """🔧 Create a single data element using dynamic credentials"""
-    try:
-        result = await AdobeDataElementService.create_data_element_dynamic(property_id, request)
-        
-        if not result.success:
-            raise HTTPException(
-                status_code=400,
-                detail=result.error_message
-            )
-        
-        return result
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# Bulk Data Element Creation Endpoints
-@router.post("/properties/{property_id}/data-elements/batch", response_model=BulkDataElementResponse)
-async def create_data_elements_batch_endpoint(
-    property_id: str, 
-    request: BulkDataElementRequest, 
-    db: Session = Depends(get_db)
-):
-    """🔧 Create multiple data elements for a property using autotag configuration"""
-    try:
-        autotag_config = get_autotag_config(request.autotag_config_id, db)
-        results = await AdobeDataElementService.create_data_elements_batch(
-            property_id, request.data_elements, autotag_config
-        )
-        
-        successful = [r for r in results if r.success]
-        failed = [r for r in results if not r.success]
-        
-        return BulkDataElementResponse(
+        result = await AdobeRuleService.create_rule(
             property_id=property_id,
-            total_requested=len(request.data_elements),
-            successful=len(successful),
-            failed=len(failed),
-            results=results,
-            success=len(failed) == 0
+            rule_name=rule_name,
+            enabled=enabled,
+            autotag_config=config
         )
         
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/properties/{property_id}/data-elements/batch-dynamic", response_model=BulkDataElementResponse)
-async def create_data_elements_batch_dynamic_endpoint(
-    property_id: str, 
-    request: BulkDataElementDynamicRequest
-):
-    """🔧 Create multiple data elements for a property using dynamic credentials"""
-    try:
-        results = await AdobeDataElementService.create_data_elements_batch_dynamic(
-            property_id, request.data_elements, request.bearer_token, request.api_key, request.ims_org
-        )
-        
-        successful = [r for r in results if r.success]
-        failed = [r for r in results if not r.success]
-        
-        return BulkDataElementResponse(
-            property_id=property_id,
-            total_requested=len(request.data_elements),
-            successful=len(successful),
-            failed=len(failed),
-            results=results,
-            success=len(failed) == 0
-        )
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-# Data Element Retrieval Endpoints
-@router.get("/properties/{property_id}/data-elements", response_model=dict)
-async def get_property_data_elements_endpoint(
-    property_id: str, 
-    autotag_config_id: int = Query(...), 
-    db: Session = Depends(get_db)
-):
-    """🔧 Get all data elements for a property"""
-    try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        return await AdobeDataElementService.get_property_data_elements(property_id, autotag_config)
-        
+        return result
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
 
-# Utility endpoint for creating data elements from templates
-@router.post("/properties/{property_id}/data-elements/from-template/{template_key}", response_model=DataElementCreationResult)
-async def create_data_element_from_template(
+@router.post("/properties/{property_id}/rules/dynamic", response_model=Dict)
+async def create_rule_dynamic(
+    request: Request,
     property_id: str,
-    template_key: str,
-    extension_id: str = Query(..., description="Extension ID to link the data element to"),
-    custom_name: Optional[str] = Query(None, description="Custom name for the data element"),
-    custom_settings: Optional[str] = Query(None, description="Custom settings JSON string"),
-    autotag_config_id: int = Query(...),
-    db: Session = Depends(get_db)
+    rule_data: RuleData,
+    bearer_token: str = Header(..., alias="Bearer-Token"),
+    x_api_key: str = Header(..., alias="X-Api-Key"),
+    x_gw_ims_org_id: str = Header(..., alias="X-Gw-Ims-Org-Id")
 ):
-    """🔧 Create a data element from a predefined template"""
+    """Create a new rule for a property using dynamic credentials from headers"""
     try:
-        autotag_config = get_autotag_config(autotag_config_id, db)
-        templates = AdobeDataElementService.get_data_element_templates()
+        logger.info("Received headers:")
+        for header_name, header_value in request.headers.items():
+            if header_name.lower() in ['authorization', 'x-api-key', 'bearer-token']:
+                logger.info(f"  {header_name}: {'*' * 10}")
+            else:
+                logger.info(f"  {header_name}: {header_value}")
         
-        if template_key not in templates:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Template '{template_key}' not found. Available templates: {list(templates.keys())}"
-            )
+        bearer_token_val = bearer_token
+        if bearer_token_val and bearer_token_val.startswith(BEARER_PREFIX):
+            bearer_token_val = bearer_token_val[7:]
         
-        template = templates[template_key]
+        rule_name = rule_data.data.attributes.name
+        enabled = rule_data.data.attributes.enabled
         
-        # Create request from template
-        request = SimpleDataElementRequest(
-            name=custom_name or template.name,
-            delegate_descriptor_id=template.delegate_descriptor_id,
-            settings=custom_settings or template.settings,
-            extension_id=extension_id,
-            enabled=True,
-            clean_text=False,
-            force_lowercase=False
+        logger.info(f"Creating rule '{rule_name}' for property {property_id} with dynamic credentials")
+        logger.info(f"API Key: {x_api_key}")
+        logger.info(f"IMS Org: {x_gw_ims_org_id}")
+        
+        result = await AdobeRuleService.create_rule_dynamic(
+            property_id=property_id,
+            rule_name=rule_name,
+            enabled=enabled,
+            bearer_token=bearer_token_val,
+            api_key=x_api_key,
+            ims_org=x_gw_ims_org_id
         )
         
-        result = await AdobeDataElementService.create_data_element(property_id, request, autotag_config)
-        
-        if not result.success:
-            raise HTTPException(
-                status_code=400,
-                detail=result.error_message
-            )
-        
         return result
-        
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
 
-# =============================================================================
-# UPDATED HEALTH CHECK WITH DATA ELEMENT SUPPORT
-# =============================================================================
+class RuleWithCredentialsRequest(BaseModel):
+    rule_name: str = Field(..., description="Name of the rule")
+    enabled: bool = Field(default=True, description="Whether the rule is enabled")
+    bearer_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
+
+@router.post("/properties/{property_id}/rules/simple", response_model=Dict)
+async def create_rule_simple(
+    property_id: str,
+    request_data: RuleWithCredentialsRequest
+):
+    """Create a new rule for a property using credentials provided in the request body"""
+    try:
+        logger.info(f"Creating rule '{request_data.rule_name}' for property {property_id} with simplified endpoint")
+        logger.info(f"API Key: {request_data.api_key}")
+        logger.info(f"IMS Org: {request_data.ims_org}")
+        
+        bearer_token = request_data.bearer_token
+        if bearer_token and bearer_token.startswith(BEARER_PREFIX):
+            bearer_token = bearer_token[7:]
+        
+        result = await AdobeRuleService.create_rule_dynamic(
+            property_id=property_id,
+            rule_name=request_data.rule_name,
+            enabled=request_data.enabled,
+            bearer_token=bearer_token,
+            api_key=request_data.api_key,
+            ims_org=request_data.ims_org
+        )
+        
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating rule: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+@router.get("/health")
+async def adobe_aep_health():
+    """Adobe AEP integration health check"""
+    return {
+        "service": "Adobe AEP Integration API",
+        "status": "healthy",
+        "version": "3.0.0",
+        "message": "Adobe AEP API Integration with comprehensive property, extension, data element, and rule management"
+    }

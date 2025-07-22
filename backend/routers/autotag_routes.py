@@ -7,7 +7,7 @@ from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResp
 import httpx
 import logging
 from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import asyncio
 import time
@@ -25,6 +25,10 @@ class DynamicImplementationRequest(BaseModel):
     credentials: Dict[str, Any]
     config_structure: Optional[str] = Field("auto", description="auto, nested, flat")
     credentials_structure: Optional[str] = Field("auto", description="auto, standard, custom")
+    # Add report suite fields to accept user input
+    report_suite_dev: Optional[str] = Field(None, description="Development report suite ID")
+    report_suite_staging: Optional[str] = Field(None, description="Staging report suite ID")
+    report_suite_prod: Optional[str] = Field(None, description="Production report suite ID")
 
 # Simple data processor for dynamic structures
 class SimpleDataProcessor:
@@ -361,7 +365,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                     "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"
                 ]
             },
-            "orgId": extension_data.organization_id
+            "orgId": extension_data.organization_id.split('@')[0] if '@' in extension_data.organization_id else extension_data.organization_id
         }
         
         payload = {
@@ -414,7 +418,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                             autotag_config.analytics_extension_id = extension_id
                             db.add(autotag_config)
                             db.commit()
-                            logger.info(f"✅ Successfully stored extension ID in database")
+                            logger.info("✅ Successfully stored extension ID in database")
                     except Exception as db_error:
                         logger.error(f"Error updating autotag config with extension ID: {str(db_error)}")
                 
@@ -509,9 +513,9 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 
                 # Update timestamps
                 if hasattr(existing_config, "updated_at"):
-                    existing_config.updated_at = datetime.utcnow()
+                    existing_config.updated_at = datetime.now(timezone.utc)
                 elif hasattr(existing_config, "updated_date"):
-                    existing_config.updated_date = datetime.utcnow()
+                    existing_config.updated_date = datetime.now(timezone.utc)
                 
                 db.add(existing_config)
                 db.commit()
@@ -600,7 +604,7 @@ def create_autotag_with_property_update(
 ):
     """Create autotag configuration and ensure property_id is properly saved"""
     try:
-        logger.info(f"Creating autotag configuration with property update")
+        logger.info("Creating autotag configuration with property update")
         logger.info(f"Project ID: {autotag_data.project_id}")
         logger.info(f"Property ID: {autotag_data.property_id}")
         logger.info(f"Company ID: {autotag_data.company_id}")
@@ -626,7 +630,7 @@ def create_autotag_with_property_update(
             # Update existing configuration with new property_id
             for field, value in autotag_data.dict(exclude_unset=True).items():
                 setattr(existing_autotag, field, value)
-            existing_autotag.updated_at = datetime.utcnow()
+            existing_autotag.updated_at = datetime.now(timezone.utc)
             
             db.add(existing_autotag)
             db.commit()
@@ -716,7 +720,7 @@ def update_autotag_config(
         
         # Update the updated_at
         from datetime import datetime
-        autotag.updated_at = datetime.utcnow()
+        autotag.updated_at = datetime.now(timezone.utc)
         
         db.add(autotag)
         db.commit()
@@ -793,7 +797,7 @@ def update_autotag_status(
         
         # Update the updated_at
         from datetime import datetime
-        autotag.updated_at = datetime.utcnow()
+        autotag.updated_at = datetime.now(timezone.utc)
         
         db.add(autotag)
         db.commit()
@@ -977,7 +981,7 @@ async def start_autotag_process(
     })
     autotag.status = "running"
     autotag.progress = 0
-    autotag.updated_at = datetime.utcnow()
+    autotag.updated_at = datetime.now(timezone.utc)
     
     try:
         db.commit()
@@ -1004,7 +1008,7 @@ async def update_extension_ids(
     if extension_data.datalayer_extension_id:
         autotag.datalayer_extension_id = extension_data.datalayer_extension_id
 
-    autotag.updated_at = datetime.utcnow()
+    autotag.updated_at = datetime.now(timezone.utc)
     
     try:
         db.commit()
@@ -1087,7 +1091,7 @@ def verify_autotag_config(
                     # Keep the most recent one active
                     if not config.is_active:
                         config.is_active = True
-                        config.updated_at = datetime.utcnow()
+                        config.updated_at = datetime.now(timezone.utc)
                         db.add(config)
                     response_data["active_config_id"] = config.id
                     if config.property_id:
@@ -1096,7 +1100,7 @@ def verify_autotag_config(
                     # Deactivate and clean up older configurations
                     config.is_active = False
                     config.status = "archived"
-                    config.updated_at = datetime.utcnow()
+                    config.updated_at = datetime.now(timezone.utc)
                     if config.property_id:
                         response_data["property_ids"].append(config.property_id)
                     db.add(config)
@@ -1116,12 +1120,12 @@ def verify_autotag_config(
                     # Update status of most recent entry if needed
                     if entry.auto_tag_status not in ["completed", "failed"]:
                         entry.auto_tag_status = "configured"
-                        entry.updated_at = datetime.utcnow()
+                        entry.updated_at = datetime.now(timezone.utc)
                         db.add(entry)
                 else:
                     # Archive old entries
                     entry.auto_tag_status = "archived"
-                    entry.updated_at = datetime.utcnow()
+                    entry.updated_at = datetime.now(timezone.utc)
                     db.add(entry)
             
             response_data["message"].append(f"Found and archived {len(configure_entries) - 1} old configure entries")
@@ -1335,7 +1339,7 @@ async def create_all_extensions_comprehensive(
                         elif result.extension_type == "adobe_client_data_layer":
                             autotag.datalayer_extension_id = result.extension_id
                 
-                autotag.updated_at = datetime.utcnow()
+                autotag.updated_at = datetime.now(timezone.utc)
                 db.commit()
                 database_updated = True
                 logger.info(f"💾 Database updated for autotag ID: {extension_data.autotag_id}")
@@ -1359,7 +1363,7 @@ async def create_all_extensions_comprehensive(
     logger.info("\n" + "=" * 80)
     logger.info("🏁 COMPREHENSIVE EXTENSION CREATION COMPLETED")
     logger.info("=" * 80)
-    logger.info(f"📊 SUMMARY:")
+    logger.info("📊 SUMMARY:")
     logger.info(f"  - Total Extensions: {response.total_extensions}")
     logger.info(f"  - Successful: {response.successful_extensions}")
     logger.info(f"  - Failed: {response.failed_extensions}")
@@ -1549,7 +1553,10 @@ async def trigger_dynamic_autotag_implementation(
                         "company_id": "your_company_id"
                     },
                     "config_structure": "auto",
-                    "credentials_structure": "auto"
+                    "credentials_structure": "auto",
+                    "report_suite_dev": "dev_suite",
+                    "report_suite_staging": "staging_suite",
+                    "report_suite_prod": "prod_suite"
                 }
             }
         }
@@ -1588,7 +1595,13 @@ async def trigger_dynamic_autotag_implementation(
         db.refresh(db_config)
 
         # Prepare standard request for implementation service
-        standard_request = ImplementationRequest(xdr_config=xdr_config, credentials=credentials)
+        standard_request = ImplementationRequest(
+            xdr_config=xdr_config, 
+            credentials=credentials,
+            report_suite_dev=request.report_suite_dev,
+            report_suite_staging=request.report_suite_staging,
+            report_suite_prod=request.report_suite_prod
+        )
 
         # Start implementation in background using the database-aware function
         # Note: Don't pass the db session to background task, it will create its own
@@ -1618,7 +1631,7 @@ async def create_extensions_background(
     # Generate unique task ID
     task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
     
-    logger.info(f"🚀 Starting background extension creation")
+    logger.info("🚀 Starting background extension creation")
     logger.info(f"📋 Task ID: {task_id}")
     logger.info(f"🏠 Property ID: {extension_data.property_id}")
     
@@ -1785,7 +1798,7 @@ async def run_autotag_migration(db: Session = Depends(get_db)):
             "operations_completed": successful_operations,
             "total_operations": total_operations,
             "details": migration_results,
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
         
     except Exception as e:
@@ -1910,7 +1923,7 @@ async def update_config_file_endpoint(
             "message": "Configuration file updated successfully",
             "credentials_updated": True,
             "xdr_config_updated": True,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "file_path": config_file_path,
             "backup_created": os.path.exists(backup_path),
             "goals_count": len(xdr_config.get("goals", [])),
@@ -1963,7 +1976,7 @@ async def update_config_file_direct(
         
         # Create the config file content
         config_content = f"""# Configuration example for testing the FastAPI service
-# Generated on: {datetime.utcnow().isoformat()}
+# Generated on: {datetime.now(timezone.utc).isoformat()}
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {json.dumps(xdr_config, indent=4)}
@@ -1984,7 +1997,7 @@ SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
         return {
             "success": True,
             "message": "Config file updated successfully via direct file writing",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "file_path": config_file_path,
             "goals_count": len(xdr_config.get("goals", [])),
             "project_title": xdr_config.get("project_title", "Unknown")
@@ -2053,7 +2066,7 @@ async def get_property_details(
             "name": f"Property {property_id}",
             "platform": "web",
             "domains": ["example.com"],
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "status": "active"
         }
         
@@ -2240,7 +2253,7 @@ async def execute_autotag_implementation_with_db_update(
                     "error": "Critical execution failure",
                     "details": str(e)
                 })
-                config_to_update.updated_at = datetime.utcnow()
+                config_to_update.updated_at = datetime.now(timezone.utc)
                 db.add(config_to_update)
                 db.commit()
                 logger.error(f"Updated config {config_id} with critical failure state.", exc_info=True)
@@ -2302,8 +2315,8 @@ async def save_autotag_configuration(
             auto_tag_schema_details=json.dumps(auto_tag_schema_details),
             auto_tag_project_details=json.dumps(auto_tag_project_details),
             auto_tag_status="configured",
-            created_at=datetime.utcnow(),
-            updated_at=datetime.utcnow()
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc)
         )
         
         db.add(autotag_config)
@@ -2368,7 +2381,7 @@ async def trigger_autotag_implementation(
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
         
         # Generate implementation ID
-        implementation_id = f"impl_{config_id}_{int(datetime.utcnow().timestamp())}"
+        implementation_id = f"impl_{config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         
         # Create implementation request
         implementation_request = ImplementationRequest(
@@ -2387,7 +2400,7 @@ async def trigger_autotag_implementation(
         # Update config status
         config.auto_tag_status = "implementing"
         config.implementation_id = implementation_id
-        config.updated_at = datetime.utcnow()
+        config.updated_at = datetime.now(timezone.utc)
         db.add(config)
         db.commit()
         
@@ -2593,9 +2606,9 @@ async def extract_and_store_script_data(
         # Mark implementation as completed
         if autotag.status == "running":
             autotag.status = "completed"
-            autotag.implementation_completed_at = datetime.utcnow()
+            autotag.implementation_completed_at = datetime.now(timezone.utc)
         
-        autotag.updated_at = datetime.utcnow()
+        autotag.updated_at = datetime.now(timezone.utc)
         
         # Commit changes
         db.add(autotag)
@@ -2697,7 +2710,14 @@ async def poll_implementation_status_with_script_extraction(
                         head_tag_scripts = {}
                         
                         for env in environments:
-                            env_data = env.get("data", {})
+                            # Correctly access nested response data
+                            env_response = env.get("response", {})
+                            env_data = env_response.get("data", {})
+                            
+                            if not env_data:
+                                logger.warning(f"⚠️ No 'data' found in environment response: {env}")
+                                continue
+
                             env_id = env_data.get("id", "")
                             env_stage = env_data.get("attributes", {}).get("stage", "")
                             env_name = env_data.get("attributes", {}).get("name", "")
@@ -2748,6 +2768,55 @@ async def poll_implementation_status_with_script_extraction(
             "head_tag_scripts": config.head_tag_scripts,
             "completion_details": config.completion_details
         }
+        
+        # Add meta field with script_sources for frontend consumption
+        if config.environment_details and config.head_tag_scripts:
+            script_sources = []
+            
+            # First priority: Use script_sources from environment_details if available
+            if isinstance(config.environment_details, dict) and "script_sources" in config.environment_details:
+                dev_script_sources = config.environment_details["script_sources"].get("development", [])
+                if dev_script_sources:
+                    script_sources = dev_script_sources
+                    logger.info(f"✅ Using stored script_sources from environment_details: {len(script_sources)} sources")
+            
+            # Second priority: Extract from head_tag_scripts
+            if not script_sources:
+                dev_script = config.head_tag_scripts.get("development")
+                if dev_script:
+                    # Extract URL from script tag like '<script src="https://..." async></script>'
+                    import re
+                    url_match = re.search(r'src="([^"]+)"', dev_script)
+                    if url_match:
+                        minified_url = url_match.group(1)
+                        script_sources.append({
+                            "hosting_region": "Standard",
+                            "minified": minified_url,
+                            "license_path": minified_url.replace(".min.js", ".js"),
+                            "debug": minified_url.replace(".min.js", ".js")
+                        })
+                        logger.info(f"✅ Extracted script_sources from head_tag_scripts: {minified_url}")
+            
+            # Third priority: Check environment details for development environment
+            if not script_sources and config.environment_details and "development" in config.environment_details:
+                dev_env = config.environment_details["development"]
+                if dev_env.get("library_url"):
+                    library_url = dev_env["library_url"]
+                    script_sources.append({
+                        "hosting_region": "Standard",
+                        "minified": library_url,
+                        "license_path": library_url.replace(".min.js", ".js"),
+                        "debug": library_url.replace(".min.js", ".js")
+                    })
+                    logger.info(f"✅ Extracted script_sources from environment library_url: {library_url}")
+            
+            if script_sources:
+                response["meta"] = {
+                    "script_sources": script_sources
+                }
+                logger.info(f"✅ Added meta.script_sources to response with {len(script_sources)} sources")
+            else:
+                logger.warning("⚠️ No script sources found to add to meta field")
         
         # Add steps if available
         if "steps" in implementation_results:

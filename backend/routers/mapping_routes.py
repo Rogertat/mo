@@ -3,11 +3,11 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ValidationError
 from sqlmodel import Session, select
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from models import MapGoalIndustryDB, Industry as IndustryDB
 import json
 import uuid
-from datetime import timedelta
+import logging
 from database import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
@@ -53,6 +53,9 @@ router = APIRouter(
     tags=["Mapping APIs"],
     responses={404: {"description": "Not found"}},
 )
+
+# Set up logging
+logger = logging.getLogger(__name__)
 
 # Goal-KPI Category Mapping Routes
 @router.get("/map-goal-kpi-category", response_model=Dict, tags=["Goal-KPI Category Mapping"])
@@ -161,9 +164,6 @@ def add_kpi_categories_to_goals(
             "kpi_categories_count": len(goal_result),
             "kpi_categories": goal_result
         }
-    
-    # Calculate summary statistics
-    total_mappings = len(all_mappings)
     
     return {
         "goals": goals_data,
@@ -977,7 +977,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                     event_dict["event_trigger_type"] = event.event_trigger_type
 
             except Exception as e:
-                print(f"Error processing event properties for event {event.id}: {str(e)}")
+                                    logger.error(f"Error processing event properties for event {event.id}: {str(e)}")
                 
             event_list.append(event_dict)
         
@@ -1068,7 +1068,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 if hasattr(evar, 'type') and evar.type is not None:
                     evar_dict["type"] = evar.type
             except Exception as e:
-                print(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
+                                    logger.error(f"Error processing eVar properties for eVar {evar.id}: {str(e)}")
             
             evar_list.append(evar_dict)
         
@@ -1126,7 +1126,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 if hasattr(prop, 'Path') and prop.Path is not None:
                     prop_dict["path"] = prop.Path
             except Exception as e:
-                print(f"Error processing property properties for property {prop.id}: {str(e)}")
+                                    logger.error(f"Error processing property properties for property {prop.id}: {str(e)}")
             
             property_list.append(prop_dict)
         
@@ -1211,11 +1211,11 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
     }
     
     # Debug information
-    print(f"Data to be stored for KPI {kpi_id} and Project {project_id}:")
-    print(f"- Metrics count: {len(metric_result)}")
-    print(f"- Dimensions count: {len(dimension_result)}")
-    print(f"- KPI categories count: {len(kpi_categories_list)}")
-    print(f"- Goals count: {len(goals_list)}")
+    logger.debug(f"Data to be stored for KPI {kpi_id} and Project {project_id}:")
+    logger.debug(f"- Metrics count: {len(metric_result)}")
+    logger.debug(f"- Dimensions count: {len(dimension_result)}")
+    logger.debug(f"- KPI categories count: {len(kpi_categories_list)}")
+    logger.debug(f"- Goals count: {len(goals_list)}")
     
     # 4. Store a summary record instead of the entire hierarchy
     try:
@@ -1231,7 +1231,7 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
         #     db.rollback()
         #     print(f"Error deleting records: {str(del_error)}")
         # Skip deletion - keep existing records
-        print(f"Keeping existing records for KPI {kpi_id} and Project {project_id}")
+        logger.info(f"Keeping existing records for KPI {kpi_id} and Project {project_id}")
                 
         # Store just one record with summary information to avoid lock timeouts
         if metric_result and dimension_result:
@@ -1359,17 +1359,17 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
             )
             db.add(record)
             db.commit()
-            print(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
+            logger.info(f"Stored summary record for KPI {kpi_id} and Project {project_id}")
             # Verify storage
             verification_count = db.query(KpiStructuredDetailsDB).filter(
                 KpiStructuredDetailsDB.kpi_id == kpi_id,
                 KpiStructuredDetailsDB.project_id == project_id
             ).count()
-            print(f"Verification count: {verification_count} records found")
+            logger.info(f"Verification count: {verification_count} records found")
     except Exception as e:
         # Log error but don't fail the request
-        print(f"Error saving KPI structured details to database: {str(e)}")
-        print(traceback.format_exc())
+        logger.error(f"Error saving KPI structured details to database: {str(e)}")
+        logger.error(traceback.format_exc())
         # Roll back in case of error
         db.rollback()
     return result
@@ -1949,7 +1949,7 @@ def create_or_update_project_complete_details(
             # Update existing record
             existing_details.project_title = project_details.project_title
             existing_details.project_data = project_data
-            existing_details.updated_date = datetime.utcnow()
+            existing_details.updated_date = datetime.now(timezone.utc)
             
             db.add(existing_details)
         else:
@@ -1964,14 +1964,14 @@ def create_or_update_project_complete_details(
             db.add(new_details)
         
         # Update project status to indicate XDR goals are saved
-        print(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
+        logger.info(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
         project.xdr_status = 100
         db.add(project)
         
         # Commit changes
         db.commit()
         db.refresh(project)
-        print(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
+        logger.info(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
         
         return {
             "message": "Project complete details saved successfully",
@@ -2227,9 +2227,8 @@ def update_project_complete_details_status(
         
         if existing_details:
             # Update existing record
-            old_status = existing_details.is_active
             existing_details.is_active = status.is_active
-            existing_details.updated_date = datetime.utcnow()
+            existing_details.updated_date = datetime.now(timezone.utc)
             
             if not status.is_active:
                 # Clear/reset project data when set to inactive
@@ -2542,8 +2541,7 @@ def get_map_goal_industries(
         statement = statement.where(MapGoalIndustryDB.is_active == is_active)
     
     # Get total count first
-    total_mappings = db.exec(statement).all()
-    total_count = len(total_mappings)
+    total_count = len(db.exec(statement).all())
     
     # Apply pagination
     statement = statement.offset(skip).limit(limit).order_by(MapGoalIndustryDB.created_date.desc())
@@ -2750,8 +2748,8 @@ def get_xrapper_data(db: Session = Depends(get_db)):
     except Exception as e:
         import traceback
         error_detail = traceback.format_exc()
-        print(f"Error getting xrapper data: {str(e)}")
-        print(f"Full traceback: {error_detail}")
+        logger.error(f"Error getting xrapper data: {str(e)}")
+        logger.error(f"Full traceback: {error_detail}")
         raise HTTPException(
             status_code=500,
             detail=f"Error getting xrapper data: {str(e)}"
@@ -2792,8 +2790,8 @@ def update_xrapper_data(
         db.rollback()
         import traceback
         error_detail = traceback.format_exc()
-        print(f"Error updating xrapper data for project {request_data.project_id}: {str(e)}")
-        print(f"Full traceback: {error_detail}")
+        logger.error(f"Error updating xrapper data for project {request_data.project_id}: {str(e)}")
+        logger.error(f"Full traceback: {error_detail}")
         raise HTTPException(
             status_code=500,
             detail=f"Error updating xrapper data: {str(e)}"

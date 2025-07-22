@@ -13,11 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Save, ArrowRight, Database, Settings } from "lucide-react";
+import { ArrowRight, Database, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/hooks/use-toast";
 import { API_CONFIG } from "@/lib/api-config";
-import { useTips } from '@/context/tips-context'
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
@@ -34,8 +33,8 @@ interface AdobeOAuthResponse {
 }
 
 interface AutoTagConfigureFormProps {
-  projectId: number;
-  onClose: () => void;
+  readonly projectId: number;
+  readonly onClose: () => void;
 }
 
 interface AutotagFormData {
@@ -90,15 +89,12 @@ export function AutoTagConfigureForm({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
 
   // Form states for credentials (Step 1)
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [scope, setScope] = useState("");
-  const [bearerToken, setBearerToken] = useState("");
-  const [secretKey, setSecretKey] = useState("");
 
   // Form states for tag configuration (Step 2)
   const [propertyName, setPropertyName] = useState("");
@@ -108,7 +104,6 @@ export function AutoTagConfigureForm({
   const [reportSuiteName1, setReportSuiteName1] = useState("");
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
-  const [dataLayerName, setDataLayerName] = useState("");
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
@@ -117,83 +112,102 @@ export function AutoTagConfigureForm({
 
   // Tips are now managed by the TipsProvider
 
-  // Initialize form and clean up old data
-  useEffect(() => {
-    const initializeForm = async () => {
-      try {
-        setLoading(true);
-        
-        // Clean up old data and prepare for new project
-        await prepareNewAutotagProject(projectId);
-        
-        // Load any existing configuration
-        const existingConfig = await getAutotagByProject(projectId);
-        if (existingConfig) {
-          // Load the most recent configuration if it exists
-          const latestConfig = existingConfig.configurations[0];
-          if (latestConfig) {
-            const schemaDetails = JSON.parse(latestConfig.auto_tag_schema_details || '{}');
-            setClientId(schemaDetails.client_id || '');
-            setClientSecret(schemaDetails.client_secret || '');
-            setScope(schemaDetails.scope || defaultScope);
-            setOrganizationId(schemaDetails.organization_id || '');
-            setCompanyId(schemaDetails.company_id || '');
-            
-            // Store loaded data in session
-            sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
-            sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
-            sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
-            sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
-            sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
-          }
-        }
-      } catch (error) {
-        console.error('Error initializing form:', error);
-        toast({
-          title: "Error",
-          description: "Failed to initialize form. Please try again.",
-          variant: "destructive",
-        });
-      } finally {
-        setLoading(false);
-      }
-    };
+  // Helper function to parse schema details safely
+  const parseSchemaDetails = (schemaDetailsString: string) => {
+    try {
+      return JSON.parse(schemaDetailsString || '{}');
+    } catch (error) {
+      console.warn('Failed to parse schema details:', error);
+      return {};
+    }
+  };
 
+  // Helper function to set form state from schema details
+  const setFormStateFromSchema = (schemaDetails: any) => {
+    setClientId(schemaDetails.client_id || '');
+    setClientSecret(schemaDetails.client_secret || '');
+    setScope(schemaDetails.scope || defaultScope);
+    setOrganizationId(schemaDetails.organization_id || '');
+    setCompanyId(schemaDetails.company_id || '');
+  };
+
+  // Helper function to store schema details in session storage
+  const storeSchemaInSession = (schemaDetails: any) => {
+    sessionStorage.setItem('autotag_step1_clientId', schemaDetails.client_id || '');
+    sessionStorage.setItem('autotag_step1_clientSecret', schemaDetails.client_secret || '');
+    sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
+    sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
+    sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
+  };
+
+  // Helper function to load configuration data
+  const loadExistingConfiguration = async () => {
+    const existingConfig = await getAutotagByProject(projectId);
+    
+    if (!existingConfig?.configurations?.[0]) {
+      return;
+    }
+
+    const latestConfig = existingConfig.configurations[0];
+    const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
+    
+    setFormStateFromSchema(schemaDetails);
+    storeSchemaInSession(schemaDetails);
+  };
+
+  // Initialize form and clean up old data
+  const initializeForm = async () => {
+    try {
+      setLoading(true);
+      await prepareNewAutotagProject(projectId);
+      await loadExistingConfiguration();
+    } catch (error) {
+      console.error('Error initializing form:', error);
+      toast({
+        title: "Error",
+        description: "Failed to initialize form. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     initializeForm();
   }, [projectId]);
 
-  useEffect(() => {
-    const fetchProject = async () => {
-      try {
-        setLoading(true)
-        const fetchedProject = await getProjectById(projectId)
-        if (fetchedProject) {
-          setProject(fetchedProject)
-          
-          // Initialize domain from project data
-          const projectDomain = fetchedProject.domain || ""
-          setDomain(projectDomain)
-          
-          // Auto-generate property name using the new naming convention
-          if (projectDomain && fetchedProject.platform) {
-            const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
-            setPropertyName(generatedPropertyName)
-            console.log('✅ Domain extracted from project:', projectDomain)
-            console.log('✅ Property name auto-generated:', generatedPropertyName)
-          } else {
-            console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject.platform })
-          }
+  const fetchProject = async () => {
+    try {
+      setLoading(true)
+      const fetchedProject = await getProjectById(projectId)
+      if (fetchedProject) {
+        setProject(fetchedProject)
+        
+        // Initialize domain from project data
+        const projectDomain = fetchedProject.domain || ""
+        setDomain(projectDomain)
+        
+        // Auto-generate property name using the new naming convention
+        if (projectDomain && fetchedProject?.platform) {
+          const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
+          setPropertyName(generatedPropertyName)
+          console.log('✅ Domain extracted from project:', projectDomain)
+          console.log('✅ Property name auto-generated:', generatedPropertyName)
         } else {
-          setError("Project not found.")
+          console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
         }
-      } catch (err) {
-        setError("Failed to load project details.")
-        console.error(err)
-      } finally {
-        setLoading(false)
+      } else {
+        console.warn("Project not found.")
       }
+    } catch (err) {
+      console.error("Failed to load project details.", err)
+    } finally {
+      setLoading(false)
     }
+  }
 
+  useEffect(() => {
     if (projectId) {
       fetchProject()
     }
@@ -286,7 +300,7 @@ export function AutoTagConfigureForm({
       try {
         const statusResult = await updateProjectStatus(projectId, { tagxpert_status: 100 });
         if (!statusResult.success) {
-          console.warn("⚠️ Project status update failed:", statusResult.message);
+          console.warn("⚠️ Project status update failed:", 'message' in statusResult ? statusResult.message : 'Unknown error');
         }
       } catch (statusError) {
         console.warn("⚠️ Project status update failed:", statusError);
@@ -312,51 +326,6 @@ export function AutoTagConfigureForm({
     }
   };
 
-  // Get session data for display
-  const getSessionData = () => {
-    try {
-      const sessionDataStr = sessionStorage.getItem('autotag_complete_session_data');
-      return sessionDataStr ? JSON.parse(sessionDataStr) : null;
-    } catch (error) {
-      console.error('Error parsing session data:', error);
-      return null;
-    }
-  };
-
-  const sessionData = getSessionData();
-
-  // Clear session data
-  const clearSessionData = () => {
-    // Clear all autotag session data
-    const autotagKeys = [
-      'autotag_complete_session_data',
-      'autotag_property_id',
-      'autotag_report_suite_dev',
-      'autotag_report_suite_staging',
-      'autotag_report_suite_prod',
-      'autotag_project_id',
-      'autotag_config_id',
-      'autotag_access_token',
-      'autotag_client_id',
-      'autotag_organization_id',
-      'autotag_company_id',
-      'autotag_step1_clientId',
-      'autotag_step1_clientSecret',
-      'autotag_step1_scope',
-      'autotag_step1_organizationId',
-      'autotag_step1_companyId',
-      'autotag_property_name',
-      'autotag_step1_token'
-    ];
-    
-    autotagKeys.forEach(key => sessionStorage.removeItem(key));
-    
-    toast({
-      title: "Session Data Cleared",
-      description: "All autotag session data has been cleared",
-      variant: "default",
-    });
-  };
 
   // Add onBlur handlers to save data to session storage for configure API
   const handleClientIdBlur = () => {
@@ -422,61 +391,112 @@ export function AutoTagConfigureForm({
     }
   };
 
-  const handleTokenBlur = () => {
-    if (token && token.trim()) {
-      sessionStorage.setItem('autotag_step1_token', token.trim());
-      console.log('✅ Token saved to session');
+  // Helper function to build auto tag schema details
+  const buildAutoTagSchemaDetails = () => {
+    return {
+      // Step 1 data (Adobe credentials) - use current form values
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope: scope,
+      access_token: token,
+      organization_id: organizationId,
+      company_id: companyId,
+      
+      // Step 2 data (Property configuration) - use current form values
+      property_name: propertyName,
+      property_id: `mock_property_${Date.now()}`,
+      domain: domain,
+      
+      // Report suites - use current form values
+      report_suite_dev: reportSuiteName1,
+      report_suite_staging: reportSuiteName2,
+      report_suite_prod: reportSuiteName3,
+      
+      // Project metadata
+      project_id: projectId,
+      project_name: project?.name || `Project ${projectId}`,
+      created_at: new Date().toISOString()
+    };
+  };
+
+  // Helper function to handle API response processing
+  const processApiResponse = async (response: Response) => {
+    console.log('📥 Response status:', response.status);
+    console.log('📥 Response headers:', Object.fromEntries(response.headers.entries()));
+    
+    if (!response.ok) {
+      let errorData;
+      try {
+        errorData = await response.json();
+      } catch (e) {
+        errorData = { detail: `HTTP ${response.status}: ${response.statusText}` };
+      }
+      console.error('❌ Backend error response:', errorData);
+      throw new Error(errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
+    
+    return await response.json();
+  };
+
+  // Helper function to store session data after successful save
+  const storeSuccessSessionData = (autoTagSchemaDetails: any, resultId: string) => {
+    const completeSessionData = {
+      ...autoTagSchemaDetails,
+      config_id: `config_${resultId}`,
+      status: 'saved',
+      progress: 0
+    };
+    
+    sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+    setConfigSaved(true);
+  };
+
+  // Helper function to build credentials object
+  const buildCredentials = (schemaDetails: any) => {
+    return {
+      client_secret: schemaDetails.client_secret || '',
+      api_key: schemaDetails.client_id || '',
+      ims_org: schemaDetails.organization_id || '',
+      technical_account_id: schemaDetails.company_id || '',
+      ims: "ims-na1.adobelogin.com",
+      scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+      company_id: schemaDetails.company_id || ''
+    };
+  };
+
+  // Helper function to build XDR config object
+  const buildXdrConfig = (projectDetails: any) => {
+    return {
+      project_id: projectDetails.project_id || projectId,
+      created_date: new Date().toISOString(),
+      updated_date: new Date().toISOString(),
+      project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
+      project_domain: projectDetails.project_domain || project?.domain || '',
+      project_platform: projectDetails.project_platform || project?.platform || 'Web',
+      details: projectDetails.details || null,
+      goals: projectDetails.goals || [],
+      project_details: projectDetails.project_details || null
+    };
+  };
+
+  // Helper function to validate configuration data
+  const validateConfiguration = (configurations: any[]) => {
+    if (!configurations || configurations.length === 0) {
+      throw new Error('No configuration found for this project. Please save configuration first.');
+    }
+    return configurations[0];
   };
 
   // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     setIsSavingConfig(true);
     try {
-      // Use current form values instead of session storage
-      const currentClientId = clientId;
-      const currentClientSecret = clientSecret;
-      const currentScope = scope;
-      const currentToken = token;
-      const currentOrganizationId = organizationId;
-      const currentCompanyId = companyId;
-      
-      // Use current report suite values
-      const currentReportSuiteDev = reportSuiteName1;
-      const currentReportSuiteStaging = reportSuiteName2;
-      const currentReportSuiteProd = reportSuiteName3;
-      
       // Get project complete details from session storage
       const projectDetailsStr = sessionStorage.getItem('project_complete_details');
+      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
       
       // Create auto_tag_schema_details from current form data
-      const autoTagSchemaDetails = {
-        // Step 1 data (Adobe credentials) - use current form values
-        client_id: currentClientId,
-        client_secret: currentClientSecret,
-        scope: currentScope,
-        access_token: currentToken,
-        organization_id: currentOrganizationId,
-        company_id: currentCompanyId,
-        
-        // Step 2 data (Property configuration) - use current form values
-        property_name: propertyName,
-        property_id: `mock_property_${Date.now()}`,
-        domain: domain,
-        
-        // Report suites - use current form values
-        report_suite_dev: currentReportSuiteDev,
-        report_suite_staging: currentReportSuiteStaging,
-        report_suite_prod: currentReportSuiteProd,
-        
-        // Project metadata
-        project_id: projectId,
-        project_name: project?.name || `Project ${projectId}`,
-        created_at: new Date().toISOString()
-      };
-      
-      // Parse project details if available
-      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
+      const autoTagSchemaDetails = buildAutoTagSchemaDetails();
       
       // Prepare the payload
       const payload = {
@@ -497,35 +517,11 @@ export function AutoTagConfigureForm({
         body: JSON.stringify(payload),
       });
       
-      console.log('📥 Response status:', response.status);
-      console.log('📥 Response headers:', Object.fromEntries(response.headers.entries()));
-      
-      if (!response.ok) {
-        let errorData;
-        try {
-          errorData = await response.json();
-        } catch (e) {
-          errorData = { detail: `HTTP ${response.status}: ${response.statusText}` };
-        }
-        console.error('❌ Backend error response:', errorData);
-        throw new Error(errorData.detail || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
-      }
-      
-      const result = await response.json();
+      const result = await processApiResponse(response);
       console.log('✅ Configuration saved:', result);
       
-      // Set configSaved to true when we get a successful response (201)
-      setConfigSaved(true);
-      
-      // Also store the complete session data for future use
-      const completeSessionData = {
-        ...autoTagSchemaDetails,
-        config_id: `config_${result.id}`,
-        status: 'saved',
-        progress: 0
-      };
-      
-      sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+      // Store session data and update state
+      storeSuccessSessionData(autoTagSchemaDetails, result.id);
       
       toast({
         title: "Configuration Saved",
@@ -549,75 +545,39 @@ export function AutoTagConfigureForm({
   const handleProcessConfiguration = async () => {
     setIsProcessing(true);
     try {
-      // Step 1: Get the latest configuration for this project
+      // Step 1: Get and validate the latest configuration
       const result = await getAutotagByProject(projectId);
-      const configurations = result.configurations || [];
-
-      if (!configurations || configurations.length === 0) {
-        throw new Error('No configuration found for this project. Please save configuration first.');
-      }
-
-      // Get the latest configuration
-      const latestConfig = configurations[0];
+      const latestConfig = validateConfiguration(result.configurations || []);
       console.log('📋 Using configuration:', latestConfig);
 
-      // Step 2: Extract auto_tag_schema_details and auto_tag_project_details
+      // Step 2: Extract schema and project details
       const schemaDetails = latestConfig.auto_tag_schema_details || {};
       const projectDetails = latestConfig.auto_tag_project_details || {};
 
       console.log('🔧 Schema Details:', schemaDetails);
       console.log('📊 Project Details:', projectDetails);
 
-      // Step 3: Update config files with the extracted data
+      // Step 3: Build configuration objects using helper functions
+      const credentials = buildCredentials(schemaDetails);
+      const xdrConfig = buildXdrConfig(projectDetails);
+
+      // Step 4: Update config files with the extracted data
       const configUpdateResult = await updateConfigDirect({
-        credentials: {
-          client_secret: schemaDetails.client_secret || '',
-          api_key: schemaDetails.client_id || '',
-          ims_org: schemaDetails.organization_id || '',
-          technical_account_id: schemaDetails.company_id || '',
-          ims: "ims-na1.adobelogin.com",
-          scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-          company_id: schemaDetails.company_id || ''
-        },
-        xdr_config: {
-          project_id: projectDetails.project_id || projectId,
-          created_date: new Date().toISOString(),
-          updated_date: new Date().toISOString(),
-          project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-          project_domain: projectDetails.project_domain || project?.domain || '',
-          project_platform: projectDetails.project_platform || project?.platform || 'Web',
-          details: projectDetails.details || null,
-          goals: projectDetails.goals || [],
-          project_details: null
-        }
+        credentials,
+        xdr_config: { ...xdrConfig, project_details: null }
       });
 
       console.log('✅ Config files updated:', configUpdateResult);
 
-      // Step 4: Trigger dynamic implementation with autotag_integrated.py
+      // Step 5: Trigger dynamic implementation
       const dynamicResult = await triggerDynamicImplementation({
-        xdr_config: {
-          project_id: projectDetails.project_id || projectId,
-          created_date: new Date().toISOString(),
-          updated_date: new Date().toISOString(),
-          project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-          project_domain: projectDetails.project_domain || project?.domain || '',
-          project_platform: projectDetails.project_platform || project?.platform || 'Web',
-          details: projectDetails.details || null,
-          goals: projectDetails.goals || [],
-          project_details: projectDetails.project_details || null
-        },
-        credentials: {
-          client_secret: schemaDetails.client_secret || '',
-          api_key: schemaDetails.client_id || '',
-          ims_org: schemaDetails.organization_id || '',
-          technical_account_id: schemaDetails.company_id || '',
-          ims: "ims-na1.adobelogin.com",
-          scopes: schemaDetails.scope || "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-          company_id: schemaDetails.company_id || ''
-        },
+        xdr_config: xdrConfig,
+        credentials,
         config_structure: 'auto',
-        credentials_structure: 'auto'
+        credentials_structure: 'auto',
+        report_suite_dev: reportSuiteName1,
+        report_suite_staging: reportSuiteName2,
+        report_suite_prod: reportSuiteName3
       });
 
       console.log('🚀 Dynamic implementation triggered:', dynamicResult);
@@ -628,7 +588,7 @@ export function AutoTagConfigureForm({
         variant: "default",
       });
       
-      // redirect to process page with implementation id
+      // Redirect to process page with implementation id
       router.push(`/auto-tag/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
       
     } catch (error) {
@@ -917,7 +877,7 @@ export function AutoTagConfigureForm({
                       onClick={handleProcessConfiguration}
                       disabled={isProcessing}
                     >
-                      {isProcessing ? "Processing..." : "Implement Auto-Tag"}
+                      {isProcessing ? "Processing..." : "Implement Deploy"}
                       <Settings className="w-4 h-4 ml-2" />
                     </Button>
                   )}

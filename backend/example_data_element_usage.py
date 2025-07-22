@@ -19,7 +19,7 @@ from typing import List, Dict, Any
 # Configuration
 host = os.getenv('API_HOST', 'localhost')
 port = os.getenv('API_PORT', '8000')
-BASE_URL = f"http://{host}:{port}/api/adobe"
+BASE_URL = "http://%s:%s/api/adobe" % (host, port)
 PROPERTY_ID = "PR36f1d508309b43f685c1b71cea5a22eb"  # From your cURL
 AUTOTAG_CONFIG_ID = 1  # Replace with your actual autotag config ID
 
@@ -39,13 +39,13 @@ class AdobeDataElementAPIClient:
     
     def get_data_element_templates(self) -> Dict[str, Any]:
         """Get all available data element templates"""
-        response = self.session.get(f"{self.base_url}/data-elements/templates")
+        response = self.session.get("%s/data-elements/templates" % self.base_url)
         response.raise_for_status()
         return response.json()
     
     def get_templates_by_category(self, category: str) -> Dict[str, Any]:
         """Get templates by category (datalayer, page_info, analytics)"""
-        response = self.session.get(f"{self.base_url}/data-elements/templates/category/{category}")
+        response = self.session.get("%s/data-elements/templates/category/%s" % (self.base_url, category))
         response.raise_for_status()
         return response.json()
     
@@ -57,7 +57,7 @@ class AdobeDataElementAPIClient:
     ) -> Dict[str, Any]:
         """Create a single data element using autotag configuration"""
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements",
+            "%s/properties/%s/data-elements" % (self.base_url, property_id),
             params={"autotag_config_id": autotag_config_id},
             json=data_element
         )
@@ -71,7 +71,7 @@ class AdobeDataElementAPIClient:
     ) -> Dict[str, Any]:
         """Create a single data element using dynamic credentials"""
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements/dynamic",
+            "%s/properties/%s/data-elements/dynamic" % (self.base_url, property_id),
             json=data_element
         )
         response.raise_for_status()
@@ -89,7 +89,7 @@ class AdobeDataElementAPIClient:
             "autotag_config_id": autotag_config_id
         }
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements/batch",
+            "%s/properties/%s/data-elements/batch" % (self.base_url, property_id),
             json=payload
         )
         response.raise_for_status()
@@ -111,7 +111,7 @@ class AdobeDataElementAPIClient:
             "data_elements": data_elements
         }
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements/batch-dynamic",
+            "%s/properties/%s/data-elements/batch-dynamic" % (self.base_url, property_id),
             json=payload
         )
         response.raise_for_status()
@@ -125,7 +125,7 @@ class AdobeDataElementAPIClient:
     ) -> Dict[str, Any]:
         """Create data element using Adobe API format (matching your cURL)"""
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements/adobe-format",
+            "%s/properties/%s/data-elements/adobe-format" % (self.base_url, property_id),
             params={"autotag_config_id": autotag_config_id},
             json=adobe_format_payload
         )
@@ -152,7 +152,7 @@ class AdobeDataElementAPIClient:
             params["custom_settings"] = custom_settings
             
         response = self.session.post(
-            f"{self.base_url}/properties/{property_id}/data-elements/from-template/{template_key}",
+            "%s/properties/%s/data-elements/from-template/%s" % (self.base_url, property_id, template_key),
             params=params
         )
         response.raise_for_status()
@@ -168,21 +168,21 @@ def example_1_explore_templates():
     
     # Get all templates
     templates = client.get_data_element_templates()
-    print(f"📋 Available Templates: {templates['total_count']}")
-    print(f"📁 Categories: {list(templates['categories'].keys())}")
-    print(f"🔧 Extension Types: {templates['extension_types']}")
+    print("📋 Available Templates: %s" % templates['total_count'])
+    print("📁 Categories: %s" % list(templates['categories'].keys()))
+    print("🔧 Extension Types: %s" % templates['extension_types'])
     
     # Get datalayer templates
     datalayer_templates = client.get_templates_by_category("datalayer")
-    print(f"\n🔍 Data Layer Templates: {datalayer_templates['count']}")
+    print("\n🔍 Data Layer Templates: %s" % datalayer_templates['count'])
     for key, template in datalayer_templates['templates'].items():
-        print(f"  - {key}: {template['name']}")
+        print("  - %s: %s" % (key, template['name']))
     
     # Get page_info templates
     page_info_templates = client.get_templates_by_category("page_info")
-    print(f"\n📄 Page Info Templates: {page_info_templates['count']}")
+    print("\n📄 Page Info Templates: %s" % page_info_templates['count'])
     for key, template in page_info_templates['templates'].items():
-        print(f"  - {key}: {template['name']}")
+        print("  - %s: %s" % (key, template['name']))
 
 def example_2_single_data_element_autotag():
     """Example 2: Create single data element using autotag configuration"""
@@ -348,19 +348,19 @@ def example_5_bulk_creation():
             data_elements, 
             AUTOTAG_CONFIG_ID
         )
-        print(f"📊 Bulk Creation Results:")
+        print("📊 Bulk Creation Results:")
         print(f"   - Total Requested: {result['total_requested']}")
         print(f"   - Successful: {result['successful']}")
         print(f"   - Failed: {result['failed']}")
         print(f"   - Success Rate: {(result['successful']/result['total_requested']*100):.1f}%")
         
-        print(f"\n✅ Successfully Created:")
+        print("\n✅ Successfully Created:")
         for r in result['results']:
             if r['success']:
                 print(f"   - {r['data_element_name']} ({r['data_element_id']})")
         
         if result['failed'] > 0:
-            print(f"\n❌ Failed:")
+            print("\n❌ Failed:")
             for r in result['results']:
                 if not r['success']:
                     print(f"   - {r['data_element_name']}: {r['error_message']}")
@@ -423,11 +423,6 @@ def main():
     # Run examples
     try:
         example_1_explore_templates()
-        # example_2_single_data_element_autotag()
-        # example_3_single_data_element_dynamic()
-        # example_4_adobe_format()
-        # example_5_bulk_creation()
-        # example_6_template_based_creation()
         
         print("\n" + "=" * 60)
         print("🎉 Examples completed!")

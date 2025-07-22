@@ -8,14 +8,19 @@ export interface ValidationRequest {
 }
 
 export interface ValidationResponse {
-  status: string;
-  message: string;
-  total_pages: number;
-  scanned_pages: number;
-  failed_pages: number;
-  passed_pages: number;
-  execution_time: string;
-  results_files: string[];
+  events: any[];
+  project_title: string;
+  project_domain_url?: string;
+  validation_summary: {
+    status: string;
+    message: string;
+    total_pages: number;
+    scanned_pages: number;
+    failed_pages: number;
+    passed_pages: number;
+    execution_time: string;
+    results_files: string[];
+  };
 }
 
 export interface ValidationResults {

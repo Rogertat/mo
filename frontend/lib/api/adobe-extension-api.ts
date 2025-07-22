@@ -88,8 +88,8 @@ export async function createAnalyticsExtension(propertyId: string, reportSuites:
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {
@@ -144,8 +144,8 @@ export async function createAnalyticsPluginsExtension(propertyId: string): Promi
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {
@@ -153,7 +153,7 @@ export async function createAnalyticsPluginsExtension(propertyId: string): Promi
         attributes: {
           delegate_descriptor_id: "common-analytics-plugins::extensionConfiguration::config",
           revision: false,
-          settings: "{\"ns\":{\"id\":\"ns\",\"obj\":\"window\",\"desc\":\"The Numbers Suite is a series of plugins that allow for...\<ol\>\<li\>zeroPad - a number of zeroes to the beginning of a number\</li\>\<li\>randomNumber - generate a random number with a specific number of digits\</li\>\<li\>twoDecimals - round a number to the closest hundreth (for currency)\</li\>\</ol\>\<p\>This plugin suite is depricated.\</p\>\",\"name\":\"Numbers Suite\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html\",\"version\":\"1.0\",\"depricated\":true},\"pt\":{\"id\":\"pt\",\"obj\":\"tracker\",\"desc\":\"Executes a function on a list of Adobe Analytics variables.\",\"name\":\"pt\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html\",\"version\":\"3.0\",\"depricated\":false}}"
+          settings: "{\"ns\":{\"id\":\"ns\",\"obj\":\"window\",\"desc\":\"The Numbers Suite is a series of plugins that allow for...<ol><li>zeroPad - a number of zeroes to the beginning of a number</li><li>randomNumber - generate a random number with a specific number of digits</li><li>twoDecimals - round a number to the closest hundreth (for currency)</li></ol><p>This plugin suite is depricated.</p>\",\"name\":\"Numbers Suite\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/numberssuite.html\",\"version\":\"1.0\",\"depricated\":true},\"pt\":{\"id\":\"pt\",\"obj\":\"tracker\",\"desc\":\"Executes a function on a list of Adobe Analytics variables.\",\"name\":\"pt\",\"display\":true,\"doclink\":\"//docs.adobe.com/content/help/en/analytics/implementation/vars/plugins/pt-plugin.html\",\"version\":\"3.0\",\"depricated\":false}}"
         },
         relationships: {
           extension_package: {
@@ -182,8 +182,8 @@ export async function createClientDataLayerExtension(propertyId: string): Promis
       'Accept': 'application/vnd.api+json;revision=1',
       'Content-Type': 'application/vnd.api+json',
       'Authorization': `Bearer ${sessionStorage.getItem('autotag_bearer_token')}`,
-      'X-Api-Key': sessionStorage.getItem('autotag_client_id') || '',
-      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') || ''
+      'X-Api-Key': sessionStorage.getItem('autotag_client_id') ?? '',
+      'X-Gw-Ims-Org-Id': sessionStorage.getItem('autotag_org_id') ?? ''
     },
     body: JSON.stringify({
       data: {
@@ -436,7 +436,7 @@ export async function startBackgroundExtensionCreation(
     organization_id: requestData.organization_id,
     company_id: requestData.company_id,
     report_suites: `${requestData.report_suite_dev}, ${requestData.report_suite_staging}, ${requestData.report_suite_prod}`,
-    autotag_id: requestData.autotag_id || 'Not provided'
+    autotag_id: requestData.autotag_id ?? 'Not provided'
   });
 
   try {
@@ -584,7 +584,7 @@ export async function pollExtensionProgress(
         // Check if failed
         if (progress.status === 'failed') {
           console.error("❌ Extension creation failed:", progress.error_message);
-          reject(new Error(progress.error_message || 'Extension creation failed'));
+          reject(new Error(progress.error_message ?? 'Extension creation failed'));
           return;
         }
         
@@ -600,7 +600,7 @@ export async function pollExtensionProgress(
         
       } catch (error) {
         console.error("💥 Error during progress polling:", error);
-        reject(error);
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
     };
     
@@ -634,7 +634,7 @@ export async function createExtensionsWithProgress(
     
   } catch (error) {
     console.error("💥 Extension workflow failed:", error);
-    throw error;
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 
@@ -647,9 +647,9 @@ export function getStoredExtensionIds(): {
   datalayer_extension_id?: string;
 } {
   return {
-    analytics_extension_id: sessionStorage.getItem('analytics_extension_id') || undefined,
-    plugins_extension_id: sessionStorage.getItem('plugins_extension_id') || undefined,
-    datalayer_extension_id: sessionStorage.getItem('datalayer_extension_id') || undefined
+    analytics_extension_id: sessionStorage.getItem('analytics_extension_id') ?? undefined,
+    plugins_extension_id: sessionStorage.getItem('plugins_extension_id') ?? undefined,
+    datalayer_extension_id: sessionStorage.getItem('datalayer_extension_id') ?? undefined
   };
 }
 

@@ -1,11 +1,16 @@
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
 from typing import Optional, List, Dict
-from datetime import datetime
+from datetime import datetime, timezone
 import pytz
 import warnings
 
 # Suppress bcrypt warnings
 warnings.filterwarnings("ignore", message="error reading bcrypt version")
+
+# Helper function for timezone-aware datetime
+def utc_now():
+    """Return current UTC time with timezone awareness"""
+    return datetime.now(timezone.utc)
 
 # User model
 class UserDB(SQLModel, table=True):
@@ -16,7 +21,7 @@ class UserDB(SQLModel, table=True):
     email: str = Field(max_length=255, unique=True, index=True)
     role: str = Field(max_length=50)
     hashed_password: str = Field(max_length=255)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     def __str__(self):
         return self.name or f"User {self.id}"
@@ -54,7 +59,7 @@ class ProjectDB(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     title: Optional[str] = Field(default=None, max_length=255)
     owner: Optional[str] = Field(default="Ganesh", max_length=100)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     xdr_status: int = Field(default=50)
     tagxpert_status: int = Field(default=50)
     project_type: Optional[str] = Field(default=None, max_length=50)
@@ -282,7 +287,7 @@ class MapGoalKpiDB(SQLModel, table=True):
     goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     goal: "GoalDB" = Relationship(back_populates="goal_kpi_mappings")
@@ -296,7 +301,7 @@ class MapGoalKpiCategoryDB(SQLModel, table=True):
     goal_id_bigint: int = Field(foreign_key="goals.id", index=True)
     kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     goal: "GoalDB" = Relationship(back_populates="goal_kpi_category_mappings")
@@ -311,7 +316,7 @@ class MapKpiCategoryKpiDB(SQLModel, table=True):
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
     kpi_goal_id: int = Field(foreign_key="goals.id")
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     kpi_category: "KpiCategoryDB" = Relationship(back_populates="kpi_category_kpi_mappings")
@@ -326,7 +331,7 @@ class MapKpiMetricDB(SQLModel, table=True):
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
     metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     kpi: "KpiDB" = Relationship(back_populates="kpi_metric_mappings")
@@ -340,7 +345,7 @@ class MapKpiDimensionDB(SQLModel, table=True):
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
     dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     kpi: "KpiDB" = Relationship(back_populates="kpi_dimension_mappings")
@@ -354,7 +359,7 @@ class MapMetricEventDB(SQLModel, table=True):
     metric_id_bigint: int = Field(foreign_key="metrics.id", index=True)
     event_id_bigint: int = Field(foreign_key="events.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     metric: "MetricDB" = Relationship(back_populates="metric_event_mappings")
@@ -368,7 +373,7 @@ class MapDimensionEvarDB(SQLModel, table=True):
     dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
     evar_id_bigint: int = Field(foreign_key="evars.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     dimension: "DimensionDB" = Relationship(back_populates="dimension_evar_mappings")
@@ -382,7 +387,7 @@ class MapDimensionPropertyDB(SQLModel, table=True):
     dimension_id_bigint: int = Field(foreign_key="dimensions.id", index=True)
     property_id_bigint: int = Field(foreign_key="properties.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     dimension: "DimensionDB" = Relationship(back_populates="dimension_property_mappings")
@@ -397,8 +402,8 @@ class MapGoalKpiCategoryKpiDB(SQLModel, table=True):
     kpi_category_id_bigint: int = Field(foreign_key="kpi_categories.id", index=True)
     kpi_id_bigint: int = Field(foreign_key="kpis.id", index=True)
     is_active: bool = Field(default=True)
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    updated_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
+    updated_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     goal: "GoalDB" = Relationship(back_populates="goal_kpi_category_kpi_mappings")
@@ -473,8 +478,8 @@ class KpiStructuredDetailsDB(SQLModel, table=True):
     property_id: Optional[int] = Field(default=None, foreign_key="properties.id")
     property_name: Optional[str] = Field(default=None, max_length=255)
     
-    created_date: datetime = Field(default_factory=datetime.utcnow)
-    updated_date: datetime = Field(default_factory=datetime.utcnow)
+    created_date: datetime = Field(default_factory=utc_now)
+    updated_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
     kpi: "KpiDB" = Relationship(back_populates="kpi_structured_details")
@@ -502,7 +507,7 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
         default=None, 
         sa_column=Column(JSON)
     )
-    created_date: Optional[datetime] = Field(default_factory=datetime.utcnow)
+    created_date: Optional[datetime] = Field(default_factory=utc_now)
     updated_date: Optional[datetime] = Field(default=None) 
     is_active: bool = Field(default=True)
     project: Optional["ProjectDB"] = Relationship(back_populates="complete_details")
@@ -587,8 +592,8 @@ class AutotagDB(SQLModel, table=True):
     implementation_completed_at: Optional[datetime] = Field(default=None)
     script_extracted: bool = Field(default=False)
     
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
 
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configs")
@@ -634,8 +639,8 @@ class AutotagConfigureDB(SQLModel, table=True):
     script_data: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     completion_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
 
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="autotag_configures")

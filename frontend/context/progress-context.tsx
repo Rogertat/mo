@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useState, type ReactNode, useCallback } from "react"
+import { createContext, useContext, useState, type ReactNode, useCallback, useMemo } from "react"
 
 type MainStepKey = "xdr" | "auto-tag" | "xrapper" | null
 type SubStepKey = "define-goals" | "preview" | "configure" | "paste-code" | "run-xrapper" | null
@@ -14,7 +14,11 @@ interface ProgressContextType {
 
 const ProgressContext = createContext<ProgressContextType | undefined>(undefined)
 
-export function ProgressProvider({ children }: { children: ReactNode }) {
+interface ProgressProviderProps {
+  readonly children: ReactNode;
+}
+
+export function ProgressProvider({ children }: ProgressProviderProps) {
   const [currentMainStep, setCurrentMainStep] = useState<MainStepKey>(null)
   const [currentSubStep, setCurrentSubStep] = useState<SubStepKey>(null)
 
@@ -26,15 +30,18 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
     setCurrentSubStep(subStep)
   }, [])
 
+  const value = useMemo(
+    () => ({
+      currentMainStep,
+      currentSubStep,
+      setCurrentMainStep: setMainStep,
+      setCurrentSubStep: setSubStep,
+    }),
+    [currentMainStep, currentSubStep, setMainStep, setSubStep]
+  )
+
   return (
-    <ProgressContext.Provider
-      value={{ 
-        currentMainStep, 
-        currentSubStep, 
-        setCurrentMainStep: setMainStep, 
-        setCurrentSubStep: setSubStep 
-      }}
-    >
+    <ProgressContext.Provider value={value}>
       {children}
     </ProgressContext.Provider>
   )

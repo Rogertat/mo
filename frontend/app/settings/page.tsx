@@ -33,7 +33,10 @@ const allFeatures: UserFeature[] = [
 
 export default function SettingsPage() {
   const [users, setUsers] = useState<User[]>([])
-  const [addUserState, addUserAction, isAddingUser] = useActionState(addUser, null)
+  const [addUserState, addUserAction, isAddingUser] = useActionState(
+    async (_state: any, userData: any) => addUser(userData),
+    null
+  )
 
   const [newUserName, setNewUserName] = useState("")
   const [newUserEmail, setNewUserEmail] = useState("")

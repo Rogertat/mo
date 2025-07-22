@@ -18,7 +18,17 @@ from auth import create_user, authenticate_user, get_users, get_password_hash, v
 import json
 import os
 import traceback
+import logging
 
+logger = logging.getLogger(__name__)
+
+# Constants to eliminate duplication
+DATE_FORMAT = '%B %d, %Y'
+PROJECT_NOT_FOUND = "Project not found"
+EVENT_NOT_FOUND = "Event not found"
+GOAL_NOT_FOUND = "Goal not found"
+KPI_CATEGORY_NOT_FOUND = "KPI category not found"
+KPI_NOT_FOUND = "KPI not found"
 
 router = APIRouter()
 
@@ -136,9 +146,9 @@ SAMPLE_ENTITY_DATA = {
     ]
 }
 
-# Updated init sample data helper with SQLModel syntax
-def init_sample_data(db: Session):
-    # Check if projects already exist
+# Helper functions to reduce cognitive complexity
+def init_projects(db: Session):
+    """Initialize sample projects"""
     statement = select(ProjectDB)
     projects_exist = db.exec(statement).first()
     
@@ -203,8 +213,10 @@ def init_sample_data(db: Session):
         for project in sample_projects:
             db.add(project)
         db.commit()
-        
-    statement = select(Industry)  # Use Industry, not IndustryDB
+
+def init_industries(db: Session):
+    """Initialize sample industries"""
+    statement = select(Industry)
     industries_exist = db.exec(statement).first()
     if not industries_exist:
         sample_industries = [
@@ -218,84 +230,22 @@ def init_sample_data(db: Session):
         ]
         
         for industry_name in sample_industries:
-            industry = Industry(name=industry_name, is_active=True)  # Use Industry
+            industry = Industry(name=industry_name, is_active=True)
             db.add(industry)
         db.commit()
-    
-    # Initialize sample data for new entity tables using SQLModel syntax
-    # Goals
-    statement = select(GoalDB)
-    goals_exist = db.exec(statement).first()
-    if not goals_exist:
-        goals = [GoalDB(name=goal) for goal in SAMPLE_ENTITY_DATA["goals"]]
-        for goal in goals:
-            db.add(goal)
+
+def init_entity_table(db: Session, model_class, data_key: str):
+    """Generic helper to initialize entity tables"""
+    statement = select(model_class)
+    entities_exist = db.exec(statement).first()
+    if not entities_exist:
+        entities = [model_class(name=item) for item in SAMPLE_ENTITY_DATA[data_key]]
+        for entity in entities:
+            db.add(entity)
         db.commit()
-    
-    # KPI Categories
-    statement = select(KpiCategoryDB)
-    categories_exist = db.exec(statement).first()
-    if not categories_exist:
-        categories = [KpiCategoryDB(name=cat) for cat in SAMPLE_ENTITY_DATA["kpi_categories"]]
-        for category in categories:
-            db.add(category)
-        db.commit()
-    
-    # KPIs
-    statement = select(KpiDB)
-    kpis_exist = db.exec(statement).first()
-    if not kpis_exist:
-        kpis = [KpiDB(name=kpi) for kpi in SAMPLE_ENTITY_DATA["kpis"]]
-        for kpi in kpis:
-            db.add(kpi)
-        db.commit()
-    
-    # Types
-    statement = select(TypeDB)
-    types_exist = db.exec(statement).first()
-    if not types_exist:
-        types = [TypeDB(name=t) for t in SAMPLE_ENTITY_DATA["type"]]
-        for type_item in types:
-            db.add(type_item)
-        db.commit()
-    
-    # Metrics
-    statement = select(MetricDB)
-    metrics_exist = db.exec(statement).first()
-    if not metrics_exist:
-        metrics = [MetricDB(name=metric) for metric in SAMPLE_ENTITY_DATA["metrics"]]
-        for metric in metrics:
-            db.add(metric)
-        db.commit()
-    
-    # Dimensions
-    statement = select(DimensionDB)
-    dimensions_exist = db.exec(statement).first()
-    if not dimensions_exist:
-        dimensions = [DimensionDB(name=dim) for dim in SAMPLE_ENTITY_DATA["dimension"]]
-        for dimension in dimensions:
-            db.add(dimension)
-        db.commit()
-    
-    # eVars
-    statement = select(EvarDB)
-    evars_exist = db.exec(statement).first()
-    if not evars_exist:
-        evars = [EvarDB(name=evar) for evar in SAMPLE_ENTITY_DATA["eVar"]]
-        for evar in evars:
-            db.add(evar)
-        db.commit()
-    
-    # Properties
-    statement = select(PropertyDB)
-    properties_exist = db.exec(statement).first()
-    if not properties_exist:
-        properties = [PropertyDB(name=prop) for prop in SAMPLE_ENTITY_DATA["property"]]
-        for property_item in properties:
-            db.add(property_item)
-        db.commit()
-    
-    # Create a sample admin user if no users exist
+
+def init_admin_user(db: Session):
+    """Initialize admin user if no users exist"""
     statement = select(UserDB)
     users_exist = db.exec(statement).first()
     if not users_exist:
@@ -308,6 +258,28 @@ def init_sample_data(db: Session):
         db.add(admin_user)
         db.commit()
 
+# Refactored init_sample_data function with reduced complexity
+def init_sample_data(db: Session):
+    """Initialize all sample data - refactored to reduce complexity"""
+    # Initialize projects
+    init_projects(db)
+    
+    # Initialize industries
+    init_industries(db)
+    
+    # Initialize entity tables using helper function
+    init_entity_table(db, GoalDB, "goals")
+    init_entity_table(db, KpiCategoryDB, "kpi_categories")
+    init_entity_table(db, KpiDB, "kpis")
+    init_entity_table(db, TypeDB, "type")
+    init_entity_table(db, MetricDB, "metrics")
+    init_entity_table(db, DimensionDB, "dimension")
+    init_entity_table(db, EvarDB, "eVar")
+    init_entity_table(db, PropertyDB, "property")
+    
+    # Initialize admin user
+    init_admin_user(db)
+
 # Metadata endpoints
 @router.get("/api/industries", response_model=Dict, tags=["Metadata"])
 def get_industries(
@@ -319,10 +291,6 @@ def get_industries(
     """Get all industries from database with optional filtering"""
     statement = select(Industry)
     statement = statement.offset(skip).limit(limit).order_by(Industry.name)
-    
-    # Get total count first
-    total_industries = db.exec(statement).all()
-    total_count = len(total_industries)
     
     # Apply pagination and ordering
     statement = statement.offset(skip).limit(limit).order_by(Industry.name)
@@ -383,7 +351,7 @@ def delete_industry(industry_id: int, db: Session = Depends(get_db)):
     """Delete an industry by ID from database"""
     try:
         # Find the industry
-        industry_to_delete = db.get(IndustryDB, industry_id)
+        industry_to_delete = db.get(Industry, industry_id)
         
         if industry_to_delete is None:
             raise HTTPException(status_code=404, detail="Industry not found")
@@ -490,7 +458,74 @@ def delete_analytics_tool(analytics_tool_id: int):
     
     return {"message": "Analytics tool deleted successfully"}
 
-# Project Management endpoints
+# Helper function to build project query with filters
+def build_project_query(
+    owner: Optional[str] = None,
+    project_type: Optional[str] = None,
+    industry: Optional[str] = None,
+    platform: Optional[str] = None,
+    environment: Optional[str] = None,
+    analytics_tool: Optional[str] = None,
+    is_active: Optional[bool] = True
+):
+    """Build project query with optional filters"""
+    statement = select(ProjectDB)
+    
+    # Apply filters
+    if owner:
+        statement = statement.where(ProjectDB.owner == owner)
+    if project_type:
+        statement = statement.where(ProjectDB.project_type == project_type)
+    if industry:
+        statement = statement.where(ProjectDB.project_industry == industry)
+    if platform:
+        statement = statement.where(ProjectDB.project_platform == platform)
+    if environment:
+        statement = statement.where(ProjectDB.project_environment == environment)
+    if analytics_tool:
+        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
+    if is_active is not None:
+        statement = statement.where(ProjectDB.is_active == is_active)
+
+    # Sort by creation date descending
+    return statement.order_by(desc(ProjectDB.created_date))
+
+def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
+    """Get industry lookup dictionary for projects"""
+    industry_lookup = {}
+    if projects:
+        industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
+        if industry_ids:
+            industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
+            industries = db.exec(industry_statement).all()
+            industry_lookup = {ind.id: ind.name for ind in industries}
+    return industry_lookup
+
+def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None) -> Dict:
+    """Format project as dictionary for API response"""
+    logger.debug(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
+    
+    return {
+        'id': project.id,
+        'title': project.title,
+        'owner': project.owner,
+        'created_date': project.created_date.strftime(DATE_FORMAT),
+        'xdr_status': project.xdr_status,
+        'tagxpert_status': project.tagxpert_status,
+        'project_type': project.project_type,
+        'project_name': project.project_name,
+        'project_description': project.project_description,
+        'project_industry': project.project_industry,
+        'project_platform': project.project_platform,
+        'project_domain_url': project.project_domain_url,
+        'project_environment': project.project_environment,
+        'project_analytics_tool': project.project_analytics_tool,
+        "has_details": False,  # Simplified - avoid relationship loading
+        "project_industry_id": project.project_industry_id,
+        "industry_name": industry_name,
+    }
+
+# Refactored get_projects function with reduced complexity
 @router.get("/api/projects", response_model=Dict, tags=["Projects"])
 def get_projects(
     owner: Optional[str] = None,
@@ -502,41 +537,20 @@ def get_projects(
     is_active: Optional[bool] = True,
     db: Session = Depends(get_db)
 ):
-    """Get all projects or filter by query parameters"""
+    """Get all projects or filter by query parameters - refactored to reduce complexity"""
     try:
-        statement = select(ProjectDB)
-        
-        # Apply filters
-        if owner:
-            statement = statement.where(ProjectDB.owner == owner)
-        if project_type:
-            statement = statement.where(ProjectDB.project_type == project_type)
-        if industry:
-            statement = statement.where(ProjectDB.project_industry == industry)
-        if platform:
-            statement = statement.where(ProjectDB.project_platform == platform)
-        if environment:
-            statement = statement.where(ProjectDB.project_environment == environment)
-        if analytics_tool:
-            statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
-        if is_active is not None:
-            statement = statement.where(ProjectDB.is_active == is_active)
-
-        # Sort by creation date descending
-        statement = statement.order_by(desc(ProjectDB.created_date))
+        # Build query with filters
+        statement = build_project_query(
+            owner, project_type, industry, platform, 
+            environment, analytics_tool, is_active
+        )
         
         projects = db.exec(statement).all()
         
         # Get industry lookup once to optimize queries
-        industry_lookup = {}
-        if projects:
-            industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
-            if industry_ids:
-                industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
-                industries = db.exec(industry_statement).all()
-                industry_lookup = {ind.id: ind.name for ind in industries}
+        industry_lookup = get_industry_lookup(db, projects)
         
-        # Convert datetime to string format for response
+        # Convert projects to response format
         result = []
         for project in projects:
             # Safely get industry name without triggering relationship loading
@@ -544,27 +558,7 @@ def get_projects(
             if project.project_industry_id and project.project_industry_id in industry_lookup:
                 industry_name = industry_lookup[project.project_industry_id]
             
-            print(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
-                
-            project_dict = {
-                'id': project.id,
-                'title': project.title,
-                'owner': project.owner,
-                'created_date': project.created_date.strftime('%B %d, %Y'),
-                'xdr_status': project.xdr_status,
-                'tagxpert_status': project.tagxpert_status,
-                'project_type': project.project_type,
-                'project_name': project.project_name,
-                'project_description': project.project_description,
-                'project_industry': project.project_industry,
-                'project_platform': project.project_platform,
-                'project_domain_url': project.project_domain_url,
-                'project_environment': project.project_environment,
-                'project_analytics_tool': project.project_analytics_tool,
-                "has_details": False,  # Simplified - avoid relationship loading
-                "project_industry_id": project.project_industry_id,
-                "industry_name": industry_name,
-            }
+            project_dict = format_project_dict(project, industry_name)
             result.append(project_dict)
         
         return {
@@ -573,7 +567,7 @@ def get_projects(
         }
         
     except Exception as e:
-        print(f"Error in get_projects: {str(e)}")
+        logger.error(f"Error in get_projects: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
@@ -581,13 +575,13 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
     """Get a specific project by ID"""
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
     return {
         'id': project.id,
         'title': project.title,
         'owner': project.owner,
-        'created_date': project.created_date.strftime('%B %d, %Y'),
+        'created_date': project.created_date.strftime(DATE_FORMAT),
         'xdr_status': project.xdr_status,
         'tagxpert_status': project.tagxpert_status,
         'project_type': project.project_type,
@@ -628,7 +622,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'id': db_project.id,
         'title': db_project.title,
         'owner': db_project.owner,
-        'created_date': db_project.created_date.strftime('%B %d, %Y'),
+        'created_date': db_project.created_date.strftime(DATE_FORMAT),
         'xdr_status': db_project.xdr_status,
         'tagxpert_status': db_project.tagxpert_status,
         'project_type': db_project.project_type,
@@ -643,40 +637,38 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         "industry_name": db_project.industry.name if db_project.industry else None
     }
 
+def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
+    """Update project fields based on provided data"""
+    field_mappings = [
+        ('title', 'title'),
+        ('owner', 'owner'),
+        ('xdr_status', 'xdr_status'),
+        ('tagxpert_status', 'tagxpert_status'),
+        ('project_type', 'project_type'),
+        ('project_name', 'project_name'),
+        ('project_description', 'project_description'),
+        ('project_industry', 'project_industry'),
+        ('project_platform', 'project_platform'),
+        ('project_domain_url', 'project_domain_url'),
+        ('project_environment', 'project_environment'),
+        ('project_analytics_tool', 'project_analytics_tool'),
+        ('is_active', 'is_active'),
+    ]
+    
+    for update_field, db_field in field_mappings:
+        update_value = getattr(project_update, update_field)
+        if update_value is not None:
+            setattr(db_project, db_field, update_value)
+
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
     """Update an existing project"""
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
-    # Update fields if provided
-    if project_update.title is not None:
-        db_project.title = project_update.title
-    if project_update.owner is not None:
-        db_project.owner = project_update.owner
-    if project_update.xdr_status is not None:
-        db_project.xdr_status = project_update.xdr_status
-    if project_update.tagxpert_status is not None:
-        db_project.tagxpert_status = project_update.tagxpert_status
-    if project_update.project_type is not None:
-        db_project.project_type = project_update.project_type
-    if project_update.project_name is not None:
-        db_project.project_name = project_update.project_name
-    if project_update.project_description is not None:
-        db_project.project_description = project_update.project_description
-    if project_update.project_industry is not None:
-        db_project.project_industry = project_update.project_industry
-    if project_update.project_platform is not None:
-        db_project.project_platform = project_update.project_platform
-    if project_update.project_domain_url is not None:
-        db_project.project_domain_url = project_update.project_domain_url
-    if project_update.project_environment is not None:
-        db_project.project_environment = project_update.project_environment
-    if project_update.project_analytics_tool is not None:
-        db_project.project_analytics_tool = project_update.project_analytics_tool
-    if project_update.is_active is not None:
-        db_project.is_active = project_update.is_active
+    # Update fields using helper function
+    update_project_fields(db_project, project_update)
     
     db.add(db_project)
     db.commit()
@@ -686,7 +678,7 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         'id': db_project.id,
         'title': db_project.title,
         'owner': db_project.owner,
-        'created_date': db_project.created_date.strftime('%B %d, %Y'),
+        'created_date': db_project.created_date.strftime(DATE_FORMAT),
         'xdr_status': db_project.xdr_status,
         'tagxpert_status': db_project.tagxpert_status,
         'project_type': db_project.project_type,
@@ -706,7 +698,7 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
 
         # Step 2: Delete dependent KPI structured details (optional)
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
@@ -721,7 +713,7 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
         raise
     except Exception as e:
         db.rollback()
-        print(f"Error updating project {project_id}: {str(e)}")
+        logger.error(f"Error updating project {project_id}: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error while deleting project: {str(e)}"
@@ -732,24 +724,24 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
     """Update project status and stage based on completion milestones"""
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
     try:
         # Update XDR status when goals are saved
         if "xdr_status" in status_update:
             db_project.xdr_status = status_update["xdr_status"]
-            print(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
+            logger.info(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
         
         # Update Auto-Tag status when Auto-Tag button is clicked
         if "tagxpert_status" in status_update:
             db_project.tagxpert_status = status_update["tagxpert_status"]
-            print(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
+            logger.info(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
         
         db.add(db_project)
         db.commit()
         db.refresh(db_project)
         
-        print(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
+        logger.info(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
         
         return {
             'id': db_project.id,
@@ -760,7 +752,7 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
         }
     except Exception as e:
         db.rollback()
-        print(f"Error updating project status: {str(e)}")
+        logger.error(f"Error updating project status: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
@@ -795,63 +787,9 @@ def list_users(
     """List all registered users with optional filtering by role."""
     return get_users(db, skip, limit, role)
 
-# Event Management endpoints
-@router.get("/api/events", response_model=Dict, tags=["Events"])
-def get_events(
-    is_active: Optional[bool] = None,
-    skip: int = 0,
-    limit: int = 100,
-    db: Session = Depends(get_db)
-):
-    """Get all events with optional filtering"""
-    statement = select(EventDB)
-    
-    if is_active is not None:
-        statement = statement.where(EventDB.is_active == is_active)
-    
-    # Get total count first
-    total_events = db.exec(statement).all()
-    total_count = len(total_events)
-    
-    # Apply pagination
-    statement = statement.offset(skip).limit(limit)
-    events = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [{
-            "id": event.id, 
-            "name": event.name, 
-            "is_active": event.is_active,
-            "Context": event.Context,
-            "Adobe_Analytics_Name": event.Adobe_Analytics_Name,
-            "Status": event.Status,
-            "Platforms": event.Platforms,
-            "Description": event.Description,
-            "WhereWhenToSet": event.WhereWhenToSet,
-            "SetExample": event.SetExample,
-            "KeyNotes": event.KeyNotes,
-            "Type": event.Type,
-            "visibility": event.visibility,
-            "tech_spec_trigger": event.tech_spec_trigger,
-            "tech_spec_metric": event.tech_spec_metric,
-            "tech_spec_dimension": event.tech_spec_dimension,
-            "datalayer_trigger": event.datalayer_trigger,
-            "datalayer_event_name": event.datalayer_event_name,
-            "datalayer_path": event.datalayer_path,
-            "unique_event_recording": event.unique_event_recording,
-            "event_scope": event.event_scope,
-            "event_trigger_type": event.event_trigger_type
-        } for event in events]
-    }
-
-@router.get("/api/events/{event_id}", response_model=Dict, tags=["Events"])
-def get_event(event_id: int, db: Session = Depends(get_db)):
-    """Get a specific event by ID"""
-    event = db.get(EventDB, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
-    
+# Helper function to format event data
+def format_event_data(event: EventDB) -> Dict:
+    """Format event data for API response"""
     return {
         "id": event.id, 
         "name": event.name, 
@@ -877,16 +815,9 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
         "event_trigger_type": event.event_trigger_type
     }
 
-@router.post("/api/events", response_model=Dict, status_code=201, tags=["Events"])
-def create_event(event: EventCreate, db: Session = Depends(get_db)):
-    """Create a new event"""
-    if event.name:
-        statement = select(EventDB).where(EventDB.name == event.name)
-        existing_event = db.exec(statement).first()
-        if existing_event:
-            raise HTTPException(status_code=400, detail="Event with this name already exists")
-    
-    db_event = EventDB(
+def create_event_from_data(event: EventCreate) -> EventDB:
+    """Create EventDB instance from EventCreate data"""
+    return EventDB(
         name=event.name,
         is_active=event.is_active,
         Context=event.Context,
@@ -909,126 +840,125 @@ def create_event(event: EventCreate, db: Session = Depends(get_db)):
         event_scope=event.event_scope,
         event_trigger_type=event.event_trigger_type
     )
+
+def update_event_fields(db_event: EventDB, event_update: EventUpdate):
+    """Update event fields based on provided data"""
+    field_mappings = [
+        ('name', 'name'),
+        ('is_active', 'is_active'),
+        ('Context', 'Context'),
+        ('Adobe_Analytics_Name', 'Adobe_Analytics_Name'),
+        ('Status', 'Status'),
+        ('Platforms', 'Platforms'),
+        ('Description', 'Description'),
+        ('WhereWhenToSet', 'WhereWhenToSet'),
+        ('SetExample', 'SetExample'),
+        ('KeyNotes', 'KeyNotes'),
+        ('Type', 'Type'),
+        ('visibility', 'visibility'),
+        ('tech_spec_trigger', 'tech_spec_trigger'),
+        ('tech_spec_metric', 'tech_spec_metric'),
+        ('tech_spec_dimension', 'tech_spec_dimension'),
+        ('datalayer_trigger', 'datalayer_trigger'),
+        ('datalayer_event_name', 'datalayer_event_name'),
+        ('datalayer_path', 'datalayer_path'),
+        ('unique_event_recording', 'unique_event_recording'),
+        ('event_scope', 'event_scope'),
+        ('event_trigger_type', 'event_trigger_type'),
+    ]
+    
+    # Special handling for name field (check for duplicates)
+    if event_update.name is not None and event_update.name != db_event.name:
+        # This will be handled by the caller to avoid complexity
+        db_event.name = event_update.name
+    
+    # Update other fields
+    for update_field, db_field in field_mappings[1:]:  # Skip name as it's handled above
+        update_value = getattr(event_update, update_field)
+        if update_value is not None:
+            setattr(db_event, db_field, update_value)
+
+# Event Management endpoints
+@router.get("/api/events", response_model=Dict, tags=["Events"])
+def get_events(
+    is_active: Optional[bool] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all events with optional filtering"""
+    statement = select(EventDB)
+    
+    if is_active is not None:
+        statement = statement.where(EventDB.is_active == is_active)
+    
+    # Get total count first
+    total_events = db.exec(statement).all()
+    total_count = len(total_events)
+    
+    # Apply pagination
+    statement = statement.offset(skip).limit(limit)
+    events = db.exec(statement).all()
+    
+    return {
+        "count": total_count,
+        "data": [format_event_data(event) for event in events]
+    }
+
+@router.get("/api/events/{event_id}", response_model=Dict, tags=["Events"])
+def get_event(event_id: int, db: Session = Depends(get_db)):
+    """Get a specific event by ID"""
+    event = db.get(EventDB, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+    
+    return format_event_data(event)
+
+@router.post("/api/events", response_model=Dict, status_code=201, tags=["Events"])
+def create_event(event: EventCreate, db: Session = Depends(get_db)):
+    """Create a new event"""
+    if event.name:
+        statement = select(EventDB).where(EventDB.name == event.name)
+        existing_event = db.exec(statement).first()
+        if existing_event:
+            raise HTTPException(status_code=400, detail="Event with this name already exists")
+    
+    db_event = create_event_from_data(event)
     db.add(db_event)
     db.commit()
     db.refresh(db_event)
     
-    return {
-        "id": db_event.id, 
-        "name": db_event.name, 
-        "is_active": db_event.is_active,
-        "Context": db_event.Context,
-        "Adobe_Analytics_Name": db_event.Adobe_Analytics_Name,
-        "Status": db_event.Status,
-        "Platforms": db_event.Platforms,
-        "Description": db_event.Description,
-        "WhereWhenToSet": db_event.WhereWhenToSet,
-        "SetExample": db_event.SetExample,
-        "KeyNotes": db_event.KeyNotes,
-        "Type": db_event.Type,
-        "visibility": db_event.visibility,
-        "tech_spec_trigger": db_event.tech_spec_trigger,
-        "tech_spec_metric": db_event.tech_spec_metric,
-        "tech_spec_dimension": db_event.tech_spec_dimension,
-        "datalayer_trigger": db_event.datalayer_trigger,
-        "datalayer_event_name": db_event.datalayer_event_name,
-        "datalayer_path": db_event.datalayer_path,
-        "unique_event_recording": db_event.unique_event_recording,
-        "event_scope": db_event.event_scope,
-        "event_trigger_type": db_event.event_trigger_type
-    }
+    return format_event_data(db_event)
 
 @router.put("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
     """Update an existing event"""
     db_event = db.get(EventDB, event_id)
     if db_event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
+        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
     
-    # Update fields if provided
+    # Check for name duplication if name is being updated
     if event_update.name is not None and event_update.name != db_event.name:
         statement = select(EventDB).where(EventDB.name == event_update.name)
         existing_event = db.exec(statement).first()
         if existing_event:
             raise HTTPException(status_code=400, detail="Event with this name already exists")
-        db_event.name = event_update.name
     
-    if event_update.is_active is not None:
-        db_event.is_active = event_update.is_active
-    if event_update.Context is not None:
-        db_event.Context = event_update.Context
-    if event_update.Adobe_Analytics_Name is not None:
-        db_event.Adobe_Analytics_Name = event_update.Adobe_Analytics_Name
-    if event_update.Status is not None:
-        db_event.Status = event_update.Status
-    if event_update.Platforms is not None:
-        db_event.Platforms = event_update.Platforms
-    if event_update.Description is not None:
-        db_event.Description = event_update.Description
-    if event_update.WhereWhenToSet is not None:
-        db_event.WhereWhenToSet = event_update.WhereWhenToSet
-    if event_update.SetExample is not None:
-        db_event.SetExample = event_update.SetExample
-    if event_update.KeyNotes is not None:
-        db_event.KeyNotes = event_update.KeyNotes
-    if event_update.Type is not None:
-        db_event.Type = event_update.Type
-    if event_update.visibility is not None:
-        db_event.visibility = event_update.visibility
-    if event_update.tech_spec_trigger is not None:
-        db_event.tech_spec_trigger = event_update.tech_spec_trigger
-    if event_update.tech_spec_metric is not None:
-        db_event.tech_spec_metric = event_update.tech_spec_metric
-    if event_update.tech_spec_dimension is not None:
-        db_event.tech_spec_dimension = event_update.tech_spec_dimension
-    if event_update.datalayer_trigger is not None:
-        db_event.datalayer_trigger = event_update.datalayer_trigger
-    if event_update.datalayer_event_name is not None:
-        db_event.datalayer_event_name = event_update.datalayer_event_name
-    if event_update.datalayer_path is not None:
-        db_event.datalayer_path = event_update.datalayer_path
-    if event_update.unique_event_recording is not None:
-        db_event.unique_event_recording = event_update.unique_event_recording
-    if event_update.event_scope is not None:
-        db_event.event_scope = event_update.event_scope
-    if event_update.event_trigger_type is not None:
-        db_event.event_trigger_type = event_update.event_trigger_type
+    # Update fields using helper function
+    update_event_fields(db_event, event_update)
     
     db.add(db_event)
     db.commit()
     db.refresh(db_event)
     
-    return {
-        "id": db_event.id, 
-        "name": db_event.name, 
-        "is_active": db_event.is_active,
-        "Context": db_event.Context,
-        "Adobe_Analytics_Name": db_event.Adobe_Analytics_Name,
-        "Status": db_event.Status,
-        "Platforms": db_event.Platforms,
-        "Description": db_event.Description,
-        "WhereWhenToSet": db_event.WhereWhenToSet,
-        "SetExample": db_event.SetExample,
-        "KeyNotes": db_event.KeyNotes,
-        "Type": db_event.Type,
-        "visibility": db_event.visibility,
-        "tech_spec_trigger": db_event.tech_spec_trigger,
-        "tech_spec_metric": db_event.tech_spec_metric,
-        "tech_spec_dimension": db_event.tech_spec_dimension,
-        "datalayer_trigger": db_event.datalayer_trigger,
-        "datalayer_event_name": db_event.datalayer_event_name,
-        "datalayer_path": db_event.datalayer_path,
-        "unique_event_recording": db_event.unique_event_recording,
-        "event_scope": db_event.event_scope,
-        "event_trigger_type": db_event.event_trigger_type
-    }
+    return format_event_data(db_event)
 
 @router.delete("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def delete_event(event_id: int, db: Session = Depends(get_db)):
     """Delete an event"""
     db_event = db.get(EventDB, event_id)
     if db_event is None:
-        raise HTTPException(status_code=404, detail="Event not found")
+        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
     
     db.delete(db_event)
     db.commit()
@@ -1051,7 +981,7 @@ def get_goal(goal_id: int, db: Session = Depends(get_db)):
     """Get a specific goal by ID"""
     goal = db.get(GoalDB, goal_id)
     if goal is None:
-        raise HTTPException(status_code=404, detail="Goal not found")
+        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
     
     return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
 
@@ -1071,7 +1001,7 @@ def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends
     """Update an existing goal"""
     db_goal = db.get(GoalDB, goal_id)
     if db_goal is None:
-        raise HTTPException(status_code=404, detail="Goal not found")
+        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
     
     # Update fields if provided
     if goal_update.name is not None:
@@ -1090,7 +1020,7 @@ def delete_goal(goal_id: int, db: Session = Depends(get_db)):
     """Delete a goal"""
     db_goal = db.get(GoalDB, goal_id)
     if db_goal is None:
-        raise HTTPException(status_code=404, detail="Goal not found")
+        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
     
     db.delete(db_goal)
     db.commit()
@@ -1113,7 +1043,7 @@ def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI category by ID"""
     category = db.get(KpiCategoryDB, category_id)
     if category is None:
-        raise HTTPException(status_code=404, detail="KPI category not found")
+        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
     
     return {"id": category.id, "name": category.name, "is_active": category.is_active}
 
@@ -1133,7 +1063,7 @@ def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: S
     """Update an existing KPI category"""
     db_category = db.get(KpiCategoryDB, category_id)
     if db_category is None:
-        raise HTTPException(status_code=404, detail="KPI category not found")
+        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
     
     # Update fields if provided
     if category_update.name is not None:
@@ -1152,7 +1082,7 @@ def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Delete a KPI category"""
     db_category = db.get(KpiCategoryDB, category_id)
     if db_category is None:
-        raise HTTPException(status_code=404, detail="KPI category not found")
+        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
     
     db.delete(db_category)
     db.commit()
@@ -1174,7 +1104,7 @@ def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI by ID"""
     kpi = db.get(KpiDB, kpi_id)
     if kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
     
     return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
 
@@ -1194,7 +1124,7 @@ def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(ge
     """Update an existing KPI"""
     db_kpi = db.get(KpiDB, kpi_id)
     if db_kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
     
     # Update fields if provided
     if kpi_update.name is not None:
@@ -1213,7 +1143,7 @@ def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Delete a KPI"""
     db_kpi = db.get(KpiDB, kpi_id)
     if db_kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
     
     db.delete(db_kpi)
     db.commit()
@@ -1301,6 +1231,38 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         "total_goals": total_goals
     }
 
+def validate_project_details(project_details: Dict) -> Dict:
+    """Validate and ensure project details have required structure"""
+    if not isinstance(project_details, dict):
+        logger.warning(f"Warning: project_details is not a dictionary: {type(project_details)}")
+        project_details = {}
+    
+    # Ensure goals is a list
+    if "goals" not in project_details or not isinstance(project_details.get("goals"), list):
+        logger.warning(f"Warning: goals is missing or not a list: {project_details.get('goals')}")
+        project_details["goals"] = []
+    
+    return project_details
+
+def generate_config_content(project_details: Dict, autotag_form: Dict) -> str:
+    """Generate configuration file content"""
+    return f"""# Configuration example for testing the FastAPI service
+# Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+# Sample Project Complete Details JSON Structure (from frontend)
+SAMPLE_XDR_CONFIG = {json.dumps(project_details, indent=4, default=str)}
+
+# Sample Autotag Form Fields (from frontend autotag configuration)
+SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
+"""
+
+def write_config_file(config_content: str):
+    """Write configuration content to file"""
+    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
+    logger.debug(f"Writing to config file at: {config_path}")
+    with open(config_path, "w", encoding="utf-8") as f:
+        f.write(config_content)
+
 @router.post("/api/config/save", 
              response_model=Dict[str, Any],
              responses={
@@ -1310,6 +1272,7 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
 async def save_config_file(request: Request):
     """
     Save project details and autotag form data to config_example.py
+    Refactored to reduce cognitive complexity
     """
     try:
         # Get the request data
@@ -1320,37 +1283,19 @@ async def save_config_file(request: Request):
         autotag_form = data.get("autotag_form", {})
         
         # Log the received data for debugging
-        print(f"Received project details: {json.dumps(project_details, indent=2)}")
-        print(f"Received autotag form: {json.dumps(autotag_form, indent=2)}")
+        logger.debug(f"Received project details: {json.dumps(project_details, indent=2)}")
+        logger.debug(f"Received autotag form: {json.dumps(autotag_form, indent=2)}")
         
-        # Ensure the project_details has the required structure
-        if not isinstance(project_details, dict):
-            print(f"Warning: project_details is not a dictionary: {type(project_details)}")
-            project_details = {}
-        
-        # Ensure goals is a list
-        if "goals" not in project_details or not isinstance(project_details.get("goals"), list):
-            print(f"Warning: goals is missing or not a list: {project_details.get('goals')}")
-            project_details["goals"] = []
+        # Validate and ensure the project_details has the required structure
+        project_details = validate_project_details(project_details)
             
         # Generate the config file content
-        config_content = f"""# Configuration example for testing the FastAPI service
-# Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-
-# Sample Project Complete Details JSON Structure (from frontend)
-SAMPLE_XDR_CONFIG = {json.dumps(project_details, indent=4, default=str)}
-
-# Sample Autotag Form Fields (from frontend autotag configuration)
-SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
-"""
+        config_content = generate_config_content(project_details, autotag_form)
         
         # Write to the config file
-        config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
-        print(f"Writing to config file at: {config_path}")
-        with open(config_path, "w", encoding="utf-8") as f:
-            f.write(config_content)
+        write_config_file(config_content)
         
-        print("Config file updated successfully")
+        logger.info("Config file updated successfully")
         
         return {
             "status": "success",
@@ -1360,9 +1305,9 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
         
     except Exception as e:
         # Log the error
-        print(f"Error saving config: {str(e)}")
+        logger.error(f"Error saving config: {str(e)}")
         traceback_str = traceback.format_exc()
-        print(f"Traceback: {traceback_str}")
+        logger.error(f"Traceback: {traceback_str}")
         
         raise HTTPException(
             status_code=500,

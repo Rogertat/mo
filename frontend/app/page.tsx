@@ -1,58 +1,29 @@
 "use client";
 
-import { DialogTrigger, DialogFooter } from "@/components/ui/dialog";
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Globe,
-  FolderOpen,
-  Tag,
-  Target,
-  Download,
-  Eye,
-  Play,
-  Search,
-  Filter,
-  ArrowDownWideNarrow,
-  Edit,
-  Trash2,
-  CheckCircle,
-  XCircle,
-  MoreHorizontal,
-  X,
-} from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-  DropdownMenuItem,
-} from "@/components/ui/dropdown-menu";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { CreateProjectForm } from "@/components/create-project-form";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import {
   getProjects,
   getProjectById,
@@ -60,13 +31,13 @@ import {
   type ProjectStatus,
   getDashboardCounts,
 } from "@/app/actions";
-import { Input } from "@/components/ui/input";
-import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ProjectsApi } from "@/lib/api/projects-api";
-import { ProjectPagination } from "@/components/project-pagination";
 import { useTips } from "@/context/tips-context";
 import { TipCard } from "@/components/ui/tip-card";
+import { useToast } from "@/hooks/use-toast";
+import { BentoGridItem } from "@/components/ui/bento-grid";
+import { WelcomeCard } from "@/components/welcome-card";
+import { RecentProjectsSummary } from "@/components/recent-projects-summary";
 
 interface Project {
   id: number;
@@ -127,11 +98,11 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800";
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800";
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800";
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800";
     default:
       return "bg-gray-100 text-gray-800";
@@ -140,38 +111,21 @@ const getStageColor = (stage: ProjectStage) => {
 
 export default function Dashboard() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [filterIndustry, setFilterIndustry] = useState("");
-  const [filterPlatform, setFilterPlatform] = useState("");
-  const [filterTool, setFilterTool] = useState("");
-  const [filterStage, setFilterStage] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">(
-    "newest"
-  );
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
+  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
 
   const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
-  const [hasShownWelcome, setHasShownWelcome] = useState(false);
 
   const [dashboardCounts, setDashboardCounts] = useState({
     total_websites: 0,
     total_projects: 0,
     total_goals: 0,
   });
-
-  const [projectToDelete, setProjectToDelete] = useState(null);
-  const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
-
-  const queryClient = useQueryClient();
-
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -241,6 +195,51 @@ export default function Dashboard() {
   };
 
   const { enableTips } = useTips();
+  const { toast } = useToast();
+
+  const handleDeleteProject = (id: number) => {
+    setProjectToDelete(id);
+    setShowDeleteConfirmation(true);
+  };
+
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete) return;
+
+    try {
+      await ProjectsApi.deleteProject(projectToDelete);
+      
+      // Update local state to remove the deleted project
+      setProjects(prev => prev.filter(p => p.id !== projectToDelete));
+      
+      // Update dashboard counts immediately
+      setDashboardCounts(prev => ({
+        ...prev,
+        total_projects: Math.max(0, prev.total_projects - 1)
+      }));
+      
+      // Close all dialogs
+      setShowDeleteConfirmation(false);
+      setIsDetailsModalOpen(false);
+      setProjectToDelete(null);
+      setSelectedProject(null);
+      
+      // Show success toast
+      toast({
+        title: "Project Deleted",
+        description: "The project has been successfully deleted.",
+        variant: "default",
+      });
+      
+    } catch (error) {
+      console.error("Failed to delete project:", error);
+      toast({
+        title: "Error",
+        description: "Failed to delete the project. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+  
 
   const handleGetStarted = () => {
     setIsWelcomeModalOpen(false);
@@ -248,152 +247,197 @@ export default function Dashboard() {
     localStorage.setItem("xelera:welcome_shown", "true");
   };
 
-  const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...projects];
+  let projectDetailsContent = null;
+  if (loadingDetails) {
+    projectDetailsContent = (
+      <div className="flex items-center justify-center h-48">
+        <p>Loading project details...</p>
+      </div>
+    );
+  } else if (detailsError) {
+    projectDetailsContent = (
+      <div className="flex items-center justify-center h-48">
+        <p className="text-red-500">{detailsError}</p>
+      </div>
+    );
+  } else if (selectedProject) {
+    projectDetailsContent = (
+      <div className="space-y-6 py-4">
+        {/* Project Details */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Project Details</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <p className="text-sm text-muted-foreground">Project Name</p>
+              <p className="font-medium">{selectedProject.name}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Analytics Tool</p>
+              <p className="font-medium">{selectedProject.analyticsTool}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Platform</p>
+              <p className="font-medium">{selectedProject.platform}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Industry</p>
+              <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Stage</p>
+              <Badge className={getStageColor(selectedProject.stage)}>
+                {selectedProject.stage}
+              </Badge>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Status</p>
+              <Badge className={getStatusColor(selectedProject.status)}>
+                {selectedProject.status}
+              </Badge>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Created Date</p>
+              <p className="font-medium">{selectedProject.createdDate}</p>
+            </div>
+            {selectedProject.domain && (
+              <div>
+                <p className="text-sm text-muted-foreground">Domain</p>
+                <p className="font-medium">{selectedProject.domain}</p>
+              </div>
+            )}
+            {selectedProject.description && (
+              <div className="md:col-span-2 lg:col-span-3">
+                <p className="text-sm text-muted-foreground">Description</p>
+                <p className="font-medium">{selectedProject.description}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
-    // Apply search term
-    if (searchTerm) {
-      currentProjects = currentProjects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase())
-      );
-    }
+        {/* Goal Definition */}
+        {selectedProject.goals && selectedProject.goals.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Goal Definition</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {selectedProject.goals.map((goal, index) => (
+                <div key={goal.name} className="border-b pb-4 last:border-b-0 last:pb-0">
+                  <h4 className="font-semibold text-lg mb-2">{goal.name}</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <p className="text-sm text-muted-foreground">KPI Category</p>
+                      <p className="font-medium">{goal.kpiCategory}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">KPIs</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.kpis.map((kpi) => (
+                          <Badge key={kpi} variant="outline">
+                            {kpi}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Metrics</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.metrics.map((metric) => (
+                          <Badge key={metric} variant="outline">
+                            {metric}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Dimensions</p>
+                      <div className="flex flex-wrap gap-1">
+                        {goal.dimensions.map((dimension) => (
+                          <Badge key={dimension} variant="outline">
+                            {dimension}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
 
-    // Apply filters
-    if (filterIndustry) {
-      currentProjects = currentProjects.filter(
-        (project) => project.industry === filterIndustry
-      );
-    }
-    if (filterPlatform) {
-      currentProjects = currentProjects.filter(
-        (project) => project.platform === filterPlatform
-      );
-    }
-    if (filterTool) {
-      currentProjects = currentProjects.filter(
-        (project) => project.analyticsTool === filterTool
-      );
-    }
-    if (filterStage) {
-      currentProjects = currentProjects.filter(
-        (project) => project.stage === filterStage
-      );
-    }
-    if (filterStatus) {
-      currentProjects = currentProjects.filter(
-        (project) => project.status === filterStatus
-      );
-    }
-
-    // Apply sort
-    if (sortOrder === "newest") {
-      currentProjects.sort(
-        (a, b) =>
-          new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime()
-      );
-    } else if (sortOrder === "oldest") {
-      currentProjects.sort(
-        (a, b) =>
-          new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime()
-      );
-    }
-
-    return currentProjects;
-  }, [
-    projects,
-    searchTerm,
-    filterIndustry,
-    filterPlatform,
-    filterTool,
-    filterStage,
-    filterStatus,
-    sortOrder,
-  ]);
-
-  // Extract unique values for filter options
-  const uniqueIndustries = useMemo(
-    () => [...new Set(projects.map((p) => p.industry))],
-    [projects]
-  );
-  const uniquePlatforms = useMemo(
-    () => [...new Set(projects.map((p) => p.platform))],
-    [projects]
-  );
-  const uniqueTools = useMemo(
-    () => [...new Set(projects.map((p) => p.analyticsTool))],
-    [projects]
-  );
-  const uniqueStages = useMemo(
-    () => [...new Set(projects.map((p) => p.stage))],
-    [projects]
-  );
-  const uniqueStatuses = useMemo(
-    () => [...new Set(projects.map((p) => p.status))],
-    [projects]
-  );
-
-  const handleDeleteProject = (id: any) => {
-    setProjectToDelete(id);
-    setShowDeleteConfirmation(true);
-    // setActiveDropdown(null);
-  };
-
-  const handleCancelDelete = () => {
-    setShowDeleteConfirmation(false);
-    setProjectToDelete(null);
-  };
-
-  // Delete project mutation
-  const deleteProjectMutation = useMutation({
-    mutationFn: ProjectsApi.deleteProject,
-    onSuccess: async () => {
-      const updatedProjects = await getProjects();
-      setProjects(updatedProjects);
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-    },
-  });
-
-  const handleConfirmDelete = () => {
-    if (projectToDelete) {
-      deleteProjectMutation.mutate(projectToDelete);
-      setShowDeleteConfirmation(false);
-      setProjectToDelete(null);
-    }
-  };
-
-  // Calculate paginated projects
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  // Calculate total pages
-  const totalPages =
-    Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
-  // Reset to first page if filters/search change and current page is out of range
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [filteredAndSortedProjects, totalPages]);
+        {/* Delete Button */}
+        <div className="flex justify-end gap-4">
+          <Button
+            variant="destructive"
+            onClick={() => handleDeleteProject(selectedProject.id)}
+          >
+            Delete Project
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center justify-between space-y-2 relative">
-        {" "}
-        {/* Added relative for positioning */}
-        <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Dashboard</h2>
+    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
+      {/* Bento Grid Layout */}
+      <div className="grid grid-cols-12 gap-6">
+        {/* Welcome Card - Large section (8 columns) */}
+        <div className="col-span-12 lg:col-span-8">
+          <BentoGridItem className="min-h-[300px]">
+            <WelcomeCard 
+              dashboardCounts={dashboardCounts} 
+              onCreateProject={() => setIsCreateModalOpen(true)}
+            />
+          </BentoGridItem>
+          </div>
+
+        {/* Status Dashboard Cards - Right sidebar (4 columns) */}
+        <div className="col-span-12 lg:col-span-4 space-y-4">
+          {/* Module Status Cards */}
+          <BentoGridItem className="min-h-[140px]" icon={<Target />} title="Design Status">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Projects Created</span>
+                <span className="font-bold">{dashboardCounts.total_projects}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Goals Defined</span>
+                <span className="font-bold">{dashboardCounts.total_goals}</span>
+              </div>
+            </div>
+          </BentoGridItem>
+
+          <BentoGridItem className="min-h-[140px]" icon={<Tag />} title="Deploy Status">
+            <div className="space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Total Configurations</span>
+                <span className="font-bold">--</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">Active</span>
+                <span className="font-bold">--</span>
+              </div>
+          </div>
+          </BentoGridItem>
         </div>
-        <div className="flex items-center space-x-2">
+       
+        {/* Recent Projects Summary - Full width second row */}
+        <div className="col-span-12">
+          <BentoGridItem className="min-h-[400px]">
+            <RecentProjectsSummary 
+              projects={projects} 
+              onViewProject={handleViewProject}
+            />
+          </BentoGridItem>
+        </div>
+      </div>
+
+      {/* Hidden Create Project Modal */}
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogTrigger asChild>
-              <Button>New Project</Button>
-            </DialogTrigger>
             <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Create New Project</DialogTitle>
@@ -404,6 +448,8 @@ export default function Dashboard() {
               <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
+
+      {/* Tip Card for Dashboard */}
           <TipCard
             id="dashboard-create-project"
             title="Create your first or next project with ease"
@@ -422,624 +468,27 @@ export default function Dashboard() {
               </li>
             </ul>
           </TipCard>
-        </div>
-      </div>
-
-      {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Total Websites
-            </CardTitle>
-            <Globe className="text-[rgba(41,44,137,1)] w-7 h-7" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardCounts.total_websites}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Total Projects
-            </CardTitle>
-            <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardCounts.total_projects}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Goals</CardTitle>
-            <Target className="text-[rgba(41,44,137,1)] w-7 h-7" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {dashboardCounts.total_goals}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Project Table */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="search"
-                placeholder="Search projects..."
-                className="w-full rounded-lg bg-background pl-8"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <Filter className="h-4 w-4" />
-                  <span className="sr-only">Filter projects</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[200px]">
-                <DropdownMenuLabel>Filter by</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Industry</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={filterIndustry}
-                      onValueChange={setFilterIndustry}
-                    >
-                      <DropdownMenuRadioItem value="">
-                        All
-                      </DropdownMenuRadioItem>
-                      {uniqueIndustries.map((industry) => (
-                        <DropdownMenuRadioItem
-                          key={industry}
-                          value={industry || ""}
-                        >
-                          {industry || "Unknown"}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Platform</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={filterPlatform}
-                      onValueChange={setFilterPlatform}
-                    >
-                      <DropdownMenuRadioItem value="">
-                        All
-                      </DropdownMenuRadioItem>
-                      {uniquePlatforms.map((platform) => (
-                        <DropdownMenuRadioItem key={platform} value={platform}>
-                          {platform}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    Analytics Tool
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={filterTool}
-                      onValueChange={setFilterTool}
-                    >
-                      <DropdownMenuRadioItem value="">
-                        All
-                      </DropdownMenuRadioItem>
-                      {uniqueTools.map((tool) => (
-                        <DropdownMenuRadioItem key={tool} value={tool}>
-                          {tool}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Stage</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={filterStage}
-                      onValueChange={setFilterStage}
-                    >
-                      <DropdownMenuRadioItem value="">
-                        All
-                      </DropdownMenuRadioItem>
-                      {uniqueStages.map((stage) => (
-                        <DropdownMenuRadioItem key={stage} value={stage}>
-                          {stage}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Status</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={filterStatus}
-                      onValueChange={setFilterStatus}
-                    >
-                      <DropdownMenuRadioItem value="">
-                        All
-                      </DropdownMenuRadioItem>
-                      {uniqueStatuses.map((status) => (
-                        <DropdownMenuRadioItem key={status} value={status}>
-                          {status}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <ArrowDownWideNarrow className="h-4 w-4" />
-                  <span className="sr-only">Sort projects</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[180px]">
-                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup
-                  value={sortOrder}
-                  onValueChange={(value) =>
-                    setSortOrder(value as "newest" | "oldest" | "")
-                  }
-                >
-                  <DropdownMenuRadioItem value="newest">
-                    Newest First
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="oldest">
-                    Oldest First
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-        <div className="rounded-md border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Project Name</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Stage</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {paginatedProjects.map((project) => (
-                <TableRow key={project.id}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.industry}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>
-                    <Badge className={getStageColor(project.stage)}>
-                      {project.stage}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={getStatusColor(project.status)}>
-                      {project.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center space-x-2">
-                      <Button
-                        variant="ghost"
-                        className="hover:bg-blue-200 hover:text-blue-900"
-                        size="sm"
-                        onClick={() => handleViewProject(project.id)}
-                      >
-                        {/* <Eye className="mr-2 h-4 w-4" /> */}
-                        View
-                      </Button>
-                      {/* <Link href={`/${project.stage.toLowerCase()}/process/${project.id}`}>
-                        <Button variant="ghost" size="sm">
-                          <Play className="mr-2 h-4 w-4" />
-                          Run
-                        </Button>
-                      </Link> */}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 w-8 p-0"
-                          >
-                            <span className="sr-only">Open menu</span>
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {/* <DropdownMenuItem>
-                            <Edit className="mr-2 h-4 w-4" />
-                            Edit
-                          </DropdownMenuItem> */}
-                          <DropdownMenuItem
-                            onClick={() => handleDeleteProject(project.id)}
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          {/* <DropdownMenuItem>
-                            <Download className="mr-2 h-4 w-4" />
-                            Download
-                          </DropdownMenuItem> */}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-        {/* Pagination Controls */}
-        <ProjectPagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalCount={filteredAndSortedProjects.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1); // Reset to first page on page size change
-          }}
-        />
-      </div>
 
       {/* Project Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>
-        <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
-            <DialogDescription>
-              Detailed information and actions for this project.
-            </DialogDescription>
-          </DialogHeader>
-          {loadingDetails ? (
-            <div className="flex items-center justify-center h-48">
-              <p>Loading project details...</p>
-            </div>
-          ) : detailsError ? (
-            <div className="flex items-center justify-center h-48">
-              <p className="text-red-500">{detailsError}</p>
-            </div>
-          ) : selectedProject ? (
-            <div className="space-y-6 py-4">
-              {/* Project Details */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Project Details</CardTitle>
-                </CardHeader>
-                <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      Project Name
-                    </p>
-                    <p className="font-medium">{selectedProject.name}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      Analytics Tool
-                    </p>
-                    <p className="font-medium">
-                      {selectedProject.analyticsTool}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Platform</p>
-                    <p className="font-medium">{selectedProject.platform}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Industry</p>
-                    <p className="font-medium">
-                      {selectedProject.industry || "N/A"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Stage</p>
-                    <Badge className={getStageColor(selectedProject.stage)}>
-                      {selectedProject.stage}
-                    </Badge>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Status</p>
-                    <Badge className={getStatusColor(selectedProject.status)}>
-                      {selectedProject.status}
-                    </Badge>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">
-                      Created Date
-                    </p>
-                    <p className="font-medium">{selectedProject.createdDate}</p>
-                  </div>
-                </CardContent>
-              </Card>
+  <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
+    <DialogHeader>
+      <DialogTitle>Project Details: {selectedProject?.name}</DialogTitle>
+      <DialogDescription>
+        Detailed information and actions for this project.
+      </DialogDescription>
+    </DialogHeader>
 
-              {/* Goal Definition */}
-              {selectedProject.goals && selectedProject.goals.length > 0 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Goal Definition</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {selectedProject.goals.map((goal, index) => (
-                      <div
-                        key={index}
-                        className="border-b pb-4 last:border-b-0 last:pb-0"
-                      >
-                        <h4 className="font-semibold text-lg mb-2">
-                          {goal.name}
-                        </h4>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <p className="text-sm text-muted-foreground">
-                              KPI Category
-                            </p>
-                            <p className="font-medium">{goal.kpiCategory}</p>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">
-                              KPIs
-                            </p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.kpis.map((kpi) => (
-                                <Badge key={kpi} variant="outline">
-                                  {kpi}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">
-                              Metrics
-                            </p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.metrics.map((metric) => (
-                                <Badge key={metric} variant="outline">
-                                  {metric}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <p className="text-sm text-muted-foreground">
-                              Dimensions
-                            </p>
-                            <div className="flex flex-wrap gap-1">
-                              {goal.dimensions.map((dimension) => (
-                                <Badge key={dimension} variant="outline">
-                                  {dimension}
-                                </Badge>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
-              )}
+    {projectDetailsContent}
+  </DialogContent>
+</Dialog>
 
-              {/* Tag Configuration (for Auto-Tag and Xrapper stages) */}
-              {/* {(selectedProject.stage === "Auto-Tag" ||
-                selectedProject.stage === "Xrapper" ||
-                selectedProject.stage === "Complete") &&
-                selectedProject.tagConfig && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Tag Configuration</CardTitle>
-                    </CardHeader>
-                    <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Property Name</p>
-                        <p className="font-medium">{selectedProject.tagConfig.propertyName || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Report Suite Name 1</p>
-                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName1 || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Report Suite Name 2</p>
-                        <p className="font-medium">{selectedProject.tagConfig.reportSuiteName2 || "N/A"}</p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Data Layer Name</p>
-                        <p className="font-medium">{selectedProject.tagConfig.dataLayerName || "N/A"}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )} */}
-
-              {/* Validation Results (for Xrapper stage) */}
-              {(selectedProject.stage === "Xrapper" ||
-                selectedProject.stage === "Complete") &&
-                selectedProject.validationResults && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Validation Results</CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <div>
-                        <p className="text-sm text-muted-foreground">
-                          Overall Status
-                        </p>
-                        <Badge
-                          className={getStatusColor(
-                            selectedProject.validationResults.overallStatus
-                          )}
-                        >
-                          {selectedProject.validationResults.overallStatus}
-                        </Badge>
-                      </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">
-                          Total Log Count
-                        </p>
-                        <p className="font-medium">
-                          {selectedProject.validationResults.logCount}
-                        </p>
-                      </div>
-
-                      {selectedProject.validationResults.errorLogs.length >
-                        0 && (
-                        <div>
-                          <p className="text-sm text-muted-foreground mb-1">
-                            Error Logs
-                          </p>
-                          <ul className="list-disc list-inside text-sm text-red-600">
-                            {selectedProject.validationResults.errorLogs.map(
-                              (log, index) => (
-                                <li key={index}>{log}</li>
-                              )
-                            )}
-                          </ul>
-                        </div>
-                      )}
-
-                      {selectedProject.validationResults.breakdown.length >
-                        0 && (
-                        <div>
-                          <p className="text-sm text-muted-foreground mb-1">
-                            Breakdown: Expected vs Actual Tag Events
-                          </p>
-                          <div className="rounded-md border">
-                            <table className="w-full text-sm">
-                              <thead>
-                                <tr className="border-b">
-                                  <th className="text-left p-2 font-medium">
-                                    Tag
-                                  </th>
-                                  <th className="text-left p-2 font-medium">
-                                    Expected
-                                  </th>
-                                  <th className="text-left p-2 font-medium">
-                                    Actual
-                                  </th>
-                                  <th className="text-left p-2 font-medium">
-                                    Status
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {selectedProject.validationResults.breakdown.map(
-                                  (item, index) => (
-                                    <tr
-                                      key={index}
-                                      className="border-b last:border-b-0"
-                                    >
-                                      <td className="p-2">{item.tag}</td>
-                                      <td className="p-2">{item.expected}</td>
-                                      <td className="p-2">{item.actual}</td>
-                                      <td className="p-2">
-                                        {item.expected === item.actual ? (
-                                          <CheckCircle className="h-4 w-4 text-green-500" />
-                                        ) : (
-                                          <XCircle className="h-4 w-4 text-red-500" />
-                                        )}
-                                      </td>
-                                    </tr>
-                                  )
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                )}
-
-              {/* Action CTAs */}
-              <div className="flex justify-end space-x-2">
-                {selectedProject.stage === "XDR" && (
-                  <>
-                    {/* <Button variant="outline">
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit
-                    </Button> */}
-                    {/* <Button variant="destructive">
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Delete
-                    </Button> */}
-                    {/* <Link href="/auto-tag">
-                      <Button>Step 2 - Auto-Tag</Button>
-                    </Link> */}
-                  </>
-                )}
-                {selectedProject.stage === "Auto-Tag" &&
-                  selectedProject.status !== "Completed" && (
-                    <>
-                      <Button variant="outline">
-                        <Download className="mr-2 h-4 w-4" />
-                        Download Logs
-                      </Button>
-                    </>
-                  )}
-                {(selectedProject.stage === "Xrapper" ||
-                  selectedProject.stage === "Complete") && (
-                  <>
-                    <Button variant="outline">
-                      <Play className="mr-2 h-4 w-4" />
-                      Revalidate
-                    </Button>
-                    <Button variant="outline">
-                      <Download className="mr-2 h-4 w-4" />
-                      Download Logs
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
-
-      {/* Welcome Modal */}
-      <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
+{/* Welcome Modal */}
+<Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              Welcome to Xelera
+              Welcome to Quantix
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is
@@ -1048,7 +497,7 @@ export default function Dashboard() {
           </DialogHeader>
 
           <div className="space-y-6 py-4">
-            {/* Step 1: XDR */}
+            {/* Step 1: Design */}
             <div className="flex items-start space-x-3">
               <div className="flex-shrink-0">
                 <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
@@ -1057,10 +506,10 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 1: XDR
+                  Step 1: Design
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
-                  Define your Goals and KPIs, then download the XDR spec file.
+                  Define your Goals and KPIs, then download the spec file.
                 </p>
               </div>
             </div>
@@ -1074,7 +523,7 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 2: Auto-Tag
+                  Step 2: Deploy
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
                   Configure and generate tags automatically. <br />
@@ -1092,7 +541,7 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 3: Run Xrapper
+                  Step 3: Validate
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
                   Validate your implementation with automated tag checks. <br />
@@ -1109,32 +558,29 @@ export default function Dashboard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* Delete Confirmation Modal */}
-      {showDeleteConfirmation && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-4 max-w-sm w-full mx-4">
-            <h3 className="text-lg font-medium mb-2">Confirm Deletion</h3>
-            <p className="text-sm text-gray-600 mb-4">
-              Are you sure you want to delete this project? This action cannot
-              be undone.
-            </p>
-            <div className="flex justify-end space-x-2">
-              <button
-                onClick={handleCancelDelete}
-                className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-100"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmDelete}
-                className="px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+
+{/* Delete Confirmation Dialog */}
+<AlertDialog open={showDeleteConfirmation} onOpenChange={setShowDeleteConfirmation}>
+  <AlertDialogContent>
+    <AlertDialogHeader>
+      <AlertDialogTitle>Delete</AlertDialogTitle>
+      <AlertDialogDescription>
+        Are you sure you want to delete this project? This action cannot be undone and will permanently remove all project data, goals, and configurations.
+      </AlertDialogDescription>
+    </AlertDialogHeader>
+    <AlertDialogFooter>
+      <AlertDialogCancel>Cancel</AlertDialogCancel>
+      <AlertDialogAction
+        onClick={confirmDeleteProject}
+        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+      >
+        <Trash2 className="mr-2 h-4 w-4" />
+        Delete
+      </AlertDialogAction>
+    </AlertDialogFooter>
+  </AlertDialogContent>
+</AlertDialog>
+
     </div>
   );
 }

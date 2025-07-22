@@ -12,7 +12,6 @@ import {
   startBackgroundExtensionCreation,
   getExtensionProgress,
   pollExtensionProgress,
-  createExtensionsWithProgress,
   getStoredExtensionIds,
   clearExtensionSessionData,
   createAllExtensionsComprehensive,
@@ -24,9 +23,9 @@ import {
 } from '@/lib/api/adobe-extension-api';
 
 interface ExtensionTestComponentProps {
-  projectId?: number;
-  initialPropertyId?: string;
-  initialCompanyId?: string;
+  readonly projectId?: number;
+  readonly initialPropertyId?: string;
+  readonly initialCompanyId?: string;
 }
 
 export function ExtensionTestComponent({ 
@@ -36,15 +35,15 @@ export function ExtensionTestComponent({
 }: ExtensionTestComponentProps) {
   // Form state
   const [formData, setFormData] = useState({
-    property_id: initialPropertyId || '',
+    property_id: initialPropertyId ?? '',
     access_token: '',
     client_id: '',
     organization_id: '',
-    company_id: initialCompanyId || '',
+    company_id: initialCompanyId ?? '',
     report_suite_dev: '',
     report_suite_staging: '',
     report_suite_prod: '',
-    autotag_id: projectId || undefined
+    autotag_id: projectId ?? undefined
   });
 
   // Progress tracking state
@@ -95,7 +94,7 @@ export function ExtensionTestComponent({
           setSuccess('All extensions created successfully!');
           updateExtensionIds(progressData);
         } else if (progressData.status === 'failed') {
-          setError(progressData.error_message || 'Extension creation failed');
+          setError(progressData.error_message ?? 'Extension creation failed');
         } else {
           setSuccess('Extension creation partially completed');
           updateExtensionIds(progressData);
@@ -111,9 +110,9 @@ export function ExtensionTestComponent({
 
   const updateExtensionIds = (progressData: ExtensionProgressUpdate) => {
     setExtensionIds({
-      analytics_extension_id: progressData.analytics_extension_id || '',
-      plugins_extension_id: progressData.plugins_extension_id || '',
-      datalayer_extension_id: progressData.datalayer_extension_id || ''
+      analytics_extension_id: progressData.analytics_extension_id ?? '',
+      plugins_extension_id: progressData.plugins_extension_id ?? '',
+      datalayer_extension_id: progressData.datalayer_extension_id ?? ''
     });
   };
 
@@ -165,7 +164,7 @@ export function ExtensionTestComponent({
       } else if (finalProgress.status === 'partial_success') {
         setSuccess('⚠️ Extension creation partially completed');
       } else {
-        setError(finalProgress.error_message || 'Extension creation failed');
+        setError(finalProgress.error_message ?? 'Extension creation failed');
       }
       
     } catch (err) {

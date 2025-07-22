@@ -553,8 +553,7 @@ class AdobeExtensionService:
                 if response.status_code in [200, 201]:
                     response_data = response.json()
                     extension_id = response_data.get("data", {}).get("id")
-                    extension_name = response_data.get("data", {}).get("attributes", {}).get("name")
-                    display_name = response_data.get("data", {}).get("attributes", {}).get("display_name")
+                    display_name = response_data.get("data", {}).get("attributes", {}).get("name")
                     version = response_data.get("data", {}).get("attributes", {}).get("version")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
                     
@@ -597,12 +596,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Client Data Layer")
+            logger.info("🏷️ Extension Type: Adobe Client Data Layer")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info("⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
@@ -612,12 +611,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Common Analytics Plugins")
+            logger.info("🏷️ Extension Type: Common Analytics Plugins")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
+            logger.info("🔌 Available Plugins: pt, apl, rfl, p_fo, inList, getQueryParam, getPageName, getVisitNum, getNewRepeat, and more")
             logger.info("=" * 80)
             
         elif extension_type == "adobe_analytics":
@@ -627,12 +626,12 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f"✅ Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: Adobe Analytics")
+            logger.info("🏷️ Extension Type: Adobe Analytics")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info(f"⚙️ Configuration: Library Type: managed, Report Suites: configured")
+            logger.info("⚙️ Configuration: Library Type: managed, Report Suites: configured")
             logger.info("=" * 80)
             
         else:

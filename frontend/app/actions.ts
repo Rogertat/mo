@@ -5,7 +5,7 @@ import { KpiApi } from "@/lib/api/kpi-api"
 
 // This is a mock database for demonstration purposes.
 // In a real application, you would use a proper database.
-export type ProjectStage = "XDR" | "Auto-Tag" | "Xrapper" | "Complete"
+export type ProjectStage = "Design" | "Deploy" | "Validate" | "Complete"
 export type ProjectStatus = "In Progress" | "Warning" | "Validated" | "Issue" | "Completed"
 
 export interface Project {
@@ -59,6 +59,33 @@ export interface Project {
   industry_name?: string
 }
 
+// Define and export these types in `frontend/app/actions.ts`:
+
+export type User = {
+  id: number
+  name: string
+  email: string
+  role: UserRole
+  status: "active" | "inactive"
+  features: UserFeature[]
+}
+
+export type UserRole = "admin" | "editor" | "viewer"
+export type UserFeature =
+  | "manage-roles"
+  | "view-analytics"
+  | "smartassist-intelligence-center"
+  | "leave-feedback"
+  | "content-control"
+  | "setup-wizard"
+  | "edit-targeting-script"
+  | "preview-pages"
+  | "approve-actions"
+  | "manage-products"
+  | "look-feel-customization"
+  | "approve-reject-updates"
+  | "setup-access"
+
 // Convert server actions to client-side functions
 export async function getProjects(): Promise<Project[]> {
   try {
@@ -100,7 +127,7 @@ export async function getProjectById(id: number): Promise<Project | undefined> {
       const allProjects = await ProjectsApi.getProjects();
       const projectFromList = allProjects.find(p => p.id === id);
       
-      if (projectFromList && projectFromList.project_industry_id) {
+      if (projectFromList?.project_industry_id) {
         console.log('Found project in list with industry ID:', projectFromList.project_industry_id);
         apiProject.project_industry_id = projectFromList.project_industry_id;
       } else {
@@ -138,10 +165,10 @@ export async function addUser(userData: {
   }
 }
 
-// export async function getUsers(): Promise<User[]> {
-//   // This would need to be implemented with your API
-//   return mockUsers
-// }
+export async function getUsers(): Promise<any[]> {
+  // This would need to be implemented with your API
+  return []
+}
 
 export async function addProject(projectData: {
   projectName: string;
@@ -339,14 +366,14 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectSta
     console.log('✅ Both complete -> Complete stage');
     return "Complete"
   }
-  // If XDR is complete but Auto-Tag is not complete, we're in Auto-Tag stage
+  // If XDR is complete but Auto-Tag is not complete, we're in Deploy stage
   if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('🔄 XDR complete, Auto-Tag in progress -> Auto-Tag stage');
-    return "Auto-Tag"
+    console.log('🔄 XDR complete, Auto-Tag in progress -> Deploy stage');
+    return "Deploy"
   }
-  // If XDR is not complete, we're in XDR stage
-  console.log('📝 XDR in progress -> XDR stage');
-  return "XDR"
+  // If XDR is not complete, we're in Design stage
+  console.log('📝 XDR in progress -> Design stage');
+  return "Design"
 }
 
 function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
@@ -388,7 +415,7 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
       return { success: true, data: null };
     }
     
-    if (details.details && details.details.goals && Array.isArray(details.details.goals)) {
+    if (details.details?.goals && Array.isArray(details.details.goals)) {
       console.log('Valid complete details found with', details.details.goals.length, 'goals');
       
       const transformedData = {
@@ -419,7 +446,7 @@ export async function checkProjectHasDetails(projectId: number): Promise<boolean
     const projects = await ProjectsApi.getProjects();
     const project = projects.find(p => p.id === projectId);
     
-    if (project && project.has_details) {
+    if (project?.has_details) {
       console.log(`Project ${projectId} has details:`, project.has_details);
       return true;
     }
@@ -532,86 +559,79 @@ export async function updateProjectTagConfig(projectId: number, formData: FormDa
   }
 }
 
+// Helper function to broadcast project status updates
+function broadcastStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+  if (typeof window === 'undefined') return;
+  
+  try {
+    const channel = new BroadcastChannel('project-updates');
+    channel.postMessage({
+      type: 'PROJECT_STATUS_UPDATED',
+      projectId,
+      statusUpdate,
+      timestamp: new Date().toISOString()
+    });
+    channel.close();
+  } catch (broadcastError) {
+    console.warn('⚠️ Failed to broadcast status update:', broadcastError);
+  }
+}
+
+// Helper function to handle fallback API call
+async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+  console.log('🔄 Trying fallback direct fetch...');
+  const { API_CONFIG } = await import('@/lib/api-config');
+  
+  const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(statusUpdate),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
+  }
+
+  const result = await response.json();
+  console.log('✅ Fallback status update successful:', result);
+  
+  broadcastStatusUpdate(projectId, statusUpdate);
+  return { success: true, data: result };
+}
+
+// Helper function to handle error formatting
+function formatErrorResponse(error: unknown): { success: false; message: string } {
+  if (error instanceof Error) {
+    return { success: false, message: error.message };
+  } else if (typeof error === 'object' && error !== null && 'message' in error) {
+    return { success: false, message: String(error.message) };
+  } else {
+    return { success: false, message: 'Failed to update project status' };
+  }
+}
+
 export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
   try {
     console.log(`🔄 Updating project ${projectId} status:`, statusUpdate);
     
-    // Use the API client with proper base URL
     const { ApiClient } = await import('@/lib/api-config');
-    
     const result = await ApiClient.put(`/projects/${projectId}/status`, statusUpdate);
     
     console.log('✅ Status update successful:', result);
-    
-    // Broadcast the status update to other components
-    if (typeof window !== 'undefined') {
-      try {
-        const channel = new BroadcastChannel('project-updates');
-        channel.postMessage({
-          type: 'PROJECT_STATUS_UPDATED',
-          projectId,
-          statusUpdate,
-          timestamp: new Date().toISOString()
-        });
-        channel.close();
-      } catch (broadcastError) {
-        console.warn('⚠️ Failed to broadcast status update:', broadcastError);
-        // Don't fail the entire operation if broadcast fails
-      }
-    }
+    broadcastStatusUpdate(projectId, statusUpdate);
     
     return { success: true, data: result };
   } catch (error) {
     console.error('❌ Error updating project status:', error);
     
-    // Try fallback with direct fetch if API client fails
     try {
-      console.log('🔄 Trying fallback direct fetch...');
-      const { API_CONFIG } = await import('@/lib/api-config');
-      const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(statusUpdate),
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
-      }
-
-      const result = await response.json();
-      console.log('✅ Fallback status update successful:', result);
-      
-      // Broadcast the status update to other components
-      if (typeof window !== 'undefined') {
-        try {
-          const channel = new BroadcastChannel('project-updates');
-          channel.postMessage({
-            type: 'PROJECT_STATUS_UPDATED',
-            projectId,
-            statusUpdate,
-            timestamp: new Date().toISOString()
-          });
-          channel.close();
-        } catch (broadcastError) {
-          console.warn('⚠️ Failed to broadcast status update:', broadcastError);
-        }
-      }
-      
-      return { success: true, data: result };
+      return await attemptFallbackStatusUpdate(projectId, statusUpdate);
     } catch (fallbackError) {
       console.error('❌ Fallback also failed:', fallbackError);
-      
-      // Handle different types of errors
-      if (error instanceof Error) {
-        return { success: false, message: error.message };
-      } else if (typeof error === 'object' && error !== null && 'message' in error) {
-        return { success: false, message: String(error.message) };
-      } else {
-        return { success: false, message: 'Failed to update project status' };
-      }
+      return formatErrorResponse(error);
     }
   }
 }

@@ -6,7 +6,7 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { TipsProvider } from "@/context/tips-context"
 
 interface LayoutWrapperProps {
-  children: React.ReactNode
+  readonly children: React.ReactNode
 }
 
 export function LayoutWrapper({ children }: LayoutWrapperProps) {

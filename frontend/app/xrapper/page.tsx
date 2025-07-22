@@ -3,12 +3,10 @@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
-import Link from "next/link"
 import { useEffect, useState, useMemo } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus, updateProjectStatus } from "@/app/actions"
+import { getProjects, type Project, type ProjectStage, type ProjectStatus } from "@/app/actions"
 import {
   Dialog,
   DialogContent,
@@ -39,7 +37,6 @@ import { ValidationApi, type ValidationResponse, type ValidationResults, type Va
 import { useValidationApi } from "@/hooks/use-api-config"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 
 
 const getStatusIcon = (status: string) => {
@@ -80,11 +77,11 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800"
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800"
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800"
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800"
     default:
       return "bg-gray-100 text-gray-800"
@@ -116,7 +113,6 @@ export default function XrapperPage() {
   const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
   const [validationResults, setValidationResults] = useState<ValidationResults | null>(null)
   const [validationLogs, setValidationLogs] = useState<ValidationLogs | null>(null)
-  const [isValidationRunning, setIsValidationRunning] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
   const [showValidationResults, setShowValidationResults] = useState(false)
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null)
@@ -157,28 +153,60 @@ export default function XrapperPage() {
     }
   }
 
+  // Helper function to filter eligible projects for Xrapper
+  const filterEligibleProjects = (fetchedProjects: Project[]) => {
+    return fetchedProjects.filter(project => {
+      const isEligible = project.stage === "Deploy" || project.stage === "Complete";
+      console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
+      return isEligible;
+    });
+  };
+
+  // Helper function to log projects data
+  const logProjectsData = (projects: Project[], label: string) => {
+    console.log(label, projects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
+  };
+
+  // Helper function to log eligible projects
+  const logEligibleProjects = (projects: Project[]) => {
+    console.log('✅ Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+  };
+
+  // Helper function to fetch and process projects
+  const fetchAndProcessProjects = async () => {
+    console.log('🔄 Fetching projects for Xrapper dashboard...');
+    const fetchedProjects = await getProjects();
+    logProjectsData(fetchedProjects, '📋 All fetched projects:');
+    
+    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
+    logEligibleProjects(xrapperEligibleProjects);
+    setProjects(xrapperEligibleProjects);
+  };
+
+  // Helper function to refresh projects (used in broadcast listener)
+  const refreshProjectsData = async () => {
+    const fetchedProjects = await getProjects();
+    logProjectsData(fetchedProjects, '📋 Refreshed projects:');
+    
+    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
+    console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+    setProjects(xrapperEligibleProjects);
+  };
+
+  // Helper function to handle broadcast messages
+  const handleBroadcastMessage = (event: MessageEvent) => {
+    console.log('📡 Xrapper dashboard received broadcast:', event.data);
+    if (event.data.type === 'PROJECT_STATUS_UPDATED') {
+      console.log('🔄 Refreshing Xrapper dashboard due to status update...');
+      refreshProjectsData();
+    }
+  };
 
   useEffect(() => {
-    const fetchProjects = async () => {
-      console.log('🔄 Fetching projects for Xrapper dashboard...');
-      const fetchedProjects = await getProjects()
-      console.log('📋 All fetched projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-      
-      // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
-      const xrapperEligibleProjects = fetchedProjects.filter(project => {
-        const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
-        console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-        return isEligible;
-      });
-      
-      console.log('✅ Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-      setProjects(xrapperEligibleProjects)
-    }
-    
-    fetchProjects()
-    setCurrentMainStep("xrapper")
-    setCurrentSubStep("run-xrapper")
-  }, [])
+    fetchAndProcessProjects();
+    setCurrentMainStep("xrapper");
+    setCurrentSubStep("run-xrapper");
+  }, []);
 
   // Separate effect for testing Python connection when validationApi is ready
   useEffect(() => {
@@ -197,36 +225,15 @@ export default function XrapperPage() {
         console.error('❌ Python service connection test failed:', error);
         setPythonServiceConnected(false);
       }
-    }
+    };
     
-    testPythonConnection()
-  }, [validationApi.isReady])
+    testPythonConnection();
+  }, [validationApi.isReady]);
 
   // Listen for project status updates
   useEffect(() => {
     const channel = new BroadcastChannel('project-updates');
-    channel.onmessage = (event) => {
-      console.log('📡 Xrapper dashboard received broadcast:', event.data);
-      if (event.data.type === 'PROJECT_STATUS_UPDATED') {
-        console.log('🔄 Refreshing Xrapper dashboard due to status update...');
-        // Refresh the projects list when status is updated
-        const fetchProjects = async () => {
-          const fetchedProjects = await getProjects()
-          console.log('📋 Refreshed projects:', fetchedProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-          
-          // Filter projects to show the same projects as Auto-Tag dashboard (XDR complete or Auto-Tag/Complete stage)
-          const xrapperEligibleProjects = fetchedProjects.filter(project => {
-            const isEligible = project.stage === "Auto-Tag" || project.stage === "Complete";
-            console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-            return isEligible;
-          });
-          
-          console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-          setProjects(xrapperEligibleProjects)
-        }
-        fetchProjects()
-      }
-    };
+    channel.onmessage = handleBroadcastMessage;
 
     return () => {
       channel.close();
@@ -300,8 +307,12 @@ export default function XrapperPage() {
         setValidationResponse(null)
         setValidationResults(null)
         setValidationLogs(null)
-        // Store project name for results page
-        sessionStorage.setItem("xrapper_project_name", domainInput)
+        // Store project info for results page
+        sessionStorage.setItem("xrapper_project_id", String(defaultProjectId));
+        sessionStorage.setItem("xrapper_project_name", domainInput || `Project ${defaultProjectId}`);
+        if (domainInput) {
+          sessionStorage.setItem("xrapper_project_domain", domainInput);
+        }
         // Call the validation API (fire and forget)
         const normalizedUrl = normalizeUrl(domainInput);
         const validationPayload = {
@@ -337,16 +348,21 @@ export default function XrapperPage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2">
-        <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Xrapper Dashboard</h2>
+      <div className="space-y-1">
+        <div className="flex items-center space-x-4">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Validate Dashboard</h2>
+          </div>
           {pythonServiceConnected !== null && (
             <div className="flex items-center space-x-2">
               <div className={`w-2 h-2 rounded-full ${pythonServiceConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
               <span className="text-sm text-muted-foreground">
-                Python Service: {pythonServiceConnected ? 'Connected' : 'Disconnected'}
+                Validation: {pythonServiceConnected ? 'Activated' : 'Deactivated'}
               </span>
             </div>
           )}
+        </div>
+        <p className="text-sm text-muted-foreground">Ensure all tags fire correctly for clean, reliable data</p>
         </div>
         <div className="flex items-center space-x-2">
           {defaultProjectId && (
@@ -354,14 +370,14 @@ export default function XrapperPage() {
               <DialogTrigger asChild>
                 <Button>
                   <Play className="mr-2 h-4 w-4" />
-                  Run Xrapper
+                  Run Validation
                 </Button>
               </DialogTrigger>
               <DialogContent className="sm:max-w-[425px]">
                 <DialogHeader>
-                  <DialogTitle>Run Xrapper Process</DialogTitle>
+                  <DialogTitle>Run Validate Process</DialogTitle>
                   <DialogDescription>
-                    Upload your data layer and provide the domain to start the Xrapper validation.
+                    Upload your data layer and provide the domain to start the validation.
                   </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
@@ -394,7 +410,7 @@ export default function XrapperPage() {
                     onClick={handleProceedXrapper} 
                     disabled={pythonServiceConnected === false}
                   >
-                    Proceed Xrapper
+                    Validate
                   </Button>
                 </div>
               </DialogContent>
@@ -423,7 +439,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.passed_pages : 156}
+              {validationResponse ? validationResponse.validation_summary.passed_pages : 156}
             </div>
           </CardContent>
         </Card>
@@ -434,7 +450,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.failed_pages : 12}
+              {validationResponse ? validationResponse.validation_summary.failed_pages : 12}
             </div>
           </CardContent>
         </Card>
@@ -445,7 +461,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.scanned_pages : 4}
+              {validationResponse ? validationResponse.validation_summary.scanned_pages : 4}
             </div>
           </CardContent>
         </Card>
@@ -498,19 +514,19 @@ export default function XrapperPage() {
                     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Status</p>
-                        <p className="text-2xl font-bold">{validationResponse.status}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.status}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Total Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.total_pages}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.total_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Scanned Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.scanned_pages}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Execution Time</p>
-                        <p className="text-2xl font-bold">{validationResponse.execution_time}</p>
+                        <p className="text-2xl font-bold">{validationResponse.validation_summary.execution_time}</p>
                       </div>
                     </div>
                   )}
@@ -521,26 +537,26 @@ export default function XrapperPage() {
                         <p className="text-sm font-medium text-muted-foreground">Passed Pages</p>
                         <div className="flex items-center gap-2">
                           <CheckCircle className="h-5 w-5 text-green-500" />
-                          <p className="text-xl font-bold text-green-600">{validationResponse.passed_pages}</p>
+                          <p className="text-xl font-bold text-green-600">{validationResponse.validation_summary.passed_pages}</p>
                         </div>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Failed Pages</p>
                         <div className="flex items-center gap-2">
                           <XCircle className="h-5 w-5 text-red-500" />
-                          <p className="text-xl font-bold text-red-600">{validationResponse.failed_pages}</p>
+                          <p className="text-xl font-bold text-red-600">{validationResponse.validation_summary.failed_pages}</p>
                         </div>
                       </div>
                     </div>
                   )}
                   
-                  {validationResponse?.message && (
+                  {validationResponse?.validation_summary.message && (
                     <div className="mt-4 p-4 bg-muted rounded-lg">
-                      <p className="text-sm text-muted-foreground">{validationResponse.message}</p>
+                      <p className="text-sm text-muted-foreground">{validationResponse.validation_summary.message}</p>
                     </div>
                   )}
                   
-                  {validationResponse?.results_files && (
+                  {validationResponse?.validation_summary.results_files && (
                     <div className="mt-4 flex gap-2">
                       <Button
                         variant="outline"
@@ -659,7 +675,7 @@ export default function XrapperPage() {
                       <ScrollArea className="h-96 w-full rounded-md border p-4">
                         <div className="space-y-2">
                           {validationLogs.logs.map((log, index) => (
-                            <div key={index} className="text-sm font-mono">
+                            <div key={`log-${index}-${log.slice(0, 20)}`} className="text-sm font-mono">
                               {log}
                             </div>
                           ))}
@@ -735,7 +751,7 @@ export default function XrapperPage() {
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Validation Projects</h3>
+            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">
@@ -863,7 +879,6 @@ export default function XrapperPage() {
                 <TableHead>Platform</TableHead>
                 <TableHead>Industry</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Progress</TableHead>
                 <TableHead>Created Date</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
@@ -878,12 +893,6 @@ export default function XrapperPage() {
                   <TableCell>
                     <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
                   </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Progress value={project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25} className="w-16" />
-                      <span className="text-xs text-muted-foreground">{project.status === "Validated" ? 100 : project.status === "In Progress" ? 50 : 25}%</span>
-                    </div>
-                  </TableCell>
                   <TableCell>{project.createdDate}</TableCell>
                   <TableCell>
                     <div className="flex items-center space-x-2">
@@ -897,8 +906,12 @@ export default function XrapperPage() {
                             setValidationResponse(null)
                             setValidationResults(null)
                             setValidationLogs(null)
-                            // Store project name for results page
-                            sessionStorage.setItem("xrapper_project_name", project.name)
+                            // Store project info for results page
+                            sessionStorage.setItem("xrapper_project_id", String(project.id));
+                            sessionStorage.setItem("xrapper_project_name", project.name);
+                            if (project.domain) {
+                              sessionStorage.setItem("xrapper_project_domain", project.domain);
+                            }
                             // Call the validation API (fire and forget)
                             const normalizedProjectUrl = normalizeUrl(project.domain || '');
                             const validationPayload = {
@@ -914,7 +927,7 @@ export default function XrapperPage() {
                         }}
                         disabled={pythonServiceConnected === false}
                       >
-                        Proceed Xrapper
+                        Validate
                       </Button>
                     </div>
                   </TableCell>

@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { FolderOpen, Target, BarChart3, Download, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
+import { FolderOpen, Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type
@@ -32,7 +32,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
-import { useTips } from '@/context/tips-context'
 import { TipCard } from '@/components/ui/tip-card'
 
 
@@ -59,21 +58,20 @@ const getStageColor = (stage: ProjectStage) => {
   switch (stage) {
     case "Complete":
       return "bg-green-100 text-green-800"
-    case "Auto-Tag":
+    case "Deploy":
       return "bg-blue-100 text-blue-800"
-    case "Xrapper":
+    case "Validate":
       return "bg-purple-100 text-purple-800"
-    case "XDR":
+    case "Design":
       return "bg-orange-100 text-orange-800"
     default:
       return "bg-gray-100 text-gray-800"
   }
 }
 
-export default function XDRPage() {
+export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
-  const { tipsEnabled } = useTips()
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
@@ -201,7 +199,7 @@ const fetchDashboardData = async () => {
   }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
 
   // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry))], [projects])
+  const uniqueIndustries = useMemo(() => ["Banking"], [])
   const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
@@ -223,12 +221,6 @@ const fetchDashboardData = async () => {
     }
   }, [filteredAndSortedProjects, totalPages]);
 
-  // const handleProjectCreated = async () => {
-  //   setIsCreateModalOpen(false)
-  //   // Manually refetch projects since we're not using server actions
-  //   const updatedProjects = await getProjects()
-  //   setProjects(updatedProjects)
-  // }
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
@@ -244,15 +236,22 @@ const fetchDashboardData = async () => {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center justify-between space-y-2 relative">
+        <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">XDR Dashboard</h2>
+          <h2 className="text-3xl font-bold tracking-tight">Design Dashboard</h2>
         </div>
+        <div className="flex items-center space-x-2 mt-1">
+            <p className="text-sm text-muted-foreground">
+               Strategically define KPIs and auto-generate your SDR
+            </p>
+          </div>
+          </div>
         <div className="flex items-center space-x-2">
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>
               <Button>
                 <Plus className="mr-2 h-4 w-4" />
-                Create XDR
+                Create Design
               </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
@@ -303,22 +302,13 @@ const fetchDashboardData = async () => {
             <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
           </CardContent>
         </Card>
-        {/* <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">XDR Downloads</CardTitle>
-            <Download className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">34</div>
-          </CardContent>
-        </Card> */}
       </div>
 
       {/* Projects List */}
       <div className="space-y-4 relative">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">XDR Projects</h3>
+            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">
@@ -347,10 +337,9 @@ const fetchDashboardData = async () => {
                   <DropdownMenuSubTrigger>Industry</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
                     <DropdownMenuRadioGroup value={filterIndustry} onValueChange={setFilterIndustry}>
-                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
                       {uniqueIndustries.map((industry) => (
-                        <DropdownMenuRadioItem key={industry} value={industry || ""}>
-                          {industry || "Unknown"}
+                        <DropdownMenuRadioItem key={industry} value={industry}>
+                          {industry}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>

@@ -10,14 +10,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   CheckCircle,
   AlertTriangle,
   Clock,
-  Play,
   RefreshCw,
   Copy,
   ArrowLeft,
@@ -26,15 +24,19 @@ import { toast } from "@/hooks/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,
-  ImplementationStep,
   pollImplementationStatus,
   PollImplementationResponse,
-  AutotagCompletionResponse,
-  getAutotagCompletionStatus,
 } from "@/lib/api/autotag-api";
-import { Switch } from "@/components/ui/switch";
 import Link from "next/link";
 import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 interface ProcessStatus {
   status:
@@ -82,18 +84,12 @@ export default function AutoTagProcessPage() {
     useState<ImplementationStatus | null>(null);
   const [logs, setLogs] = useState<Log[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [isStarting, setIsStarting] = useState(false);
-  const [isMonitoring, setIsMonitoring] = useState(false);
-  const [retryCount, setRetryCount] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
-  const maxRetries = 3;
   const [embedCode, setEmbedCode] = useState<string>("");
-  const [completionData, setCompletionData] =
-    useState<AutotagCompletionResponse | null>(null);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
     null
   );
-  const [loadLibraryAsync, setLoadLibraryAsync] = useState(true);
+  const [isManualStepModalOpen, setIsManualStepModalOpen] = useState(false);
 
   // Function to add logs
   const addLog = (level: string, message: string) => {
@@ -105,116 +101,97 @@ export default function AutoTagProcessPage() {
     setLogs((prevLogs) => [...prevLogs, newLog]);
   };
 
+  // Helper function to check if a step is completed
+  const isStepCompleted = (steps: any[], stepName: string): boolean => {
+    return steps?.some(
+      (step) =>
+        step.name.toLowerCase().includes(stepName.toLowerCase()) &&
+        step.status === "completed"
+    ) || false;
+  };
+
+  // Helper function to create process status
+  const createProcessStatus = (response: any): ProcessStatus => {
+    return {
+      status: response.status,
+      error: response.error ?? "",
+      progress: response.progress ?? 0,
+      steps: {
+        property_created: isStepCompleted(response.steps, "property"),
+        extension_created: isStepCompleted(response.steps, "extension"),
+        data_element_created: isStepCompleted(response.steps, "data element"),
+        rules_created: isStepCompleted(response.steps, "rule"),
+      },
+      logs: response.logs || [],
+    };
+  };
+
+  // Helper function to handle completion logic
+  const handleCompletion = async (implementationId: string) => {
+    setIsCompleted(true);
+
+    try {
+      const pollResponse = await pollImplementationStatus(implementationId);
+      setPollData(pollResponse);
+
+      const headTagScripts = pollResponse.head_tag_scripts;
+      if (headTagScripts?.development) {
+        setEmbedCode(headTagScripts.development);
+      }
+    } catch (pollError) {
+      console.warn("Could not poll for script data:", pollError);
+    }
+  };
+
+  // Helper function to handle error processing
+  const handleError = (response: any) => {
+    const lastErrorLog = response.logs
+      ?.filter((log: any) => log.level === "ERROR")
+      .pop();
+    const errorMessage = lastErrorLog
+      ? lastErrorLog.message
+      : response.error ?? "An unknown error occurred during implementation";
+
+    setError(errorMessage);
+  };
+
   // Monitor implementation progress
   const monitorImplementation = async () => {
     if (!implementationId) return;
 
-    // Ensure this only runs on the client side
     if (typeof window === "undefined") {
       console.warn("Monitoring attempted on server side, skipping...");
       return;
     }
 
-    // Don't monitor if already completed or errored
     if (isCompleted || error) {
       return;
     }
 
-    setIsMonitoring(true);
     try {
       const response = await getImplementationStatus(implementationId);
-      console.log("Implementation status response:", response); // Debug log
+      console.log("Implementation status response:", response);
 
-      // Update implementation status
       setImplementationStatus(response);
 
-      // Reset retry count on successful fetch
-      setRetryCount(0);
-
-      // Update logs if they exist
       if (response.logs && Array.isArray(response.logs)) {
         setLogs(response.logs);
       }
 
-      // Update process status
-      const newStatus: ProcessStatus = {
-        status: response.status,
-        error: response.error || "",
-        progress: response.progress || 0,
-        steps: {
-          property_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("property") &&
-                step.status === "completed"
-            ) || false,
-          extension_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("extension") &&
-                step.status === "completed"
-            ) || false,
-          data_element_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("data element") &&
-                step.status === "completed"
-            ) || false,
-          rules_created:
-            response.steps?.some(
-              (step) =>
-                step.name.toLowerCase().includes("rule") &&
-                step.status === "completed"
-            ) || false,
-        },
-        logs: response.logs || [],
-      };
+      const newStatus = createProcessStatus(response);
       setStatus(newStatus);
 
-      // Check if process is completed
       if (response.status === "completed") {
-        setIsCompleted(true);
-        setIsMonitoring(false);
-
-        // Try to poll for additional script data
-        try {
-          const pollResponse = await pollImplementationStatus(implementationId);
-          setPollData(pollResponse);
-
-          // Extract script data for embed code
-          const envDetails = pollResponse.environment_details;
-          const headTagScripts = pollResponse.head_tag_scripts;
-
-          if (headTagScripts && headTagScripts.development) {
-            setEmbedCode(headTagScripts.development);
-          }
-        } catch (pollError) {
-          console.warn("Could not poll for script data:", pollError);
-        }
+        await handleCompletion(implementationId);
       } else if (response.status === "error") {
-        // Find the last error log entry for a more detailed message
-        const lastErrorLog = response.logs
-          ?.filter((log) => log.level === "ERROR")
-          .pop();
-        const errorMessage = lastErrorLog
-          ? lastErrorLog.message
-          : response.error || "An unknown error occurred during implementation";
-
-        setError(errorMessage);
-        setIsMonitoring(false);
+        handleError(response);
       }
     } catch (err) {
       console.error("Error monitoring implementation:", err);
 
-      // Immediately set error state and stop monitoring
       const errorMessage =
         err instanceof Error ? err.message : "An unknown error occurred";
       setError(`Failed to monitor implementation status: ${errorMessage}`);
-      setIsMonitoring(false);
-
-      // No need for retry count/backoff here; the useEffect handles re-polling if error is cleared
-    } finally {
-      setIsMonitoring(false);
     }
   };
 
@@ -234,7 +211,6 @@ export default function AutoTagProcessPage() {
           "INFO",
           "🔍 No implementation ID provided, starting with mock process..."
         );
-        setIsStarting(true);
 
         // Fallback to mock process if no implementation ID
         try {
@@ -293,8 +269,6 @@ export default function AutoTagProcessPage() {
             "ERROR",
             `❌ Failed to complete mock process: ${errorMessage}`
           );
-        } finally {
-          setIsStarting(false);
         }
       }
     };
@@ -309,36 +283,52 @@ export default function AutoTagProcessPage() {
       title: "Copied to clipboard",
       description: "The code has been copied to your clipboard.",
     });
+    setIsManualStepModalOpen(true); // Open manual step modal
+  };
+
+  // Function to handle proceed to Xrapper
+  const handleProceedToXrapper = () => {
+    setIsManualStepModalOpen(false);
+    // Navigate to Xrapper page
+    window.location.href = "/xrapper";
   };
 
   // Function to render success screen
   const renderSuccessScreen = () => {
     // Get data elements and rules count from either poll data or implementation status
-    const dataElementsCount =
-      pollData?.data_elements_count ||
-      implementationStatus?.results?.data_elements_count ||
-      0;
-    const rulesCount =
-      pollData?.rules_count || implementationStatus?.results?.rules_count || 0;
+    const dataElementsCount = pollData?.data_elements_count ?? implementationStatus?.results?.data_elements_count ?? 0;
+    const rulesCount = pollData?.rules_count ?? implementationStatus?.results?.rules_count ?? 0;
 
-    // Get environment details
-    const envDetails = pollData?.environment_details?.development;
-    const envId =
-      envDetails?.environment_id || "EN8e58983700f644e19bea25be6545ec55";
-    const envName = envDetails?.environment_name || "Development";
 
-    // Generate script with async toggle
-    const baseScript =
-      embedCode ||
-      pollData?.head_tag_scripts?.development ||
-      '<script src="https://assets.adobedtm.com/4fa03d1212c6/323316ae27fda/launch-48437b7e5.min.js"></script>';
+    const minifiedScriptUrl = pollData?.meta?.script_sources?.[0]?.minified ?? embedCode ?? pollData?.head_tag_scripts?.development;
 
-    const scriptWithAsync =
-      loadLibraryAsync && !baseScript.includes("async")
-        ? baseScript
-            .replace("<script src=", "<script src=")
-            .replace("></script>", " async></script>")
-        : baseScript;
+    // Only generate the script tag if a URL is available
+    if (!minifiedScriptUrl) {
+      return (
+        <div className="flex flex-col items-center justify-center space-y-4 py-12">
+          <AlertTriangle className="h-16 w-16 text-yellow-500" />
+          <h2 className="text-2xl font-semibold text-yellow-700">
+            Script Tag Not Available
+          </h2>
+          <p className="text-gray-600 text-center">
+            The script URL could not be retrieved from the Adobe tool. Please
+            ensure the environment details are correctly configured.
+          </p>
+          <Button asChild variant="outline">
+            <Link href={`/auto-tag`}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Deploy
+            </Link>
+          </Button>
+        </div>
+      );
+    }
+
+    const baseScriptTag = `<script src="${minifiedScriptUrl}"></script>`;
+
+    const scriptWithAsync = true // loadLibraryAsync
+      ? `<script src="${minifiedScriptUrl}" async></script>`
+      : baseScriptTag;
 
     return (
       <div className="flex flex-col items-center justify-center space-y-8 py-12">
@@ -346,7 +336,7 @@ export default function AutoTagProcessPage() {
         <div className="flex flex-col items-center text-center space-y-4">
           <CheckCircle className="h-16 w-16 text-green-500" />
           <h2 className="text-2xl font-semibold text-green-500">
-            Auto-Tag Successfully Deployed
+            Deployed Successfully Deployed
           </h2>
           <div className="text-gray-600 space-y-1">
             <p className="text-lg">{dataElementsCount} Data Elements Created</p>
@@ -366,40 +356,17 @@ export default function AutoTagProcessPage() {
                 <Label className="text-sm font-medium text-gray-700">
                   Environment
                 </Label>
-                <div className="text-base font-medium">{envName}</div>
-              </div>
-              <div className="space-y-2">
-                <Label className="text-sm font-medium text-gray-700">
-                  Environment ID
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="ml-2 h-6 w-6 p-0"
-                    onClick={() => copyToClipboard(envId)}
-                  >
-                    <Copy className="h-3 w-3" />
-                  </Button>
-                </Label>
-                <div className="text-base font-mono text-gray-900">{envId}</div>
+                <div className="text-base font-medium">Development</div>
+                {/* <div className="text-base font-medium">{envName}</div> */}
               </div>
             </div>
 
-            {/* Load Library Asynchronously Toggle */}
-            <div className="flex items-center space-x-3">
-              <Switch
-                id="load-async"
-                checked={loadLibraryAsync}
-                onCheckedChange={setLoadLibraryAsync}
-              />
-              <Label htmlFor="load-async" className="text-sm font-medium">
-                Load Library Asynchronously
-              </Label>
-            </div>
+            {/* Load Library Asynchronously Toggle */}        
 
             {/* Script Instructions */}
             <div className="space-y-3">
               <Label className="text-sm font-medium text-gray-700">
-                Paste this code inside the &lt;head&gt; tag of your document.
+                Paste this code inside the &lt;head&gt; tag of your Website.
               </Label>
 
               {/* Standard Implementation */}
@@ -456,12 +423,12 @@ export default function AutoTagProcessPage() {
           <Button asChild variant="outline">
             <Link href={`/auto-tag`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Auto-Tag
+              Back to Deploy
             </Link>
           </Button>
           <Button onClick={() => window.location.reload()}>
             <RefreshCw className="mr-2 h-4 w-4" />
-            Create New Auto-Tag
+            Create New Deploy
           </Button>
         </div>
       </div>
@@ -474,34 +441,38 @@ export default function AutoTagProcessPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
           <CardHeader>
-            <CardTitle>Auto-Tag Log Data</CardTitle>
+            <CardTitle>Deploy Log Data</CardTitle>
             <CardDescription>
               Real-time output from the Auto-Tag configuration process.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
-              {logs.map((log, index) => (
-                <div key={index} className="whitespace-pre-wrap">
-                  <span className="text-gray-500">
-                    [{new Date(log.timestamp).toLocaleTimeString()}]
-                  </span>{" "}
-                  <span
-                    className={`font-semibold ${
-                      log.level === "ERROR"
-                        ? "text-red-600"
-                        : log.level === "WARNING"
-                        ? "text-yellow-600"
-                        : log.level === "SUCCESS"
-                        ? "text-green-600"
-                        : "text-blue-600"
-                    }`}
-                  >
-                    {log.level}:
-                  </span>{" "}
-                  {log.message}
-                </div>
-              ))}
+              {logs.map((log, index) => {
+                // Extract nested ternary operation for log level styling
+                let logLevelColor;
+                if (log.level === "ERROR") {
+                  logLevelColor = "text-red-600";
+                } else if (log.level === "WARNING") {
+                  logLevelColor = "text-yellow-600";
+                } else if (log.level === "SUCCESS") {
+                  logLevelColor = "text-green-600";
+                } else {
+                  logLevelColor = "text-blue-600";
+                }
+
+                return (
+                  <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
+                    <span className="text-gray-500">
+                      [{new Date(log.timestamp).toLocaleTimeString()}]
+                    </span>{" "}
+                    <span className={`font-semibold ${logLevelColor}`}>
+                      {log.level}:
+                    </span>{" "}
+                    {log.message}
+                  </div>
+                );
+              })}
             </div>
           </CardContent>
         </Card>
@@ -518,7 +489,7 @@ export default function AutoTagProcessPage() {
               <div className="flex justify-between items-center">
                 <span className="text-lg font-medium">
                   {status.status === "error"
-                    ? "Auto-Tagging Failed"
+                    ? "Deploying Failed"
                     : "Auto-Tagging in progress..."}
                 </span>
                 <span className="text-sm text-gray-500">
@@ -587,10 +558,39 @@ export default function AutoTagProcessPage() {
         <Link href="/auto-tag" className="hover:opacity-80">
           <ArrowLeft className="h-6 w-6" />
         </Link>
-        <h1 className="text-2xl font-semibold">Auto-Tag Process: {id}</h1>
+        <h1 className="text-2xl font-semibold">Deploy Process: {id}</h1>
       </div>
 
       {isCompleted ? renderSuccessScreen() : renderProcessScreen()}
+
+      {/* Manual Step Required Modal */}
+      <Dialog open={isManualStepModalOpen} onOpenChange={setIsManualStepModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-green-100 mb-4">
+              <div className="flex space-x-1">
+                <div className="w-1 h-4 bg-green-600 rounded transform -rotate-12"></div>
+                <div className="w-1 h-4 bg-green-600 rounded transform rotate-12"></div>
+              </div>
+            </div>
+            <DialogTitle className="text-xl font-semibold text-center">Manual Step Required</DialogTitle>
+            <DialogDescription className="text-center text-gray-600 mt-2">
+              Paste the embed code inside the &lt;head&gt; tag of your landing page. 
+              This is a manual step required to activate the auto-tag setup. 
+              Once you've added the code and published your changes, you can proceed.
+            </DialogDescription>
+          </DialogHeader>
+          
+          <DialogFooter className="sm:justify-center mt-6">
+            <Button 
+              onClick={handleProceedToXrapper}
+              className="bg-green-600 hover:bg-green-700 text-white px-6"
+            >
+              I'm Done, Proceed to Validation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 interface AuthGuardProps {
-  children: React.ReactNode;
+  readonly children: React.ReactNode;
 }
 
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
@@ -15,13 +15,11 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     const checkAuth = () => {
       // Check sessionStorage first (more secure)
       let authToken = sessionStorage.getItem('authToken');
-      let user = sessionStorage.getItem('user');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');
       
       // If no session, check localStorage (remember me)
       if (!authToken) {
         authToken = localStorage.getItem('authToken');
-        user = localStorage.getItem('user');
       }
       
       if (!authToken) {
@@ -40,7 +38,6 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
           // Session expired, clear storage and redirect
           sessionStorage.clear();
           localStorage.removeItem('authToken');
-          localStorage.removeItem('user');
           router.push('/login');
           setIsAuthenticated(false);
           return;

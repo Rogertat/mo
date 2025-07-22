@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { getEnvironmentInfo } from '@/lib/api-config';
-import { ValidationApi } from '@/lib/api/validation-api';
 import { useValidationApi } from '@/hooks/use-api-config';
 
 export default function EnvironmentDebug() {
@@ -31,6 +30,39 @@ export default function EnvironmentDebug() {
       setTesting(false);
     }
   };
+
+  let connectionStatusContent;
+  if (connectionTest === null) {
+    connectionStatusContent = (
+      <p className="text-muted-foreground">
+        Click "Test Connection" to check Python validation service
+      </p>
+    );
+  } else if (connectionTest) {
+    connectionStatusContent = (
+      <div className="flex items-center gap-2 text-green-600">
+        ✅ Python validation service is reachable
+      </div>
+    );
+  } else {
+    connectionStatusContent = (
+      <div className="space-y-2">
+        <div className="flex items-center gap-2 text-red-600">
+          ❌ Python validation service is not reachable
+        </div>
+        <div className="text-sm text-muted-foreground">
+          Check the browser console for detailed error information.
+          {envInfo?.environment === 'local' && (
+            <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded">
+              <strong>Local Development:</strong> Make sure to start the backend server:
+              <br />
+              <code className="text-xs">cd backend && python start_backend.py</code>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -133,31 +165,7 @@ export default function EnvironmentDebug() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {connectionTest === null ? (
-            <p className="text-muted-foreground">
-              Click "Test Connection" to check Python validation service
-            </p>
-          ) : connectionTest ? (
-            <div className="flex items-center gap-2 text-green-600">
-              ✅ Python validation service is reachable
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-red-600">
-                ❌ Python validation service is not reachable
-              </div>
-              <div className="text-sm text-muted-foreground">
-                Check the browser console for detailed error information.
-                {envInfo?.environment === 'local' && (
-                  <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded">
-                    <strong>Local Development:</strong> Make sure to start the backend server:
-                    <br />
-                    <code className="text-xs">cd backend && python start_backend.py</code>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          {connectionStatusContent}
         </CardContent>
       </Card>
     </div>

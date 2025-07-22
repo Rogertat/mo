@@ -1,9 +1,13 @@
+
 """
 Validation API Endpoints for XRapper Analytics
 Contains all validation-related FastAPI endpoints
 """
 
+import logging
 from fastapi import APIRouter, HTTPException
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel
 from typing import Optional, List
 import requests
@@ -87,16 +91,29 @@ async def validate_synchronous(request: ValidationRequest):
         # Get configuration
         if not request.project_id and not request.website_url:
             print("Fetching configuration from API...")
-            response = requests.get("https://devxelera-api.xerago.com/api/xrapper", timeout=30)
-            
-            if response.status_code != 200:
-                raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")
+            try:
+                response = requests.get("https://devxelera-api.xerago.com/api/xrapper", timeout=30)
                 
-            xdr_res = response.json()
-            project_id = xdr_res['project_id']
-            url = normalize_website_url(xdr_res['website_url'])
-            print(f"INFO: Project ID: {project_id}")
-            print(f"INFO: Website URL: {url}")
+                if response.status_code != 200:
+                    raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")
+                    
+                xdr_res = response.json()
+                
+                # Check if the response has the required fields
+                if not xdr_res or 'project_id' not in xdr_res or 'website_url' not in xdr_res:
+                    raise HTTPException(status_code=400, detail="API response missing required fields")
+                    
+                project_id = xdr_res['project_id']
+                url = normalize_website_url(xdr_res['website_url'])
+                
+                if not project_id or not url:
+                    raise HTTPException(status_code=400, detail="Invalid project_id or website_url from API")
+                    
+                print(f"INFO: Project ID: {project_id}")
+                print(f"INFO: Website URL: {url}")
+                
+            except requests.exceptions.RequestException as e:
+                raise HTTPException(status_code=500, detail=f"Failed to fetch configuration: {str(e)}")
         else:
             project_id = request.project_id
             url = normalize_website_url(request.website_url)
@@ -112,7 +129,11 @@ async def validate_synchronous(request: ValidationRequest):
         # Run data layer extraction
         print("\nRunning Script 1 (data_layer.py)...")
         total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
-        
+
+        # Add validation for the extracted data
+        if web_data is None:
+            web_data = {}
+            
         print(f"INFO: Total pages: {total_pages}")
         print(f"INFO: Scanned pages: {scanned_pages}")
         print(f"INFO: Web data length: {len(str(web_data))} characters")
@@ -123,6 +144,9 @@ async def validate_synchronous(request: ValidationRequest):
             total_pages, scanned_pages, str(web_data), project_id
         )
         
+        if validation_results is None:
+            raise HTTPException(status_code=500, detail="Validation service returned no results")
+        
         print("SUCCESS: Script 2 completed successfully")
         
         # Calculate results
@@ -132,21 +156,80 @@ async def validate_synchronous(request: ValidationRequest):
         failed_pages = validation_results.get("failed_pages", 0)
         passed_pages = validation_results.get("passed_pages", 0)
         
+        # Fetch the project to get structured data for the response
+        try:
+            connection = pymysql.connect(
+                host='10.100.21.222',
+                user='francis',
+                password="Fra#do@2506",
+                database='acc_xdr'
+            )
+            cursor = connection.cursor()
+            
+            # Get project data including title, project_name, project_domain_url, and datalayer_json
+            sql_query = "SELECT title, datalayer_json, project_name, project_domain_url FROM acc_xdr.projects WHERE id=%s"
+            cursor.execute(sql_query, (project_id,))
+            project_row = cursor.fetchone()
+            
+            project_title = f"Project {project_id}"
+            project_domain_url = None
+            events_data = []
+            
+            if project_row:
+                db_title = project_row[0]
+                datalayer_json = project_row[1]
+                project_name = project_row[2]
+                project_domain_url = project_row[3]
+                
+                # Prioritize project_name over title, then title, then fallback
+                if project_name:
+                    project_title = project_name
+                elif db_title:
+                    project_title = db_title
+                else:
+                    project_title = f"Project {project_id}"
+                
+                print(f"INFO: Project data - title: {db_title}, name: {project_name}, domain: {project_domain_url}")
+                
+                # Parse the datalayer_json to get events
+                if datalayer_json:
+                    try:
+                        import json
+                        parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
+                        events_data = parsed_data.get("events", [])
+                    except (json.JSONDecodeError, TypeError):
+                        print(f"Warning: Could not parse datalayer_json for project {project_id}")
+                        events_data = []
+            
+            connection.close()
+            
+        except Exception as db_error:
+            print(f"Warning: Could not fetch project data: {str(db_error)}")
+            project_title = f"Project {project_id}"
+            project_domain_url = None
+            events_data = []
+        
         print("\nSUCCESS: Both scripts completed successfully!")
         print("INFO: Check the 'output' directory for results:")
         print("   - output/final_Error_log1.json")
         print("   - output/summary_report.json")
         
-        return ValidationResponse(
-            status="completed",
-            message="Validation completed successfully",
-            total_pages=total_pages,
-            scanned_pages=scanned_pages,
-            failed_pages=failed_pages,
-            passed_pages=passed_pages,
-            execution_time=execution_time,
-            results_files=["output/summary_report.json", "output/final_Error_log1.json"]
-        )
+        # Return the response in the requested format
+        return {
+            "events": events_data,
+            "project_title": project_title,
+            "project_domain_url": project_domain_url,
+            "validation_summary": {
+                "status": "completed",
+                "message": "Validation completed successfully",
+                "total_pages": total_pages,
+                "scanned_pages": scanned_pages,
+                "failed_pages": failed_pages,
+                "passed_pages": passed_pages,
+                "execution_time": execution_time,
+                "results_files": ["output/summary_report.json", "output/final_Error_log1.json"]
+            }
+        }
         
     except Exception as e:
         logging.error(f"Validation failed: {str(e)}")

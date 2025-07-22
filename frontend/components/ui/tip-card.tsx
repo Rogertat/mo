@@ -1,18 +1,18 @@
 "use client"
 
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { X } from 'lucide-react'
 import { useTips } from '@/context/tips-context'
 
 interface TipCardProps {
-  id: string
-  title: string
-  children: React.ReactNode
-  position?: 'top-right' | 'bottom-right' | 'floating'
-  className?: string
-  showDontShowAgain?: boolean
+  readonly id: string
+  readonly title: string
+  readonly children: React.ReactNode
+  readonly position?: 'top-right' | 'bottom-right' | 'floating'
+  readonly className?: string
+  readonly showDontShowAgain?: boolean
 }
 
 export function TipCard({ 
@@ -22,20 +22,24 @@ export function TipCard({
   position = 'top-right',
   className = '',
   showDontShowAgain = false
-}: TipCardProps) {
-  const { isTipVisible, dismissTip, disableTips } = useTips()
-
-  if (!isTipVisible(id)) {
-    return null
-  }
+}: Readonly<TipCardProps>) {
+  const { isTipVisible, dismissTip } = useTips()
 
   const handleClose = () => {
     dismissTip(id)
   }
 
-  const handleDontShowAgain = () => {
-    disableTips()
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      handleClose()
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [id])
+
+  if (!isTipVisible(id)) {
+    return null
   }
+
 
   const getPositionClasses = () => {
     switch (position) {

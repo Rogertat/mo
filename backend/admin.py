@@ -2,6 +2,7 @@ from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
+from datetime import datetime, timezone
 from database import engine
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, MetricDB, DimensionDB, 
@@ -528,7 +529,7 @@ class AutotagAdmin(ModelView, model=AutotagDB):
 
     def after_model_change(self, form, model, is_created):
         """Called after model is created/updated."""
-        model.updated_at = datetime.utcnow()
+        model.updated_at = datetime.now(timezone.utc)
         self.session.commit()
 
 class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):

@@ -20,8 +20,6 @@ def intraction_click(intraction_element,context):
    
     new_tab.wait_for_load_state()   
     t.sleep(2) 
-    page_url = new_tab.url
-    
     adobe_data_layer = new_tab.evaluate("() => window.adobeDataLayer")
     new_tab.close()
     return adobe_data_layer
@@ -66,7 +64,7 @@ def log_adobe_request(request):
                 #
                 event1.append(i)
                 
-        except Exception as e:
+        except Exception:
         
            
             event1.append(events)
@@ -92,7 +90,7 @@ def capture_adobe_request(request):
                     #
                     event1.append(i)
                     
-            except Exception as e:
+            except Exception:
             
             
                 event1.append(events)

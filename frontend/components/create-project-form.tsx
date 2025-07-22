@@ -8,7 +8,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { ProjectsApi, ReferenceDataApi } from "@/lib/api/projects-api"
+import { ProjectsApi } from "@/lib/api/projects-api"
 import { useEffect, useState } from "react"
 import { useToast } from "@/components/ui/use-toast"
 import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms, getProjects} from "@/app/actions"
@@ -38,7 +38,7 @@ const formSchema = z.object({
     .min(3, "Project name must be at least 3 characters")
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-    .refine((val) => !/^\s+|\s+$/.test(val), "Project name cannot start or end with spaces")
+    .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces")
     .refine(async (name) => {
       if (!name || name.trim() === '') return false;
       
@@ -72,7 +72,7 @@ const formSchema = z.object({
 type ProjectFormValues = z.infer<typeof formSchema>
 
 interface CreateProjectFormProps {
-  onSuccess: () => void
+  readonly onSuccess: () => void
 }
 
 interface SelectOption {
@@ -136,7 +136,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
   async function onSubmit(values: ProjectFormValues) {
     setIsLoading(true)
     try {
-      const result = await ProjectsApi.createProject(values)
+      await ProjectsApi.createProject(values)
       toast({
         title: "Success!",
         description: "Project created successfully.",
@@ -221,7 +221,11 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                   </FormControl>
                   <SelectContent>
                     {industries.map((industry) => (
-                      <SelectItem key={industry.id} value={industry.name}>
+                      <SelectItem 
+                        key={industry.id} 
+                        value={industry.name}
+                        disabled={industry.name !== "Banking"}
+                      >
                         {industry.name}
                       </SelectItem>
                     ))}
@@ -247,7 +251,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                     </FormControl>
                     <SelectContent>
                       {platforms.map((platform) => (
-                        <SelectItem key={platform.id} value={platform.name}>
+                        <SelectItem key={platform.id} value={platform.name} disabled={platform.name !== "Web"}>
                           {platform.name}
                         </SelectItem>
                       ))}
@@ -314,7 +318,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                   </FormControl>
                   <SelectContent>
                     {analyticsTools.map((tool) => (
-                      <SelectItem key={tool.id} value={tool.name}>
+                      <SelectItem key={tool.id} value={tool.name} disabled={tool.name !== "Adobe Analytics"}>
                         {tool.name}
                       </SelectItem>
                     ))}

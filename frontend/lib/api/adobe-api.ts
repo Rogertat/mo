@@ -1,4 +1,4 @@
-import { API_CONFIG, ApiClient } from "../api-config"
+import { ApiClient } from "../api-config"
 
 export interface AutotagFormData {
   project_id?: number
