@@ -1110,7 +1110,7 @@ class AnalyticsTestRunner:
             else:
                 raise AnalyticsTestError(f"Playwright initialization failed: {str(exc)}")
     
-    def _create_enhanced_request(self, headless: bool, enhanced_request=None):
+    def _create_enhanced_request(self, enhanced_request=None):
         """Create enhanced request object"""
         force_gui = False
         debug_mode = False
@@ -1149,7 +1149,7 @@ class AnalyticsTestRunner:
             self._test_playwright_initialization()
             
             # Create enhanced request
-            force_gui, debug_mode = self._create_enhanced_request(headless, enhanced_request)
+            force_gui, debug_mode = self._create_enhanced_request(enhanced_request)
             
             # Update status
             job_status[self.job_id]["message"] = "Initializing web scraping..."

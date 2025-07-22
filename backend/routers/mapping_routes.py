@@ -2230,7 +2230,6 @@ def update_project_complete_details_status(
         
         if existing_details:
             # Update existing record
-            old_status = existing_details.is_active
             existing_details.is_active = status.is_active
             existing_details.updated_date = datetime.now(timezone.utc)
             
@@ -2545,8 +2544,7 @@ def get_map_goal_industries(
         statement = statement.where(MapGoalIndustryDB.is_active == is_active)
     
     # Get total count first
-    total_mappings = db.exec(statement).all()
-    total_count = len(total_mappings)
+    total_count = len(db.exec(statement).all())
     
     # Apply pagination
     statement = statement.offset(skip).limit(limit).order_by(MapGoalIndustryDB.created_date.desc())

@@ -141,7 +141,7 @@ def create_db_and_tables():
             tables = sorted([row[0] for row in result.fetchall()])
             
             logger.info(f"📊 Database tables created: {len(tables)}")
-            logger.info("Tables found:", ", ".join(tables))
+            logger.info(f"Tables found: {', '.join(tables)}")
             logger.info(f"✅ Table verification completed. (Took {time.time() - verify_tables_start:.2f}s)")
         
         end_time = time.time()
