@@ -122,6 +122,7 @@ export default function XrapperPage() {
   // Helper function to normalize URL input
   const normalizeUrl = (input: string): string => {
     if (!input) return input;
+    if (input.length > 2048) return "";
     
     const trimmed = input.trim().replace(/\/+$/, ''); // Remove trailing slashes
     
