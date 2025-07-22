@@ -12,6 +12,7 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 import uuid
 from fastapi.responses import JSONResponse
+import os
 
 # Import our custom modules
 from response_logger import ResponseLogger, ResponseMiddleware
@@ -108,7 +109,7 @@ async def add_request_id(request: Request, call_next):
 ADOBE_CONFIG = {
     "IMS_URL": "https://ims-na1.adobelogin.com/ims/token/v2",
     "REACTOR_BASE_URL": "https://reactor.adobe.io",
-    "API_KEY": "118e977afaa746a0ab52d4121eeb2eb6",
+    "API_KEY": os.environ.get("ADOBE_API_KEY"),
     "CLIENT_SECRET": "p8e-sszKPbMJBvPY1M3Hvknxg2hIr_E_z8Oq",
     "SCOPES": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
     "COMPANY_ID": "COb1810b6d6b6e44b396ec27f59817a292",

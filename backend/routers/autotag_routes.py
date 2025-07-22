@@ -1815,7 +1815,7 @@ async def update_config_file_endpoint(
         example={
             "credentials": {
                 "client_secret": "your_client_secret_here",
-                "api_key": "your_api_key_here",
+                # "api_key": "your_api_key_here",
                 "ims_org": "your_ims_org_here",
                 "technical_account_id": "your_technical_account_id_here",
                 "ims": "ims-na1.adobelogin.com",
@@ -1945,7 +1945,7 @@ async def update_config_file_direct(
         example={
             "credentials": {
                 "client_secret": "your_client_secret_here",
-                "api_key": "your_api_key_here",
+                # "api_key": "your_api_key_here",
                 "ims_org": "your_ims_org_here",
                 "technical_account_id": "your_technical_account_id_here",
                 "ims": "ims-na1.adobelogin.com",
