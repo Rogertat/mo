@@ -768,60 +768,31 @@ class AutotagService:
         evar_settings = {} # Ensure evar_settings is initialized here unconditionally
 
         # Create event component based on trigger type
-        if rule["trigger_type"] == "pageload":
-            # For page load rules, use data layer push event with specific eventKey
-            event_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": rule["metric_name"], # Use dynamic metric_name for page load rules name
-                        "settings": json.dumps({
-                            "scope": "all",
-                            "method": "specificEvent",
-                            "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for page load rules
-                        })
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids[client_data_layer_key],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
+        event_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
+                    "name": rule["metric_name"], # Use dynamic metric_name for rule name
+                    "settings": json.dumps({
+                        "scope": "all",
+                        "method": "specificEvent",
+                        "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for rules
+                    })
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {
+                            "id": extension_ids[client_data_layer_key],
+                            "type": "extensions"
                         }
                     },
-                    "type": "rule_components"
-                }
+                    "rules": {
+                        "data": [{"id": rule_id, "type": "rules"}]
+                    }
+                },
+                "type": "rule_components"
             }
-        else:
-            # For non-page load rules, use data layer push event
-            event_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                        "name": rule["metric_name"], # Use dynamic metric_name for non-page load rules name
-                        "settings": json.dumps({
-                            "scope": "all",
-                            "method": "specificEvent",
-                            "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for non-page load rules
-                        })
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids[client_data_layer_key],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
-                        }
-                    },
-                    "type": "rule_components"
-                }
-            }
+        }
         
         # Create event component
         event_response = await client.post(url, json=event_payload, headers=headers)
