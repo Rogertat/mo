@@ -1149,7 +1149,7 @@ class AutotagService:
             logger.info(f"✅ Library {library_id} built successfully. CDN URL: {library_download_url}")
             return library_download_url
 
-    def generate_environment_details(self, environments_result: List[Dict[str, Any]], property_id: str) -> Dict[str, Any]:
+    def generate_environment_details(self, environments_result: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Generate environment details including head tag scripts and script sources"""
         environment_details = {
             "environments": [],
@@ -1164,7 +1164,6 @@ class AutotagService:
             env_stage = env_data["attributes"]["stage"]
             
             # Extract script sources from meta field (this is the key data we need!)
-            script_sources = []
             meta_script_sources = []
             
             if "meta" in env and "script_sources" in env["meta"]:
@@ -1649,7 +1648,7 @@ async def execute_implementation(
         # Step 6: Create Environments
         await update_step_status(db, config_id, implementation_id, 5, StepStatus.RUNNING)
         environments_result = await autotag_service.create_environments(access_token, request.credentials, property_id)
-        environment_details = autotag_service.generate_environment_details(environments_result, property_id)
+        environment_details = autotag_service.generate_environment_details(environments_result)
         await update_step_status(db, config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
         # Final step: Mark implementation as complete and store all data

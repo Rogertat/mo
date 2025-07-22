@@ -325,7 +325,6 @@ def get_industries(
     
     # Get total count first
     total_industries = db.exec(statement).all()
-    total_count = len(total_industries)
     
     # Apply pagination and ordering
     statement = statement.offset(skip).limit(limit).order_by(Industry.name)

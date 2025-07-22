@@ -165,9 +165,6 @@ def add_kpi_categories_to_goals(
             "kpi_categories": goal_result
         }
     
-    # Calculate summary statistics
-    total_mappings = len(all_mappings)
-    
     return {
         "goals": goals_data,
         "message": f"Retrieved KPI categories for {len(goal_ids)} goals"

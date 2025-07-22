@@ -74,7 +74,6 @@ except Exception as e:
 def get_db_with_retry(max_retries=3, retry_delay=1):
     """Get database session with retry mechanism."""
     attempt = 0
-    last_error = None
 
     while attempt < max_retries:
         try:
@@ -82,7 +81,6 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
                 yield session
                 return
         except (OperationalError, DisconnectionError) as e:
-            last_error = e
             attempt += 1
             if attempt < max_retries:
                 logger.warning(f"⚠️ Database connection attempt {attempt} failed. Retrying in {retry_delay} seconds...")
