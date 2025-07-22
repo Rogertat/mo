@@ -512,6 +512,7 @@ const getDescription = (
 // Helper function to convert metric name to camelCase
 const toCamelCase = (str: string): string => {
   if (!str || typeof str !== "string") return "customEvent";
+  if (str.length > 200) return "customEvent"; 
   return str
     .toLowerCase()
     .replace(/[^a-zA-Z0-9\s]/g, "")
