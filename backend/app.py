@@ -553,8 +553,7 @@ class AdobeExtensionService:
                 if response.status_code in [200, 201]:
                     response_data = response.json()
                     extension_id = response_data.get("data", {}).get("id")
-                    extension_name = response_data.get("data", {}).get("attributes", {}).get("name")
-                    display_name = response_data.get("data", {}).get("attributes", {}).get("display_name")
+                    display_name = response_data.get("data", {}).get("attributes", {}).get("name")
                     version = response_data.get("data", {}).get("attributes", {}).get("version")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
                     

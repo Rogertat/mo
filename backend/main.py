@@ -662,7 +662,6 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         ]
         
         config_found = False
-        working_config_path = None
         
         for config_path in config_paths_to_check:
             add_job_log(job_id, "INFO", f"🔍 Checking path: {config_path}")
@@ -672,7 +671,6 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
             
             if os.path.exists(xdr_output_path) and os.path.exists(xdr_path):
                 add_job_log(job_id, "INFO", f"✅ Found config files at: {config_path}")
-                working_config_path = config_path
                 config_found = True
                 
                 try:
@@ -694,7 +692,7 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
                     try:
                         files = [f for f in os.listdir(config_path) if f.endswith('.json')]
                         add_job_log(job_id, "INFO", f"📁 Found JSON files in {config_path}: {files}")
-                    except (OSError, PermissionError) as e:
+                    except Exception as e:
                         add_job_log(job_id, "INFO", f"📁 Cannot list files in: {config_path} - {str(e)}")
                 else:
                     add_job_log(job_id, "INFO", f"📁 Path doesn't exist: {config_path}")

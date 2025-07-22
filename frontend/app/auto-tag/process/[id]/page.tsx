@@ -317,7 +317,7 @@ export default function AutoTagProcessPage() {
           <Button asChild variant="outline">
             <Link href={`/auto-tag`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Auto-Tag
+              Back to Deploy
             </Link>
           </Button>
         </div>
@@ -423,12 +423,12 @@ export default function AutoTagProcessPage() {
           <Button asChild variant="outline">
             <Link href={`/auto-tag`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Auto-Tag
+              Back to Deploy
             </Link>
           </Button>
           <Button onClick={() => window.location.reload()}>
             <RefreshCw className="mr-2 h-4 w-4" />
-            Create New Auto-Tag
+            Create New Deploy
           </Button>
         </div>
       </div>

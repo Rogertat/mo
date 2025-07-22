@@ -309,7 +309,7 @@ class AsyncDataLayerService:
         excluded_domains = ["facebook", "instagram", "youtube", "twitter", "x"]
         return all(x not in str(href) for x in excluded_domains)
 
-    async def _process_interaction_element(self, interaction_element, href: str, text: str, context, i: int):
+    async def _process_interaction_element(self, interaction_element, href: str, text: str, context):
         """Process a single interaction element"""
         if not await interaction_element.is_visible() or not await interaction_element.is_enabled():
             return
@@ -339,7 +339,7 @@ class AsyncDataLayerService:
                 print(text.encode('ascii', 'ignore').decode())
                 
                 if self._should_process_element(href, text):
-                    await self._process_interaction_element(interaction_element, href, text, context, i)
+                    await self._process_interaction_element(interaction_element, href, text, context)
             except Exception as e:
                 logging.warning("Error in interaction element %s: %s", i, e)
                 continue

@@ -143,7 +143,7 @@ export default function AutoTagConfigurePage() {
         <Link href="/auto-tag">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Auto-Tag Dashboard
+            Back to Deploy Dashboard
           </Button>
         </Link>
         <h2 className="text-3xl font-bold tracking-tight">Configure Deploy: {project.name}</h2>
