@@ -238,7 +238,6 @@ def execute_bash_commands():
     
     # Get current directory for the script execution
     current_dir = os.getcwd()
-    script_path = os.path.join(current_dir, "main.py")
     
     # Find noVNC path
     novnc_path = find_novnc_path()
