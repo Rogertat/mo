@@ -89,7 +89,7 @@ except ImportError as e:
     validation_available = False
     print("⚠️ XRapper Analytics Validation import failed: %s" % e)
 
-# Server-specific configuration
+# Server-specific configurationGuide customers across the banking funnel with AI that prompts discovery, surfaces the right options, and even supports application completion.
 SERVER_IP = os.getenv('SERVER_IP')
 NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
 VNC_PORT = int(os.getenv('VNC_PORT', '5900'))

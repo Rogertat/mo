@@ -25,7 +25,7 @@ AUTOTAG_CONFIG_ID = 1  # Replace with your actual autotag config ID
 
 # Adobe Credentials (for dynamic endpoints)
 BEARER_TOKEN = "your_bearer_token_here"  # From your cURL
-API_KEY = "b309de3e41ea42af964c14d39395aee5"  # From your cURL
+API_KEY = os.getenv("ADOBE_API_KEY_EXAMPLE")  # From your cURL
 IMS_ORG = "71A2F92C57DB73627F000101@AdobeOrg"  # From your cURL
 
 # Extension IDs (you'll need to get these from your property)
