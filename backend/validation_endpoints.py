@@ -151,7 +151,7 @@ async def validate_synchronous(request: ValidationRequest):
         # Fetch the project to get structured data for the response
         try:
             connection = pymysql.connect(
-                host='10.100.21.222',
+                host=os.environ.get("DB_HOST"),
                 user='francis',
                 password=os.environ.get("DB_PASSWORD"),
                 database='acc_xdr'
