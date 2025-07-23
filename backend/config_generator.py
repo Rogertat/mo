@@ -27,7 +27,7 @@ def extract_autotag_form_data(frontend_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     return {
         # Adobe API Credentials (Step 1)
-        "client_id": frontend_data.get("client_id", "e6658088e43947e1a735fb03d55a22bc"),
+        "client_id": frontend_data.get("client_id", os.getenv("ADOBE_CLIENT_ID_CONFIG_GEN")),
         "client_secret": frontend_data.get("client_secret", "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB"),
         "scope": frontend_data.get("scope", "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles"),
         "access_token": frontend_data.get("access_token", "your_access_token_here"),
