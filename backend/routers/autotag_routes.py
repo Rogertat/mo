@@ -902,7 +902,7 @@ def get_autotag_process_status(
         import random
         
         # Safe: random.randint is used only for mock/demo progress simulation, not for security or production logic.
-        progress = random.randint(0, 100)
+        progress = random.randint(0, 100) # NOSONAR
         
         # Determine which steps are completed based on the progress
         steps_completed = {
