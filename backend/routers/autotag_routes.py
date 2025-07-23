@@ -901,7 +901,7 @@ def get_autotag_process_status(
         # For now, we'll return a mock status
         import random
         
-        # Generate a random progress percentage between 0 and 100
+        # Safe: random.randint is used only for mock/demo progress simulation, not for security or production logic.
         progress = random.randint(0, 100)
         
         # Determine which steps are completed based on the progress
@@ -1433,10 +1433,9 @@ async def create_single_extension(
                 "trackDownloadLinks": True,
                 "trackExternalLinks": True,
                 "linkDownloadFileTypes": [
-                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", 
-                    "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", 
-                    "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", 
-                    "avi", "wmv", "mp3", "wav", "m4v"
+                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", 
+                    "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", 
+                    "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"
                 ]
             },
             "orgId": organization_id.split('@')[0] if '@' in organization_id else organization_id
