@@ -90,7 +90,7 @@ except ImportError as e:
     print("⚠️ XRapper Analytics Validation import failed: %s" % e)
 
 # Server-specific configuration
-SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
+SERVER_IP = os.getenv('SERVER_IP')
 NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
 VNC_PORT = int(os.getenv('VNC_PORT', '5900'))
 NOVNC_PROTOCOL = os.getenv('NOVNC_PROTOCOL', 'https')

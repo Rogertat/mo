@@ -129,10 +129,34 @@ class SecureIdGenerator {
   // Generate secure numeric ID
   static generateNumericId(): number {
     const timestamp = Date.now();
-    // Add small random component to prevent collisions
-    const randomComponent = Math.floor(Math.random() * 1000);
+    // ✅ SECURE: Use cryptographically secure random component
+    const randomComponent = this.secureRandomInt(0, 1000);
     return timestamp * 1000 + randomComponent;
   }
+    // Helper method for secure random integers
+    static secureRandomInt(min: number, max: number): number {
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        const range = max - min;
+        const maxValidValue = Math.floor(256 / range) * range;
+        
+        let randomValue;
+        do {
+          const array = new Uint8Array(1);
+          crypto.getRandomValues(array);
+          randomValue = array[0];
+        } while (randomValue >= maxValidValue);
+        
+        return min + (randomValue % range);
+      }
+      
+      // Fallback for environments without crypto API
+      // Use timestamp-based generation with counter for better unpredictability
+      const timestamp = Date.now();
+      this.counter = (this.counter + 1) % 10000;
+      const seed = (timestamp * 9301 + 49297 + this.counter) % 233280;
+      return min + Math.floor((seed / 233280) * (max - min));
+    }
+  
   
   // Validate if an ID is secure (for auditing purposes)
   static isSecureId(id: string | number): boolean {
@@ -143,7 +167,8 @@ class SecureIdGenerator {
     
     if (typeof id === 'string') {
       // Check if it's a valid UUID format
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      const uuidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+
       const timestampIdRegex = /^user_\d+_\d{4}$/;
       return uuidRegex.test(id) || timestampIdRegex.test(id);
     }

@@ -285,14 +285,14 @@ export default function XrapperResultsPage() {
                       <CardHeader>
               <CardTitle>Live Website View</CardTitle>
               <div className="flex gap-2">
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => window.open('https://demovnc.xerago.com/vnc.html', '_blank')}
+                <a
+                  href="https://demovnc.xerago.com/vnc.html"
+                  target="_blank"
+                  rel="noopener"
                   className="w-fit"
                 >
-                  Open My Site
-                </Button>
+                  <Button variant="outline" size="sm">Open My Site</Button>
+                </a>
                 {isProcessRunning && !isAborted && (
                   <Button 
                     variant="destructive" 
