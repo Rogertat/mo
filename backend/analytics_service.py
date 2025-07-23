@@ -134,12 +134,10 @@ def validate_urls(base_url: str, entry_url: str) -> None:
     """Validate URLs format"""
     if not base_url or not entry_url:
         raise ValueError("Base URL and Entry URL are required")
-    
-    if not base_url.startswith(('http://', 'https://')):
-        raise ValueError(f"Invalid base URL format: {base_url}")
-        
-    if not entry_url.startswith(('http://', 'https://')):
-        raise ValueError(f"Invalid entry URL format: {entry_url}")
+    if not base_url.startswith('https://'):
+        raise ValueError(f"Insecure base URL: {base_url}. Only HTTPS is allowed.")
+    if not entry_url.startswith('https://'):
+        raise ValueError(f"Insecure entry URL: {entry_url}. Only HTTPS is allowed.")
 
 def get_browser_args(use_gui: bool = False) -> List[str]:
     """Get browser arguments optimized for validation"""

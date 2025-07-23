@@ -19,7 +19,7 @@ from typing import List, Dict, Any
 # Configuration
 host = os.getenv('API_HOST', 'localhost')
 port = os.getenv('API_PORT', '8000')
-BASE_URL = "http://%s:%s/api/adobe" % (host, port)
+BASE_URL = "https://%s:%s/api/adobe" % (host, port)
 PROPERTY_ID = "PR36f1d508309b43f685c1b71cea5a22eb"  # From your cURL
 AUTOTAG_CONFIG_ID = 1  # Replace with your actual autotag config ID
 

@@ -14,7 +14,8 @@ class AutotagTestClient:
             # Use environment variable or default
             host = os.getenv('API_HOST', 'localhost')
             port = os.getenv('API_PORT', '8000')
-            base_url = f"http://{host}:{port}"
+            protocol = os.getenv('API_PROTOCOL', 'https')
+            base_url = f"{protocol}://{host}:{port}"
         self.base_url = base_url
     
     def _get_config_data(self, xdr_config: dict) -> dict:

@@ -93,7 +93,8 @@ except ImportError as e:
 SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
 NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
 VNC_PORT = int(os.getenv('VNC_PORT', '5900'))
-NOVNC_URL = f"http://{SERVER_IP}:{NOVNC_PORT}/vnc.html"
+NOVNC_PROTOCOL = os.getenv('NOVNC_PROTOCOL', 'https')
+NOVNC_URL = os.getenv('NOVNC_URL', f"{NOVNC_PROTOCOL}://{SERVER_IP}:{NOVNC_PORT}/vnc.html")
 
 # Global variables for process management
 novnc_processes = []

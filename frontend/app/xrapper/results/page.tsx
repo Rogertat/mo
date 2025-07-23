@@ -288,7 +288,7 @@ export default function XrapperResultsPage() {
                 <Button 
                   variant="outline" 
                   size="sm"
-                  onClick={() => window.open('http://10.100.21.224:6080/vnc.html', '_blank')}
+                  onClick={() => window.open('https://demovnc.xerago.com/vnc.html', '_blank')}
                   className="w-fit"
                 >
                   Open My Site
