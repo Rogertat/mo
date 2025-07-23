@@ -11,12 +11,28 @@ import subprocess
 import json
 import traceback
 import tempfile
+from pathlib import Path
+
 
 # Ensure the subdirectory exists with restrictive permissions
-subdir = "/tmp/my_subdirectory"
-os.makedirs(subdir, mode=0o700, exist_ok=True)
+# FIXED: Create secure subdirectory instead of using /tmp directly
+secure_subdir = create_secure_temp_subdir("analytics_secure")
 
 # SonarQube Safe: tempfile.TemporaryFile creates files with secure permissions in a restricted subdirectory.
+with tempfile.TemporaryFile(dir=str(secure_subdir), mode="w+") as file:
+    # Use the file as needed
+    pass
+
+# SonarQube Safe: tempfile.TemporaryFile creates files with secure permissions in a restricted subdirectory.
+
+def create_secure_temp_subdir(prefix: str) -> Path:
+    """Create a secure temporary subdirectory with restrictive permissions"""
+    # Use tempfile.mkdtemp to create a secure directory
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"{prefix}_"))
+    # Set restrictive permissions (owner only)
+    temp_dir.chmod(0o700)
+    return temp_dir
+
 with tempfile.TemporaryFile(dir=subdir, mode="w+") as file:
     # Use the file as needed
     pass
@@ -545,15 +561,16 @@ class AsyncAnalyticsCollector:
     """Enhanced analytics collector with reduced complexity"""
     
     def __init__(self, job_id: str = None, force_gui: bool = False, debug_mode: bool = False):
-        self.console = []
-        self.url_url = ""
-        self.job_id = job_id
-        self.force_gui = force_gui
-        self.debug_mode = debug_mode
-        self.screenshots = []
-        self.form_handler = FormInteractionHandler(job_id, debug_mode)
-        self.button_handler = ButtonInteractionHandler(job_id, debug_mode)
-        self.data_processor = AnalyticsDataProcessor()
+    self.console = []
+    self.url_url = ""
+    self.job_id = job_id
+    self.force_gui = force_gui
+    self.debug_mode = debug_mode
+    self.screenshots = []
+    self.secure_temp_dir = None  # ADD THIS LINE
+    self.form_handler = FormInteractionHandler(job_id, debug_mode)
+    self.button_handler = ButtonInteractionHandler(job_id, debug_mode)
+    self.data_processor = AnalyticsDataProcessor()
     
     async def inject_validation_fixes(self, page):
         """Inject JavaScript fixes for better validation"""
@@ -627,28 +644,33 @@ class AsyncAnalyticsCollector:
             return False
     
     async def take_screenshot(self, page, step: str):
-        """Take screenshot for debugging"""
-        if self.job_id:
-            try:
-                # Ensure a secure subdirectory exists for screenshots
-                screenshot_dir = "/tmp/xdr_screenshots"
-                os.makedirs(screenshot_dir, mode=0o700, exist_ok=True)
-                # SonarQube Safe: tempfile.NamedTemporaryFile creates files with secure permissions in a restricted subdirectory.
-                with tempfile.NamedTemporaryFile(
-                    prefix=f"screenshot_{self.job_id}_{step}_",
-                    suffix=".png",
-                    dir=screenshot_dir,
-                    delete=False
-                ) as tmp:
-                    screenshot_path = tmp.name
-                    # use tmp to write your screenshot data
-                    await page.screenshot(path=screenshot_path, full_page=True)
-                    self.screenshots.append(screenshot_path)
-                    if self.debug_mode:
-                        add_job_log(self.job_id, "INFO", f"📸 Screenshot saved: {screenshot_path}")
-            except Exception:
-                if self.debug_mode:
-                    add_job_log(self.job_id, "WARNING", "Screenshot failed")
+    """Take screenshot for debugging with secure file handling"""
+    if self.job_id:
+        try:
+            # FIXED: Create secure temporary directory instead of using /tmp/xdr_screenshots
+            if not self.secure_temp_dir:
+                self.secure_temp_dir = create_secure_temp_subdir(f"xdr_screenshots_{self.job_id}")
+            
+            # Generate secure filename with timestamp
+            timestamp = datetime.now().strftime('%H%M%S_%f')[:-3]  # Include milliseconds
+            filename = f"screenshot_{self.job_id}_{step}_{timestamp}.png"
+            screenshot_path = self.secure_temp_dir / filename
+            
+            # Take screenshot
+            await page.screenshot(path=str(screenshot_path), full_page=True)
+            
+            # Set secure file permissions
+            screenshot_path.chmod(0o600)
+            
+            # Store path for cleanup
+            self.screenshots.append(str(screenshot_path))
+            
+            if self.debug_mode:
+                add_job_log(self.job_id, "INFO", f"📸 Screenshot saved securely: {screenshot_path.name}")
+                
+        except Exception as exc:
+            if self.debug_mode:
+                add_job_log(self.job_id, "WARNING", f"Screenshot failed: {str(exc)}")
     
     def log_adobe_request_sync(self, request):
         """Log Adobe request synchronously"""
