@@ -53,9 +53,9 @@ const menuItems = [
   },
   {
     title: "Settings",
-    url: "http://10.100.21.224:8013/admin/login",
+    url: "https://demoadmin.xerago.com/admin/login",
     icon: Settings,
-    matchPaths: ["http://10.100.21.224:8013/admin/login"] // Internal settings page
+    matchPaths: ["https://demoadmin.xerago.com/admin/login"] // Internal settings page
   },
 ]
 
