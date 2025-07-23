@@ -25,22 +25,15 @@ from core_services import (
 def normalize_website_url(url: str) -> str:
     """
     Normalize website URL to ensure it has proper protocol and format
-    
-    Examples:
-    - "xerabank.xerago.com" → "https://xerabank.xerago.com"
-    - "http://example.com" → "http://example.com" (unchanged)
-    - "https://example.com/" → "https://example.com" (trailing slash removed)
+    - Only allow HTTPS URLs for security
     """
     if not url:
         return url
-    
-    # Strip whitespace and trailing slashes
     url = url.strip().rstrip('/')
-    
-    # Add https:// if no protocol specified
-    if not url.startswith(('http://', 'https://')):
+    if url.startswith('http://'):
+        raise ValueError("Insecure URL: Only HTTPS is allowed.")
+    if not url.startswith('https://'):
         url = f"https://{url}"
-    
     return url
 
 # Create router
