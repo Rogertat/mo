@@ -124,7 +124,12 @@ export default function XrapperPage() {
     if (!input) return input;
     if (input.length > 2048) return "";
     
-    const trimmed = input.trim().replace(/\/+$/, ''); // Remove trailing slashes
+    let trimmed = input.trim();
+    
+    // Remove trailing slashes safely
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.slice(0, -1);
+    }
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
