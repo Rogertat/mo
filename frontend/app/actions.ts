@@ -333,7 +333,7 @@ export async function addUserWithNumericId(userData: {
 
 // Helper function for email validation
 function isValidEmail(email: string): boolean {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/;
   return emailRegex.test(email) && email.length <= 254; // RFC 5321 limit
 }
 

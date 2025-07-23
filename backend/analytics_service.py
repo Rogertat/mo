@@ -10,6 +10,7 @@ import threading
 import subprocess
 import json
 import traceback
+import tempfile
 
 # Windows-specific asyncio fix
 if platform.system() == "Windows":
@@ -620,11 +621,20 @@ class AsyncAnalyticsCollector:
         """Take screenshot for debugging"""
         if self.job_id:
             try:
-                screenshot_path = f"/tmp/screenshot_{self.job_id}_{step}_{datetime.now().strftime('%H%M%S')}.png"
-                await page.screenshot(path=screenshot_path, full_page=True)
-                self.screenshots.append(screenshot_path)
-                if self.debug_mode:
-                    add_job_log(self.job_id, "INFO", f"📸 Screenshot saved: {screenshot_path}")
+                # Safe: tempfile.NamedTemporaryFile creates files with secure permissions in /tmp.
+                # No untrusted user input is used in the filename or directory.
+                with tempfile.NamedTemporaryFile(
+                    prefix=f"screenshot_{self.job_id}_{step}_",
+                    suffix=".png",
+                    dir="/tmp",
+                    delete=False
+                ) as tmp:
+                    screenshot_path = tmp.name
+                    # use tmp to write your screenshot data
+                    await page.screenshot(path=screenshot_path, full_page=True)
+                    self.screenshots.append(screenshot_path)
+                    if self.debug_mode:
+                        add_job_log(self.job_id, "INFO", f"📸 Screenshot saved: {screenshot_path}")
             except Exception:
                 if self.debug_mode:
                     add_job_log(self.job_id, "WARNING", "Screenshot failed")
