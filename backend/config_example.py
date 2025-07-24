@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2025-07-23T14:01:36.589784+00:00
+# Generated on: 2025-07-21T19:33:24.674833+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 417,
-    "created_date": "2025-07-23T14:01:36.586Z",
-    "updated_date": "2025-07-23T14:01:36.586Z",
-    "project_title": "Axis Bank2",
-    "project_domain": "xerabank.xerago.com",
+    "project_id": 389,
+    "created_date": "2025-07-21T19:33:24.673Z",
+    "updated_date": "2025-07-21T19:33:24.673Z",
+    "project_title": "HOC Bank",
+    "project_domain": "test455.com",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -414,8 +414,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Axis Bank2",
-        "project_domain": "xerabank.xerago.com",
+        "project_title": "HOC Bank",
+        "project_domain": "test455.com",
         "project_details": null,
         "project_platform": "Web"
     },
@@ -426,7 +426,7 @@ SAMPLE_XDR_CONFIG = {
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
     "client_secret": "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB",
-    "api_key": "e6658088e43947e1a735fb03d55a22bc",
+    "api_key": os.getenv("ADOBE_CLIENT_ID_CONFIG_GEN"),
     "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
     "technical_account_id": "COb1810b6d6b6e44b396ec27f59817a292",
     "ims": "ims-na1.adobelogin.com",
