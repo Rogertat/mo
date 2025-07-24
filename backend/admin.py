@@ -1,12 +1,38 @@
-import os
+from sqladmin import Admin, ModelView
+from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response, HTMLResponse
-from fastapi import HTTPException
+from starlette.responses import RedirectResponse
 from datetime import datetime, timezone
 from database import engine
+from models import (
+    ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, MetricDB, DimensionDB, 
+    EvarDB, PropertyDB, EventDB, MapGoalKpiDB, MapGoalKpiCategoryDB, 
+    MapKpiCategoryKpiDB, MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB, 
+    MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,
+    UserDB, MapGoalKpiCategoryKpiDB,MapGoalKpiCategoryDB, Industry,
+    MapGoalIndustryDB, AutotagDB
+)
 
-# Custom Authentication for Admin Panel (sqladmin disabled)
-class AdminAuth:
+from schemas import (
+    MapGoalKpiCategoryKpiCreate,
+    MapGoalKpiCategoryKpiUpdate
+)
+
+import os
+
+GOAL_NAME = "goal.name"
+KPI_CATEGORY_NAME = "kpi_category.name"
+KPI_NAME = "kpi.name"
+METRIC_NAME = "metric.name"
+DIMENSION_NAME = "dimension.name"
+EVENT_NAME = "event.name"
+PROPERTY_NAME = "property.name"
+EVAR_NAME = "evar.name"
+INDUSTRY_NAME = "industry.name"
+PROJECT_TITLE = "project.title"
+
+# SQLAdmin Authentication
+class AdminAuth(AuthenticationBackend):
     async def login(self, request: Request) -> bool:
         form = await request.form()
         username = form.get("username")
@@ -31,260 +57,594 @@ class AdminAuth:
             return False
         return True
 
+# Enhanced User Admin with new columns
+class UserAdmin(ModelView, model=UserDB):
+    name = "User"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        UserDB.id, UserDB.name, UserDB.email, UserDB.role, 
+        UserDB.created_date
+    ]
+    column_searchable_list = [UserDB.name, UserDB.email, UserDB.role]
+    column_sortable_list = [UserDB.id, UserDB.name, UserDB.email, UserDB.created_date]
+    column_details_exclude_list = [UserDB.hashed_password]  # Hide password
+    column_default_sort = ("created_date", True)
+    
+class IndustryAdmin(ModelView, model=Industry):
+    name = "Industry"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [Industry.id, Industry.name, Industry.is_active]
+    column_searchable_list = [Industry.name]
+    column_sortable_list = [Industry.id, Industry.name]
+    column_filters = [Industry.is_active]
+    column_default_sort = ("id", True)
+    form_excluded_columns = [
+        "industry_goals",
+        "projects"
+    ]
+
+
+# Enhanced Project Admin with new columns and relationships
+class ProjectAdmin(ModelView, model=ProjectDB):
+    name = "Project"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
+        ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
+        ProjectDB.project_name, ProjectDB.project_description,
+        ProjectDB.project_industry, ProjectDB.project_platform, ProjectDB.project_domain_url,
+        ProjectDB.project_environment, ProjectDB.project_analytics_tool
+    ]
+    column_searchable_list = [
+        ProjectDB.title, ProjectDB.owner, ProjectDB.project_type, 
+        ProjectDB.project_name, ProjectDB.project_industry,
+        ProjectDB.project_platform, ProjectDB.project_environment
+    ]
+    column_sortable_list = [
+        ProjectDB.id, ProjectDB.created_date, ProjectDB.xdr_status, 
+        ProjectDB.tagxpert_status
+    ]
+    column_details_exclude_list = []
+    column_default_sort = ("created_date", True)
+    form_excluded_columns = [
+        "kpi_structured_details",
+        "autotag_configs"
+    ]
+
+# Enhanced Goal Admin
+class GoalAdmin(ModelView, model=GoalDB):
+    name = "Goal"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [GoalDB.id, GoalDB.name, GoalDB.is_active]
+    column_searchable_list = [GoalDB.name]
+    column_sortable_list = [GoalDB.id, GoalDB.name]
+    column_filters = [GoalDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "goal_kpi_category_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details",
+        "kpi_category_kpi_goal_mappings",
+        "goal_industries"
+    ]
+
+class KpiCategoryAdmin(ModelView, model=KpiCategoryDB):
+    name = "KPI Categorie"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [KpiCategoryDB.id, KpiCategoryDB.name, KpiCategoryDB.is_active]
+    column_searchable_list = [KpiCategoryDB.name]
+    column_sortable_list = [KpiCategoryDB.id, KpiCategoryDB.name]
+    column_filters = [KpiCategoryDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_category_mappings",
+        "kpi_category_kpi_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
+
+# Enhanced KPI Admin with new columns
+class KpiAdmin(ModelView, model=KpiDB):
+    name = "KPI"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [KpiDB.id, KpiDB.name, KpiDB.is_active]
+    column_searchable_list = [KpiDB.name]
+    column_sortable_list = [KpiDB.id, KpiDB.name]
+    column_filters = [KpiDB.is_active]
+    form_excluded_columns = [
+        "goal_kpi_mappings",
+        "kpi_category_kpi_mappings",
+        "kpi_metric_mappings",
+        "kpi_dimension_mappings",
+        "goal_kpi_category_kpi_mappings",
+        "kpi_structured_details"
+    ]
+
+class TypeAdmin(ModelView, model=TypeDB):
+    name = "Type"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [TypeDB.id, TypeDB.name, TypeDB.is_active]
+    column_searchable_list = [TypeDB.name]
+    column_sortable_list = [TypeDB.id, TypeDB.name]
+    column_filters = [TypeDB.is_active]
+
+class MetricAdmin(ModelView, model=MetricDB):
+    name = "Metric"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [MetricDB.id, MetricDB.name, MetricDB.is_active]
+    column_searchable_list = [MetricDB.name]
+    column_sortable_list = [MetricDB.id, MetricDB.name]
+    column_filters = [MetricDB.is_active]
+    form_excluded_columns = [
+        "kpi_metric_mappings",
+        "metric_event_mappings",
+        "kpi_structured_details"
+    ]
+
+class DimensionAdmin(ModelView, model=DimensionDB):
+    name = "Dimension"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [DimensionDB.id, DimensionDB.name, DimensionDB.is_active]
+    column_searchable_list = [DimensionDB.name]
+    column_sortable_list = [DimensionDB.id, DimensionDB.name]
+    column_filters = [DimensionDB.is_active]
+    form_excluded_columns = [
+        "kpi_dimension_mappings",
+        "dimension_evar_mappings",
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
+
+class EvarAdmin(ModelView, model=EvarDB):
+    name = "EVar"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        EvarDB.id, EvarDB.name, EvarDB.is_active, EvarDB.Context,
+        EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Platforms, EvarDB.allocation, EvarDB.type
+    ]
+    column_searchable_list = [EvarDB.name, EvarDB.Context, EvarDB.Adobe_Analytics_Name]
+    column_sortable_list = [EvarDB.id, EvarDB.name, EvarDB.Status]
+    column_filters = [EvarDB.is_active, EvarDB.Status, EvarDB.Platforms]
+    column_details_list = [
+        EvarDB.id, EvarDB.name, EvarDB.is_active, EvarDB.Context,
+        EvarDB.Adobe_Analytics_Name, EvarDB.Status, EvarDB.Expiration,
+        EvarDB.Platforms, EvarDB.Description, EvarDB.WhereWhenToSet,
+        EvarDB.SetExample, EvarDB.KeyNotes
+    ]
+    form_excluded_columns = [
+        "dimension_evar_mappings",
+        "kpi_structured_details"
+    ]
+
+class PropertyAdmin(ModelView, model=PropertyDB):
+    name = "Propertie"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        PropertyDB.id, PropertyDB.name, PropertyDB.is_active, PropertyDB.Context,
+        PropertyDB.Adobe_Analytics_Name, PropertyDB.Status, PropertyDB.Platforms
+    ]
+    column_searchable_list = [PropertyDB.name, PropertyDB.Context, PropertyDB.Adobe_Analytics_Name]
+    column_sortable_list = [PropertyDB.id, PropertyDB.name, PropertyDB.Status]
+    column_filters = [PropertyDB.is_active, PropertyDB.Status, PropertyDB.Platforms]
+    column_details_list = [
+        PropertyDB.id, PropertyDB.name, PropertyDB.is_active, PropertyDB.Context,
+        PropertyDB.Adobe_Analytics_Name, PropertyDB.Status, PropertyDB.Platforms,
+        PropertyDB.Description, PropertyDB.WhereWhenToSet, PropertyDB.SetExample,
+        PropertyDB.KeyNotes, PropertyDB.ReportsAndAnalytics, PropertyDB.Path
+    ]
+    form_excluded_columns = [
+        "dimension_property_mappings",
+        "kpi_structured_details"
+    ]
+
+class EventAdmin(ModelView, model=EventDB):
+    name = "Event"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
+        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Type, EventDB.visibility, 
+        EventDB.tech_spec_trigger, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
+    ]
+    column_searchable_list = [EventDB.name, EventDB.Context, EventDB.Adobe_Analytics_Name, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_sortable_list = [EventDB.id, EventDB.name, EventDB.Status, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_filters = [EventDB.is_active, EventDB.Status, EventDB.Platforms, EventDB.Type, EventDB.event_scope, EventDB.event_trigger_type]
+    column_details_list = [
+        EventDB.id, EventDB.name, EventDB.is_active, EventDB.Context,
+        EventDB.Adobe_Analytics_Name, EventDB.Status, EventDB.Platforms,
+        EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
+        EventDB.KeyNotes, EventDB.Type, EventDB.visibility, EventDB.tech_spec_trigger,
+        EventDB.tech_spec_metric, EventDB.tech_spec_dimension, EventDB.datalayer_trigger,
+        EventDB.datalayer_event_name, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
+    ]
+    form_excluded_columns = [
+        "metric_event_mappings",
+        "kpi_structured_details"
+    ]
+
+# Enhanced Mapping Admins with better relationship display
+
+class MapGoalIndustryAdmin(ModelView, model=MapGoalIndustryDB):
+    name = "Goal-Industry Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    
+    column_list = [
+        MapGoalIndustryDB.id,
+        GOAL_NAME,           # requires relationship setup
+        INDUSTRY_NAME,       # requires relationship setup
+        MapGoalIndustryDB.is_active,
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_searchable_list = [GOAL_NAME, INDUSTRY_NAME]
+    column_sortable_list = [
+        MapGoalIndustryDB.id,
+        GOAL_NAME,
+        INDUSTRY_NAME,
+        MapGoalIndustryDB.created_date
+    ]
+    
+    column_filters = [MapGoalIndustryDB.is_active]
+    column_default_sort = ("created_date", True)
+
+
+class MapGoalKpiAdmin(ModelView, model=MapGoalKpiDB):
+    name = "Goal-KPI Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapGoalKpiDB.id,
+        GOAL_NAME,
+        KPI_NAME,
+        MapGoalKpiDB.is_active,
+        MapGoalKpiDB.created_date
+    ]
+    column_searchable_list = [GOAL_NAME, KPI_NAME]
+    column_sortable_list = [
+        MapGoalKpiDB.id,
+        GOAL_NAME,
+        KPI_NAME,
+        MapGoalKpiDB.created_date
+    ]
+    column_filters = [MapGoalKpiDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapGoalKpiCategoryAdmin(ModelView, model=MapGoalKpiCategoryDB):
+    name = "Goal-KPI Category Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapGoalKpiCategoryDB.id,
+        GOAL_NAME,
+        KPI_CATEGORY_NAME,
+        MapGoalKpiCategoryDB.is_active,
+        MapGoalKpiCategoryDB.created_date
+    ]
+    column_searchable_list = [GOAL_NAME, KPI_CATEGORY_NAME]
+    column_sortable_list = [
+        MapGoalKpiCategoryDB.id,
+        GOAL_NAME,
+        KPI_CATEGORY_NAME,
+        MapGoalKpiCategoryDB.created_date
+    ]
+    column_filters = [MapGoalKpiCategoryDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapKpiCategoryKpiAdmin(ModelView, model=MapKpiCategoryKpiDB):
+    name = "KPI Category-KPI Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapKpiCategoryKpiDB.id,
+        KPI_CATEGORY_NAME,
+        KPI_NAME,
+        GOAL_NAME,
+        MapKpiCategoryKpiDB.is_active,
+        MapKpiCategoryKpiDB.created_date
+    ]
+    column_searchable_list = [KPI_CATEGORY_NAME, KPI_NAME, GOAL_NAME]
+    column_sortable_list = [
+        MapKpiCategoryKpiDB.id,
+        KPI_CATEGORY_NAME,
+        KPI_NAME,
+        GOAL_NAME,
+        MapKpiCategoryKpiDB.created_date
+    ]
+    column_filters = [MapKpiCategoryKpiDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapKpiMetricAdmin(ModelView, model=MapKpiMetricDB):
+    name = "KPI-Metric Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapKpiMetricDB.id,
+        KPI_NAME,
+        METRIC_NAME,
+        MapKpiMetricDB.is_active,
+        MapKpiMetricDB.created_date
+    ]
+    column_searchable_list = [KPI_NAME, METRIC_NAME]
+    column_sortable_list = [
+        MapKpiMetricDB.id,
+        KPI_NAME,
+        METRIC_NAME,
+        MapKpiMetricDB.created_date
+    ]
+    column_filters = [MapKpiMetricDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapKpiDimensionAdmin(ModelView, model=MapKpiDimensionDB):
+    name = "KPI-Dimension Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapKpiDimensionDB.id,
+        KPI_NAME,
+        DIMENSION_NAME,
+        MapKpiDimensionDB.is_active,
+        MapKpiDimensionDB.created_date
+    ]
+    column_searchable_list = [KPI_NAME, DIMENSION_NAME]
+    column_sortable_list = [
+        MapKpiDimensionDB.id,
+        KPI_NAME,
+        DIMENSION_NAME,
+        MapKpiDimensionDB.created_date
+    ]
+    column_filters = [MapKpiDimensionDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapMetricEventAdmin(ModelView, model=MapMetricEventDB):
+    name = "Metric-Event Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapMetricEventDB.id,
+        METRIC_NAME,
+        EVENT_NAME,
+        MapMetricEventDB.is_active,
+        MapMetricEventDB.created_date
+    ]
+    column_searchable_list = [METRIC_NAME, EVENT_NAME]
+    column_sortable_list = [
+        MapMetricEventDB.id,
+        METRIC_NAME,
+        EVENT_NAME,
+        MapMetricEventDB.created_date
+    ]
+    column_filters = [MapMetricEventDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapDimensionEvarAdmin(ModelView, model=MapDimensionEvarDB):
+    name = "Dimension-EVar Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapDimensionEvarDB.id,
+        DIMENSION_NAME,
+        EVAR_NAME,
+        MapDimensionEvarDB.is_active,
+        MapDimensionEvarDB.created_date
+    ]
+    column_searchable_list = [DIMENSION_NAME, EVAR_NAME]
+    column_sortable_list = [
+        MapDimensionEvarDB.id,
+        DIMENSION_NAME,
+        EVAR_NAME,
+        MapDimensionEvarDB.created_date
+    ]
+    column_filters = [MapDimensionEvarDB.is_active]
+    column_default_sort = ("created_date", True)
+
+class MapDimensionPropertyAdmin(ModelView, model=MapDimensionPropertyDB):
+    name = "Dimension-Property Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        MapDimensionPropertyDB.id,
+        DIMENSION_NAME,
+        PROPERTY_NAME,
+        MapDimensionPropertyDB.is_active,
+        MapDimensionPropertyDB.created_date
+    ]
+    column_searchable_list = [DIMENSION_NAME, PROPERTY_NAME]
+    column_sortable_list = [
+        MapDimensionPropertyDB.id,
+        DIMENSION_NAME,
+        PROPERTY_NAME,
+        MapDimensionPropertyDB.created_date
+    ]
+    column_filters = [MapDimensionPropertyDB.is_active]
+    column_default_sort = ("created_date", True)
+
+PROJECT_TITLE = "project.title"
+class AutotagAdmin(ModelView, model=AutotagDB):
+    name = "Autotag Configuration"
+    icon_type = "fa"
+    icon = "fa-cog"
+    column_list = [
+        AutotagDB.id,
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
+    ]
+    column_searchable_list = [
+        AutotagDB.name,
+        AutotagDB.property_id,
+        AutotagDB.company_id
+    ]
+    column_sortable_list = [
+        AutotagDB.id,
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.created_at,
+        AutotagDB.updated_at
+    ]
+    column_default_sort = ('created_at', True)
+    
+    form_columns = [
+        AutotagDB.project_id,
+        AutotagDB.name,
+        AutotagDB.description,
+        AutotagDB.property_id,
+        AutotagDB.company_id,
+        AutotagDB.analytics_extension_id,
+        AutotagDB.plugins_extension_id,
+        AutotagDB.datalayer_extension_id,
+        AutotagDB.status,
+        AutotagDB.progress,
+        AutotagDB.report_suites,
+        AutotagDB.data_elements_created,
+        AutotagDB.rules_created,
+        AutotagDB.logs
+    ]
+
+    can_create = True
+    can_edit = True
+    can_delete = True
+    can_view_details = True
+    can_export = True
+
+    def after_model_change(self, form, model, is_created):
+        """Called after model is created/updated."""
+        model.updated_at = datetime.now(timezone.utc)
+        self.session.commit()
+
+class KpiStructuredDetailsAdmin(ModelView, model=KpiStructuredDetailsDB):
+    name = "KPI Structured Details"
+    icon_type = "fa"
+    icon = "fa-plus"
+    column_list = [
+        KpiStructuredDetailsDB.id,
+        KpiStructuredDetailsDB.kpi_name,
+        KpiStructuredDetailsDB.project_title,
+        KpiStructuredDetailsDB.metric_name,
+        KpiStructuredDetailsDB.dimension_name,
+        KpiStructuredDetailsDB.is_kpi_active,
+        KpiStructuredDetailsDB.created_date
+    ]
+    column_searchable_list = [
+        KpiStructuredDetailsDB.kpi_name, 
+        KpiStructuredDetailsDB.project_title,
+        KpiStructuredDetailsDB.metric_name, 
+        KpiStructuredDetailsDB.dimension_name
+    ]
+    column_sortable_list = [
+        KpiStructuredDetailsDB.id, 
+        KpiStructuredDetailsDB.kpi_id, 
+        KpiStructuredDetailsDB.project_id,
+        KpiStructuredDetailsDB.created_date, 
+        KpiStructuredDetailsDB.updated_date
+    ]
+    column_filters = [
+        KpiStructuredDetailsDB.is_kpi_active,
+        KpiStructuredDetailsDB.is_metric_active,
+        KpiStructuredDetailsDB.is_dimension_active
+    ]
+    column_default_sort = ("created_date", True)
+    
+class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
+    name = "Goal-KPI Category-KPI Mapping"
+    icon_type = "fa"
+    icon = "fa-plus"
+    
+    column_list = [
+        MapGoalKpiCategoryKpiDB.id,
+        GOAL_NAME,
+        KPI_CATEGORY_NAME,
+        KPI_NAME,
+        MapGoalKpiCategoryKpiDB.is_active,
+        MapGoalKpiCategoryKpiDB.created_date,
+        MapGoalKpiCategoryKpiDB.updated_date
+    ]
+    
+    column_searchable_list = [GOAL_NAME, KPI_CATEGORY_NAME, KPI_NAME]
+    
+    column_sortable_list = [
+        MapGoalKpiCategoryKpiDB.id,
+        GOAL_NAME,
+        KPI_CATEGORY_NAME,
+        KPI_NAME,
+        MapGoalKpiCategoryKpiDB.created_date
+    ]
+    
+    column_filters = [MapGoalKpiCategoryKpiDB.is_active]
+    column_default_sort = ("created_date", True)
+
+
+# ==============================================================================
+# NEW ADMIN VIEWS FOR EXTENDED TABLES
+# These will be available after running relationship_manager.py --apply
+# ==============================================================================
+
 def setup_admin(app):
-    # COMPLETELY DISABLE SQLADMIN - Create pure custom admin system
-    # This eliminates all HTTP URL issues from sqladmin
+    # Setup SQLAdmin
+    authentication_backend = AdminAuth(secret_key="supersecretkey")
+    admin = Admin(
+        app, 
+        engine, 
+        authentication_backend=authentication_backend,
+        title="Xelera Admin Dashboard",
+        base_url="/admin"
+    )
     
-    # Get the base URL for HTTPS
-    base_url = os.getenv('ADMIN_BASE_URL', 'https://demoadmin.xerago.com')
+    # Add views in logical grouping
     
-    # Add middleware to handle HTTPS redirects for admin routes
-    @app.middleware("http")
-    async def admin_https_middleware(request, call_next):
-        """Middleware to ensure admin routes use HTTPS"""
-        
-        # Force HTTPS redirect for admin routes EXCEPT login page to prevent redirect loop
-        if request.url.path.startswith("/admin") and request.url.path != "/admin/login":
-            if request.url.scheme == "http" and request.url.hostname != "localhost":
-                https_url = str(request.url).replace("http://", "https://")
-                return RedirectResponse(url=https_url, status_code=307)
-        
-        response = await call_next(request)
-        
-        # Add security headers for admin routes
-        if request.url.path.startswith("/admin"):
-            response.headers["Content-Security-Policy"] = "upgrade-insecure-requests"
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["X-Frame-Options"] = "DENY"
-            response.headers["X-XSS-Protection"] = "1; mode=block"
-        
-        return response
+    # Core entities
+    admin.add_view(UserAdmin)        # Add Users first
+    admin.add_view(ProjectAdmin)
+    admin.add_view(AutotagAdmin)     # Add Autotag Configuration
+    admin.add_view(IndustryAdmin)
+    admin.add_view(GoalAdmin)
+    admin.add_view(KpiAdmin)
+    admin.add_view(KpiCategoryAdmin)
+    admin.add_view(TypeAdmin)
+    admin.add_view(MetricAdmin)
+    admin.add_view(DimensionAdmin)
+    admin.add_view(EvarAdmin)
+    admin.add_view(PropertyAdmin)
+    admin.add_view(EventAdmin)
+
+    admin.add_view(MapGoalIndustryAdmin)
+    admin.add_view(MapGoalKpiAdmin)
+    admin.add_view(MapGoalKpiCategoryAdmin)
+    admin.add_view(MapGoalKpiCategoryKpiAdmin)
     
-    # Custom login page with explicit HTTPS URLs
-    @app.get("/admin/login", response_class=HTMLResponse)
-    async def custom_login_page():
-        """Custom login page with explicit HTTPS URLs for all resources"""
-        html_content = f"""
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Xelera Admin Dashboard</title>
-            
-            <!-- Explicit HTTPS URLs for all CSS files -->
-            <link rel="stylesheet" href="{base_url}/admin/static/css/tabler.min.css">
-            <link rel="stylesheet" href="{base_url}/admin/static/css/fontawesome.min.css">
-            <link rel="stylesheet" href="{base_url}/admin/static/css/select2.min.css">
-            <link rel="stylesheet" href="{base_url}/admin/static/css/flatpickr.min.css">
-            <link rel="stylesheet" href="{base_url}/admin/static/css/main.css">
-            
-            <style>
-                body {{ font-family: Arial, sans-serif; background: #f8f9fa; }}
-                .login-container {{ 
-                    max-width: 400px; 
-                    margin: 100px auto; 
-                    padding: 30px; 
-                    background: white; 
-                    border-radius: 8px; 
-                    box-shadow: 0 4px 6px rgba(0,0,0,0.1); 
-                }}
-                .form-group {{ margin-bottom: 20px; }}
-                input {{ 
-                    width: 100%; 
-                    padding: 12px; 
-                    border: 1px solid #ddd; 
-                    border-radius: 4px; 
-                    font-size: 16px; 
-                }}
-                button {{ 
-                    width: 100%; 
-                    padding: 12px; 
-                    background: #007bff; 
-                    color: white; 
-                    border: none; 
-                    border-radius: 4px; 
-                    font-size: 16px; 
-                    cursor: pointer; 
-                }}
-                button:hover {{ background: #0056b3; }}
-            </style>
-        </head>
-        <body>
-            <div class="login-container">
-                <h2 style="text-align: center; margin-bottom: 30px;">Login to Xelera Admin Dashboard</h2>
-                
-                <form action="{base_url}/admin/login" method="post">
-                    <div class="form-group">
-                        <input type="text" name="username" placeholder="Enter username" required>
-                    </div>
-                    <div class="form-group">
-                        <input type="password" name="password" placeholder="Password" required>
-                    </div>
-                    <button type="submit">Login</button>
-                </form>
-            </div>
-            
-            <!-- JavaScript to enforce HTTPS -->
-            <script>
-                // Force HTTPS for all admin resources
-                if (window.location.protocol === 'http:' && window.location.hostname !== 'localhost') {{
-                    window.location.href = window.location.href.replace('http:', 'https:');
-                }}
-                
-                // Ensure all form submissions use HTTPS
-                document.querySelector('form').addEventListener('submit', function(e) {{
-                    const form = e.target;
-                    if (form.action.startsWith('http:')) {{
-                        form.action = form.action.replace('http:', 'https:');
-                    }}
-                }});
-                
-                // Force HTTPS for any dynamically loaded resources
-                const observer = new MutationObserver(function(mutations) {{
-                    mutations.forEach(function(mutation) {{
-                        mutation.addedNodes.forEach(function(node) {{
-                            if (node.nodeType === 1) {{ // Element node
-                                const links = node.querySelectorAll('link[href^="http:"]');
-                                links.forEach(function(link) {{
-                                    link.href = link.href.replace('http:', 'https:');
-                                }});
-                                
-                                const scripts = node.querySelectorAll('script[src^="http:"]');
-                                scripts.forEach(function(script) {{
-                                    script.src = script.src.replace('http:', 'https:');
-                                }});
-                            }}
-                        }});
-                    }});
-                }});
-                
-                observer.observe(document.body, {{ childList: true, subtree: true }});
-            </script>
-        </body>
-        </html>
-        """
-        return HTMLResponse(content=html_content)
+    admin.add_view(MapKpiCategoryKpiAdmin)
+    admin.add_view(MapKpiMetricAdmin)
+    admin.add_view(MapKpiDimensionAdmin)
     
-    # Handle login form submission
-    @app.post("/admin/login", response_class=HTMLResponse)
-    async def handle_login(request: Request):
-        """Handle login form submission"""
-        auth = AdminAuth()
-        if await auth.login(request):
-            # Redirect to dashboard on successful login
-            return RedirectResponse(url=f"{base_url}/admin/dashboard", status_code=302)
-        else:
-            # Redirect back to login with error
-            return RedirectResponse(url=f"{base_url}/admin/login?error=invalid", status_code=302)
+    admin.add_view(MapMetricEventAdmin)
+    admin.add_view(MapDimensionEvarAdmin)
+    admin.add_view(MapDimensionPropertyAdmin)
     
-    # Custom static file routes to ensure HTTPS URLs
-    @app.get("/admin/static/css/{filename}")
-    async def serve_css(filename: str):
-        """Serve CSS files with HTTPS URLs"""
-        import os
-        # Try multiple possible paths for CSS files
-        possible_paths = [
-            f"static/css/{filename}",
-            f"backend/static/css/{filename}",
-            f"static/{filename}",
-            f"backend/static/{filename}"
-        ]
-        
-        for css_path in possible_paths:
-            if os.path.exists(css_path):
-                try:
-                    with open(css_path, 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    return Response(content=content, media_type="text/css")
-                except Exception as e:
-                    print(f"Error reading {css_path}: {e}")
-                    continue
-        
-        # If file not found, return a basic CSS with HTTPS URLs
-        fallback_css = f"""
-        /* Fallback CSS for {filename} */
-        body {{ font-family: Arial, sans-serif; }}
-        .admin-panel {{ background: #f8f9fa; }}
-        """
-        return Response(content=fallback_css, media_type="text/css")
+    # admin.add_view(KpiStructuredDetailsAdmin)
     
-    @app.get("/admin/static/js/{filename}")
-    async def serve_js(filename: str):
-        """Serve JS files with HTTPS URLs"""
-        import os
-        # Try multiple possible paths for JS files
-        possible_paths = [
-            f"static/js/{filename}",
-            f"backend/static/js/{filename}",
-            f"static/{filename}",
-            f"backend/static/{filename}"
-        ]
-        
-        for js_path in possible_paths:
-            if os.path.exists(js_path):
-                try:
-                    with open(js_path, 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    return Response(content=content, media_type="application/javascript")
-                except Exception as e:
-                    print(f"Error reading {js_path}: {e}")
-                    continue
-        
-        # If file not found, return a basic JS with HTTPS enforcement
-        fallback_js = f"""
-        // Fallback JS for {filename}
-        console.log('HTTPS static file loaded: {filename}');
-        // Force HTTPS for all admin resources
-        if (window.location.protocol === 'http:' && window.location.hostname !== 'localhost') {{
-            window.location.href = window.location.href.replace('http:', 'https:');
-        }}
-        """
-        return Response(content=fallback_js, media_type="application/javascript")
+    # Extended tables (uncomment after creating with relationship_manager.py)
+    # admin.add_view(ProjectGoalsAdmin)
+    # admin.add_view(UserPermissionsAdmin) 
+    # admin.add_view(AuditLogAdmin)
     
-    # Custom admin dashboard route
-    @app.get("/admin/dashboard", response_class=HTMLResponse)
-    async def custom_admin_dashboard():
-        """Custom admin dashboard without sqladmin"""
-        html_content = f"""
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Xelera Admin Dashboard</title>
-            <link rel="stylesheet" href="{base_url}/admin/static/css/tabler.min.css">
-            <link rel="stylesheet" href="{base_url}/admin/static/css/main.css">
-        </head>
-        <body>
-            <div class="container">
-                <h1>Xelera Admin Dashboard</h1>
-                <p>Custom admin dashboard - sqladmin disabled</p>
-                <a href="{base_url}/admin/login">Login</a>
-            </div>
-        </body>
-        </html>
-        """
-        return HTMLResponse(content=html_content)
-    
-    # Logout route
-    @app.get("/admin/logout")
-    async def handle_logout(request: Request):
-        """Handle logout"""
-        auth = AdminAuth()
-        await auth.logout(request)
-        return RedirectResponse(url=f"{base_url}/admin/login", status_code=302)
-    
-    # Test route to verify static files are working
-    @app.get("/admin/test-static")
-    async def test_static_files():
-        """Test route to verify static files are being served correctly"""
-        return {
-            "message": "Static files test",
-            "css_url": f"{base_url}/admin/static/css/tabler.min.css",
-            "js_url": f"{base_url}/admin/static/js/app.js",
-            "status": "HTTPS enforced"
-        }
-    
-    # Return None since we're not using sqladmin
-    return None
+    return admin
