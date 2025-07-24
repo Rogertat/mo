@@ -43,8 +43,8 @@ def setup_admin(app):
     async def admin_https_middleware(request, call_next):
         """Middleware to ensure admin routes use HTTPS"""
         
-        # Force HTTPS redirect for admin routes
-        if request.url.path.startswith("/admin"):
+        # Force HTTPS redirect for admin routes EXCEPT login page to prevent redirect loop
+        if request.url.path.startswith("/admin") and request.url.path != "/admin/login":
             if request.url.scheme == "http" and request.url.hostname != "localhost":
                 https_url = str(request.url).replace("http://", "https://")
                 return RedirectResponse(url=https_url, status_code=307)
@@ -166,6 +166,18 @@ def setup_admin(app):
         """
         return HTMLResponse(content=html_content)
     
+    # Handle login form submission
+    @app.post("/admin/login", response_class=HTMLResponse)
+    async def handle_login(request: Request):
+        """Handle login form submission"""
+        auth = AdminAuth()
+        if await auth.login(request):
+            # Redirect to dashboard on successful login
+            return RedirectResponse(url=f"{base_url}/admin/dashboard", status_code=302)
+        else:
+            # Redirect back to login with error
+            return RedirectResponse(url=f"{base_url}/admin/login?error=invalid", status_code=302)
+    
     # Custom static file routes to ensure HTTPS URLs
     @app.get("/admin/static/css/{filename}")
     async def serve_css(filename: str):
@@ -254,6 +266,14 @@ def setup_admin(app):
         </html>
         """
         return HTMLResponse(content=html_content)
+    
+    # Logout route
+    @app.get("/admin/logout")
+    async def handle_logout(request: Request):
+        """Handle logout"""
+        auth = AdminAuth()
+        await auth.logout(request)
+        return RedirectResponse(url=f"{base_url}/admin/login", status_code=302)
     
     # Test route to verify static files are working
     @app.get("/admin/test-static")
