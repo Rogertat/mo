@@ -5,15 +5,13 @@ Contains all validation-related FastAPI endpoints
 
 import logging
 from fastapi import APIRouter, HTTPException
-
-logger = logging.getLogger(__name__)
-from pydantic import BaseModel
+from pydantic import BaseModel, validator
 from typing import Optional, List
 import requests
 import json
 import os
 from datetime import datetime
-import logging
+import pymysql  # Assuming this is imported for DB connection
 
 # Import core services
 from core_services import (
@@ -21,6 +19,7 @@ from core_services import (
     ExactValidationService, 
     log_capture
 )
+
 
 def normalize_website_url(url: str) -> str:
     """
@@ -36,14 +35,23 @@ def normalize_website_url(url: str) -> str:
         url = f"https://{url}"
     return url
 
+
 # Create router
 router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
+
 
 # Request/Response Models
 class ValidationRequest(BaseModel):
     project_id: Optional[int] = None
     website_url: Optional[str] = None
     headless: Optional[bool] = True  # Default to True (headless), set False to see browser
+
+    @validator('website_url')
+    def check_https_url(cls, v):
+        if v and not v.startswith("https://"):
+            raise ValueError("Only HTTPS URLs are allowed.")
+        return v
+
 
 class ValidationResponse(BaseModel):
     status: str
@@ -55,10 +63,12 @@ class ValidationResponse(BaseModel):
     execution_time: str
     results_files: List[str]
 
+
 class LogsResponse(BaseModel):
     status: str
     total_logs: int
     logs: List[str]
+
 
 @router.get("/health")
 async def validation_health():
@@ -68,6 +78,7 @@ async def validation_health():
         "service": "XRapper Analytics Validation",
         "timestamp": datetime.now().isoformat()
     }
+
 
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
@@ -121,6 +132,7 @@ async def validate_synchronous(request: ValidationRequest):
         # Run data layer extraction
         print("\nRunning Script 1 (data_layer.py)...")
         total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
+
 
         # Add validation for the extracted data
         if web_data is None:
@@ -186,7 +198,6 @@ async def validate_synchronous(request: ValidationRequest):
                 # Parse the datalayer_json to get events
                 if datalayer_json:
                     try:
-                        import json
                         parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
                         events_data = parsed_data.get("events", [])
                     except (json.JSONDecodeError, TypeError):
@@ -227,6 +238,7 @@ async def validate_synchronous(request: ValidationRequest):
         logging.error(f"Validation failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.get("/results")
 async def get_latest_results():
     """Get the latest validation results"""
@@ -253,6 +265,7 @@ async def get_latest_results():
         logging.error(f"Error reading results: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error reading results: {str(e)}")
 
+
 @router.get("/logs", response_model=LogsResponse)
 async def get_logs():
     """Get real-time logs from the validation process"""
@@ -263,11 +276,13 @@ async def get_logs():
         logs=logs
     )
 
+
 @router.delete("/logs")
 async def clear_logs():
     """Clear all logs"""
     log_capture.clear_logs()
     return {"status": "success", "message": "Logs cleared successfully"}
+
 
 @router.get("/status")
 async def get_validation_status():
@@ -293,6 +308,7 @@ async def get_validation_status():
         "timestamp": datetime.now().isoformat()
     }
 
+
 @router.post("/validate-custom")
 async def validate_custom_config(
     project_id: int,
@@ -309,6 +325,7 @@ async def validate_custom_config(
     )
     
     return await validate_synchronous(request)
+
 
 @router.get("/download/{filename}")
 async def download_file(filename: str):
@@ -330,6 +347,7 @@ async def download_file(filename: str):
         filename=filename,
         media_type='application/json'
     )
+
 
 @router.post("/validate-batch")
 async def validate_batch(
@@ -370,6 +388,7 @@ async def validate_batch(
         "results": results,
         "timestamp": datetime.now().isoformat()
     }
+
 
 # Export the router for use in main app
 __all__ = ["router"]
