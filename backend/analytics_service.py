@@ -32,12 +32,11 @@ with tempfile.TemporaryFile(dir=str(secure_subdir), mode="w+") as file:
 # SonarQube Safe: tempfile.TemporaryFile creates files with secure permissions in a restricted subdirectory.
 
 # Windows-specific asyncio fix
-if platform.system() == "Windows":
-    if sys.version_info >= (3, 8):
-        try:
-            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-        except AttributeError:
-            pass
+if platform.system() == "Windows" and sys.version_info >= (3, 8):
+    try:
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+    except AttributeError:
+        pass
 
 # Environment-based configuration with GUI support for validation fix
 IS_DEVELOPMENT = os.getenv("ENVIRONMENT", "development").lower() == "development"
