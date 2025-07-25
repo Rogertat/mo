@@ -54,6 +54,7 @@ export interface DashboardCounts {
   total_websites: number;
   total_projects: number;
   total_goals: number;
+  configurations_count?: number;
 }
 
 // Projects API service
@@ -185,6 +186,25 @@ export class ProjectsApi {
     return response;
   }
 
+  // Get deploy status configurations count
+  static async getDeployStatusConfigurationsCount(): Promise<{ configurations_count: number }> {
+    const response = await ApiClient.get<{ configurations_count: number }>('/dashboard/deploy-status/configurations');
+    return response;
+  }
+
+  static async getAutotagStats(): Promise<{
+    auto_tags_initiated: number;
+    successful_integrations: number;
+    integration_errors: number;
+  }> {
+    const response = await ApiClient.get<{
+      auto_tags_initiated: number;
+      successful_integrations: number;
+      integration_errors: number;
+    }>('/dashboard/autotag-stats');
+    return response;
+  }
+
   // Xrapper API - Get project data for xrapper processing
   static async getXrapperData(): Promise<{ 
     project_id: number; 
@@ -214,6 +234,13 @@ export class ProjectsApi {
     };
     
     const response = await ApiClient.put<{ status: string; message: string; project_id: number }>('/xrapper', payload);
+    return response;
+  }
+
+  static async getXrapperValidatedProjectsCount(): Promise<{ validated_projects_count: number }> {
+    const response = await ApiClient.get<{ validated_projects_count: number }>(
+      '/dashboard/xrapper/validated-projects'
+    );
     return response;
   }
 }

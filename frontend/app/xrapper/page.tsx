@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
 import { useEffect, useState, useMemo } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus } from "@/app/actions"
+import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
 import {
   Dialog,
   DialogContent,
@@ -102,6 +102,9 @@ export default function XrapperPage() {
   const [filterStage, setFilterStage] = useState("")
   const [filterStatus, setFilterStatus] = useState("")
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("newest")
+
+  // State for validated projects count
+  const [validatedProjectsCount, setValidatedProjectsCount] = useState<number>(0)
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
@@ -205,6 +208,8 @@ export default function XrapperPage() {
     if (event.data.type === 'PROJECT_STATUS_UPDATED') {
       console.log('🔄 Refreshing Xrapper dashboard due to status update...');
       refreshProjectsData();
+      // Also refresh validated projects count
+      getXrapperValidatedProjectsCount().then(setValidatedProjectsCount);
     }
   };
 
@@ -212,6 +217,12 @@ export default function XrapperPage() {
     fetchAndProcessProjects();
     setCurrentMainStep("xrapper");
     setCurrentSubStep("run-xrapper");
+    // Fetch validated projects count
+    const fetchValidatedCount = async () => {
+      const count = await getXrapperValidatedProjectsCount();
+      setValidatedProjectsCount(count);
+    };
+    fetchValidatedCount();
   }, []);
 
   // Separate effect for testing Python connection when validationApi is ready
@@ -434,40 +445,7 @@ export default function XrapperPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {validationResponse ? projects.length : 8}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pages Passed</CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.validation_summary.passed_pages : 156}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pages Failed</CardTitle>
-            <XCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.validation_summary.failed_pages : 12}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Pages Scanned</CardTitle>
-            <Clock className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {validationResponse ? validationResponse.validation_summary.scanned_pages : 4}
+              {validatedProjectsCount}
             </div>
           </CardContent>
         </Card>

@@ -687,6 +687,31 @@ export async function getDashboardCounts() {
       total_websites: 0,
       total_projects: 0,
       total_goals: 0,
+      configurations_count: 0,
+    };
+  }
+}
+
+export async function getDeployStatusConfigurationsCount() {
+  try {
+    const response = await ProjectsApi.getDeployStatusConfigurationsCount();
+    return response.configurations_count;
+  } catch (error) {
+    console.error('Error fetching deploy status configurations count:', error);
+    return 0;
+  }
+}
+
+export async function getAutotagStats() {
+  try {
+    const response = await ProjectsApi.getAutotagStats();
+    return response;
+  } catch (error) {
+    console.error('Error fetching autotag stats:', error);
+    return {
+      auto_tags_initiated: 0,
+      successful_integrations: 0,
+      integration_errors: 0,
     };
   }
 }
@@ -811,6 +836,16 @@ export async function updateProjectStatus(projectId: number, statusUpdate: { xdr
       console.error('❌ Fallback also failed:', fallbackError);
       return formatErrorResponse(error);
     }
+  }
+}
+
+export async function getXrapperValidatedProjectsCount() {
+  try {
+    const response = await ProjectsApi.getXrapperValidatedProjectsCount();
+    return response.validated_projects_count;
+  } catch (error) {
+    console.error('Error fetching xrapper validated projects count:', error);
+    return 0;
   }
 }
 

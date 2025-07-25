@@ -1079,6 +1079,7 @@ if __name__ == "__main__":
     logger.info( f"🌐 Server: http://localhost:{PORT}")
     logger.info( f"📚 API Docs: http://localhost:{PORT}/docs")
     
+    
     if admin_status == "active":
         logger.info( f"⚙️ Admin Panel: http://localhost:{PORT}/admin")
     
@@ -1098,9 +1099,9 @@ if __name__ == "__main__":
             "main:app", 
             host="0.0.0.0", 
             port=PORT, 
-            log_level="debug"
-            proxy_headers: bool = True,
-            forwarded_allow_ips: list[str] | str | None = None
+            log_level="debug",
+            proxy_headers=True,
+            forwarded_allow_ips=None
         )
     except KeyboardInterrupt:
         logger.info("\n🛑 Server stopped by user")

@@ -30,6 +30,7 @@ import {
   type ProjectStage,
   type ProjectStatus,
   getDashboardCounts,
+  getDeployStatusConfigurationsCount,
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
@@ -127,6 +128,8 @@ export default function Dashboard() {
     total_goals: 0,
   });
 
+  const [configurationsCount, setConfigurationsCount] = useState(0);
+
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects();
@@ -142,6 +145,15 @@ export default function Dashboard() {
       console.log("Dashboard Counts API response:", counts);
     };
     fetchCounts();
+  }, []);
+
+  useEffect(() => {
+    const fetchConfigurationsCount = async () => {
+      const count = await getDeployStatusConfigurationsCount();
+      setConfigurationsCount(count);
+      console.log("Deploy Status Configurations Count:", count);
+    };
+    fetchConfigurationsCount();
   }, []);
 
   useEffect(() => {
@@ -414,12 +426,8 @@ export default function Dashboard() {
           <BentoGridItem className="min-h-[140px]" icon={<Tag />} title="Deploy Status">
             <div className="space-y-2">
               <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Total Configurations</span>
-                <span className="font-bold">--</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Active</span>
-                <span className="font-bold">--</span>
+                <span className="text-sm text-muted-foreground">Total Active Configurations</span>
+                <span className="font-bold">{configurationsCount}</span>
               </div>
           </div>
           </BentoGridItem>
