@@ -881,7 +881,7 @@ export function sanitizeUserInput(input: string, maxLength: number = 255): strin
   return input
     .trim()
     .slice(0, maxLength)
-    .replace(/[<>\"'&]/g, '') // Basic XSS prevention
+    .replace(/[<>"'&]/g, '') // Basic XSS prevention
     .replace(/\s+/g, ' '); // Normalize whitespace
 }
 
