@@ -6,7 +6,7 @@ from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, KpiStructuredDetailsDB, Industry
+    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
@@ -1230,6 +1230,127 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         "total_projects": total_projects,
         "total_goals": total_goals
     }
+
+@router.get("/api/dashboard/deploy-status/configurations", response_model=Dict, tags=["Dashboard"])
+def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
+    """
+    Get the count of completed configurations for the Deploy Status section.
+    
+    Logic:
+    - Joins autotag_configure and project_complete_details tables on project_id
+    - Filters for is_active = 1 on both tables
+    - Checks auto_tag_status = "completed" in autotag_configure table
+    - Returns the total count as configurations_count
+    """
+    try:
+        # Import the join function from sqlmodel
+        from sqlmodel import select, join
+        
+        # Create the join query with distinct project_id to avoid duplicates
+        query = select(AutotagConfigureDB.project_id).distinct().join(
+            ProjectCompleteDetailsDB,
+            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
+        ).where(
+            ProjectCompleteDetailsDB.is_active == True,
+            AutotagConfigureDB.auto_tag_status == "completed"
+        )
+        
+        # Execute the query and count the distinct project_ids
+        configurations = db.exec(query).all()
+        configurations_count = len(configurations)
+        
+        return {
+            "configurations_count": configurations_count
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting deploy status configurations count: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error: {str(e)}"
+        )
+
+@router.get("/api/dashboard/autotag-stats", response_model=Dict, tags=["Dashboard"])
+def get_autotag_statistics(db: Session = Depends(get_db)):
+    """
+    Get autotag statistics for the dashboard.
+    
+    Logic:
+    - Joins autotag_configure and project_complete_details tables on project_id
+    - Filters for is_active = 1 on both tables
+    - Counts distinct project_ids for each auto_tag_status:
+      - "configured" -> Auto Tags Initiated
+      - "completed" -> Successful Integrations  
+      - "failed" -> Integration Errors
+    """
+    try:
+        # Import the join function from sqlmodel
+        from sqlmodel import select, join
+        
+        # Base query for joining tables
+        base_query = select(AutotagConfigureDB.project_id, AutotagConfigureDB.auto_tag_status).distinct().join(
+            ProjectCompleteDetailsDB,
+            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
+        ).where(
+            ProjectCompleteDetailsDB.is_active == True
+        )
+        
+        # Execute the base query to get all distinct project configurations
+        all_configurations = db.exec(base_query).all()
+        
+        # Count by status
+        auto_tags_initiated = 0
+        successful_integrations = 0
+        integration_errors = 0
+        
+        for config in all_configurations:
+            if config.auto_tag_status == "configured":
+                auto_tags_initiated += 1
+            elif config.auto_tag_status == "completed":
+                successful_integrations += 1
+            elif config.auto_tag_status == "failed":
+                integration_errors += 1
+        
+        return {
+            "auto_tags_initiated": auto_tags_initiated,
+            "successful_integrations": successful_integrations,
+            "integration_errors": integration_errors
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting autotag statistics: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error: {str(e)}"
+        )
+
+@router.get("/api/dashboard/xrapper/validated-projects", response_model=Dict, tags=["Dashboard"])
+def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
+    """
+    Get the count of unique projects validated by xrapper (successful integrations).
+    Logic:
+    - Join autotag_configure and project_complete_details on project_id
+    - Filter: autotag_configure.auto_tag_status = 'completed', project_complete_details.is_active = 1
+    - Count unique project_id
+    """
+    try:
+        from sqlmodel import select
+        query = select(AutotagConfigureDB.project_id).distinct().join(
+            ProjectCompleteDetailsDB,
+            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
+        ).where(
+            AutotagConfigureDB.auto_tag_status == "completed",
+            ProjectCompleteDetailsDB.is_active == True
+        )
+        result = db.exec(query).all()
+        validated_projects_count = len(result)
+        return {"validated_projects_count": validated_projects_count}
+    except Exception as e:
+        logger.error(f"Error getting xrapper validated projects count: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Internal server error: {str(e)}"
+        )
 
 def validate_project_details(project_details: Dict) -> Dict:
     """Validate and ensure project details have required structure"""

@@ -11,7 +11,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import {
   Tag,
   CheckCircle,
@@ -36,6 +35,7 @@ import {
   type Project,
   type ProjectStage,
   type ProjectStatus,
+  getAutotagStats,
 } from "@/app/actions";
 import { Input } from "@/components/ui/input";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"; // Import the new component
@@ -169,6 +169,13 @@ export default function AutoTagPage() {
     "newest"
   );
 
+  // Autotag stats state
+  const [autotagStats, setAutotagStats] = useState({
+    auto_tags_initiated: 0,
+    successful_integrations: 0,
+    integration_errors: 0,
+  });
+
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
   // Pagination state
@@ -186,7 +193,16 @@ export default function AutoTagPage() {
       logEligibleProjects(autoTagEligibleProjects);
       setAllProjects(autoTagEligibleProjects);
     };
+
+    const fetchAutotagStats = async () => {
+      console.log("🔄 Fetching autotag statistics...");
+      const stats = await getAutotagStats();
+      setAutotagStats(stats);
+      console.log("📊 Autotag stats:", stats);
+    };
+
     fetchProjects();
+    fetchAutotagStats();
     setCurrentMainStep("auto-tag");
     setCurrentSubStep("configure");
   }, []);
@@ -208,7 +224,17 @@ export default function AutoTagPage() {
           logEligibleProjects(autoTagEligibleProjects);
           setAllProjects(autoTagEligibleProjects);
         };
+
+        // Also refresh autotag stats
+        const fetchAutotagStats = async () => {
+          console.log("🔄 Refreshing autotag statistics due to status update...");
+          const stats = await getAutotagStats();
+          setAutotagStats(stats);
+          console.log("📊 Updated autotag stats:", stats);
+        };
+
         fetchProjects();
+        fetchAutotagStats();
       }
     };
 
@@ -367,7 +393,6 @@ export default function AutoTagPage() {
       <div className="flex items-center justify-between space-y-2">
         <div>
           <div className="flex items-center space-x-2">
-            <SidebarTrigger />
             <h2 className="text-3xl font-bold tracking-tight">
               Deploy Dashboard
             </h2>
@@ -415,27 +440,16 @@ export default function AutoTagPage() {
       </div>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
-              Auto Tags Initiated
+              Auto Tags Initia  ted
             </CardTitle>
             <Tag className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">18</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Tags Published
-            </CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">14</div>
+            <div className="text-2xl font-bold">{autotagStats.auto_tags_initiated}</div>
           </CardContent>
         </Card>
         <Card>
@@ -446,7 +460,7 @@ export default function AutoTagPage() {
             <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">2</div>
+            <div className="text-2xl font-bold">{autotagStats.integration_errors}</div>
           </CardContent>
         </Card>
         <Card>
@@ -457,7 +471,7 @@ export default function AutoTagPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">16</div>
+            <div className="text-2xl font-bold">{autotagStats.successful_integrations}</div>
           </CardContent>
         </Card>
       </div>

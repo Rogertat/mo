@@ -37,6 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useProgress } from "@/context/progress-context";
 
 interface ProcessStatus {
   status:
@@ -90,6 +91,12 @@ export default function AutoTagProcessPage() {
     null
   );
   const [isManualStepModalOpen, setIsManualStepModalOpen] = useState(false);
+  const { setCurrentMainStep, setCurrentSubStep } = useProgress();
+
+  useEffect(() => {
+    setCurrentMainStep("auto-tag");
+    setCurrentSubStep(isCompleted ? "paste-code" : "configure");
+  }, [setCurrentMainStep, setCurrentSubStep, isCompleted]);
 
   // Function to add logs
   const addLog = (level: string, message: string) => {
@@ -444,7 +451,7 @@ export default function AutoTagProcessPage() {
           <CardHeader>
             <CardTitle>Deploy Log Data</CardTitle>
             <CardDescription>
-              Real-time output from the Auto-Tag configuration process.
+              Real-time output from the Deploy configuration process.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -482,7 +489,7 @@ export default function AutoTagProcessPage() {
           <CardHeader>
             <CardTitle>Process Status</CardTitle>
             <CardDescription>
-              Current progress and outcome of the Auto-Tag process.
+              Current progress and outcome of the Deploy process.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -491,7 +498,7 @@ export default function AutoTagProcessPage() {
                 <span className="text-lg font-medium">
                   {status.status === "error"
                     ? "Deploying Failed"
-                    : "Auto-Tagging in progress..."}
+                    : "Deploying in progress..."}
                 </span>
                 <span className="text-sm text-gray-500">
                   {Math.floor(status.progress)}% Complete
