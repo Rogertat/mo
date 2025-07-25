@@ -971,22 +971,31 @@ class FormValidator:
     
     def _validate_form_load_event(self, url: str, console_data_value: Dict) -> List[Dict]:
         """Validate specific form load event"""
-        errors = []
+        # Early return if form load not in config
+        if FORM_LOAD.lower() not in str(self.config_manager.xdr_datas_layer).lower():
+            return []
         
-        if FORM_LOAD.lower() in str(self.config_manager.xdr_datas_layer).lower():
-            for xdr_data_value in self.config_manager.xdr_datas_layer:
-                if xdr_data_value.get("label") == console_data_value["event"]:
-                    form_load_dimension = xdr_data_value.get("form", {})
-                    
-                    if not self._validate_form_dimensions(console_data_value, form_load_dimension):
-                        errors.append({"url": url, "issue": f"Dimension is missing in {console_data_value['event']}"})
-                    elif not self._validate_form_values(console_data_value):
-                        errors.append({"url": url, "issue": f"Dimension values is missing for {console_data_value['event']}"})
-                    else:
-                        # Form events validation would go here if needed
-                        errors.extend(self._validate_form_events())
+        # Find matching configuration and validate
+        for xdr_data_value in self.config_manager.xdr_datas_layer:
+            if xdr_data_value.get("label") == console_data_value["event"]:
+                return self._validate_form_configuration(url, console_data_value, xdr_data_value)
         
-        return errors
+        return []
+    
+    def _validate_form_configuration(self, url: str, console_data_value: Dict, xdr_data_value: Dict) -> List[Dict]:
+        """Validate form configuration against console data"""
+        form_load_dimension = xdr_data_value.get("form", {})
+        
+        # Check dimensions first
+        if not self._validate_form_dimensions(console_data_value, form_load_dimension):
+            return [{"url": url, "issue": f"Dimension is missing in {console_data_value['event']}"}]
+        
+        # Check values if dimensions are valid
+        if not self._validate_form_values(console_data_value):
+            return [{"url": url, "issue": f"Dimension values is missing for {console_data_value['event']}"}]
+        
+        # All validations passed, check form events
+        return self._validate_form_events()
     
     def _validate_form_dimensions(self, console_data_value: Dict, form_load_dimension: Dict) -> bool:
         """Validate form dimensions"""
