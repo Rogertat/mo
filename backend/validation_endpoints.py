@@ -14,6 +14,7 @@ import json
 import os
 from datetime import datetime
 import logging
+import pymysql
 
 # Import core services
 from core_services import (

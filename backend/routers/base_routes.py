@@ -1247,13 +1247,14 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
         from sqlmodel import select, join
         
         # Create the join query with distinct project_id to avoid duplicates
-        query = select(AutotagConfigureDB.project_id).distinct().join(
-            ProjectCompleteDetailsDB,
-            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
-        ).where(
-            ProjectCompleteDetailsDB.is_active == True,
-            AutotagConfigureDB.auto_tag_status == "completed"
-        )
+        query = select(AutotagConfigureDB.project_id).distinct() \
+            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
+            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
+            .where(
+                ProjectCompleteDetailsDB.is_active == True,
+                ProjectDB.is_active == True,
+                AutotagConfigureDB.auto_tag_status == "completed"
+            )
         
         # Execute the query and count the distinct project_ids
         configurations = db.exec(query).all()
@@ -1288,12 +1289,13 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         from sqlmodel import select, join
         
         # Base query for joining tables
-        base_query = select(AutotagConfigureDB.project_id, AutotagConfigureDB.auto_tag_status).distinct().join(
-            ProjectCompleteDetailsDB,
-            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
-        ).where(
-            ProjectCompleteDetailsDB.is_active == True
-        )
+        base_query = select(AutotagConfigureDB.project_id, AutotagConfigureDB.auto_tag_status).distinct() \
+            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
+            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
+            .where(
+                ProjectCompleteDetailsDB.is_active == True,
+                ProjectDB.is_active == True
+            )
         
         # Execute the base query to get all distinct project configurations
         all_configurations = db.exec(base_query).all()
@@ -1306,6 +1308,9 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         for config in all_configurations:
             if config.auto_tag_status == "configured":
                 auto_tags_initiated += 1
+                # Also count as successful integration and integration error
+                successful_integrations += 1
+                integration_errors += 1
             elif config.auto_tag_status == "completed":
                 successful_integrations += 1
             elif config.auto_tag_status == "failed":
@@ -1335,13 +1340,14 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
     """
     try:
         from sqlmodel import select
-        query = select(AutotagConfigureDB.project_id).distinct().join(
-            ProjectCompleteDetailsDB,
-            AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id
-        ).where(
-            AutotagConfigureDB.auto_tag_status == "completed",
-            ProjectCompleteDetailsDB.is_active == True
-        )
+        query = select(AutotagConfigureDB.project_id).distinct() \
+            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
+            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
+            .where(
+                AutotagConfigureDB.auto_tag_status == "completed",
+                ProjectCompleteDetailsDB.is_active == True,
+                ProjectDB.is_active == True
+            )
         result = db.exec(query).all()
         validated_projects_count = len(result)
         return {"validated_projects_count": validated_projects_count}
