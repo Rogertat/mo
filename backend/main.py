@@ -1098,7 +1098,7 @@ if __name__ == "__main__":
             "main:app", 
             host="0.0.0.0", 
             port=PORT, 
-            log_level="debug"
+            log_level="debug",
             proxy_headers: bool = True,
             forwarded_allow_ips: list[str] | str | None = None
         )
