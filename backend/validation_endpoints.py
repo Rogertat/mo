@@ -14,7 +14,6 @@ import json
 import os
 from datetime import datetime
 import logging
-import pymysql
 
 # Import core services
 from core_services import (
@@ -30,17 +29,17 @@ def normalize_website_url(url: str) -> str:
     """
     if not url:
         return url
-    
     url = url.strip().rstrip('/')
-    
     # Check for insecure HTTP protocol and reject it
-    if 'http://' in url:
-        raise ValueError("Insecure URL: Only HTTPS is allowed.")
+    # if url.startswith('http://'):
+    #     raise ValueError("Insecure URL: Only HTTPS is allowed.")
+    
+    # If URL already has HTTPS, return as is
+    if url.startswith('https://'):
+        return url
     
     # Add HTTPS protocol if none is specified
-    if not url.startswith('https://'):
-        url = f"https://{url}"
-    
+    url = f"https://{url}"
     return url
 
 # Create router
