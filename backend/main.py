@@ -1079,6 +1079,7 @@ if __name__ == "__main__":
     logger.info( f"🌐 Server: http://localhost:{PORT}")
     logger.info( f"📚 API Docs: http://localhost:{PORT}/docs")
     
+    
     if admin_status == "active":
         logger.info( f"⚙️ Admin Panel: http://localhost:{PORT}/admin")
     
