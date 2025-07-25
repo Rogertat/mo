@@ -30,11 +30,17 @@ def normalize_website_url(url: str) -> str:
     """
     if not url:
         return url
+    
     url = url.strip().rstrip('/')
-    if url.startswith('http://'):
+    
+    # Check for insecure HTTP protocol and reject it
+    if 'http://' in url:
         raise ValueError("Insecure URL: Only HTTPS is allowed.")
+    
+    # Add HTTPS protocol if none is specified
     if not url.startswith('https://'):
         url = f"https://{url}"
+    
     return url
 
 # Create router
