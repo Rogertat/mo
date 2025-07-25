@@ -338,14 +338,8 @@ function isValidEmail(email: string): boolean {
 }
 
 export async function getUsers(): Promise<User[]> {
-  try {
-    // This would need to be implemented with your API
-    // For now, return empty array
-    return [];
-  } catch (error) {
-    console.error('❌ Error fetching users:', error);
-    return [];
-  }
+ 
+  return [];
 }
 
 export async function addProject(projectData: {
