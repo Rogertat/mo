@@ -858,7 +858,22 @@ class ConfigurationManager:
         """Get configuration file path"""
         script_dir = os.path.dirname(os.path.abspath(__file__))
         
-        possible_paths = [
+        # Define possible paths to search
+        possible_paths = self._get_possible_config_paths(script_dir)
+        
+        # Find first valid path
+        valid_path = self._find_valid_config_path(possible_paths)
+        
+        if valid_path:
+            logger.info(f"✅ Found config files in: {valid_path}")
+            return valid_path
+        
+        logger.warning(f"⚠️ Config files not found, using script directory: {script_dir}")
+        return script_dir
+    
+    def _get_possible_config_paths(self, script_dir: str) -> List[str]:
+        """Get list of possible configuration paths"""
+        return [
             script_dir,
             os.getcwd(),
             os.getenv("XDR_CONFIG_PATH", ""),
@@ -870,14 +885,13 @@ class ConfigurationManager:
             "/app/config",
             "E:\\Xerago programmes\\xdr_json\\xdr_json\\"
         ]
-        
+    
+    def _find_valid_config_path(self, possible_paths: List[str]) -> Optional[str]:
+        """Find first valid configuration path"""
         for path in possible_paths:
             if path and self._config_files_exist(path):
-                logger.info(f"✅ Found config files in: {path}")
                 return path
-        
-        logger.warning(f"⚠️ Config files not found, using script directory: {script_dir}")
-        return script_dir
+        return None
     
     def _config_files_exist(self, path: str) -> bool:
         """Check if required config files exist"""
@@ -888,39 +902,61 @@ class ConfigurationManager:
     def _load_config_files(self):
         """Load configuration files"""
         try:
-            xdr_output_path = os.path.join(self.config_path, XDR_OUTPUT_FILE)
-            xdr_path = os.path.join(self.config_path, XDR_CONFIG_FILE)
-            
-            logger.info(f"🔍 Looking for config files in: {self.config_path}")
-            
-            if not os.path.exists(xdr_output_path):
-                logger.warning(f"❌ Config file not found: {xdr_output_path}")
-                self._create_default_xdr_output(xdr_output_path)
-            
-            if not os.path.exists(xdr_path):
-                logger.warning(f"❌ Config file not found: {xdr_path}")
-                self._create_default_xdr(xdr_path)
-            
-            # Load files
-            with open(xdr_output_path, "r", encoding="utf-8") as f:
-                self.xdr_coredbs = json.load(f)
-            logger.info(f"✅ Loaded {XDR_OUTPUT_FILE}: {len(self.xdr_coredbs)} items")
-            
-            with open(xdr_path, "r", encoding="utf-8") as f:
-                self.xdr_datas_layer = json.load(f)
-            logger.info(f"✅ Loaded {XDR_CONFIG_FILE}: {len(self.xdr_datas_layer)} items")
-            
+            self._ensure_config_files_exist()
+            self._load_xdr_output_file()
+            self._load_xdr_config_file()
             logger.info(f"✅ Configuration files loaded successfully from: {self.config_path}")
             
         except FileNotFoundError as exc:
-            logger.error(f"Configuration file not found: {exc}")
-            raise ConfigurationError(f"Configuration file not found: {exc}")
+            self._handle_file_not_found_error(exc)
         except json.JSONDecodeError as exc:
-            logger.error(f"Invalid JSON in configuration file: {exc}")
-            raise ConfigurationError(f"Invalid JSON in configuration file: {exc}")
+            self._handle_json_decode_error(exc)
         except Exception as exc:
-            logger.error(f"Error loading configuration files: {exc}")
-            raise ConfigurationError(f"Error loading configuration files: {exc}")
+            self._handle_general_error(exc)
+    
+    def _ensure_config_files_exist(self):
+        """Ensure configuration files exist, create defaults if needed"""
+        xdr_output_path = os.path.join(self.config_path, XDR_OUTPUT_FILE)
+        xdr_path = os.path.join(self.config_path, XDR_CONFIG_FILE)
+        
+        logger.info(f"🔍 Looking for config files in: {self.config_path}")
+        
+        if not os.path.exists(xdr_output_path):
+            logger.warning(f"❌ Config file not found: {xdr_output_path}")
+            self._create_default_xdr_output(xdr_output_path)
+        
+        if not os.path.exists(xdr_path):
+            logger.warning(f"❌ Config file not found: {xdr_path}")
+            self._create_default_xdr(xdr_path)
+    
+    def _load_xdr_output_file(self):
+        """Load XDR output file"""
+        xdr_output_path = os.path.join(self.config_path, XDR_OUTPUT_FILE)
+        with open(xdr_output_path, "r", encoding="utf-8") as f:
+            self.xdr_coredbs = json.load(f)
+        logger.info(f"✅ Loaded {XDR_OUTPUT_FILE}: {len(self.xdr_coredbs)} items")
+    
+    def _load_xdr_config_file(self):
+        """Load XDR config file"""
+        xdr_path = os.path.join(self.config_path, XDR_CONFIG_FILE)
+        with open(xdr_path, "r", encoding="utf-8") as f:
+            self.xdr_datas_layer = json.load(f)
+        logger.info(f"✅ Loaded {XDR_CONFIG_FILE}: {len(self.xdr_datas_layer)} items")
+    
+    def _handle_file_not_found_error(self, exc: FileNotFoundError):
+        """Handle file not found error"""
+        logger.error(f"Configuration file not found: {exc}")
+        raise ConfigurationError(f"Configuration file not found: {exc}")
+    
+    def _handle_json_decode_error(self, exc: json.JSONDecodeError):
+        """Handle JSON decode error"""
+        logger.error(f"Invalid JSON in configuration file: {exc}")
+        raise ConfigurationError(f"Invalid JSON in configuration file: {exc}")
+    
+    def _handle_general_error(self, exc: Exception):
+        """Handle general error"""
+        logger.error(f"Error loading configuration files: {exc}")
+        raise ConfigurationError(f"Error loading configuration files: {exc}")
     
     def _create_default_xdr_output(self, path: str):
         """Create default xdr_output.json"""
@@ -1010,7 +1046,6 @@ class FormValidator:
     def _validate_form_events(self) -> List[Dict]:
         """Validate form events - placeholder for future implementation"""
         # This method was originally designed to validate form events
-        # but requires access to event_name_tracking from calling context
         # For now, we return empty errors as a placeholder
         return []
 
