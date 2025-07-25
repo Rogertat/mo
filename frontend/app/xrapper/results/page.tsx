@@ -60,8 +60,14 @@ export default function XrapperResultsPage() {
    // Helper function to normalize URL input
    const normalizeUrl = (input: string): string => {
     if (!input) return input;
+    if (input.length > 2048) return "";
     
-    const trimmed = input.trim().replace(/\/+$/, ''); // Remove trailing slashes
+    let trimmed = input.trim();
+    
+    // Remove trailing slashes safely using endsWith()
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.slice(0, -1);
+    }
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
@@ -279,14 +285,14 @@ export default function XrapperResultsPage() {
                       <CardHeader>
               <CardTitle>Live Website View</CardTitle>
               <div className="flex gap-2">
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => window.open('http://10.100.21.224:6080/vnc.html', '_blank')}
+                <a
+                  href="https://demovnc.xerago.com/vnc.html"
+                  target="_blank"
+                  rel="noopener"
                   className="w-fit"
                 >
-                  Open My Site
-                </Button>
+                  <Button variant="outline" size="sm">Open My Site</Button>
+                </a>
                 {isProcessRunning && !isAborted && (
                   <Button 
                     variant="destructive" 

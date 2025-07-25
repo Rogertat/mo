@@ -829,7 +829,7 @@ export function AutoTagConfigureForm({
                 <div className="flex items-center space-x-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                   <p className="text-sm text-green-700 font-medium">
-                    ✅ Configuration saved successfully! You can now implement auto-tag.
+                    ✅ Configuration saved successfully! You can now implement Deploy.
                   </p>
                 </div>
               </CardContent>

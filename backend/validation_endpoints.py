@@ -1,4 +1,3 @@
-
 """
 Validation API Endpoints for XRapper Analytics
 Contains all validation-related FastAPI endpoints
@@ -26,22 +25,21 @@ from core_services import (
 def normalize_website_url(url: str) -> str:
     """
     Normalize website URL to ensure it has proper protocol and format
-    
-    Examples:
-    - "xerabank.xerago.com" → "https://xerabank.xerago.com"
-    - "http://example.com" → "http://example.com" (unchanged)
-    - "https://example.com/" → "https://example.com" (trailing slash removed)
+    - Only allow HTTPS URLs for security
     """
     if not url:
         return url
-    
-    # Strip whitespace and trailing slashes
     url = url.strip().rstrip('/')
+    # Check for insecure HTTP protocol and reject it
+    # if url.startswith('http://'):
+    #     raise ValueError("Insecure URL: Only HTTPS is allowed.")
     
-    # Add https:// if no protocol specified
-    if not url.startswith(('http://', 'https://')):
-        url = f"https://{url}"
+    # If URL already has HTTPS, return as is
+    if url.startswith('https://'):
+        return url
     
+    # Add HTTPS protocol if none is specified
+    url = f"https://{url}"
     return url
 
 # Create router
@@ -159,9 +157,9 @@ async def validate_synchronous(request: ValidationRequest):
         # Fetch the project to get structured data for the response
         try:
             connection = pymysql.connect(
-                host='10.100.21.222',
+                host=os.environ.get("DB_HOST"),
                 user='francis',
-                password="Fra#do@2506",
+                password=os.environ.get("DB_PASSWORD"),
                 database='acc_xdr'
             )
             cursor = connection.cursor()

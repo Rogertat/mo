@@ -426,7 +426,7 @@ SAMPLE_XDR_CONFIG = {
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
     "client_secret": "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB",
-    "api_key": "e6658088e43947e1a735fb03d55a22bc",
+    "api_key": os.getenv("ADOBE_CLIENT_ID_CONFIG_GEN"),
     "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
     "technical_account_id": "COb1810b6d6b6e44b396ec27f59817a292",
     "ims": "ims-na1.adobelogin.com",

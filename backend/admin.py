@@ -111,7 +111,9 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     column_default_sort = ("created_date", True)
     form_excluded_columns = [
         "kpi_structured_details",
-        "autotag_configs"
+        "autotag_configs",
+        "autotag_configures",
+        "complete_details"
     ]
 
 # Enhanced Goal Admin
@@ -606,7 +608,7 @@ def setup_admin(app):
         app, 
         engine, 
         authentication_backend=authentication_backend,
-        title="Xelera Admin Dashboard",
+        title="Quantix Admin Dashboard",
         base_url="/admin"
     )
     
@@ -615,7 +617,7 @@ def setup_admin(app):
     # Core entities
     admin.add_view(UserAdmin)        # Add Users first
     admin.add_view(ProjectAdmin)
-    admin.add_view(AutotagAdmin)     # Add Autotag Configuration
+    # admin.add_view(AutotagAdmin)     # Add Autotag Configuration
     admin.add_view(IndustryAdmin)
     admin.add_view(GoalAdmin)
     admin.add_view(KpiAdmin)

@@ -89,11 +89,12 @@ except ImportError as e:
     validation_available = False
     print("⚠️ XRapper Analytics Validation import failed: %s" % e)
 
-# Server-specific configuration
-SERVER_IP = os.getenv('SERVER_IP', '10.100.21.224')
+# Server-specific configurationGuide customers across the banking funnel with AI that prompts discovery, surfaces the right options, and even supports application completion.
+SERVER_IP = os.getenv('SERVER_IP')
 NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
 VNC_PORT = int(os.getenv('VNC_PORT', '5900'))
-NOVNC_URL = f"http://{SERVER_IP}:{NOVNC_PORT}/vnc.html"
+NOVNC_PROTOCOL = os.getenv('NOVNC_PROTOCOL', 'https')
+NOVNC_URL = os.getenv('NOVNC_URL', f"{NOVNC_PROTOCOL}://{SERVER_IP}:{NOVNC_PORT}/vnc.html")
 
 # Global variables for process management
 novnc_processes = []
@@ -1097,7 +1098,7 @@ if __name__ == "__main__":
             "main:app", 
             host="0.0.0.0", 
             port=PORT, 
-            log_level="debug"
+            log_level="debug",
         )
     except KeyboardInterrupt:
         logger.info("\n🛑 Server stopped by user")

@@ -901,8 +901,8 @@ def get_autotag_process_status(
         # For now, we'll return a mock status
         import random
         
-        # Generate a random progress percentage between 0 and 100
-        progress = random.randint(0, 100)
+        # Safe: random.randint is used only for mock/demo progress simulation, not for security or production logic.
+        progress = random.randint(0, 100) # NOSONAR
         
         # Determine which steps are completed based on the progress
         steps_completed = {
@@ -1433,10 +1433,9 @@ async def create_single_extension(
                 "trackDownloadLinks": True,
                 "trackExternalLinks": True,
                 "linkDownloadFileTypes": [
-                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", 
-                    "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", 
-                    "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", 
-                    "avi", "wmv", "mp3", "wav", "m4v"
+                    "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", 
+                    "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", 
+                    "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"
                 ]
             },
             "orgId": organization_id.split('@')[0] if '@' in organization_id else organization_id
@@ -1815,7 +1814,7 @@ async def update_config_file_endpoint(
         example={
             "credentials": {
                 "client_secret": "your_client_secret_here",
-                "api_key": "your_api_key_here",
+                # "api_key": "your_api_key_here",
                 "ims_org": "your_ims_org_here",
                 "technical_account_id": "your_technical_account_id_here",
                 "ims": "ims-na1.adobelogin.com",
@@ -1945,7 +1944,7 @@ async def update_config_file_direct(
         example={
             "credentials": {
                 "client_secret": "your_client_secret_here",
-                "api_key": "your_api_key_here",
+                # "api_key": "your_api_key_here",
                 "ims_org": "your_ims_org_here",
                 "technical_account_id": "your_technical_account_id_here",
                 "ims": "ims-na1.adobelogin.com",

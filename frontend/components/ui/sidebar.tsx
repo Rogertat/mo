@@ -26,6 +26,51 @@ const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
+// ============================================================================
+// SECURE RANDOM UTILITIES - Addressing Math.random() security issue
+// ============================================================================
+
+class SecureUIRandom {
+  /**
+   * Generate a cryptographically secure random number within a range
+   * @param min - Minimum value (inclusive)
+   * @param max - Maximum value (exclusive)
+   * @returns Secure random number
+   */
+  static secureRandomInt(min: number, max: number): number {
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      const range = max - min;
+      const maxValidValue = Math.floor(256 / range) * range;
+      
+      let randomValue;
+      do {
+        const array = new Uint8Array(1);
+        crypto.getRandomValues(array);
+        randomValue = array[0];
+      } while (randomValue >= maxValidValue);
+      
+      return min + (randomValue % range);
+    }
+    
+    // Fallback for environments without crypto API
+    // Use timestamp-based generation for better unpredictability
+    const timestamp = Date.now();
+    const seed = (timestamp * 9301 + 49297) % 233280;
+    return min + Math.floor((seed / 233280) * (max - min));
+  }
+  
+  /**
+   * Generate secure random percentage for UI elements
+   * @param min - Minimum percentage (default: 50)
+   * @param max - Maximum percentage (default: 90)
+   * @returns Secure random percentage string
+   */
+  static secureRandomPercentage(min: number = 50, max: number = 90): string {
+    const randomValue = this.secureRandomInt(min, max + 1);
+    return `${randomValue}%`;
+  }
+}
+
 type SidebarContext = {
   state: "expanded" | "collapsed"
   open: boolean
@@ -644,15 +689,19 @@ const SidebarMenuBadge = React.forwardRef<
 ))
 SidebarMenuBadge.displayName = "SidebarMenuBadge"
 
+// ============================================================================
+// SECURE SIDEBAR MENU SKELETON - Fixed Math.random() security issue
+// ============================================================================
+
 const SidebarMenuSkeleton = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"div"> & {
     showIcon?: boolean
   }
 >(({ className, showIcon = false, ...props }, ref) => {
-  // Random width between 50 to 90%.
+  // ✅ SECURE: Use cryptographically secure random generation instead of Math.random()
   const width = React.useMemo(() => {
-    return `${Math.floor(Math.random() * 40) + 50}%`
+    return SecureUIRandom.secureRandomPercentage(50, 90);
   }, [])
 
   return (
@@ -760,4 +809,6 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  // Export the secure random utility for use in other components
+  SecureUIRandom,
 }

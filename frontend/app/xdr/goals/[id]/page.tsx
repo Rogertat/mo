@@ -512,11 +512,20 @@ const getDescription = (
 // Helper function to convert metric name to camelCase
 const toCamelCase = (str: string): string => {
   if (!str || typeof str !== "string") return "customEvent";
+  if (str.length > 200) return "customEvent"; 
+  
   return str
     .toLowerCase()
     .replace(/[^a-zA-Z0-9\s]/g, "")
-    .replace(/\s+(.)/g, (_, char) => char.toUpperCase())
-    .replace(/^\w/, (char) => char.toLowerCase());
+    .replace(/\s+/g, " ")  
+    .trim()               
+    .split(/\s+/)          
+    .map((word, index) => 
+      index === 0 
+        ? word.toLowerCase() 
+        : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
+    )
+    .join("");
 };
 
 // Helper function to process individual events for Excel data

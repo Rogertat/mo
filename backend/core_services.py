@@ -482,9 +482,9 @@ class ExactValidationService:
         """Get project data from database with error handling"""
         try:
             connection = pymysql.connect(
-                host='10.100.21.222',
+                host=os.environ.get("DB_HOST"),
                 user='francis',
-                password="Fra#do@2506",
+                password=os.environ.get("DB_PASSWORD"),
                 database='acc_xdr'
             )
             cursor = connection.cursor()
