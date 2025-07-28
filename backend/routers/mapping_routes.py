@@ -2670,17 +2670,23 @@ def get_goals_by_industry(industry_id: int, db: Session = Depends(get_db)):
 def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
     """
     Returns a summary for the XDR dashboard:
-    - Total number of projects (all projects)
-    - Total number of mapped projects (projects with is_active = True)
-    - Total number of goals mapped (across all active projects)
-    - Total number of KPIs mapped (across all active projects)
+    - Total number of projects (all active projects from ProjectDB)
+    - Total number of mapped projects (projects with complete details AND is_active = True in both tables)
+    - Total number of goals mapped (across all active mapped projects)
+    - Total number of KPIs mapped (across all active mapped projects)
     """
     # Get total projects count (all projects)
     total_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
     total_projects = len(db.exec(total_projects_statement).all())
     
     # Get mapped projects count (projects with complete details and is_active = True)
-    mapped_projects_statement = select(ProjectCompleteDetailsDB).where(ProjectCompleteDetailsDB.is_active == True)
+    # Join with ProjectDB to ensure only active projects are counted
+    mapped_projects_statement = select(ProjectCompleteDetailsDB) \
+        .join(ProjectDB, ProjectCompleteDetailsDB.project_id == ProjectDB.id) \
+        .where(
+            ProjectCompleteDetailsDB.is_active == True,
+            ProjectDB.is_active == True
+        )
     complete_details = db.exec(mapped_projects_statement).all()
     mapped_projects = len(complete_details)
     
