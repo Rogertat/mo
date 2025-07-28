@@ -506,6 +506,16 @@ class ExactValidationService:
             
             print("INFO: Column 16 (res_output): %s" % res_output)
             print("INFO: Column 17 (res_output1): %s" % res_output1)
+            
+            # Check if we have meaningful validation data
+            try:
+                data_check = json.loads(res_output)
+                goals_check = json.loads(res_output1)
+                has_events = len(data_check.get("events", [])) > 0
+                has_goals = len(goals_check.get("goals", [])) > 0
+                print("INFO: Has validation events: %s, Has goals: %s" % (has_events, has_goals))
+            except:
+                print("WARNING: Could not parse validation data")
 
             connection.close()
             return (res_output, res_output1), None
@@ -537,7 +547,18 @@ class ExactValidationService:
 
             # Always run validation even if some data is missing - this will catch PageLoad issues
             if web_data_layers:
-                self._run_exact_validation(web_data_layers, data_layer or [], excel_layer or [])
+                # Check if we have meaningful validation configuration
+                has_validation_config = (
+                    data_layer and len(data_layer) > 0 and 
+                    excel_layer and len(excel_layer) > 0
+                )
+                
+                if has_validation_config:
+                    print("INFO: Running validation with full configuration")
+                    self._run_exact_validation(web_data_layers, data_layer, excel_layer)
+                else:
+                    print("INFO: Running basic validation without full configuration")
+                    self._run_basic_validation(web_data_layers)
             else:
                 print("WARNING: No web data to validate")
 
@@ -761,6 +782,64 @@ class ExactValidationService:
         if not pageload_config_found:
             data = {"url": key, "issue": "PageLoad configuration is missing from data layer"}
             self.negative_log.append(data)
+
+    def _run_basic_validation(self, web_data_layers):
+        """Run basic validation without database configuration - focuses on common issues"""
+        print("INFO: Running basic validation for %s URLs" % len(web_data_layers))
+        
+        for key, value in web_data_layers.items():
+            # Basic PageLoad validation - check if pageLoad events exist
+            console_data = value.get("console_data", [])
+            pageload_found = False
+            
+            if console_data:
+                for console_data_value in console_data:
+                    if isinstance(console_data_value, dict) and console_data_value.get("event") == "pageLoad":
+                        pageload_found = True
+                        
+                        # Check if pageInfo exists and has values
+                        page_info = console_data_value.get("pageInfo", {})
+                        if not page_info:
+                            data = {"url": key, "issue": "PageLoad event exists but pageInfo is missing"}
+                            self.negative_log.append(data)
+                        else:
+                            # Check for empty values in pageInfo
+                            empty_fields = []
+                            for field_name, field_value in page_info.items():
+                                if not str(field_value).strip() or str(field_value).strip() in ['<', '>', '<>', 'null', 'undefined']:
+                                    empty_fields.append(field_name)
+                            
+                            if empty_fields:
+                                data = {"url": key, "issue": "PageLoad has empty or placeholder values in fields: %s" % ', '.join(empty_fields)}
+                                self.negative_log.append(data)
+                        break
+            
+            # If no pageLoad event found at all
+            if not pageload_found:
+                data = {"url": key, "issue": "PageLoad event is missing from the page"}
+                self.negative_log.append(data)
+            
+            # Check for basic event tracking
+            event_tracking = value.get("event_name_tracking", [])
+            if not event_tracking or len(event_tracking) == 0:
+                data = {"url": key, "issue": "No event tracking found on the page"}
+                self.negative_log.append(data)
+            
+            # Check for form validation if forms exist
+            form_type = value.get("formtype", [{}])[0]
+            if form_type.get("Form") == "Yes":
+                # Check for form events
+                form_events = ["formLoad", "formStart"]
+                for form_event in form_events:
+                    form_event_found = False
+                    for console_data_value in console_data:
+                        if isinstance(console_data_value, dict) and console_data_value.get("event") == form_event:
+                            form_event_found = True
+                            break
+                    
+                    if not form_event_found:
+                        data = {"url": key, "issue": "%s event is missing on form page" % form_event}
+                        self.negative_log.append(data)
 
     def _run_exact_validation(self, web_data_layers, data_layer, excel_layer):
         """Run the complete validation logic from jsonvalidation.py"""
