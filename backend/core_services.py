@@ -499,6 +499,7 @@ class ExactValidationService:
                 return None, self._generate_default_summary(total_pages, scanned_pages)
 
             print("SUCCESS: Project found. Row length: %s" % len(row))
+            print("DEBUG: Project title: %s" % (row[1] if len(row) > 1 else "Unknown"))
             
             # Check if columns 16 and 17 exist and have data
             res_output = row[16] if len(row) > 16 and row[16] else '{"events": []}'
@@ -544,6 +545,14 @@ class ExactValidationService:
         try:
             web_data_layers = json.loads(web_data.replace("'", '"'))
             print("SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
+            
+            # Debug: Print first URL's data structure to see what's different
+            if web_data_layers:
+                first_url = list(web_data_layers.keys())[0]
+                first_data = web_data_layers[first_url]
+                print("DEBUG: First URL: %s" % first_url)
+                print("DEBUG: First URL data keys: %s" % list(first_data.keys()))
+                print("DEBUG: console_data sample: %s" % str(first_data.get("console_data", []))[:300])
 
             # Always run validation even if some data is missing - this will catch PageLoad issues
             if web_data_layers:
@@ -555,9 +564,13 @@ class ExactValidationService:
                 
                 if has_validation_config:
                     print("INFO: Running validation with full configuration")
+                    print("DEBUG: data_layer events count: %s" % len(data_layer))
+                    print("DEBUG: excel_layer goals count: %s" % len(excel_layer))
                     self._run_exact_validation(web_data_layers, data_layer, excel_layer)
                 else:
                     print("INFO: Running basic validation without full configuration")
+                    print("DEBUG: data_layer: %s" % (data_layer if data_layer else "None"))
+                    print("DEBUG: excel_layer: %s" % (excel_layer if excel_layer else "None"))
                     self._run_basic_validation(web_data_layers)
             else:
                 print("WARNING: No web data to validate")
@@ -926,6 +939,14 @@ class ExactValidationService:
         """Generate exact summary like original"""
         
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
+        
+        # Debug: Print all issues found
+        if self.negative_log:
+            print("DEBUG: Issues found:")
+            for i, issue in enumerate(self.negative_log[:5]):  # Show first 5 issues
+                print("  %s. URL: %s, Issue: %s" % (i+1, issue.get('url', 'Unknown'), issue.get('issue', 'Unknown')))
+        else:
+            print("DEBUG: No validation issues found")
 
         if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
