@@ -535,11 +535,11 @@ class ExactValidationService:
             web_data_layers = json.loads(web_data.replace("'", '"'))
             print("SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
 
-            # Run validation logic only if we have data
-            if data_layer and excel_layer and web_data_layers:
-                self._run_exact_validation(web_data_layers, data_layer, excel_layer)
+            # Always run validation even if some data is missing - this will catch PageLoad issues
+            if web_data_layers:
+                self._run_exact_validation(web_data_layers, data_layer or [], excel_layer or [])
             else:
-                print("WARNING: Missing validation data, skipping validation")
+                print("WARNING: No web data to validate")
 
         except json.JSONDecodeError as web_data_error:
             print("WEB DATA PARSE ERROR: %s" % str(web_data_error))
@@ -709,32 +709,57 @@ class ExactValidationService:
 
     def _validate_page_load(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate page load events"""
-        if "pageload" in str(data_layer).lower():
-            for xdr_data_vaue in data_layer:
-                if xdr_data_vaue["event"] == console_data_value["event"]:
-                    page_load_dimension = xdr_data_vaue["pageInfo"]
-                    if all(str(k).lower() in str(page_load_dimension).lower() for k in console_data_value["pageInfo"].keys()):
-                        if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
-                            if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
-                                for xdr_coredb_value in excel_layer:
-                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
-                                        if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
-                                            # Event found in tracking - validation successful
-                                            continue
-                                        else:
-                                            data = {"url": key, "issue": "Event name is missing for %s" % console_data_value['event']}
-                                            self.negative_log.append(data)
-                            else:
-                                data = {"url": key, "issue": "Dimension values is missing for %s" % console_data_value['pageInfo']}
-                                self.negative_log.append(data)
-                        else:
-                            data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer %s" % console_data_value['pageInfo']}
-                            self.negative_log.append(data)
-                    else:
-                        data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website %s" % console_data_value['pageInfo']}
+        # If no data_layer or excel_layer, still report PageLoad issues
+        if not data_layer or not excel_layer:
+            data = {"url": key, "issue": "PageLoad validation data is missing from configuration"}
+            self.negative_log.append(data)
+            return
+            
+        # Check if pageLoad configuration exists in data_layer
+        pageload_config_found = False
+        for xdr_data_value in data_layer:
+            if isinstance(xdr_data_value, dict) and xdr_data_value.get("event") == "pageLoad":
+                pageload_config_found = True
+                
+                # Validate pageInfo if it exists
+                if "pageInfo" in console_data_value and "pageInfo" in xdr_data_value:
+                    page_load_dimension = xdr_data_value["pageInfo"]
+                    console_page_info = console_data_value["pageInfo"]
+                    
+                    # Check if all required dimensions are present
+                    missing_dimensions = []
+                    for key_name in page_load_dimension.keys():
+                        if key_name not in console_page_info:
+                            missing_dimensions.append(key_name)
+                    
+                    if missing_dimensions:
+                        data = {"url": key, "issue": "PageLoad missing dimensions: %s" % ', '.join(missing_dimensions)}
                         self.negative_log.append(data)
-        else:
-            data = {"url": key, "issue": "PageLoad is missing in the Url"}
+                    
+                    # Check if dimension values are empty
+                    empty_values = []
+                    for key_name, value_data in console_page_info.items():
+                        if not str(value_data).strip():
+                            empty_values.append(key_name)
+                    
+                    if empty_values:
+                        data = {"url": key, "issue": "PageLoad empty dimension values: %s" % ', '.join(empty_values)}
+                        self.negative_log.append(data)
+                        
+                else:
+                    data = {"url": key, "issue": "PageLoad pageInfo is missing from console data"}
+                    self.negative_log.append(data)
+                    
+                # Check if event tracking is configured
+                event_tracking = value.get("event_name_tracking", [])
+                if not event_tracking:
+                    data = {"url": key, "issue": "PageLoad event tracking is missing"}
+                    self.negative_log.append(data)
+                    
+                break
+        
+        if not pageload_config_found:
+            data = {"url": key, "issue": "PageLoad configuration is missing from data layer"}
             self.negative_log.append(data)
 
     def _run_exact_validation(self, web_data_layers, data_layer, excel_layer):
@@ -770,12 +795,18 @@ class ExactValidationService:
             if "no_interaction_clicks" in str(value):
                 self._validate_no_interaction_clicks(key, value)
 
-            # PageLoad validation
-            if "pageload" in str(value["console_data"]).lower():
-                for console_data_value in value["console_data"]:
-                    if console_data_value["event"] == "pageLoad":
+            # PageLoad validation - ALWAYS check for PageLoad issues
+            console_data = value.get("console_data", [])
+            pageload_found = False
+            
+            if console_data and "pageload" in str(console_data).lower():
+                for console_data_value in console_data:
+                    if isinstance(console_data_value, dict) and console_data_value.get("event") == "pageLoad":
+                        pageload_found = True
                         self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
-            else:
+            
+            # If no pageLoad event found, this is an issue
+            if not pageload_found:
                 data = {"url": key, "issue": "PageLoad is missing in the Url"}
                 self.negative_log.append(data)
 
