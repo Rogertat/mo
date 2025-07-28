@@ -1278,11 +1278,12 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
     
     Logic:
     - Joins autotag_configure and project_complete_details tables on project_id
-    - Filters for is_active = 1 on both tables
-    - Counts distinct project_ids for each auto_tag_status:
-      - "configured" -> Auto Tags Initiated
-      - "completed" -> Successful Integrations  
-      - "failed" -> Integration Errors
+    - Filters for is_active = 1 on both tables and ProjectDB.is_active = 1
+    - Counts unique project_ids for each category:
+      - Auto Tags Initiated: Projects with auto_tag_status = "configured"
+      - Successful Integrations: Projects with auto_tag_status = "configured" OR "completed"
+      - Integration Errors: Projects with auto_tag_status = "configured" OR "failed"
+    - Uses sets to ensure no duplicate project counts within each category
     """
     try:
         # Import the join function from sqlmodel
@@ -1305,16 +1306,26 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         successful_integrations = 0
         integration_errors = 0
         
+        # Track unique projects for each category to avoid duplicates
+        configured_projects = set()
+        completed_projects = set()
+        failed_projects = set()
+        
         for config in all_configurations:
-            if config.auto_tag_status == "configured":
-                auto_tags_initiated += 1
-                # Also count as successful integration and integration error
-                successful_integrations += 1
-                integration_errors += 1
-            elif config.auto_tag_status == "completed":
-                successful_integrations += 1
-            elif config.auto_tag_status == "failed":
-                integration_errors += 1
+            project_id = config.project_id
+            status = config.auto_tag_status
+            
+            if status == "configured":
+                configured_projects.add(project_id)
+            elif status == "completed":
+                completed_projects.add(project_id)
+            elif status == "failed":
+                failed_projects.add(project_id)
+        
+        # Count unique projects for each category
+        auto_tags_initiated = len(configured_projects)
+        successful_integrations = len(configured_projects.union(completed_projects))  # Projects that are either configured OR completed
+        integration_errors = len(configured_projects.union(failed_projects))  # Projects that are either configured OR failed
         
         return {
             "auto_tags_initiated": auto_tags_initiated,
