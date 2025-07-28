@@ -8,12 +8,12 @@ from fastapi import APIRouter, HTTPException
 
 logger = logging.getLogger(__name__)
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 import requests
 import json
 import os
 from datetime import datetime
-import pymysql
+import logging
 
 # Import core services
 from core_services import (
@@ -52,10 +52,14 @@ class ValidationRequest(BaseModel):
     headless: Optional[bool] = True  # Default to True (headless), set False to see browser
 
 class ValidationResponse(BaseModel):
-    events: List[Dict[str, Any]]
-    project_title: str
-    project_domain_url: Optional[str]
-    validation_summary: Dict[str, Any]
+    status: str
+    message: str
+    total_pages: int
+    scanned_pages: int
+    failed_pages: int
+    passed_pages: int
+    execution_time: str
+    results_files: List[str]
 
 class LogsResponse(BaseModel):
     status: str
@@ -65,34 +69,11 @@ class LogsResponse(BaseModel):
 @router.get("/health")
 async def validation_health():
     """Health check for validation service"""
-    try:
-        # Test if core services can be imported
-        from core_services import AsyncDataLayerService, ExactValidationService, log_capture
-        
-        # Test if log_capture is working
-        log_capture.clear_logs()
-        log_capture.add_log("Health check test log")
-        logs = log_capture.get_logs()
-        
-        return {
-            "status": "healthy", 
-            "service": "XRapper Analytics Validation",
-            "timestamp": datetime.now().isoformat(),
-            "services": {
-                "AsyncDataLayerService": "available",
-                "ExactValidationService": "available",
-                "log_capture": "working"
-            },
-            "test_logs": len(logs)
-        }
-    except Exception as e:
-        logger.error(f"Health check failed: {str(e)}")
-        return {
-            "status": "unhealthy",
-            "service": "XRapper Analytics Validation", 
-            "timestamp": datetime.now().isoformat(),
-            "error": str(e)
-        }
+    return {
+        "status": "healthy", 
+        "service": "XRapper Analytics Validation",
+        "timestamp": datetime.now().isoformat()
+    }
 
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
@@ -139,44 +120,32 @@ async def validate_synchronous(request: ValidationRequest):
         headless_mode = getattr(request, 'headless', True)
         print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
             
-        # Initialize services with error handling
-        try:
-            data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
-            validation_service = ExactValidationService(log_capture=log_capture)
-        except Exception as service_error:
-            logger.error(f"Failed to initialize services: {str(service_error)}")
-            raise HTTPException(status_code=500, detail=f"Service initialization failed: {str(service_error)}")
+        # Initialize services
+        data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
+        validation_service = ExactValidationService(log_capture=log_capture)
         
-        # Run data layer extraction with error handling
-        try:
-            print("\nRunning Script 1 (data_layer.py)...")
-            total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
+        # Run data layer extraction
+        print("\nRunning Script 1 (data_layer.py)...")
+        total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
+
+        # Add validation for the extracted data
+        if web_data is None:
+            web_data = {}
             
-            # Add validation for the extracted data
-            if web_data is None:
-                web_data = {}
-                
-            print(f"INFO: Total pages: {total_pages}")
-            print(f"INFO: Scanned pages: {scanned_pages}")
-            print(f"INFO: Web data length: {len(str(web_data))} characters")
-        except Exception as extraction_error:
-            logger.error(f"Data layer extraction failed: {str(extraction_error)}")
-            raise HTTPException(status_code=500, detail=f"Data extraction failed: {str(extraction_error)}")
+        print(f"INFO: Total pages: {total_pages}")
+        print(f"INFO: Scanned pages: {scanned_pages}")
+        print(f"INFO: Web data length: {len(str(web_data))} characters")
         
-        # Run validation with error handling
-        try:
-            print("\nRunning Script 2 (jsonvalidation.py)...")
-            validation_results = await validation_service.validate_data(
-                total_pages, scanned_pages, str(web_data), project_id
-            )
-            
-            if validation_results is None:
-                raise HTTPException(status_code=500, detail="Validation service returned no results")
-            
-            print("SUCCESS: Script 2 completed successfully")
-        except Exception as validation_error:
-            logger.error(f"Validation failed: {str(validation_error)}")
-            raise HTTPException(status_code=500, detail=f"Validation failed: {str(validation_error)}")
+        # Run validation
+        print("\nRunning Script 2 (jsonvalidation.py)...")
+        validation_results = await validation_service.validate_data(
+            total_pages, scanned_pages, str(web_data), project_id
+        )
+        
+        if validation_results is None:
+            raise HTTPException(status_code=500, detail="Validation service returned no results")
+        
+        print("SUCCESS: Script 2 completed successfully")
         
         # Calculate results
         end_time = datetime.now()
@@ -186,27 +155,12 @@ async def validate_synchronous(request: ValidationRequest):
         passed_pages = validation_results.get("passed_pages", 0)
         
         # Fetch the project to get structured data for the response
-        project_title = f"Project {project_id}"
-        project_domain_url = None
-        events_data = []
-        
         try:
-            # Get database configuration from environment variables
-            db_host = os.environ.get("DB_HOST", "localhost")
-            db_user = os.environ.get("DB_USER", "francis")
-            db_password = os.environ.get("DB_PASSWORD", "")
-            db_name = os.environ.get("DB_NAME", "acc_xdr")
-            
-            if not db_password:
-                logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
-                raise Exception("Database password not configured")
-            
             connection = pymysql.connect(
-                host=db_host,
-                user=db_user,
-                password=db_password,
-                database=db_name,
-                connect_timeout=10
+                host=os.environ.get("DB_HOST"),
+                user='francis',
+                password=os.environ.get("DB_PASSWORD"),
+                database='acc_xdr'
             )
             cursor = connection.cursor()
             
@@ -214,6 +168,10 @@ async def validate_synchronous(request: ValidationRequest):
             sql_query = "SELECT title, datalayer_json, project_name, project_domain_url FROM acc_xdr.projects WHERE id=%s"
             cursor.execute(sql_query, (project_id,))
             project_row = cursor.fetchone()
+            
+            project_title = f"Project {project_id}"
+            project_domain_url = None
+            events_data = []
             
             if project_row:
                 db_title = project_row[0]
@@ -234,18 +192,20 @@ async def validate_synchronous(request: ValidationRequest):
                 # Parse the datalayer_json to get events
                 if datalayer_json:
                     try:
+                        import json
                         parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
                         events_data = parsed_data.get("events", [])
-                    except (json.JSONDecodeError, TypeError) as parse_error:
-                        logger.warning(f"Could not parse datalayer_json for project {project_id}: {str(parse_error)}")
+                    except (json.JSONDecodeError, TypeError):
+                        print(f"Warning: Could not parse datalayer_json for project {project_id}")
                         events_data = []
             
-            cursor.close()
             connection.close()
             
         except Exception as db_error:
-            logger.warning(f"Could not fetch project data from database: {str(db_error)}")
-            # Continue with default values - this is not a critical failure
+            print(f"Warning: Could not fetch project data: {str(db_error)}")
+            project_title = f"Project {project_id}"
+            project_domain_url = None
+            events_data = []
         
         print("\nSUCCESS: Both scripts completed successfully!")
         print("INFO: Check the 'output' directory for results:")
