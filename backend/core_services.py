@@ -593,8 +593,8 @@ class ExactValidationService:
         self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
-        # Clean up any previous validation files to ensure fresh results
-        self._cleanup_previous_results()
+        # Don't clean up files in constructor - this causes race conditions
+        # Files will be cleaned up right before generation instead
 
     def _cleanup_previous_results(self):
         """Clean up previous validation result files to ensure fresh results"""
@@ -1033,6 +1033,9 @@ class ExactValidationService:
         """Generate default summary when validation fails or no data is found"""
         print("INFO: Generating default validation summary")
         
+        # Clean up previous files right before generating new ones (prevents race conditions)
+        self._cleanup_previous_results()
+        
         # Create default summary
         data = {
             self.TOTAL_PAGES_KEY: str(total_pages),
@@ -1066,6 +1069,9 @@ class ExactValidationService:
         """Generate exact summary like original"""
         
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
+        
+        # Clean up previous files right before generating new ones (prevents race conditions)
+        self._cleanup_previous_results()
 
         if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
