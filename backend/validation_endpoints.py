@@ -279,24 +279,56 @@ async def get_latest_results():
     try:
         results = {}
         
+        # Get the current working directory and construct absolute paths
+        import os
+        current_dir = os.getcwd()
+        print(f"DEBUG: Current working directory: {current_dir}")
+        
         # Read summary report
-        summary_path = "output/summary_report.json"
+        summary_path = os.path.join(current_dir, "output", "summary_report.json")
+        print(f"DEBUG: Looking for summary file at: {summary_path}")
+        print(f"DEBUG: Summary file exists: {os.path.exists(summary_path)}")
+        
         if os.path.exists(summary_path):
-            with open(summary_path, 'r', encoding='utf-8') as f:
-                results["summary"] = json.load(f)
+            try:
+                with open(summary_path, 'r', encoding='utf-8') as f:
+                    results["summary"] = json.load(f)
+                print(f"DEBUG: Successfully loaded summary data")
+            except Exception as summary_error:
+                print(f"DEBUG: Error reading summary file: {str(summary_error)}")
+                results["summary"] = []
+        else:
+            results["summary"] = []
         
         # Read error log
-        error_log_path = "output/final_Error_log1.json"
+        error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
+        print(f"DEBUG: Looking for error log at: {error_log_path}")
+        print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
+        
         if os.path.exists(error_log_path):
-            with open(error_log_path, 'r', encoding='utf-8') as f:
-                results["errors"] = json.load(f)
+            try:
+                with open(error_log_path, 'r', encoding='utf-8') as f:
+                    results["errors"] = json.load(f)
+                print(f"DEBUG: Successfully loaded error data")
+            except Exception as error_log_error:
+                print(f"DEBUG: Error reading error log file: {str(error_log_error)}")
+                results["errors"] = {}
         else:
             results["errors"] = {}
+            
+        # List all files in output directory for debugging
+        output_dir = os.path.join(current_dir, "output")
+        if os.path.exists(output_dir):
+            files_in_output = os.listdir(output_dir)
+            print(f"DEBUG: Files in output directory: {files_in_output}")
+        else:
+            print(f"DEBUG: Output directory does not exist: {output_dir}")
         
         return {"status": "success", "results": results}
         
     except Exception as e:
         logging.error(f"Error reading results: {str(e)}")
+        print(f"DEBUG: Exception in get_latest_results: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error reading results: {str(e)}")
 
 @router.get("/logs", response_model=LogsResponse)
@@ -360,15 +392,29 @@ async def validate_custom_config(
 async def download_file(filename: str):
     """Download result files"""
     from fastapi.responses import FileResponse
+    import os
     
     allowed_files = ["summary_report.json", "final_Error_log1.json"]
     
     if filename not in allowed_files:
         raise HTTPException(status_code=400, detail="File not allowed")
     
-    file_path = f"output/{filename}"
+    # Use absolute path
+    current_dir = os.getcwd()
+    file_path = os.path.join(current_dir, "output", filename)
+    
+    print(f"DEBUG: Download request for: {filename}")
+    print(f"DEBUG: Looking for file at: {file_path}")
+    print(f"DEBUG: File exists: {os.path.exists(file_path)}")
     
     if not os.path.exists(file_path):
+        # List directory contents for debugging
+        output_dir = os.path.join(current_dir, "output")
+        if os.path.exists(output_dir):
+            files_in_output = os.listdir(output_dir)
+            print(f"DEBUG: Files in output directory: {files_in_output}")
+        else:
+            print(f"DEBUG: Output directory does not exist: {output_dir}")
         raise HTTPException(status_code=404, detail="File not found")
     
     return FileResponse(
