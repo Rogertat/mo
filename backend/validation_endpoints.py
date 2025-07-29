@@ -274,8 +274,12 @@ async def validate_synchronous(request: ValidationRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/results")
-async def get_latest_results():
-    """Get the latest validation results with proper state management"""
+async def get_latest_results(
+    auto_validate: bool = True,
+    project_id: int = 1,
+    website_url: str = "https://xerabank.xerago.com"
+):
+    """Get the latest validation results with optional auto-validation"""
     try:
         # Get the current working directory and construct absolute paths
         import os
@@ -291,19 +295,48 @@ async def get_latest_results():
         print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
         print(f"DEBUG: Database connected: {db_connected}")
         
-        # If no database connection, don't clean up files - just indicate the status
-        if not db_connected:
-            print("WARNING: Database not connected - reading existing validation results if available")
-            # Don't delete files - they might contain valid results from previous validation
-            # Just add a warning in the response
-        
         results = {}
         
         # Read summary report
         summary_path = os.path.join(current_dir, "output", "summary_report.json")
+        error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
+        
         print(f"DEBUG: Looking for summary file at: {summary_path}")
         print(f"DEBUG: Summary file exists: {os.path.exists(summary_path)}")
+        print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
         
+        # Check if we need to run validation
+        need_validation = auto_validate and (not os.path.exists(summary_path) or not os.path.exists(error_log_path))
+        
+        if need_validation:
+            print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
+            
+            try:
+                # Create validation request
+                validation_request = ValidationRequest(
+                    project_id=project_id,
+                    website_url=website_url,
+                    headless=True
+                )
+                
+                # Run validation
+                validation_result = await validate_synchronous(validation_request)
+                print("✅ AUTO-VALIDATION: Validation completed successfully")
+                
+            except Exception as validation_error:
+                print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
+                return {
+                    "status": "validation_failed",
+                    "message": f"Auto-validation failed: {str(validation_error)}",
+                    "results": {
+                        "summary": [],
+                        "errors": {}
+                    },
+                    "database_connected": db_connected,
+                    "auto_validation_attempted": True
+                }
+        
+        # Now read the results (either existing or newly generated)
         if os.path.exists(summary_path):
             try:
                 with open(summary_path, 'r', encoding='utf-8') as f:
@@ -319,10 +352,6 @@ async def get_latest_results():
             results["summary"] = []
         
         # Read error log
-        error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
-        print(f"DEBUG: Looking for error log at: {error_log_path}")
-        print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
-        
         if os.path.exists(error_log_path):
             try:
                 with open(error_log_path, 'r', encoding='utf-8') as f:
@@ -362,12 +391,13 @@ async def get_latest_results():
         if not has_summary and not has_errors:
             return {
                 "status": "no_data",
-                "message": "No validation results found. Please run a validation first.",
+                "message": "No validation results found. Please run a validation first or enable auto_validate=true.",
                 "results": {
                     "summary": [],
                     "errors": {}
                 },
-                "database_connected": db_connected
+                "database_connected": db_connected,
+                "auto_validation_attempted": need_validation
             }
         
         # Determine status based on database connection and data availability
@@ -381,12 +411,16 @@ async def get_latest_results():
             status = "success"
             message = "Results loaded successfully."
         
+        if need_validation:
+            message += " (Auto-validation was performed)"
+        
         print(f"DEBUG: Final results being returned: {results}")
         return {
             "status": status,
             "message": message,
             "results": results,
             "database_connected": db_connected,
+            "auto_validation_performed": need_validation,
             "files_found": {
                 "summary": has_summary,
                 "errors": has_errors
