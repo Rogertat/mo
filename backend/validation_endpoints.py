@@ -275,14 +275,50 @@ async def validate_synchronous(request: ValidationRequest):
 
 @router.get("/results")
 async def get_latest_results():
-    """Get the latest validation results"""
+    """Get the latest validation results with proper state management"""
     try:
-        results = {}
-        
         # Get the current working directory and construct absolute paths
         import os
         current_dir = os.getcwd()
         print(f"DEBUG: Current working directory: {current_dir}")
+        
+        # Check database connectivity first
+        db_host = os.environ.get("DB_HOST")
+        db_password = os.environ.get("DB_PASSWORD")
+        db_connected = bool(db_host and db_password)
+        
+        print(f"DEBUG: DB_HOST = {db_host}")
+        print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
+        print(f"DEBUG: Database connected: {db_connected}")
+        
+        results = {}
+        
+        # If no database connection, clean up old files and return proper error state
+        if not db_connected:
+            print("WARNING: Database not connected - cleaning up stale files")
+            output_dir = os.path.join(current_dir, "output")
+            
+            # Clean up potentially stale files
+            files_to_clean = ["summary_report.json", "final_Error_log1.json"]
+            for file_name in files_to_clean:
+                file_path = os.path.join(output_dir, file_name)
+                if os.path.exists(file_path):
+                    try:
+                        os.remove(file_path)
+                        print(f"DEBUG: Cleaned up stale file: {file_name}")
+                    except Exception as cleanup_error:
+                        print(f"DEBUG: Could not clean up {file_name}: {cleanup_error}")
+            
+            # Return database error state
+            return {
+                "status": "error",
+                "message": "Database connection not available. Please check DB_HOST and DB_PASSWORD environment variables.",
+                "results": {
+                    "summary": [],
+                    "errors": {}
+                },
+                "database_connected": False
+            }
         
         # Read summary report
         summary_path = os.path.join(current_dir, "output", "summary_report.json")
@@ -300,6 +336,7 @@ async def get_latest_results():
                 print(f"DEBUG: Error reading summary file: {str(summary_error)}")
                 results["summary"] = []
         else:
+            print("DEBUG: No summary file found - no validation has been run yet")
             results["summary"] = []
         
         # Read error log
@@ -318,6 +355,7 @@ async def get_latest_results():
                 print(f"DEBUG: Error reading error log file: {str(error_log_error)}")
                 results["errors"] = {}
         else:
+            print("DEBUG: No error log file found - no validation has been run yet")
             results["errors"] = {}
             
         # List all files in output directory for debugging
@@ -332,12 +370,37 @@ async def get_latest_results():
                 if os.path.isfile(file_path):
                     file_size = os.path.getsize(file_path)
                     mod_time = os.path.getmtime(file_path)
-                    print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time}")
+                    from datetime import datetime
+                    mod_time_str = datetime.fromtimestamp(mod_time).strftime('%Y-%m-%d %H:%M:%S')
+                    print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time_str}")
         else:
             print(f"DEBUG: Output directory does not exist: {output_dir}")
         
+        # Check if we have any results
+        has_summary = bool(results.get("summary"))
+        has_errors = bool(results.get("errors"))
+        
+        if not has_summary and not has_errors:
+            return {
+                "status": "no_data",
+                "message": "No validation results found. Please run a validation first.",
+                "results": {
+                    "summary": [],
+                    "errors": {}
+                },
+                "database_connected": db_connected
+            }
+        
         print(f"DEBUG: Final results being returned: {results}")
-        return {"status": "success", "results": results}
+        return {
+            "status": "success", 
+            "results": results,
+            "database_connected": db_connected,
+            "files_found": {
+                "summary": has_summary,
+                "errors": has_errors
+            }
+        }
         
     except Exception as e:
         logging.error(f"Error reading results: {str(e)}")

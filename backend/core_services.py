@@ -477,6 +477,28 @@ class ExactValidationService:
         self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
+        # Clean up any previous validation files to ensure fresh results
+        self._cleanup_previous_results()
+
+    def _cleanup_previous_results(self):
+        """Clean up previous validation result files to ensure fresh results"""
+        try:
+            import os
+            output_dir = 'output'
+            files_to_clean = ["summary_report.json", "final_Error_log1.json"]
+            
+            for file_name in files_to_clean:
+                file_path = os.path.join(output_dir, file_name)
+                if os.path.exists(file_path):
+                    try:
+                        os.remove(file_path)
+                        print(f"DEBUG: Cleaned up previous result file: {file_name}")
+                    except Exception as cleanup_error:
+                        print(f"DEBUG: Could not clean up {file_name}: {cleanup_error}")
+                        
+        except Exception as e:
+            print(f"DEBUG: Error during cleanup: {str(e)}")
+            # Don't fail validation if cleanup fails
 
     def _get_project_data(self, project_id: int, total_pages: int, scanned_pages: int):
         """Get project data from database with error handling"""
