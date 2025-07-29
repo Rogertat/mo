@@ -292,8 +292,10 @@ async def get_latest_results():
         if os.path.exists(summary_path):
             try:
                 with open(summary_path, 'r', encoding='utf-8') as f:
-                    results["summary"] = json.load(f)
-                print(f"DEBUG: Successfully loaded summary data")
+                    summary_content = f.read()
+                    print(f"DEBUG: Raw summary file content: {summary_content}")
+                    results["summary"] = json.loads(summary_content)
+                print(f"DEBUG: Successfully loaded summary data: {results['summary']}")
             except Exception as summary_error:
                 print(f"DEBUG: Error reading summary file: {str(summary_error)}")
                 results["summary"] = []
@@ -308,8 +310,10 @@ async def get_latest_results():
         if os.path.exists(error_log_path):
             try:
                 with open(error_log_path, 'r', encoding='utf-8') as f:
-                    results["errors"] = json.load(f)
-                print(f"DEBUG: Successfully loaded error data")
+                    error_content = f.read()
+                    print(f"DEBUG: Raw error file content: {error_content}")
+                    results["errors"] = json.loads(error_content)
+                print(f"DEBUG: Successfully loaded error data: {results['errors']}")
             except Exception as error_log_error:
                 print(f"DEBUG: Error reading error log file: {str(error_log_error)}")
                 results["errors"] = {}
@@ -321,9 +325,18 @@ async def get_latest_results():
         if os.path.exists(output_dir):
             files_in_output = os.listdir(output_dir)
             print(f"DEBUG: Files in output directory: {files_in_output}")
+            
+            # Show file sizes and modification times
+            for file in files_in_output:
+                file_path = os.path.join(output_dir, file)
+                if os.path.isfile(file_path):
+                    file_size = os.path.getsize(file_path)
+                    mod_time = os.path.getmtime(file_path)
+                    print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time}")
         else:
             print(f"DEBUG: Output directory does not exist: {output_dir}")
         
+        print(f"DEBUG: Final results being returned: {results}")
         return {"status": "success", "results": results}
         
     except Exception as e:
