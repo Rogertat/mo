@@ -291,34 +291,13 @@ async def get_latest_results():
         print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
         print(f"DEBUG: Database connected: {db_connected}")
         
-        results = {}
-        
-        # If no database connection, clean up old files and return proper error state
+        # If no database connection, don't clean up files - just indicate the status
         if not db_connected:
-            print("WARNING: Database not connected - cleaning up stale files")
-            output_dir = os.path.join(current_dir, "output")
-            
-            # Clean up potentially stale files
-            files_to_clean = ["summary_report.json", "final_Error_log1.json"]
-            for file_name in files_to_clean:
-                file_path = os.path.join(output_dir, file_name)
-                if os.path.exists(file_path):
-                    try:
-                        os.remove(file_path)
-                        print(f"DEBUG: Cleaned up stale file: {file_name}")
-                    except Exception as cleanup_error:
-                        print(f"DEBUG: Could not clean up {file_name}: {cleanup_error}")
-            
-            # Return database error state
-            return {
-                "status": "error",
-                "message": "Database connection not available. Please check DB_HOST and DB_PASSWORD environment variables.",
-                "results": {
-                    "summary": [],
-                    "errors": {}
-                },
-                "database_connected": False
-            }
+            print("WARNING: Database not connected - reading existing validation results if available")
+            # Don't delete files - they might contain valid results from previous validation
+            # Just add a warning in the response
+        
+        results = {}
         
         # Read summary report
         summary_path = os.path.join(current_dir, "output", "summary_report.json")
@@ -391,9 +370,21 @@ async def get_latest_results():
                 "database_connected": db_connected
             }
         
+        # Determine status based on database connection and data availability
+        if not db_connected and (has_summary or has_errors):
+            status = "success_with_warning"
+            message = "Results loaded from previous validation. Database connection not available for new validations."
+        elif db_connected:
+            status = "success"
+            message = "Results loaded successfully."
+        else:
+            status = "success"
+            message = "Results loaded successfully."
+        
         print(f"DEBUG: Final results being returned: {results}")
         return {
-            "status": "success", 
+            "status": status,
+            "message": message,
             "results": results,
             "database_connected": db_connected,
             "files_found": {
