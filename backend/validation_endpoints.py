@@ -310,7 +310,31 @@ async def get_latest_results(
         print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
         
         # Check if we need to run validation
-        need_validation = auto_validate and (not os.path.exists(summary_path) or not os.path.exists(error_log_path))
+        # Force validation if files don't exist OR if they contain empty data
+        def is_file_empty_or_invalid(file_path):
+            if not os.path.exists(file_path):
+                return True
+            if os.path.getsize(file_path) == 0:
+                return True
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read().strip()
+                    if not content:
+                        return True
+                    data = json.loads(content)
+                    # Check if it's an empty object or array
+                    if isinstance(data, dict) and not data:
+                        return True
+                    if isinstance(data, list) and not data:
+                        return True
+                    return False
+            except:
+                return True
+        
+        need_validation = auto_validate and (
+            is_file_empty_or_invalid(summary_path) or 
+            is_file_empty_or_invalid(error_log_path)
+        )
         
         if need_validation:
             print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
