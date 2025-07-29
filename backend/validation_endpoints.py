@@ -327,6 +327,10 @@ async def get_latest_results(
                 validation_result = await validate_synchronous(validation_request)
                 print("✅ AUTO-VALIDATION: Validation completed successfully")
                 
+                # Add small delay to ensure files are fully written to disk
+                import asyncio
+                await asyncio.sleep(0.5)  # 500ms delay to ensure file I/O completion
+                
             except Exception as validation_error:
                 print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
                 return {
