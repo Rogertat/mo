@@ -134,9 +134,6 @@ async def validate_synchronous(request: ValidationRequest):
         else:
             project_id = request.project_id
             url = normalize_website_url(request.website_url)
-            
-        print(f"DEBUG: Using project_id: {project_id}")
-        print(f"DEBUG: Using URL: {url}")
         
         # Log headless mode
         headless_mode = getattr(request, 'headless', True)
