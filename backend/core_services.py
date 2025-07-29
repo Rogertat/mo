@@ -579,7 +579,16 @@ class AsyncDataLayerService:
         return final_output
 
 class ExactValidationService:
-    """Replicate exact jsonvalidation.py logic"""
+    """
+    Enhanced validation service with race condition fixes and auto-validation
+    
+    Updated: 2024-12-19 - Deployment marker for dev environment sync
+    - Fixed constructor cleanup race condition
+    - Added fallback data collection for browser failures
+    - Aligned basic and exact validation error messages
+    """
+    
+    PAGELOAD_KEY = "PageLoad"
     
     # Constants for summary report keys to avoid duplication
     TOTAL_PAGES_KEY = "Total Number of Page"
