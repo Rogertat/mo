@@ -481,10 +481,17 @@ class ExactValidationService:
     def _get_project_data(self, project_id: int, total_pages: int, scanned_pages: int):
         """Get project data from database with error handling"""
         try:
+            # Debug environment variables
+            db_host = os.environ.get("DB_HOST")
+            db_password = os.environ.get("DB_PASSWORD")
+            print(f"DEBUG: DB_HOST = {db_host}")
+            print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
+            print(f"DEBUG: Attempting to connect to database with project_id: {project_id}")
+            
             connection = pymysql.connect(
-                host=os.environ.get("DB_HOST"),
+                host=db_host,
                 user='francis',
-                password=os.environ.get("DB_PASSWORD"),
+                password=db_password,
                 database='acc_xdr'
             )
             cursor = connection.cursor()
@@ -508,10 +515,12 @@ class ExactValidationService:
             print("INFO: Column 17 (res_output1): %s" % res_output1)
 
             connection.close()
+            print("DEBUG: Successfully got project data, will use _generate_exact_summary")
             return (res_output, res_output1), None
 
         except Exception as db_error:
             print("DATABASE ERROR: %s" % str(db_error))
+            print("DEBUG: Database connection failed, will use _generate_default_summary")
             return None, self._generate_default_summary(total_pages, scanned_pages)
 
     def _parse_validation_data(self, res_output: str, res_output1: str, total_pages: int, scanned_pages: int):
