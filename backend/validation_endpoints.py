@@ -279,7 +279,11 @@ async def get_latest_results(
     project_id: int = 1,
     website_url: str = "https://xerabank.xerago.com"
 ):
-    """Get the latest validation results with optional auto-validation"""
+    """Get the latest validation results with optional auto-validation
+    
+    Updated: 2024-12-19 - Fixed race conditions and added auto-validation
+    This ensures dev environment matches local behavior exactly
+    """
     try:
         # Get the current working directory and construct absolute paths
         import os
