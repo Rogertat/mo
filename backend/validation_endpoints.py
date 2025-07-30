@@ -42,6 +42,9 @@ def normalize_website_url(url: str) -> str:
     url = f"https://{url}"
     return url
 
+# Constants
+SERVICE_NAME = "XRapper Analytics Validation"
+
 # Create router
 router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
 
@@ -74,9 +77,9 @@ async def validation_health():
         log_capture.add_log("Health check test log")
         logs = log_capture.get_logs()
         
-        return {
-            "status": "healthy", 
-            "service": "XRapper Analytics Validation",
+            return {
+        "status": "healthy", 
+        "service": SERVICE_NAME,
             "timestamp": datetime.now().isoformat(),
             "services": {
                 "AsyncDataLayerService": "available",
@@ -87,12 +90,12 @@ async def validation_health():
         }
     except Exception as e:
         logger.error(f"Health check failed: {str(e)}")
-        return {
+                return {
             "status": "unhealthy",
-            "service": "XRapper Analytics Validation", 
+            "service": SERVICE_NAME, 
             "timestamp": datetime.now().isoformat(),
             "error": str(e)
-        }
+    }
 
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
@@ -199,7 +202,7 @@ async def validate_synchronous(request: ValidationRequest):
             
             if not db_password:
                 logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
-                raise Exception("Database password not configured")
+                raise ValueError("Database password not configured")
             
             connection = pymysql.connect(
                 host=db_host,
@@ -273,6 +276,109 @@ async def validate_synchronous(request: ValidationRequest):
         logging.error(f"Validation failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# Helper functions to reduce cognitive complexity
+def _is_file_empty_or_invalid(file_path):
+    """Check if file is empty or contains invalid data"""
+    if not os.path.exists(file_path):
+        return True
+    if os.path.getsize(file_path) == 0:
+        return True
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            content = f.read().strip()
+            if not content:
+                return True
+            data = json.loads(content)
+            # Check if it's an empty object or array
+            if isinstance(data, dict) and not data:
+                return True
+            if isinstance(data, list) and not data:
+                return True
+            return False
+    except (json.JSONDecodeError, IOError, OSError):
+        return True
+
+def _check_database_connectivity():
+    """Check database connectivity and return status"""
+    db_host = os.environ.get("DB_HOST")
+    db_password = os.environ.get("DB_PASSWORD")
+    db_connected = bool(db_host and db_password)
+    
+    print(f"DEBUG: DB_HOST = {db_host}")
+    print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
+    print(f"DEBUG: Database connected: {db_connected}")
+    
+    return db_connected
+
+def _read_validation_file(file_path, file_type):
+    """Read and parse a validation result file"""
+    if os.path.exists(file_path):
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                print(f"DEBUG: Raw {file_type} file content: {content}")
+                data = json.loads(content)
+            print(f"DEBUG: Successfully loaded {file_type} data: {data}")
+            return data
+        except Exception as error:
+            print(f"DEBUG: Error reading {file_type} file: {str(error)}")
+            return {} if file_type == "error" else []
+    else:
+        print(f"DEBUG: No {file_type} file found - no validation has been run yet")
+        return {} if file_type == "error" else []
+
+def _debug_output_directory(output_dir):
+    """Debug output directory contents"""
+    if os.path.exists(output_dir):
+        files_in_output = os.listdir(output_dir)
+        print(f"DEBUG: Files in output directory: {files_in_output}")
+        
+        # Show file sizes and modification times
+        for file in files_in_output:
+            file_path = os.path.join(output_dir, file)
+            if os.path.isfile(file_path):
+                file_size = os.path.getsize(file_path)
+                mod_time = os.path.getmtime(file_path)
+                from datetime import datetime
+                mod_time_str = datetime.fromtimestamp(mod_time).strftime('%Y-%m-%d %H:%M:%S')
+                print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time_str}")
+    else:
+        print(f"DEBUG: Output directory does not exist: {output_dir}")
+
+async def _perform_auto_validation(project_id, website_url, db_connected):
+    """Perform auto-validation if needed"""
+    print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
+    
+    try:
+        # Create validation request
+        validation_request = ValidationRequest(
+            project_id=project_id,
+            website_url=website_url,
+            headless=True
+        )
+        
+        # Run validation
+        await validate_synchronous(validation_request)
+        print("✅ AUTO-VALIDATION: Validation completed successfully")
+        
+        # Add small delay to ensure files are fully written to disk
+        import asyncio
+        await asyncio.sleep(0.5)  # 500ms delay to ensure file I/O completion
+        
+    except Exception as validation_error:
+        print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
+        return {
+            "status": "validation_failed",
+            "message": f"Auto-validation failed: {str(validation_error)}",
+            "results": {
+                "summary": [],
+                "errors": {}
+            },
+            "database_connected": db_connected,
+            "auto_validation_attempted": True
+        }
+    return None
+
 @router.get("/results")
 async def get_latest_results(
     auto_validate: bool = True,
@@ -286,22 +392,13 @@ async def get_latest_results(
     """
     try:
         # Get the current working directory and construct absolute paths
-        import os
         current_dir = os.getcwd()
         print(f"DEBUG: Current working directory: {current_dir}")
         
-        # Check database connectivity first
-        db_host = os.environ.get("DB_HOST")
-        db_password = os.environ.get("DB_PASSWORD")
-        db_connected = bool(db_host and db_password)
+        # Check database connectivity
+        db_connected = _check_database_connectivity()
         
-        print(f"DEBUG: DB_HOST = {db_host}")
-        print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
-        print(f"DEBUG: Database connected: {db_connected}")
-        
-        results = {}
-        
-        # Read summary report
+        # Set up file paths
         summary_path = os.path.join(current_dir, "output", "summary_report.json")
         error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
         
@@ -310,111 +407,26 @@ async def get_latest_results(
         print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
         
         # Check if we need to run validation
-        # Force validation if files don't exist OR if they contain empty data
-        def is_file_empty_or_invalid(file_path):
-            if not os.path.exists(file_path):
-                return True
-            if os.path.getsize(file_path) == 0:
-                return True
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read().strip()
-                    if not content:
-                        return True
-                    data = json.loads(content)
-                    # Check if it's an empty object or array
-                    if isinstance(data, dict) and not data:
-                        return True
-                    if isinstance(data, list) and not data:
-                        return True
-                    return False
-            except:
-                return True
-        
         need_validation = auto_validate and (
-            is_file_empty_or_invalid(summary_path) or 
-            is_file_empty_or_invalid(error_log_path)
+            _is_file_empty_or_invalid(summary_path) or 
+            _is_file_empty_or_invalid(error_log_path)
         )
         
+        # Perform auto-validation if needed
         if need_validation:
-            print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
-            
-            try:
-                # Create validation request
-                validation_request = ValidationRequest(
-                    project_id=project_id,
-                    website_url=website_url,
-                    headless=True
-                )
-                
-                # Run validation
-                validation_result = await validate_synchronous(validation_request)
-                print("✅ AUTO-VALIDATION: Validation completed successfully")
-                
-                # Add small delay to ensure files are fully written to disk
-                import asyncio
-                await asyncio.sleep(0.5)  # 500ms delay to ensure file I/O completion
-                
-            except Exception as validation_error:
-                print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
-                return {
-                    "status": "validation_failed",
-                    "message": f"Auto-validation failed: {str(validation_error)}",
-                    "results": {
-                        "summary": [],
-                        "errors": {}
-                    },
-                    "database_connected": db_connected,
-                    "auto_validation_attempted": True
-                }
+            validation_error_response = await _perform_auto_validation(project_id, website_url, db_connected)
+            if validation_error_response:
+                return validation_error_response
         
-        # Now read the results (either existing or newly generated)
-        if os.path.exists(summary_path):
-            try:
-                with open(summary_path, 'r', encoding='utf-8') as f:
-                    summary_content = f.read()
-                    print(f"DEBUG: Raw summary file content: {summary_content}")
-                    results["summary"] = json.loads(summary_content)
-                print(f"DEBUG: Successfully loaded summary data: {results['summary']}")
-            except Exception as summary_error:
-                print(f"DEBUG: Error reading summary file: {str(summary_error)}")
-                results["summary"] = []
-        else:
-            print("DEBUG: No summary file found - no validation has been run yet")
-            results["summary"] = []
+        # Read the results
+        results = {
+            "summary": _read_validation_file(summary_path, "summary"),
+            "errors": _read_validation_file(error_log_path, "error")
+        }
         
-        # Read error log
-        if os.path.exists(error_log_path):
-            try:
-                with open(error_log_path, 'r', encoding='utf-8') as f:
-                    error_content = f.read()
-                    print(f"DEBUG: Raw error file content: {error_content}")
-                    results["errors"] = json.loads(error_content)
-                print(f"DEBUG: Successfully loaded error data: {results['errors']}")
-            except Exception as error_log_error:
-                print(f"DEBUG: Error reading error log file: {str(error_log_error)}")
-                results["errors"] = {}
-        else:
-            print("DEBUG: No error log file found - no validation has been run yet")
-            results["errors"] = {}
-            
-        # List all files in output directory for debugging
+        # Debug output directory
         output_dir = os.path.join(current_dir, "output")
-        if os.path.exists(output_dir):
-            files_in_output = os.listdir(output_dir)
-            print(f"DEBUG: Files in output directory: {files_in_output}")
-            
-            # Show file sizes and modification times
-            for file in files_in_output:
-                file_path = os.path.join(output_dir, file)
-                if os.path.isfile(file_path):
-                    file_size = os.path.getsize(file_path)
-                    mod_time = os.path.getmtime(file_path)
-                    from datetime import datetime
-                    mod_time_str = datetime.fromtimestamp(mod_time).strftime('%Y-%m-%d %H:%M:%S')
-                    print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time_str}")
-        else:
-            print(f"DEBUG: Output directory does not exist: {output_dir}")
+        _debug_output_directory(output_dir)
         
         # Check if we have any results
         has_summary = bool(results.get("summary"))
@@ -432,13 +444,10 @@ async def get_latest_results(
                 "auto_validation_attempted": need_validation
             }
         
-        # Determine status based on database connection and data availability
+        # Determine status and message
         if not db_connected and (has_summary or has_errors):
             status = "success_with_warning"
             message = "Results loaded from previous validation. Database connection not available for new validations."
-        elif db_connected:
-            status = "success"
-            message = "Results loaded successfully."
         else:
             status = "success"
             message = "Results loaded successfully."
@@ -484,7 +493,7 @@ async def clear_logs():
 async def get_validation_status():
     """Get current validation service status"""
     return {
-        "service": "XRapper Analytics Validation",
+        "service": SERVICE_NAME,
         "status": "active",
         "features": {
             "sync_validation": True,
