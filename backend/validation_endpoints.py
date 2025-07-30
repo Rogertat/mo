@@ -129,7 +129,6 @@ async def validate_synchronous(request: ValidationRequest):
                 if not project_id or not url:
                     raise HTTPException(status_code=400, detail="Invalid project_id or website_url from API")
                     
-                print(f"INFO: Project ID: {project_id}")
                 print(f"INFO: Website URL: {url}")
                 
             except requests.exceptions.RequestException as e:
