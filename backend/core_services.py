@@ -598,6 +598,11 @@ class ExactValidationService:
     # Constant for validation trigger field
     DATALAYER_TRIGGER_KEY = "Datalayer Trigger"
     
+    # Error message constants to avoid duplication
+    PAGELOAD_MISSING_ERROR = "PageLoad is missing in the Url"
+    FORMLOAD_MISSING_ERROR = "Formload is missing since it is form page"
+    FORMSTART_MISSING_ERROR = "FormStart is missing since it is form page"
+    
     def __init__(self, log_capture=None):
         self.summary = []
         self.negative_log = []
@@ -685,31 +690,52 @@ class ExactValidationService:
             print("JSON PARSE ERROR: %s" % str(json_error))
             return None, None, self._generate_default_summary(total_pages, scanned_pages)
 
+    def _log_web_data_info(self, web_data: str, data_layer, excel_layer):
+        """Log web data processing information"""
+        print(f"🔍 _process_web_data: Starting with web_data length: {len(web_data)}")
+        print(f"🔍 _process_web_data: data_layer has {len(data_layer) if data_layer else 0} items")
+        print(f"🔍 _process_web_data: excel_layer has {len(excel_layer) if excel_layer else 0} items")
+
+    def _get_data_layer_status(self, data_layer):
+        """Get data layer status description"""
+        if not data_layer:
+            return 'None'
+        return 'empty' if len(data_layer) == 0 else f'{len(data_layer)} items'
+
+    def _get_excel_layer_status(self, excel_layer):
+        """Get excel layer status description"""
+        if not excel_layer:
+            return 'None'
+        return 'empty' if len(excel_layer) == 0 else f'{len(excel_layer)} items'
+
+    def _choose_validation_method(self, web_data_layers, data_layer, excel_layer):
+        """Choose and run appropriate validation method"""
+        if data_layer and excel_layer:
+            # Full validation with database config
+            print("✅ INFO: Running full validation with database config")
+            print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
+            print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
+            self._run_exact_validation(web_data_layers, data_layer, excel_layer)
+        else:
+            # Basic validation without database config
+            print("⚠️ WARNING: Missing database config, running basic validation")
+            data_layer_status = self._get_data_layer_status(data_layer)
+            excel_layer_status = self._get_excel_layer_status(excel_layer)
+            print(f"🔍 data_layer is {data_layer_status}")
+            print(f"🔍 excel_layer is {excel_layer_status}")
+            self._run_basic_validation(web_data_layers)
+
     def _process_web_data(self, web_data: str, data_layer, excel_layer):
         """Process web data and run validation"""
         try:
-            print(f"🔍 _process_web_data: Starting with web_data length: {len(web_data)}")
-            print(f"🔍 _process_web_data: data_layer has {len(data_layer) if data_layer else 0} items")
-            print(f"🔍 _process_web_data: excel_layer has {len(excel_layer) if excel_layer else 0} items")
+            self._log_web_data_info(web_data, data_layer, excel_layer)
             
             web_data_layers = json.loads(web_data.replace("'", '"'))
             print("✅ SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
             
             if web_data_layers:
                 print(f"🔍 Sample URLs from web_data_layers: {list(web_data_layers.keys())[:3]}")
-                
-                if data_layer and excel_layer:
-                    # Full validation with database config
-                    print("✅ INFO: Running full validation with database config")
-                    print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
-                    print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
-                    self._run_exact_validation(web_data_layers, data_layer, excel_layer)
-                else:
-                    # Basic validation without database config
-                    print("⚠️ WARNING: Missing database config, running basic validation")
-                    print(f"🔍 data_layer is {'None' if not data_layer else 'empty' if len(data_layer) == 0 else f'{len(data_layer)} items'}")
-                    print(f"🔍 excel_layer is {'None' if not excel_layer else 'empty' if len(excel_layer) == 0 else f'{len(excel_layer)} items'}")
-                    self._run_basic_validation(web_data_layers)
+                self._choose_validation_method(web_data_layers, data_layer, excel_layer)
             else:
                 print("⚠️ WARNING: No web data found, skipping validation")
                 print(f"🔍 web_data_layers content: {web_data_layers}")
@@ -719,61 +745,73 @@ class ExactValidationService:
             print(f"🔍 Failed to parse web_data: {web_data[:200]}...")
             # Continue with empty validation
     
+    def _check_pageload_event(self, value):
+        """Check if pageLoad event exists in console data"""
+        if "console_data" not in value or not value["console_data"]:
+            return False
+        
+        for console_data_value in value["console_data"]:
+            if console_data_value.get("event") == "pageLoad":
+                return True
+        return False
+
+    def _check_form_event(self, value, event_name):
+        """Check if specific form event exists in console data"""
+        if "console_data" not in value or not value["console_data"]:
+            return False
+        
+        for console_data_value in value["console_data"]:
+            if console_data_value.get("event") == event_name:
+                return True
+        return False
+
+    def _add_dimension_missing_errors(self, key, value):
+        """Add dimension missing errors for form events"""
+        if "console_data" not in value or not value["console_data"]:
+            return
+            
+        for console_data_value in value["console_data"]:
+            if console_data_value.get("event") == "formLoad":
+                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for formLoad"}
+                self.negative_log.append(data)
+            elif console_data_value.get("event") == "formStart":
+                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer formStart"}
+                self.negative_log.append(data)
+
+    def _validate_page_load_basic(self, key, value):
+        """Validate PageLoad event in basic validation"""
+        if not self._check_pageload_event(value):
+            data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}
+            self.negative_log.append(data)
+
+    def _validate_form_basic(self, key, value):
+        """Validate form events in basic validation"""
+        if "formtype" not in value or not value.get("formtype") or len(value["formtype"]) == 0:
+            return
+            
+        if value["formtype"][0].get("Form") != "Yes":
+            return
+            
+        # FormLoad validation
+        if not self._check_form_event(value, "formLoad"):
+            data = {"url": key, "issue": self.FORMLOAD_MISSING_ERROR}
+            self.negative_log.append(data)
+        
+        # FormStart validation
+        if not self._check_form_event(value, "formStart"):
+            data = {"url": key, "issue": self.FORMSTART_MISSING_ERROR}
+            self.negative_log.append(data)
+        
+        # Add dimension missing errors
+        self._add_dimension_missing_errors(key, value)
+
     def _run_basic_validation(self, web_data_layers):
         """Run basic validation when database config is missing - matches exact validation errors"""
         print("INFO: Running basic validation without database config (matching exact validation errors)")
         
         for key, value in web_data_layers.items():
-            # PageLoad validation - Check if pageLoad event actually exists
-            pageload_event_found = False
-            if "console_data" in value and value["console_data"]:
-                for console_data_value in value["console_data"]:
-                    if console_data_value.get("event") == "pageLoad":
-                        pageload_event_found = True
-                        break
-            
-            # If NO pageLoad event is found, add the error (matching exact validation)
-            if not pageload_event_found:
-                data = {"url": key, "issue": "PageLoad is missing in the Url"}
-                self.negative_log.append(data)
-            
-            # Form validation - matching exact validation logic
-            if "formtype" in value and value.get("formtype") and len(value["formtype"]) > 0:
-                if value["formtype"][0].get("Form") == "Yes":
-                    # FormLoad validation - check if formLoad event exists
-                    formload_event_found = False
-                    if "console_data" in value and value["console_data"]:
-                        for console_data_value in value["console_data"]:
-                            if console_data_value.get("event") == "formLoad":
-                                formload_event_found = True
-                                break
-                    
-                    if not formload_event_found:
-                        data = {"url": key, "issue": "Formload is missing since it is form page"}
-                        self.negative_log.append(data)
-                    
-                    # FormStart validation - check if formStart event exists
-                    formstart_event_found = False
-                    if "console_data" in value and value["console_data"]:
-                        for console_data_value in value["console_data"]:
-                            if console_data_value.get("event") == "formStart":
-                                formstart_event_found = True
-                                break
-                    
-                    if not formstart_event_found:
-                        data = {"url": key, "issue": "FormStart is missing since it is form page"}
-                        self.negative_log.append(data)
-                    
-                    # Add dimension missing errors for form events (simulating database validation)
-                    # Since we don't have database config, we assume dimensions are missing
-                    if "console_data" in value and value["console_data"]:
-                        for console_data_value in value["console_data"]:
-                            if console_data_value.get("event") == "formLoad":
-                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for formLoad"}
-                                self.negative_log.append(data)
-                            elif console_data_value.get("event") == "formStart":
-                                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer formStart"}
-                                self.negative_log.append(data)
+            self._validate_page_load_basic(key, value)
+            self._validate_form_basic(key, value)
         
         print("INFO: Basic validation completed, found %s issues (matching exact validation format)" % len(self.negative_log))
 
@@ -878,7 +916,7 @@ class ExactValidationService:
                         data = {"url": key, "issue": "Dimension is missing from the Datalayer Since dimension is in the Website for %s" % xdr_data_vaue['event']}
                         self.negative_log.append(data)
         else:
-            data = {"url": key, "issue": "Formload is missing since it is form page"}
+            data = {"url": key, "issue": self.FORMLOAD_MISSING_ERROR}
             self.negative_log.append(data)
 
     def _validate_form_start(self, key, value, data_layer, excel_layer, console_data_value):
@@ -1009,7 +1047,7 @@ class ExactValidationService:
                         if console_data_value["event"] == "formLoad":
                             self._validate_form_load(key, value, data_layer, excel_layer, console_data_value)
                 else:
-                    data = {"url": key, "issue": "Formload is missing since it is form page"}
+                    data = {"url": key, "issue": self.FORMLOAD_MISSING_ERROR}
                     self.negative_log.append(data)
 
                 # FormStart validation
@@ -1018,7 +1056,7 @@ class ExactValidationService:
                         if console_data_value["event"] == "formStart":
                             self._validate_form_start(key, value, data_layer, excel_layer, console_data_value)
                 else:
-                    data = {"url": key, "issue": "FormStart is missing since it is form page"}
+                    data = {"url": key, "issue": self.FORMSTART_MISSING_ERROR}
                     self.negative_log.append(data)
 
             # Internal campaign clicks validation
@@ -1035,7 +1073,7 @@ class ExactValidationService:
                     if console_data_value["event"] == "pageLoad":
                         self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
             else:
-                data = {"url": key, "issue": "PageLoad is missing in the Url"}
+                data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}
                 self.negative_log.append(data)
 
     def _generate_default_summary(self, total_pages: int, scanned_pages: int):
