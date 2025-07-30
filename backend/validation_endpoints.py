@@ -77,9 +77,9 @@ async def validation_health():
         log_capture.add_log("Health check test log")
         logs = log_capture.get_logs()
         
-            return {
-        "status": "healthy", 
-        "service": SERVICE_NAME,
+        return {
+            "status": "healthy", 
+            "service": SERVICE_NAME,
             "timestamp": datetime.now().isoformat(),
             "services": {
                 "AsyncDataLayerService": "available",
@@ -90,12 +90,12 @@ async def validation_health():
         }
     except Exception as e:
         logger.error(f"Health check failed: {str(e)}")
-                return {
+        return {
             "status": "unhealthy",
             "service": SERVICE_NAME, 
             "timestamp": datetime.now().isoformat(),
             "error": str(e)
-    }
+        }
 
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
