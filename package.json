@@ -12,7 +12,15 @@
     "test:environments": "node test-environments.js",
     "check:backend": "cd backend && python start_backend.py --check-only",
     "setup": "cd frontend && npm install && cd ../backend && pip install -r requirements.txt",
-    "build": "cd frontend && npm run build"
+    "build": "cd frontend && npm run build",
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "cd backend && pytest --cov=. --cov-report=html --cov-report=term-missing",
+    "test:frontend": "cd frontend && npm test -- --coverage --watchAll=false",
+    "test:coverage": "npm run test:backend && npm run test:frontend",
+    "test:ci": "npm run test:backend:ci && npm run test:frontend:ci",
+    "test:backend:ci": "cd backend && pytest --cov=. --cov-report=xml --cov-report=html --cov-report=term-missing --junitxml=test-results.xml",
+    "test:frontend:ci": "cd frontend && npm test -- --coverage --watchAll=false --ci",
+    "sonar": "sonar-scanner"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
