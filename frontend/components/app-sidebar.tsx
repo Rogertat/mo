@@ -143,6 +143,7 @@ export function AppSidebar() {
         )}
       </SidebarHeader>
       
+      
       <SidebarContent className="px-2 py-4">
         <SidebarGroup>
           <SidebarGroupContent>

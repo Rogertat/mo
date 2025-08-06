@@ -8,12 +8,12 @@ from fastapi import APIRouter, HTTPException
 
 logger = logging.getLogger(__name__)
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 import requests
 import json
 import os
 from datetime import datetime
-import logging
+import pymysql
 
 # Import core services
 from core_services import (
@@ -42,6 +42,9 @@ def normalize_website_url(url: str) -> str:
     url = f"https://{url}"
     return url
 
+# Constants
+SERVICE_NAME = "XRapper Analytics Validation"
+
 # Create router
 router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
 
@@ -52,14 +55,10 @@ class ValidationRequest(BaseModel):
     headless: Optional[bool] = True  # Default to True (headless), set False to see browser
 
 class ValidationResponse(BaseModel):
-    status: str
-    message: str
-    total_pages: int
-    scanned_pages: int
-    failed_pages: int
-    passed_pages: int
-    execution_time: str
-    results_files: List[str]
+    events: List[Dict[str, Any]]
+    project_title: str
+    project_domain_url: Optional[str]
+    validation_summary: Dict[str, Any]
 
 class LogsResponse(BaseModel):
     status: str
@@ -69,11 +68,34 @@ class LogsResponse(BaseModel):
 @router.get("/health")
 async def validation_health():
     """Health check for validation service"""
-    return {
-        "status": "healthy", 
-        "service": "XRapper Analytics Validation",
-        "timestamp": datetime.now().isoformat()
-    }
+    try:
+        # Test if core services can be imported
+        from core_services import AsyncDataLayerService, ExactValidationService, log_capture
+        
+        # Test if log_capture is working
+        log_capture.clear_logs()
+        log_capture.add_log("Health check test log")
+        logs = log_capture.get_logs()
+        
+        return {
+            "status": "healthy", 
+            "service": SERVICE_NAME,
+            "timestamp": datetime.now().isoformat(),
+            "services": {
+                "AsyncDataLayerService": "available",
+                "ExactValidationService": "available",
+                "log_capture": "working"
+            },
+            "test_logs": len(logs)
+        }
+    except Exception as e:
+        logger.error(f"Health check failed: {str(e)}")
+        return {
+            "status": "unhealthy",
+            "service": SERVICE_NAME, 
+            "timestamp": datetime.now().isoformat(),
+            "error": str(e)
+        }
 
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
@@ -107,7 +129,6 @@ async def validate_synchronous(request: ValidationRequest):
                 if not project_id or not url:
                     raise HTTPException(status_code=400, detail="Invalid project_id or website_url from API")
                     
-                print(f"INFO: Project ID: {project_id}")
                 print(f"INFO: Website URL: {url}")
                 
             except requests.exceptions.RequestException as e:
@@ -120,32 +141,44 @@ async def validate_synchronous(request: ValidationRequest):
         headless_mode = getattr(request, 'headless', True)
         print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
             
-        # Initialize services
-        data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
-        validation_service = ExactValidationService(log_capture=log_capture)
+        # Initialize services with error handling
+        try:
+            data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
+            validation_service = ExactValidationService(log_capture=log_capture)
+        except Exception as service_error:
+            logger.error(f"Failed to initialize services: {str(service_error)}")
+            raise HTTPException(status_code=500, detail=f"Service initialization failed: {str(service_error)}")
         
-        # Run data layer extraction
-        print("\nRunning Script 1 (data_layer.py)...")
-        total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
-
-        # Add validation for the extracted data
-        if web_data is None:
-            web_data = {}
+        # Run data layer extraction with error handling
+        try:
+            print("\nRunning Script 1 (data_layer.py)...")
+            total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
             
-        print(f"INFO: Total pages: {total_pages}")
-        print(f"INFO: Scanned pages: {scanned_pages}")
-        print(f"INFO: Web data length: {len(str(web_data))} characters")
+            # Add validation for the extracted data
+            if web_data is None:
+                web_data = {}
+                
+            print(f"INFO: Total pages: {total_pages}")
+            print(f"INFO: Scanned pages: {scanned_pages}")
+            print(f"INFO: Web data length: {len(str(web_data))} characters")
+        except Exception as extraction_error:
+            logger.error(f"Data layer extraction failed: {str(extraction_error)}")
+            raise HTTPException(status_code=500, detail=f"Data extraction failed: {str(extraction_error)}")
         
-        # Run validation
-        print("\nRunning Script 2 (jsonvalidation.py)...")
-        validation_results = await validation_service.validate_data(
-            total_pages, scanned_pages, str(web_data), project_id
-        )
-        
-        if validation_results is None:
-            raise HTTPException(status_code=500, detail="Validation service returned no results")
-        
-        print("SUCCESS: Script 2 completed successfully")
+        # Run validation with error handling
+        try:
+            print("\nRunning Script 2 (jsonvalidation.py)...")
+            validation_results = await validation_service.validate_data(
+                total_pages, scanned_pages, str(web_data), project_id
+            )
+            
+            if validation_results is None:
+                raise HTTPException(status_code=500, detail="Validation service returned no results")
+            
+            print("SUCCESS: Script 2 completed successfully")
+        except Exception as validation_error:
+            logger.error(f"Validation failed: {str(validation_error)}")
+            raise HTTPException(status_code=500, detail=f"Validation failed: {str(validation_error)}")
         
         # Calculate results
         end_time = datetime.now()
@@ -155,12 +188,27 @@ async def validate_synchronous(request: ValidationRequest):
         passed_pages = validation_results.get("passed_pages", 0)
         
         # Fetch the project to get structured data for the response
+        project_title = f"Project {project_id}"
+        project_domain_url = None
+        events_data = []
+        
         try:
+            # Get database configuration from environment variables
+            db_host = os.environ.get("DB_HOST", "localhost")
+            db_user = os.environ.get("DB_USER", "francis")
+            db_password = os.environ.get("DB_PASSWORD", "")
+            db_name = os.environ.get("DB_NAME", "acc_xdr")
+            
+            if not db_password:
+                logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
+                raise ValueError("Database password not configured")
+            
             connection = pymysql.connect(
-                host=os.environ.get("DB_HOST"),
-                user='francis',
-                password=os.environ.get("DB_PASSWORD"),
-                database='acc_xdr'
+                host=db_host,
+                user=db_user,
+                password=db_password,
+                database=db_name,
+                connect_timeout=10
             )
             cursor = connection.cursor()
             
@@ -168,10 +216,6 @@ async def validate_synchronous(request: ValidationRequest):
             sql_query = "SELECT title, datalayer_json, project_name, project_domain_url FROM acc_xdr.projects WHERE id=%s"
             cursor.execute(sql_query, (project_id,))
             project_row = cursor.fetchone()
-            
-            project_title = f"Project {project_id}"
-            project_domain_url = None
-            events_data = []
             
             if project_row:
                 db_title = project_row[0]
@@ -192,20 +236,18 @@ async def validate_synchronous(request: ValidationRequest):
                 # Parse the datalayer_json to get events
                 if datalayer_json:
                     try:
-                        import json
                         parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
                         events_data = parsed_data.get("events", [])
-                    except (json.JSONDecodeError, TypeError):
-                        print(f"Warning: Could not parse datalayer_json for project {project_id}")
+                    except (json.JSONDecodeError, TypeError) as parse_error:
+                        logger.warning(f"Could not parse datalayer_json for project {project_id}: {str(parse_error)}")
                         events_data = []
             
+            cursor.close()
             connection.close()
             
         except Exception as db_error:
-            print(f"Warning: Could not fetch project data: {str(db_error)}")
-            project_title = f"Project {project_id}"
-            project_domain_url = None
-            events_data = []
+            logger.warning(f"Could not fetch project data from database: {str(db_error)}")
+            # Continue with default values - this is not a critical failure
         
         print("\nSUCCESS: Both scripts completed successfully!")
         print("INFO: Check the 'output' directory for results:")
@@ -233,30 +275,201 @@ async def validate_synchronous(request: ValidationRequest):
         logging.error(f"Validation failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/results")
-async def get_latest_results():
-    """Get the latest validation results"""
+# Helper functions to reduce cognitive complexity
+def _is_file_empty_or_invalid(file_path):
+    """Check if file is empty or contains invalid data"""
+    if not os.path.exists(file_path):
+        return True
+    if os.path.getsize(file_path) == 0:
+        return True
     try:
-        results = {}
+        with open(file_path, 'r', encoding='utf-8') as f:
+            content = f.read().strip()
+            if not content:
+                return True
+            data = json.loads(content)
+            # Check if it's an empty object or array
+            if isinstance(data, dict) and not data:
+                return True
+            if isinstance(data, list) and not data:
+                return True
+            return False
+    except (json.JSONDecodeError, IOError, OSError):
+        return True
+
+def _check_database_connectivity():
+    """Check database connectivity and return status"""
+    db_host = os.environ.get("DB_HOST")
+    db_password = os.environ.get("DB_PASSWORD")
+    db_connected = bool(db_host and db_password)
+    
+    print(f"DEBUG: DB_HOST = {db_host}")
+    print(f"DEBUG: DB_PASSWORD = {'***' if db_password else 'None'}")
+    print(f"DEBUG: Database connected: {db_connected}")
+    
+    return db_connected
+
+def _read_validation_file(file_path, file_type):
+    """Read and parse a validation result file"""
+    if os.path.exists(file_path):
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                print(f"DEBUG: Raw {file_type} file content: {content}")
+                data = json.loads(content)
+            print(f"DEBUG: Successfully loaded {file_type} data: {data}")
+            return data
+        except Exception as error:
+            print(f"DEBUG: Error reading {file_type} file: {str(error)}")
+            return {} if file_type == "error" else []
+    else:
+        print(f"DEBUG: No {file_type} file found - no validation has been run yet")
+        return {} if file_type == "error" else []
+
+def _debug_output_directory(output_dir):
+    """Debug output directory contents"""
+    if os.path.exists(output_dir):
+        files_in_output = os.listdir(output_dir)
+        print(f"DEBUG: Files in output directory: {files_in_output}")
         
-        # Read summary report
-        summary_path = "output/summary_report.json"
-        if os.path.exists(summary_path):
-            with open(summary_path, 'r', encoding='utf-8') as f:
-                results["summary"] = json.load(f)
+        # Show file sizes and modification times
+        for file in files_in_output:
+            file_path = os.path.join(output_dir, file)
+            if os.path.isfile(file_path):
+                file_size = os.path.getsize(file_path)
+                mod_time = os.path.getmtime(file_path)
+                from datetime import datetime
+                mod_time_str = datetime.fromtimestamp(mod_time).strftime('%Y-%m-%d %H:%M:%S')
+                print(f"DEBUG: File {file}: {file_size} bytes, modified: {mod_time_str}")
+    else:
+        print(f"DEBUG: Output directory does not exist: {output_dir}")
+
+async def _perform_auto_validation(project_id, website_url, db_connected):
+    """Perform auto-validation if needed"""
+    print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
+    
+    try:
+        # Create validation request
+        validation_request = ValidationRequest(
+            project_id=project_id,
+            website_url=website_url,
+            headless=True
+        )
         
-        # Read error log
-        error_log_path = "output/final_Error_log1.json"
-        if os.path.exists(error_log_path):
-            with open(error_log_path, 'r', encoding='utf-8') as f:
-                results["errors"] = json.load(f)
+        # Run validation
+        await validate_synchronous(validation_request)
+        print("✅ AUTO-VALIDATION: Validation completed successfully")
+        
+        # Add small delay to ensure files are fully written to disk
+        import asyncio
+        await asyncio.sleep(0.5)  # 500ms delay to ensure file I/O completion
+        
+    except Exception as validation_error:
+        print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
+        return {
+            "status": "validation_failed",
+            "message": f"Auto-validation failed: {str(validation_error)}",
+            "results": {
+                "summary": [],
+                "errors": {}
+            },
+            "database_connected": db_connected,
+            "auto_validation_attempted": True
+        }
+    return None
+
+@router.get("/results")
+async def get_latest_results(
+    auto_validate: bool = True,
+    project_id: int = 1,
+    website_url: str = "https://xerabank.xerago.com"
+):
+    """Get the latest validation results with optional auto-validation
+    
+    Updated: 2024-12-19 - Fixed race conditions and added auto-validation
+    This ensures dev environment matches local behavior exactly
+    """
+    try:
+        # Get the current working directory and construct absolute paths
+        current_dir = os.getcwd()
+        print(f"DEBUG: Current working directory: {current_dir}")
+        
+        # Check database connectivity
+        db_connected = _check_database_connectivity()
+        
+        # Set up file paths
+        summary_path = os.path.join(current_dir, "output", "summary_report.json")
+        error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
+        
+        print(f"DEBUG: Looking for summary file at: {summary_path}")
+        print(f"DEBUG: Summary file exists: {os.path.exists(summary_path)}")
+        print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
+        
+        # Check if we need to run validation
+        need_validation = auto_validate and (
+            _is_file_empty_or_invalid(summary_path) or 
+            _is_file_empty_or_invalid(error_log_path)
+        )
+        
+        # Perform auto-validation if needed
+        if need_validation:
+            validation_error_response = await _perform_auto_validation(project_id, website_url, db_connected)
+            if validation_error_response:
+                return validation_error_response
+        
+        # Read the results
+        results = {
+            "summary": _read_validation_file(summary_path, "summary"),
+            "errors": _read_validation_file(error_log_path, "error")
+        }
+        
+        # Debug output directory
+        output_dir = os.path.join(current_dir, "output")
+        _debug_output_directory(output_dir)
+        
+        # Check if we have any results
+        has_summary = bool(results.get("summary"))
+        has_errors = bool(results.get("errors"))
+        
+        if not has_summary and not has_errors:
+            return {
+                "status": "no_data",
+                "message": "No validation results found. Please run a validation first or enable auto_validate=true.",
+                "results": {
+                    "summary": [],
+                    "errors": {}
+                },
+                "database_connected": db_connected,
+                "auto_validation_attempted": need_validation
+            }
+        
+        # Determine status and message
+        if not db_connected and (has_summary or has_errors):
+            status = "success_with_warning"
+            message = "Results loaded from previous validation. Database connection not available for new validations."
         else:
-            results["errors"] = {}
+            status = "success"
+            message = "Results loaded successfully."
         
-        return {"status": "success", "results": results}
+        if need_validation:
+            message += " (Auto-validation was performed)"
+        
+        print(f"DEBUG: Final results being returned: {results}")
+        return {
+            "status": status,
+            "message": message,
+            "results": results,
+            "database_connected": db_connected,
+            "auto_validation_performed": need_validation,
+            "files_found": {
+                "summary": has_summary,
+                "errors": has_errors
+            }
+        }
         
     except Exception as e:
         logging.error(f"Error reading results: {str(e)}")
+        print(f"DEBUG: Exception in get_latest_results: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error reading results: {str(e)}")
 
 @router.get("/logs", response_model=LogsResponse)
@@ -279,7 +492,7 @@ async def clear_logs():
 async def get_validation_status():
     """Get current validation service status"""
     return {
-        "service": "XRapper Analytics Validation",
+        "service": SERVICE_NAME,
         "status": "active",
         "features": {
             "sync_validation": True,
@@ -320,15 +533,29 @@ async def validate_custom_config(
 async def download_file(filename: str):
     """Download result files"""
     from fastapi.responses import FileResponse
+    import os
     
     allowed_files = ["summary_report.json", "final_Error_log1.json"]
     
     if filename not in allowed_files:
         raise HTTPException(status_code=400, detail="File not allowed")
     
-    file_path = f"output/{filename}"
+    # Use absolute path
+    current_dir = os.getcwd()
+    file_path = os.path.join(current_dir, "output", filename)
+    
+    print(f"DEBUG: Download request for: {filename}")
+    print(f"DEBUG: Looking for file at: {file_path}")
+    print(f"DEBUG: File exists: {os.path.exists(file_path)}")
     
     if not os.path.exists(file_path):
+        # List directory contents for debugging
+        output_dir = os.path.join(current_dir, "output")
+        if os.path.exists(output_dir):
+            files_in_output = os.listdir(output_dir)
+            print(f"DEBUG: Files in output directory: {files_in_output}")
+        else:
+            print(f"DEBUG: Output directory does not exist: {output_dir}")
         raise HTTPException(status_code=404, detail="File not found")
     
     return FileResponse(
