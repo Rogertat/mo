@@ -1,1 +1,0 @@
-# Tests package for Accelerator XDR Web App 
