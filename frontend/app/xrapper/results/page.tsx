@@ -9,6 +9,7 @@ import { ValidationApi } from "@/lib/api/validation-api"
 import { CheckCircle, RotateCcw, Play } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 
+
 export default function XrapperResultsPage() {
   const router = useRouter()
   const [logs, setLogs] = useState<string[]>([])
@@ -23,6 +24,10 @@ export default function XrapperResultsPage() {
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
   const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
+  const [logsDisplayCompleted, setLogsDisplayCompleted] = useState(false)
+  const [pendingResults, setPendingResults] = useState<any>(null)
+
+
 
 
   useEffect(() => {
@@ -35,12 +40,15 @@ export default function XrapperResultsPage() {
       const storedProjectDomain = sessionStorage.getItem("xrapper_project_domain");
       if (storedProjectDomain) setProjectDomainUrl(storedProjectDomain);
     }
+    
     // Clear logs/results on mount
     setLogs([])
     setResults(null)
     setShowCTAs(false)
     setIsProcessRunning(true)
     setValidationCompleted(false)
+    setLogsDisplayCompleted(false)
+    setPendingResults(null)
     lastLogIndexRef.current = 0;
     startPollingLogs()
     return () => {
@@ -100,9 +108,28 @@ export default function XrapperResultsPage() {
 
   // Helper function to add logs with streaming effect (reduces nesting)
   const addLogsWithDelay = (newLogs: string[]) => {
+    if (newLogs.length === 0) return
+    
     newLogs.forEach((logLine, index) => {
       createDelayedLogUpdate(logLine, index * 300)
     })
+    
+    // Set a timeout to mark logs as completed after all delays
+    const totalDelay = newLogs.length * 300
+    console.log('⏰ Setting timeout for logs completion, totalDelay:', totalDelay)
+    setTimeout(() => {
+      if (!isAborted) {
+        console.log('✅ addLogsWithDelay: Setting logsDisplayCompleted to true')
+        setLogsDisplayCompleted(true)
+        // If we have pending results, show them now
+        if (pendingResults) {
+          console.log('📊 addLogsWithDelay: Showing pending results')
+          setResults(pendingResults)
+          setPendingResults(null)
+          setShowCTAs(true)
+        }
+      }
+    }, totalDelay + 500) // Add extra buffer
   }
 
   // Helper function to check if validation is complete
@@ -140,6 +167,22 @@ export default function XrapperResultsPage() {
         setValidationCompleted(true)
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
+        
+        // Mark logs as completed and show results after a short delay
+        setTimeout(() => {
+          console.log('✅ Setting logsDisplayCompleted to true')
+          setLogsDisplayCompleted(true)
+          // If we have pending results, show them now
+          if (pendingResults) {
+            console.log('📊 Showing pending results after logs completed')
+            setResults(pendingResults)
+            setPendingResults(null)
+            setShowCTAs(true)
+          } else {
+            console.log('⚠️ No pending results to show')
+          }
+        }, 1000) // Give logs time to finish displaying
+        
         fetchResults()
       }
     } catch (error) {
@@ -161,15 +204,25 @@ export default function XrapperResultsPage() {
       const failed_pages = Number(summary["Failed Status (no. of pages)"] ?? 0)
       const passed_pages = Number(summary["Passed Status (no. of pages)"] ?? 0)
       const scanned_pages = total_pages
-      setResults({
+      const resultsData = {
         total_pages,
         failed_pages,
         passed_pages,
         scanned_pages,
         errors,
         raw: resultsResponse.results
-      })
-      setShowCTAs(true)
+      }
+      
+      // If logs are still displaying, store results as pending
+      if (!logsDisplayCompleted) {
+        console.log('📋 Storing results as pending, logsDisplayCompleted:', logsDisplayCompleted)
+        setPendingResults(resultsData)
+      } else {
+        // If logs are already displayed, show results immediately
+        console.log('📊 Showing results immediately, logsDisplayCompleted:', logsDisplayCompleted)
+        setResults(resultsData)
+        setShowCTAs(true)
+      }
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
@@ -184,6 +237,8 @@ export default function XrapperResultsPage() {
     setIsProcessRunning(true)
     setShowCTAs(false)
     setValidationCompleted(false)
+    setLogsDisplayCompleted(false)
+    setPendingResults(null)
     lastLogIndexRef.current = 0;
     
     if (pollingRef.current) {
@@ -258,24 +313,24 @@ export default function XrapperResultsPage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <h2 className="text-3xl font-bold tracking-tight mb-2">
-        Xrapper Process{projectName ? `: ${projectName}` : ""}
+        Validate Process{projectName ? `: ${projectName}` : ""}
       </h2>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-200px)]">
         {/* Left: Log Data */}
         <Card className="flex flex-col">
           <CardHeader>
-            <CardTitle>Xrapper Log Data</CardTitle>
-            <CardDescription>Real-time output from the Xrapper validation process.</CardDescription>
+            <CardTitle>validate Log Data</CardTitle>
+            <CardDescription>Real-time output from the validation process.</CardDescription>
           </CardHeader>
           <CardContent ref={logsContainerRef} className="flex-1 overflow-y-auto text-sm font-mono bg-gray-50 p-4 rounded-md max-h-[500px]">
-            {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting Xrapper process...</p>}
+            {logs.length === 0 && isProcessRunning && <p className="text-muted-foreground">Starting validate process...</p>}
             {logs.map((log, idx) => (
               <p key={`log-${idx}-${log.slice(0, 30)}`} className="whitespace-pre-wrap mb-1 break-words">{log}</p>
             ))}
             {!isProcessRunning && logs.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
                 <Play className="h-8 w-8 mb-2" />
-                <p>Click "Rerun" to start the Xrapper process.</p>
+                <p>Click "Rerun" to start the validate process.</p>
               </div>
             )}
           </CardContent>
@@ -283,26 +338,34 @@ export default function XrapperResultsPage() {
         {/* Right: Results & Live Website View */}
         <Card className="flex flex-col">
                       <CardHeader>
-              <CardTitle>Live Website View</CardTitle>
-              <div className="flex gap-2">
-                <a
-                  href="https://demovnc.xerago.com/vnc.html"
-                  target="_blank"
-                  rel="noopener"
-                  className="w-fit"
-                >
-                  <Button variant="outline" size="sm">Open My Site</Button>
-                </a>
-                {isProcessRunning && !isAborted && (
-                  <Button 
-                    variant="destructive" 
-                    size="sm"
-                    onClick={handleAbort}
+              <div className="flex items-center justify-between">
+                <CardTitle>Live Website View</CardTitle>
+                <div className="flex gap-2">
+                  <a
+                    href="https://demovnc.xerago.com/vnc.html"
+                    target="_blank"
+                    rel="noopener"
                     className="w-fit"
                   >
-                    Abort
-                  </Button>
-                )}
+                    <Button variant="outline" size="sm">Open My Site</Button>
+                  </a>
+                  {(showCTAs || !isProcessRunning) && (
+                    <Button onClick={handleRerun} disabled={isAborted} size="sm">
+                      <RotateCcw className="mr-2 h-4 w-4" />
+                      Rerun
+                    </Button>
+                  )}
+                  {isProcessRunning && !isAborted && (
+                    <Button 
+                      variant="destructive" 
+                      size="sm"
+                      onClick={handleAbort}
+                      className="w-fit"
+                    >
+                      Abort
+                    </Button>
+                  )}
+                </div>
               </div>
               <CardDescription>Live view of validation results</CardDescription>
             </CardHeader>
@@ -403,7 +466,7 @@ export default function XrapperResultsPage() {
             {!validationCompleted && !isProcessRunning && (
               <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
                 <Play className="h-8 w-8 mb-2" />
-                <p>Process not started. Click "Rerun" to begin Xrapper process.</p>
+                <p>Process not started. Click "Rerun" to begin Validate process.</p>
               </div>
             )}
           </CardContent>
@@ -411,19 +474,10 @@ export default function XrapperResultsPage() {
       </div>
       {/* Action CTAs */}
       <div className="flex justify-end space-x-2 mt-4">
-        {(showCTAs || !isProcessRunning) && (
-          <>
-
-            {isAborted && (
-              <Button variant="outline" onClick={handleBackToXrapper}>
-                Back to Xrapper
-              </Button>
-            )}
-            <Button onClick={handleRerun} disabled={isAborted}>
-              <RotateCcw className="mr-2 h-4 w-4" />
-              Rerun
-            </Button>
-          </>
+        {isAborted && (
+          <Button variant="outline" onClick={handleBackToXrapper}>
+            Back to Validate
+          </Button>
         )}
       </div>
     </div>
