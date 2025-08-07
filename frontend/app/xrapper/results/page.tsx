@@ -45,6 +45,7 @@ export default function XrapperResultsPage() {
       const storedProjectDomain = sessionStorage.getItem("xrapper_project_domain");
       if (storedProjectDomain) setProjectDomainUrl(storedProjectDomain);
     }
+    
     // Clear logs/results on mount
     setLogs([])
     setResults(null)
