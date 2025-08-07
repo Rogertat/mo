@@ -8,11 +8,10 @@ import { Badge } from "@/components/ui/badge"
 import { ValidationApi } from "@/lib/api/validation-api"
 import { CheckCircle, RotateCcw, Play } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
-import { useProgress } from "@/context/progress-context"
+
 
 export default function XrapperResultsPage() {
   const router = useRouter()
-  const { setCurrentMainStep, setCurrentSubStep } = useProgress()
   const [logs, setLogs] = useState<string[]>([])
   const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(true)
@@ -29,11 +28,7 @@ export default function XrapperResultsPage() {
   const [pendingResults, setPendingResults] = useState<any>(null)
 
 
-  useEffect(() => {
-    // Set progress context
-    setCurrentMainStep("xrapper")
-    setCurrentSubStep("run-xrapper")
-  }, [setCurrentMainStep, setCurrentSubStep])
+
 
   useEffect(() => {
     // Move sessionStorage access inside useEffect
@@ -94,9 +89,6 @@ export default function XrapperResultsPage() {
     if (isAborted) return
     console.log('🚀 Starting log polling...')
     setIsProcessRunning(true)
-    // Update progress to show validation is running
-    setCurrentMainStep("xrapper")
-    setCurrentSubStep("run-xrapper")
     pollingRef.current = setInterval(() => {
       console.log('⏰ Polling logs interval triggered')
       fetchLogs()
@@ -174,9 +166,6 @@ export default function XrapperResultsPage() {
       if (isValidationComplete(logLines)) {
         setValidationCompleted(true)
         setIsProcessRunning(false)
-        // Update progress to show validation is completed
-        setCurrentMainStep("xrapper")
-        setCurrentSubStep("run-xrapper")
         if (pollingRef.current) clearInterval(pollingRef.current)
         
         // Mark logs as completed and show results after a short delay
@@ -287,10 +276,6 @@ export default function XrapperResultsPage() {
       }
       
       console.log("🚀 Starting validation with payload:", validationPayload)
-      
-      // Update progress to show validation is starting
-      setCurrentMainStep("xrapper")
-      setCurrentSubStep("run-xrapper")
       
       ValidationApi.validateSync(validationPayload)
       startPollingLogs()
