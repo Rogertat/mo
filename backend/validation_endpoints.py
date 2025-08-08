@@ -187,6 +187,9 @@ async def validate_synchronous(request: ValidationRequest):
         failed_pages = validation_results.get("failed_pages", 0)
         passed_pages = validation_results.get("passed_pages", 0)
         
+        print(f"🔍 DEBUG [ENV]: Final validation results: failed_pages={failed_pages}, passed_pages={passed_pages}")
+        print(f"🔍 DEBUG [ENV]: validation_results keys: {list(validation_results.keys())}")
+        
         # Fetch the project to get structured data for the response
         project_title = f"Project {project_id}"
         project_domain_url = None
