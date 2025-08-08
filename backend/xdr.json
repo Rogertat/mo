@@ -1,4 +1,4 @@
-[   
+[
   {
     "label": "Page Load",
     "event": "pageload",
@@ -7,82 +7,115 @@
       "url": "<Category>",
       "applicationStatus": "<Application Status>"
     }
-  }, 
-   {
-  "label": "Internal Campaign Clicks",
-  "event": "internalcampaignClick",
-  "CTA": {
-    "name": "<Name>",
-    "category": "<Category>",
-    "applicationStatus": "<Application Status>",
-    "title":"<title>",
-    "slot":"<slot>"
-  }
-},
-    {
-      "label": "Form Load",
-      "event": "formLoad",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>"
-      }
-    },
-    {
-      "label": "Form Start",
-      "event": "formStart",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>"
-      }
-    },
-    {
-      "label": "Form Complete",
-      "event": "event42",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>"
-      }
-    },
-    {
-      "label": "Form Steps Completed",
-      "event": "event43",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>"
-      }
-    },
-    {
-      "label": "Form Abandonment",
-      "event": "event44",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>",
-        "fieldAbandonment": "<Field Abandonment>"
-      }
-    },
-    {
-      "label": "Form Completion Time",
-      "event": "event45",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>"
-      }
-    },
-    {
-      "label": "Form Validation Error",
-      "event": "event46",
-      "form": {
-        "name": "<Name>",
-        "category": "<Category>",
-        "applicationStatus": "<Application Status>",
-        "validationError": "<Validation Error>"
-      }
+  },
+  {
+    "label": "Internal Campaign Clicks",
+    "event": "internalCampaignClick",
+    "cta": {
+      "name": "<Name>",
+      "category": "<Category>",
+      "applicationStatus": "<Application Status>",
+      "title": "<title>",
+      "slot": "<slot>"
     }
-  ]
+  },
+  {
+    "label": "Form Load",
+    "event": "formLoad",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Form Start",
+    "event": "formStart",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Form Complete",
+    "event": "formComplete",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Form Steps Complete",
+    "event": "formStepsComplete",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Abandonment",
+    "event": "abandonment",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Form Completion Time",
+    "event": "formCompletionTime",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Validation Errors",
+    "event": "validationErrors",
+    "form": {
+      "name": "<Form Name>",
+      "category": "<Form Category>",
+      "validationError": "<Validation Error Name with Field Name>",
+      "fieldAbandonment": "<Field Abandonment>",
+      "applicationStatus": "<Application Status>"
+    }
+  },
+  {
+    "label": "Searches with Result",
+    "event": "searchesWithResult",
+    "search": {
+      "keyword": "<Search Keyword>"
+    }
+  },
+  {
+    "label": "Searches without Result",
+    "event": "searchesWithoutResult",
+    "search": {
+      "keyword": "<Search Keyword>"
+    }
+  },
+  {
+    "label": "Search Result Click",
+    "event": "searchResultClick",
+    "search": {
+      "keyword": "<Search Keyword>"
+    }
+  }
+]
   
