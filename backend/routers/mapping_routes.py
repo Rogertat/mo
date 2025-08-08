@@ -88,9 +88,24 @@ def normalize_field_names(data):
                 normalized_key = "category"
             elif key == "searchkeyword":
                 normalized_key = "keyword"
+            # Handle event name variations
+            elif key == "formAbandonment":
+                normalized_key = "abandonment"
+            elif key == "formValidationError":
+                normalized_key = "validationErrors"
+            elif key == "searcheswithResult":
+                normalized_key = "searchesWithResult"
+            elif key == "searcheswithoutResult":
+                normalized_key = "searchesWithoutResult"
+            elif key == "searchresultClick":
+                normalized_key = "searchResultClick"
+            elif key == "internalcampaignClick":
+                normalized_key = "internalCampaignClick"
             # Handle nested object keys for events
-            elif key == "form" or key == "search" or key == "cta":
+            elif key == "form" or key == "search" or key == "cta" or key == "internalCampaign":
                 normalized_key = key  # Keep these as they are already correct
+            elif key == "searches":
+                normalized_key = "search"  # Normalize searches to search
             
             # Recursively normalize nested objects
             if isinstance(value, dict):
