@@ -1,11 +1,5 @@
 {
-  "https://xerabank.xerago.com/contact.html": [
-    {
-      "issue": "Dimension is missing from the Website Since dimension is in the Data layer for formLoad"
-    },
-    {
-      "issue": "Dimension is missing from the Website Since dimension is in the Data layer formStart"
-    },
+  "https://xerabank.xerago.com/account.html": [
     {
       "issue": "PageLoad is missing in the Url"
     }
@@ -15,12 +9,18 @@
       "issue": "PageLoad is missing in the Url"
     }
   ],
-  "https://xerabank.xerago.com/account.html": [
+  "https://xerabank.xerago.com/index.html": [
     {
       "issue": "PageLoad is missing in the Url"
     }
   ],
-  "https://xerabank.xerago.com/index.html": [
+  "https://xerabank.xerago.com/contact.html": [
+    {
+      "issue": "Dimension is missing from the Website Since dimension is in the Data layer for formLoad"
+    },
+    {
+      "issue": "Dimension is missing from the Website Since dimension is in the Data layer formStart"
+    },
     {
       "issue": "PageLoad is missing in the Url"
     }

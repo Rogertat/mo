@@ -688,29 +688,40 @@ class ProjectStatusUpdate(BaseModel):
 
 # Xrapper API schemas
 class XrapperUpdateRequest(BaseModel):
-    project_id: int = Field(..., description="Project ID to update")
-    xdr_excel_json: Dict = Field(..., description="XDR Excel JSON data")
-    datalayer_json: Dict = Field(..., description="Data layer JSON data")
+    project_id: Optional[int] = Field(None, description="Project ID to update")
+    project_title: Optional[str] = Field(None, description="Project title")
+    website_url: Optional[str] = Field(None, description="Target website URL for Xrapper processing")
+    events: Optional[List[Dict]] = Field(None, description="Events array with form, search, and CTA events")
+    xdr_excel_json: Optional[Dict] = Field(None, description="XDR Excel JSON data")
+    datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
         schema_extra = {
             "example": {
-                "project_id": 1,
-                "xdr_excel_json": {
-                    "goals": [
-                        {
-                            "goal_id": 1,
-                            "goal_name": "Sample Goal",
-                            "kpi_categories": []
-                        }
-                    ],
-                    "project_title": "Sample Project"
-                },
-                "datalayer_json": {
-                    "events": [],
-                    "variables": [],
-                    "context": {}
-                }
+                "project_title": "xera bank punjab",
+                "events": [
+                    {
+                        "form": {
+                            "name": "<Form Name>",
+                            "category": "<Form Category>",
+                            "validationError": "<Validation Error Name with Field Name>",
+                            "fieldAbandonment": "<Field Abandonment>",
+                            "applicationStatus": "<Application Status>"
+                        },
+                        "event": "formLoad",
+                        "label": "Form Load"
+                    },
+                    {
+                        "cta": {
+                            "slot": "<Internal Campaign Slot>",
+                            "title": "<Internal Campaign Title>",
+                            "ctaText": "<Internal Campaign CTA Text>",
+                            "category": "<Internal Campaign Category>"
+                        },
+                        "event": "internalCampaignClick",
+                        "label": "Internal Campaign Click"
+                    }
+                ]
             }
         }
 

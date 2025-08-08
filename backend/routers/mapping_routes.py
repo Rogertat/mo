@@ -57,6 +57,54 @@ router = APIRouter(
 # Set up logging
 logger = logging.getLogger(__name__)
 
+# Utility function for field name normalization
+def normalize_field_names(data):
+    """
+    Convert lowercase field names back to camelCase format
+    This function handles the transformation of field names from lowercase to proper camelCase
+    """
+    if isinstance(data, dict):
+        normalized = {}
+        for key, value in data.items():
+            # Convert common field names from lowercase to camelCase
+            normalized_key = key
+            if key == "formname":
+                normalized_key = "name"
+            elif key == "formcategory":
+                normalized_key = "category"
+            elif key == "fieldabandonment":
+                normalized_key = "fieldAbandonment"
+            elif key == "applicationstatus":
+                normalized_key = "applicationStatus"
+            elif key == "validationerrornamewithfieldname":
+                normalized_key = "validationError"
+            elif key == "internalcampaignslot":
+                normalized_key = "slot"
+            elif key == "internalcampaigntitle":
+                normalized_key = "title"
+            elif key == "internalcampaignctatext":
+                normalized_key = "ctaText"
+            elif key == "internalcampaigncategory":
+                normalized_key = "category"
+            elif key == "searchkeyword":
+                normalized_key = "keyword"
+            # Handle nested object keys for events
+            elif key == "form" or key == "search" or key == "cta":
+                normalized_key = key  # Keep these as they are already correct
+            
+            # Recursively normalize nested objects
+            if isinstance(value, dict):
+                normalized[normalized_key] = normalize_field_names(value)
+            elif isinstance(value, list):
+                normalized[normalized_key] = [normalize_field_names(item) if isinstance(item, dict) else item for item in value]
+            else:
+                normalized[normalized_key] = value
+        return normalized
+    elif isinstance(data, list):
+        return [normalize_field_names(item) if isinstance(item, dict) else item for item in data]
+    else:
+        return data
+
 # Goal-KPI Category Mapping Routes
 @router.get("/map-goal-kpi-category", response_model=Dict, tags=["Goal-KPI Category Mapping"])
 def get_map_goal_kpi_categories(
@@ -2767,17 +2815,48 @@ def update_xrapper_data(
     db: Session = Depends(get_db)
 ):
     """
-    Update project with xdr_excel_json and datalayer_json data
+    Update project with events array and project data
+    Accepts validation sync response format with events array and project_title
+    Dynamically processes form, search, and CTA events
     """
     try:
-        # Find the project
-        project = db.get(ProjectDB, request_data.project_id)
+        # Find the project - use project_id if provided, otherwise find by project_title
+        project = None
+        if request_data.project_id:
+            project = db.get(ProjectDB, request_data.project_id)
+        elif request_data.project_title:
+            # Find project by title
+            project = db.exec(select(ProjectDB).where(ProjectDB.name == request_data.project_title)).first()
+        
         if project is None:
             raise HTTPException(status_code=404, detail="Project not found")
         
-        # Update the JSON fields
-        project.xdr_excel_json = request_data.xdr_excel_json
-        project.datalayer_json = request_data.datalayer_json
+        # Process events array if provided
+        if request_data.events:
+            # Convert events array to structured data
+            xdr_excel_json = {"events": normalize_field_names(request_data.events)}
+            datalayer_json = {"events": normalize_field_names(request_data.events)}
+            
+            # Update project with processed events
+            project.xdr_excel_json = xdr_excel_json
+            project.datalayer_json = datalayer_json
+        
+        # Process legacy format if provided
+        if request_data.xdr_excel_json:
+            normalized_xdr_excel_json = normalize_field_names(request_data.xdr_excel_json)
+            project.xdr_excel_json = normalized_xdr_excel_json
+            
+        if request_data.datalayer_json:
+            normalized_datalayer_json = normalize_field_names(request_data.datalayer_json)
+            project.datalayer_json = normalized_datalayer_json
+        
+        # Update project title if provided
+        if request_data.project_title:
+            project.name = request_data.project_title
+        
+        # Update website URL if provided
+        if request_data.website_url:
+            project.domain = request_data.website_url
         
         # Save changes
         db.add(project)
@@ -2786,7 +2865,7 @@ def update_xrapper_data(
         
         return XrapperUpdateResponse(
             status="success",
-            message="Xrapper updated successfully",
+            message="Xrapper updated successfully with events data, project title, and normalized field names",
             project_id=project.id
         )
         
