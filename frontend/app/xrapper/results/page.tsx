@@ -197,9 +197,10 @@ export default function XrapperResultsPage() {
   const fetchResults = async () => {
     try {
       const resultsResponse = await ValidationApi.getResults()
-      const summaryArr = resultsResponse.results?.summary || []
+      // Now the response directly contains summary and errors (no wrapper)
+      const summaryArr = (resultsResponse as any).summary || []
       const summary = summaryArr[0] || {}
-      const errors = resultsResponse.results?.errors || {}
+      const errors = (resultsResponse as any).errors || {}
       const total_pages = Number(summary["Total Number of Page"] ?? 0)
       const failed_pages = Number(summary["Failed Status (no. of pages)"] ?? 0)
       const passed_pages = Number(summary["Passed Status (no. of pages)"] ?? 0)
@@ -210,7 +211,10 @@ export default function XrapperResultsPage() {
         passed_pages,
         scanned_pages,
         errors,
-        raw: resultsResponse.results
+        raw: {
+          summary: summaryArr,
+          errors
+        }
       }
       
       // If logs are still displaying, store results as pending

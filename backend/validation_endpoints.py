@@ -433,14 +433,8 @@ async def get_latest_results(
         
         if not has_summary and not has_errors:
             return {
-                "status": "no_data",
-                "message": "No validation results found. Please run a validation first or enable auto_validate=true.",
-                "results": {
-                    "summary": [],
-                    "errors": {}
-                },
-                "database_connected": db_connected,
-                "auto_validation_attempted": need_validation
+                "summary": [],
+                "errors": {}
             }
         
         # Determine status and message
@@ -455,16 +449,11 @@ async def get_latest_results(
             message += " (Auto-validation was performed)"
         
         print(f"DEBUG: Final results being returned: {results}")
+        
+        # Return raw file contents directly without API wrapper
         return {
-            "status": status,
-            "message": message,
-            "results": results,
-            "database_connected": db_connected,
-            "auto_validation_performed": need_validation,
-            "files_found": {
-                "summary": has_summary,
-                "errors": has_errors
-            }
+            "summary": results.get("summary", []),
+            "errors": results.get("errors", {})
         }
         
     except Exception as e:
@@ -563,6 +552,47 @@ async def download_file(filename: str):
         filename=filename,
         media_type='application/json'
     )
+
+@router.get("/raw/{filename}")
+async def get_raw_file_content(filename: str):
+    """Get raw file content as JSON response for debugging"""
+    import os
+    import json
+    
+    allowed_files = ["summary_report.json", "final_Error_log1.json"]
+    
+    if filename not in allowed_files:
+        raise HTTPException(status_code=400, detail="File not allowed")
+    
+    # Use absolute path
+    current_dir = os.getcwd()
+    file_path = os.path.join(current_dir, "output", filename)
+    
+    print(f"DEBUG: Raw file request for: {filename}")
+    print(f"DEBUG: Looking for file at: {file_path}")
+    print(f"DEBUG: File exists: {os.path.exists(file_path)}")
+    
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="File not found")
+    
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            raw_content = f.read()
+            print(f"DEBUG: Raw file content: {raw_content}")
+            
+            # Parse and return as JSON
+            parsed_data = json.loads(raw_content)
+            
+            return {
+                "filename": filename,
+                "raw_content": raw_content,
+                "parsed_data": parsed_data,
+                "file_size": len(raw_content),
+                "content_type": "application/json"
+            }
+    except Exception as e:
+        print(f"DEBUG: Error reading raw file: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error reading file: {str(e)}")
 
 @router.post("/validate-batch")
 async def validate_batch(

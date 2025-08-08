@@ -751,7 +751,7 @@ class ExactValidationService:
             return False
         
         for console_data_value in value["console_data"]:
-            if console_data_value.get("event") == "pageLoad":
+            if console_data_value.get("event") == "Page Load":
                 return True
         return False
 
@@ -771,11 +771,20 @@ class ExactValidationService:
             return
             
         for console_data_value in value["console_data"]:
-            if console_data_value.get("event") == "formLoad":
-                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer for formLoad"}
+            event_name = console_data_value.get("event")
+            if event_name in ["formLoad", "formStart"]:
+                data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer for {event_name}"}
                 self.negative_log.append(data)
-            elif console_data_value.get("event") == "formStart":
-                data = {"url": key, "issue": "Dimension is missing from the Website Since dimension is in the Data layer formStart"}
+
+    def _add_pageload_dimension_missing_errors(self, key, value):
+        """Add dimension missing errors for pageLoad events"""
+        if "console_data" not in value or not value["console_data"]:
+            return
+            
+        for console_data_value in value["console_data"]:
+            event_name = console_data_value.get("event")
+            if event_name == "Page Load":
+                data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer for {event_name}"}
                 self.negative_log.append(data)
 
     def _validate_page_load_basic(self, key, value):
@@ -783,6 +792,9 @@ class ExactValidationService:
         if not self._check_pageload_event(value):
             data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}
             self.negative_log.append(data)
+        else:
+            # Check for dimension missing errors in pageLoad events
+            self._add_pageload_dimension_missing_errors(key, value)
 
     def _validate_form_basic(self, key, value):
         """Validate form events in basic validation"""
@@ -954,7 +966,7 @@ class ExactValidationService:
         if "internalcampaign" in str(data_layer).lower():
             for xdr_data_vaue in data_layer:
                 if xdr_data_vaue["event"] == "internalCampaignClick":
-                    xdr_cta_dimension = xdr_data_vaue["internalCampaign"]
+                    xdr_cta_dimension = xdr_data_vaue.get("cta", xdr_data_vaue.get("internalCampaign", {}))
                     for internal_click in value["internal_campaign_clicks"]:
                         if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
                             if all(str(k).lower() in str(internal_click["data"]["internalCampaign"]).lower() for k in xdr_cta_dimension.keys() if k != "href"):
@@ -1068,9 +1080,9 @@ class ExactValidationService:
                 self._validate_no_interaction_clicks(key, value)
 
             # PageLoad validation
-            if "pageload" in str(value["console_data"]).lower():
+            if "page load" in str(value["console_data"]).lower():
                 for console_data_value in value["console_data"]:
-                    if console_data_value["event"] == "pageLoad":
+                    if console_data_value["event"] == "Page Load":
                         self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
             else:
                 data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}

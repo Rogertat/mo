@@ -24,11 +24,8 @@ export interface ValidationResponse {
 }
 
 export interface ValidationResults {
-  status: string;
-  results: {
-    summary?: any;
-    errors?: any;
-  };
+  summary: any[];
+  errors: any;
 }
 
 export interface ValidationLogs {
