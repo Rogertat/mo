@@ -895,12 +895,17 @@ class ExactValidationService:
             print("📋 STEP 4: Generating summary...")
             results = self._generate_exact_summary(total_pages, scanned_pages)
             print(f"✅ VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
+            print(f"🔍 DEBUG [ENV]: validate_data returning: {results}")
             return results
 
         except Exception as e:
             print("❌ VALIDATION ERROR: %s" % str(e))
             print(f"🔍 DEBUG [ENV]: Validation failed, falling back to default summary")
             print(f"🔍 DEBUG [ENV]: negative_log before fallback: {len(self.negative_log)} items")
+            print(f"🔍 DEBUG [ENV]: Exception type: {type(e).__name__}")
+            print(f"🔍 DEBUG [ENV]: Exception traceback:")
+            import traceback
+            traceback.print_exc()
             logging.error("Error in validation: %s", e)
             # Return default validation results instead of raising error
             return self._generate_default_summary(total_pages, scanned_pages)
@@ -1133,6 +1138,8 @@ class ExactValidationService:
         
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
         print(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
+        print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
+        print(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
         
         # Clean up previous files right before generating new ones (prevents race conditions)
         self._cleanup_previous_results()
@@ -1182,13 +1189,15 @@ class ExactValidationService:
 
         print("SUCCESS: Summary report saved to summary_report.json")
 
-        return {
+        result = {
             "total_pages": total_pages,
             "scanned_pages": scanned_pages,
             "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
             "passed_pages": passed_pages if len(self.negative_log) != 0 else total_pages,
             "issues_count": len(self.negative_log)
         }
+        print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {result}")
+        return result
 
 # Global log capture instance
 log_capture = LogCapture()
