@@ -901,7 +901,7 @@ export default function XrapperPage() {
                             const validationPayload = {
                               project_id: project.id,
                               website_url: normalizedProjectUrl || undefined,
-                              headless: false
+                              headless: true
                             }
                             ValidationApi.validateSync(validationPayload)
                             router.push('/xrapper/results')
