@@ -5,6 +5,8 @@ import "./globals.css"
 import { Toaster } from "@/components/ui/toaster"
 import { QueryProvider } from "@/components/query-provider"
 import { LayoutWrapper } from "@/components/layout-wrapper"
+import { ErrorBoundary } from "@/components/error-boundary"
+import { DevErrorHandler } from "@/components/dev-error-handler"
 
 const inter = Inter({ subsets: ["latin"] })
 
@@ -16,12 +18,15 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
-        <QueryProvider>
-          <LayoutWrapper>
-            {children}
-          </LayoutWrapper>
-          <Toaster />
-        </QueryProvider>
+        <ErrorBoundary>
+          <QueryProvider>
+            <LayoutWrapper>
+              {children}
+            </LayoutWrapper>
+            <Toaster />
+          </QueryProvider>
+        </ErrorBoundary>
+        <DevErrorHandler />
       </body>
     </html>
   )
