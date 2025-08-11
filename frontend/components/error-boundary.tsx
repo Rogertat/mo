@@ -7,13 +7,11 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface Props {
   children: ReactNode;
-  fallback?: ReactNode;
 }
 
 interface State {
   hasError: boolean;
   error?: Error;
-  errorInfo?: ErrorInfo;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -28,20 +26,15 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
-    this.setState({ error, errorInfo });
   }
 
   handleRetry = () => {
-    // Clear the error and retry
-    this.setState({ hasError: false, error: undefined, errorInfo: undefined });
-    
-    // Force a page reload to clear any cached chunks
+    this.setState({ hasError: false, error: undefined });
     window.location.reload();
   };
 
   render() {
     if (this.state.hasError) {
-      // Check if it's a chunk loading error
       const isChunkError = this.state.error?.message?.includes('ChunkLoadError') || 
                           this.state.error?.message?.includes('Loading chunk');
 
@@ -77,7 +70,6 @@ export class ErrorBoundary extends Component<Props, State> {
         );
       }
 
-      // Generic error fallback
       return (
         <div className="min-h-screen flex items-center justify-center bg-gray-50">
           <Card className="w-full max-w-md">
