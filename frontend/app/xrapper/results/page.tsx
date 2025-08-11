@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { ValidationApi } from "@/lib/api/validation-api"
 import { CheckCircle, RotateCcw, Play } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
-import { EnvironmentDebug } from "@/components/environment-debug"
+// import { EnvironmentDebug } from "@/components/environment-debug"
 
 
 export default function XrapperResultsPage() {
@@ -306,7 +306,7 @@ export default function XrapperResultsPage() {
       </h2>
       
       {/* Environment Debug Info */}
-      <EnvironmentDebug />
+      {/* <EnvironmentDebug /> */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-200px)]">
         {/* Left: Log Data */}
         <Card className="flex flex-col">
