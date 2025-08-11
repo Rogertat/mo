@@ -119,15 +119,8 @@ export default function XrapperResultsPage() {
     console.log('⏰ Setting timeout for logs completion, totalDelay:', totalDelay)
     setTimeout(() => {
       if (!isAborted) {
-        console.log('✅ addLogsWithDelay: Setting logsDisplayCompleted to true')
-        setLogsDisplayCompleted(true)
-        // If we have pending results, show them now
-        if (pendingResults) {
-          console.log('📊 addLogsWithDelay: Showing pending results')
-          setResults(pendingResults)
-          setPendingResults(null)
-          setShowCTAs(true)
-        }
+        console.log('✅ addLogsWithDelay: Logs display completed')
+        // Don't interfere with the main flow - results will be fetched by the main completion handler
       }
     }, totalDelay + 500) // Add extra buffer
   }
@@ -168,22 +161,18 @@ export default function XrapperResultsPage() {
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
         
-        // Mark logs as completed and show results after a short delay
+        console.log('✅ Validation completed, waiting for logs to finish before fetching results')
+        
+        // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {
           console.log('✅ Setting logsDisplayCompleted to true')
           setLogsDisplayCompleted(true)
-          // If we have pending results, show them now
-          if (pendingResults) {
-            console.log('📊 Showing pending results after logs completed')
-            setResults(pendingResults)
-            setPendingResults(null)
-            setShowCTAs(true)
-          } else {
-            console.log('⚠️ No pending results to show')
-          }
+          // Add a small delay to ensure logs are fully displayed before fetching results
+          setTimeout(() => {
+            console.log('📊 Logs finished, now fetching results')
+            fetchResults()
+          }, 500) // Small delay to ensure logs are fully displayed
         }, 1000) // Give logs time to finish displaying
-        
-        fetchResults()
       }
     } catch (error) {
       console.error('❌ Failed to fetch logs:', error)
@@ -217,16 +206,11 @@ export default function XrapperResultsPage() {
         }
       }
       
-      // If logs are still displaying, store results as pending
-      if (!logsDisplayCompleted) {
-        console.log('📋 Storing results as pending, logsDisplayCompleted:', logsDisplayCompleted)
-        setPendingResults(resultsData)
-      } else {
-        // If logs are already displayed, show results immediately
-        console.log('📊 Showing results immediately, logsDisplayCompleted:', logsDisplayCompleted)
-        setResults(resultsData)
-        setShowCTAs(true)
-      }
+      // Since we're calling fetchResults after logs are completed, show results immediately
+      console.log('📊 Logs completed, showing results immediately')
+      setResults(resultsData)
+      setShowCTAs(true)
+      setPendingResults(null) // Clear any pending results
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
