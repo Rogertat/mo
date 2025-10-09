@@ -1,6 +1,6 @@
 "use client"
 
-import { FileText, Settings, Tag, CheckCircle, Home, Menu } from "lucide-react"
+import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useState, useEffect } from "react"
@@ -50,6 +50,12 @@ const menuItems = [
     url: "/xrapper",
     icon: CheckCircle,
     matchPaths: ["/xrapper"] // Match xrapper pages
+  },
+  {
+    title: "Audit",
+    url: "/audit",
+    icon: FileSearch,
+    matchPaths: ["/audit"] // Match audit pages
   },
   {
     title: "Settings",

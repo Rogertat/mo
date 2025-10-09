@@ -61,6 +61,7 @@ const formSchema = z.object({
     .regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/, "Please enter a valid domain URL (eg., www.example.com)")
     .refine(val => !val.includes('://'), "Do not include http:// or https://"),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
+  tagManagementType: z.string().min(1, "Please select a tag management type"),
   description: z.string()
     .max(200, "Description must be less than 200 characters")
     .optional(),
@@ -126,6 +127,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
       platform: "",
       domainUrl: "",
       analyticsTool: "",
+      tagManagementType: "",
       description: "",
       industry: "",
       industryId: undefined,
@@ -255,6 +257,32 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
                           {platform.name}
                         </SelectItem>
                       ))}
+                    </SelectContent>
+                  </Select>
+                </FormControl>
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+              </FormItem>
+            )}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="tagManagementType"
+            render={({ field }) => (
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">Tag Management Type</FormLabel>
+                <FormControl>
+                  <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select type" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value="new">New Tag Management</SelectItem>
+                      <SelectItem value="existing">Existing Tag Management</SelectItem>
                     </SelectContent>
                   </Select>
                 </FormControl>
