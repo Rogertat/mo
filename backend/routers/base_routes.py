@@ -520,6 +520,7 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
         'project_domain_url': project.project_domain_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
+        'tag_management_type': project.tag_management_type,
         "has_details": False,  # Simplified - avoid relationship loading
         "project_industry_id": project.project_industry_id,
         "industry_name": industry_name,
@@ -591,7 +592,8 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
         'project_platform': project.project_platform,
         'project_domain_url': project.project_domain_url,
         'project_environment': project.project_environment,
-        'project_analytics_tool': project.project_analytics_tool
+        'project_analytics_tool': project.project_analytics_tool,
+        'tag_management_type': project.tag_management_type
     }
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
@@ -610,6 +612,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_domain_url=project.project_domain_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
+        tag_management_type=project.tag_management_type,
         project_industry_id=project.project_industry_id,
         is_active=project.is_active
     )
@@ -633,6 +636,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'project_domain_url': db_project.project_domain_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
+        'tag_management_type': db_project.tag_management_type,
         "industry_id": db_project.project_industry_id,
         "industry_name": db_project.industry.name if db_project.industry else None
     }
@@ -652,6 +656,7 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
         ('project_domain_url', 'project_domain_url'),
         ('project_environment', 'project_environment'),
         ('project_analytics_tool', 'project_analytics_tool'),
+        ('tag_management_type', 'tag_management_type'),
         ('is_active', 'is_active'),
     ]
     
@@ -688,7 +693,8 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
         'project_environment': db_project.project_environment,
-        'project_analytics_tool': db_project.project_analytics_tool
+        'project_analytics_tool': db_project.project_analytics_tool,
+        'tag_management_type': db_project.tag_management_type
     }
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])

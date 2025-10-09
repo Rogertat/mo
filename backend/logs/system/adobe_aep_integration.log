@@ -1082,3 +1082,217 @@ Exception: Playwright initialization failed:
 2025-08-05 22:57:46 - logging_config - INFO -    - Response logs in separate files by date
 2025-08-05 22:57:46 - logging_config - INFO - ================================================================================
 2025-08-05 22:57:46 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 12:50:48 - logging_config - INFO - ================================================================================
+2025-10-09 12:50:48 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 12:50:48 - logging_config - INFO - ================================================================================
+2025-10-09 12:50:48 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 12:50:48 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 12:50:48 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 12:50:48 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 12:50:48 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 12:50:48 - logging_config - INFO -    - Console logging with colors
+2025-10-09 12:50:48 - logging_config - INFO -    - System log files with rotation
+2025-10-09 12:50:48 - logging_config - INFO -    - JSON structured logging
+2025-10-09 12:50:48 - logging_config - INFO -    - Error-specific logging
+2025-10-09 12:50:48 - logging_config - INFO -    - Performance logging
+2025-10-09 12:50:48 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 12:50:48 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 12:50:48 - logging_config - INFO - ================================================================================
+2025-10-09 12:50:48 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 12:51:29 - logging_config - INFO - ================================================================================
+2025-10-09 12:51:29 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 12:51:29 - logging_config - INFO - ================================================================================
+2025-10-09 12:51:29 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 12:51:29 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 12:51:29 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 12:51:29 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 12:51:29 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 12:51:29 - logging_config - INFO -    - Console logging with colors
+2025-10-09 12:51:29 - logging_config - INFO -    - System log files with rotation
+2025-10-09 12:51:29 - logging_config - INFO -    - JSON structured logging
+2025-10-09 12:51:29 - logging_config - INFO -    - Error-specific logging
+2025-10-09 12:51:29 - logging_config - INFO -    - Performance logging
+2025-10-09 12:51:29 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 12:51:29 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 12:51:29 - logging_config - INFO - ================================================================================
+2025-10-09 12:51:29 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 13:02:48 - logging_config - INFO - ================================================================================
+2025-10-09 13:02:48 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 13:02:48 - logging_config - INFO - ================================================================================
+2025-10-09 13:02:48 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 13:02:48 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 13:02:48 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 13:02:48 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 13:02:48 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 13:02:48 - logging_config - INFO -    - Console logging with colors
+2025-10-09 13:02:48 - logging_config - INFO -    - System log files with rotation
+2025-10-09 13:02:48 - logging_config - INFO -    - JSON structured logging
+2025-10-09 13:02:48 - logging_config - INFO -    - Error-specific logging
+2025-10-09 13:02:48 - logging_config - INFO -    - Performance logging
+2025-10-09 13:02:48 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 13:02:48 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 13:02:48 - logging_config - INFO - ================================================================================
+2025-10-09 13:02:48 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 13:02:48 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-09 13:02:48 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-09 13:02:48 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-09 13:02:48 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-09 13:02:48 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-09 13:02:48 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-09 13:02:48 - __main__ - INFO - 🗄️ Database: active
+2025-10-09 13:02:48 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-09 13:02:48 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-09 13:02:48 - __main__ - INFO - 🖥️ Display: :99
+2025-10-09 13:02:48 - __main__ - INFO - 🌐 Server IP: None
+2025-10-09 13:02:48 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-09 13:02:48 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-09 13:02:48 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-09 13:02:48 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-09 13:02:48 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-09 13:02:48 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-09 13:02:48 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-09 13:02:48 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-09 13:02:48 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-09 13:02:48 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-09 13:02:48 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-09 13:02:48 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-09 13:02:48 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-09 13:02:48 - main - INFO - ✅ Admin panel setup completed
+2025-10-09 13:02:48 - main - INFO - ✅ Base routers included successfully
+2025-10-09 13:02:48 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-09 13:02:49 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-09 13:02:49 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-09 13:02:49 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 13:06:24 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:06:24 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:06:24 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:06:24 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:06:45 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:07:05 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:07:05 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:07:35 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:07:56 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:08:18 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:08:39 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:08:59 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:08:59 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:09:18 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:10:11 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:10:57 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:13:38 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:14:00 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:14:20 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 13:14:20 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:52:16 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:52:16 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:52:38 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:52:58 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:55:45 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 14:56:05 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on '10.100.21.145' ([WinError 10060] A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-09 19:16:22 - logging_config - INFO - ================================================================================
+2025-10-09 19:16:22 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 19:16:22 - logging_config - INFO - ================================================================================
+2025-10-09 19:16:22 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 19:16:22 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 19:16:22 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 19:16:22 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 19:16:22 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 19:16:22 - logging_config - INFO -    - Console logging with colors
+2025-10-09 19:16:22 - logging_config - INFO -    - System log files with rotation
+2025-10-09 19:16:22 - logging_config - INFO -    - JSON structured logging
+2025-10-09 19:16:22 - logging_config - INFO -    - Error-specific logging
+2025-10-09 19:16:22 - logging_config - INFO -    - Performance logging
+2025-10-09 19:16:22 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 19:16:22 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 19:16:22 - logging_config - INFO - ================================================================================
+2025-10-09 19:16:22 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 19:16:22 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-09 19:16:22 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-09 19:16:22 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-09 19:16:22 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-09 19:16:22 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-09 19:16:22 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-09 19:16:22 - __main__ - INFO - 🗄️ Database: active
+2025-10-09 19:16:22 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-09 19:16:22 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-09 19:16:22 - __main__ - INFO - 🖥️ Display: :99
+2025-10-09 19:16:22 - __main__ - INFO - 🌐 Server IP: None
+2025-10-09 19:16:22 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-09 19:16:22 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-09 19:16:22 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-09 19:16:22 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-09 19:16:22 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-09 19:16:22 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-09 19:16:22 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-09 19:16:22 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-09 19:16:22 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-09 19:16:22 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-09 19:16:22 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-09 19:16:22 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-09 19:16:22 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-09 19:16:22 - main - INFO - ✅ Admin panel setup completed
+2025-10-09 19:16:23 - main - INFO - ✅ Base routers included successfully
+2025-10-09 19:16:23 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-09 19:16:23 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-09 19:16:23 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-09 19:16:23 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 19:48:32 - logging_config - INFO - ================================================================================
+2025-10-09 19:48:32 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 19:48:32 - logging_config - INFO - ================================================================================
+2025-10-09 19:48:32 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 19:48:32 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 19:48:32 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 19:48:32 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 19:48:32 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 19:48:32 - logging_config - INFO -    - Console logging with colors
+2025-10-09 19:48:32 - logging_config - INFO -    - System log files with rotation
+2025-10-09 19:48:32 - logging_config - INFO -    - JSON structured logging
+2025-10-09 19:48:32 - logging_config - INFO -    - Error-specific logging
+2025-10-09 19:48:32 - logging_config - INFO -    - Performance logging
+2025-10-09 19:48:32 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 19:48:32 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 19:48:32 - logging_config - INFO - ================================================================================
+2025-10-09 19:48:32 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-09 19:49:33 - logging_config - INFO - ================================================================================
+2025-10-09 19:49:33 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-09 19:49:33 - logging_config - INFO - ================================================================================
+2025-10-09 19:49:33 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-09 19:49:33 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-09 19:49:33 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-09 19:49:33 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-09
+2025-10-09 19:49:33 - logging_config - INFO - 🔧 Log Features:
+2025-10-09 19:49:33 - logging_config - INFO -    - Console logging with colors
+2025-10-09 19:49:33 - logging_config - INFO -    - System log files with rotation
+2025-10-09 19:49:33 - logging_config - INFO -    - JSON structured logging
+2025-10-09 19:49:33 - logging_config - INFO -    - Error-specific logging
+2025-10-09 19:49:33 - logging_config - INFO -    - Performance logging
+2025-10-09 19:49:33 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-09 19:49:33 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-09 19:49:33 - logging_config - INFO - ================================================================================
+2025-10-09 19:49:33 - main - INFO - ✅ Adobe AEP Integration mounted successfully

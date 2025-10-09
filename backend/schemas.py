@@ -176,6 +176,7 @@ class ProjectBase(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    tag_management_type: Optional[str] = "Manual"
     is_active: Optional[bool] = None
 
 class ProjectCreate(ProjectBase):
@@ -196,6 +197,7 @@ class ProjectUpdate(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    tag_management_type: Optional[str] = None
     is_active: Optional[bool] = None
     xdr_excel_json: Optional[Dict] = None
     datalayer_json: Optional[Dict] = None
