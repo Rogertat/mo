@@ -824,15 +824,6 @@ class AuditBase(BaseModel):
     audit_date: Optional[datetime] = Field(None, description="Date when audit was performed")
     tag_health: Optional[str] = Field(None, max_length=50, description="Tag health status")
     status: Optional[str] = Field("pending", max_length=50, description="Audit status")
-    
-    # Celery integration fields
-    celery_task_id: Optional[str] = Field(None, max_length=255, description="Celery task ID for async tracking")
-    audit_type: Optional[str] = Field("single_url", max_length=50, description="Type of audit: single_url, full_site, comparison")
-    crawl_depth: Optional[int] = Field(0, description="Maximum crawl depth for website auditing")
-    pages_crawled: Optional[int] = Field(0, description="Number of pages crawled")
-    urls_to_audit: Optional[str] = Field(None, max_length=2000, description="JSON string of URLs to audit")
-    proxy_enabled: Optional[bool] = Field(True, description="Whether proxy rotation is enabled")
-    max_concurrent: Optional[int] = Field(3, description="Maximum concurrent workers")
 
 class AuditCreate(AuditBase):
     pass
@@ -845,15 +836,6 @@ class AuditUpdate(BaseModel):
     audit_date: Optional[datetime] = None
     tag_health: Optional[str] = Field(None, max_length=50)
     status: Optional[str] = Field(None, max_length=50)
-    
-    # Celery integration fields
-    celery_task_id: Optional[str] = Field(None, max_length=255)
-    audit_type: Optional[str] = Field(None, max_length=50)
-    crawl_depth: Optional[int] = None
-    pages_crawled: Optional[int] = None
-    urls_to_audit: Optional[str] = Field(None, max_length=2000)
-    proxy_enabled: Optional[bool] = None
-    max_concurrent: Optional[int] = None
 
 class Audit(AuditBase):
     id: int
@@ -871,14 +853,6 @@ class AuditLogBase(BaseModel):
     issues_found: Optional[str] = Field(None, max_length=1000, description="Issues found during audit")
     score: Optional[float] = Field(None, ge=0, le=100, description="Audit score (0-100)")
     full_analysis: Optional[Dict] = Field(None, description="Full analysis results in JSON format")
-    
-    # Enhanced fields for detailed tracking
-    audit_id: Optional[int] = Field(None, description="Parent audit ID")
-    url_analyzed: Optional[str] = Field(None, max_length=500, description="Specific URL that was analyzed")
-    page_title: Optional[str] = Field(None, max_length=255, description="Page title")
-    analysis_duration: Optional[float] = Field(None, description="Analysis time in seconds")
-    proxy_used: Optional[str] = Field(None, max_length=255, description="Proxy server used")
-    errors_encountered: Optional[str] = Field(None, max_length=1000, description="Any errors during analysis")
 
 class AuditLogCreate(AuditLogBase):
     pass
@@ -890,14 +864,6 @@ class AuditLogUpdate(BaseModel):
     issues_found: Optional[str] = Field(None, max_length=1000)
     score: Optional[float] = Field(None, ge=0, le=100)
     full_analysis: Optional[Dict] = None
-    
-    # Enhanced fields for detailed tracking
-    audit_id: Optional[int] = None
-    url_analyzed: Optional[str] = Field(None, max_length=500)
-    page_title: Optional[str] = Field(None, max_length=255)
-    analysis_duration: Optional[float] = None
-    proxy_used: Optional[str] = Field(None, max_length=255)
-    errors_encountered: Optional[str] = Field(None, max_length=1000)
 
 class AuditLog(AuditLogBase):
     id: int

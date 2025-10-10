@@ -2,7 +2,6 @@ import logging
 import warnings
 from sqlmodel import SQLModel, create_engine, Session
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError, DisconnectionError
 import time
 import traceback
 import urllib.parse

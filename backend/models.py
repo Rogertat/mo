@@ -670,22 +670,11 @@ class AuditDB(SQLModel, table=True):
     audit_date: Optional[datetime] = Field(default=None)
     tag_health: Optional[str] = Field(default=None, max_length=50)  # e.g., "Good", "Poor", "Critical"
     status: Optional[str] = Field(default="pending", max_length=50)  # e.g., "pending", "completed", "failed"
-    
-    # Celery integration fields
-    celery_task_id: Optional[str] = Field(default=None, max_length=255, index=True)  # For tracking async tasks
-    audit_type: Optional[str] = Field(default="single_url", max_length=50)  # "single_url", "full_site", "comparison"
-    crawl_depth: Optional[int] = Field(default=0)  # For website crawling
-    pages_crawled: Optional[int] = Field(default=0)  # Number of pages analyzed
-    urls_to_audit: Optional[str] = Field(default=None, max_length=2000)  # JSON string of URLs
-    proxy_enabled: Optional[bool] = Field(default=True)  # Whether proxy rotation was used
-    max_concurrent: Optional[int] = Field(default=3)  # Max concurrent workers
-    
     created_date: datetime = Field(default_factory=utc_now)
     updated_date: Optional[datetime] = Field(default=None)
     
-    # Relationships
+    # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="audits")
-    audit_logs: List["AuditLogDB"] = Relationship(back_populates="audit")
     
     class Config:
         from_attributes = True
@@ -708,21 +697,11 @@ class AuditLogDB(SQLModel, table=True):
     issues_found: Optional[str] = Field(default=None, max_length=1000)  # Comma-separated issues or JSON
     score: Optional[float] = Field(default=None)  # Audit score (0-100)
     full_analysis: Optional[Dict] = Field(default=None, sa_column=Column(JSON))  # Full analysis in JSON format
-    
-    # Enhanced fields for detailed tracking
-    audit_id: Optional[int] = Field(default=None, foreign_key="audits.id", index=True)  # Link to parent audit
-    url_analyzed: Optional[str] = Field(default=None, max_length=500)  # Specific URL that was analyzed
-    page_title: Optional[str] = Field(default=None, max_length=255)  # Page title
-    analysis_duration: Optional[float] = Field(default=None)  # Analysis time in seconds
-    proxy_used: Optional[str] = Field(default=None, max_length=255)  # Proxy server used
-    errors_encountered: Optional[str] = Field(default=None, max_length=1000)  # Any errors during analysis
-    
     created_date: datetime = Field(default_factory=utc_now)
     updated_date: Optional[datetime] = Field(default=None)
     
-    # Relationships
+    # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="audit_logs")
-    audit: Optional["AuditDB"] = Relationship(back_populates="audit_logs")
     
     class Config:
         from_attributes = True

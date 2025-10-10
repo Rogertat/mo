@@ -503,28 +503,28 @@ def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str
     return industry_lookup
 
 def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None) -> Dict:
-    """Format project as dictionary for API response with proper null handling"""
+    """Format project as dictionary for API response"""
     logger.debug(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
     
     return {
         'id': project.id,
-        'title': project.title or '',
-        'owner': project.owner or '',
-        'created_date': project.created_date.strftime(DATE_FORMAT) if project.created_date else '',
-        'xdr_status': project.xdr_status or 0,
-        'tagxpert_status': project.tagxpert_status or 0,
-        'project_type': project.project_type or '',
-        'project_name': project.project_name or '',
-        'project_description': project.project_description or '',
-        'project_industry': project.project_industry or '',
-        'project_platform': project.project_platform or '',
-        'project_domain_url': project.project_domain_url or '',
-        'project_environment': project.project_environment or '',
-        'project_analytics_tool': project.project_analytics_tool or '',
-        'tag_management_type': project.tag_management_type or 'Manual',
+        'title': project.title,
+        'owner': project.owner,
+        'created_date': project.created_date.strftime(DATE_FORMAT),
+        'xdr_status': project.xdr_status,
+        'tagxpert_status': project.tagxpert_status,
+        'project_type': project.project_type,
+        'project_name': project.project_name,
+        'project_description': project.project_description,
+        'project_industry': project.project_industry,
+        'project_platform': project.project_platform,
+        'project_domain_url': project.project_domain_url,
+        'project_environment': project.project_environment,
+        'project_analytics_tool': project.project_analytics_tool,
+        'tag_management_type': project.tag_management_type,
         "has_details": False,  # Simplified - avoid relationship loading
         "project_industry_id": project.project_industry_id,
-        "industry_name": industry_name or '',
+        "industry_name": industry_name,
     }
 
 # Refactored get_projects function with reduced complexity
@@ -579,13 +579,23 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
     if project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
-    # Get industry lookup for this project
-    industry_lookup = get_industry_lookup(db, [project])
-    industry_name = None
-    if project.project_industry_id and project.project_industry_id in industry_lookup:
-        industry_name = industry_lookup[project.project_industry_id]
-    
-    return format_project_dict(project, industry_name)
+    return {
+        'id': project.id,
+        'title': project.title,
+        'owner': project.owner,
+        'created_date': project.created_date.strftime(DATE_FORMAT),
+        'xdr_status': project.xdr_status,
+        'tagxpert_status': project.tagxpert_status,
+        'project_type': project.project_type,
+        'project_name': project.project_name,
+        'project_description': project.project_description,
+        'project_industry': project.project_industry,
+        'project_platform': project.project_platform,
+        'project_domain_url': project.project_domain_url,
+        'project_environment': project.project_environment,
+        'project_analytics_tool': project.project_analytics_tool,
+        'tag_management_type': project.tag_management_type
+    }
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
@@ -1820,170 +1830,4 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
             "created_date": audit_log.created_date.isoformat(),
             "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
         } for audit_log in audit_logs]
-    }
-
-# Project-based Audit Management endpoints
-@router.post("/api/projects/{project_id}/audit/start", response_model=Dict, status_code=201, tags=["ProjectAudits"])
-async def start_project_audit(
-    project_id: int,
-    audit_type: str = "single_url",
-    urls: Optional[List[str]] = None,
-    crawl_depth: int = 2,
-    max_pages: int = 20,
-    proxy_enabled: bool = True,
-    max_concurrent: int = 3,
-    db: Session = Depends(get_db)
-):
-    """Start a project-based audit"""
-    try:
-        from services.audit_service import AuditService
-        
-        audit_service = AuditService(db)
-        result = await audit_service.start_project_audit(
-            project_id=project_id,
-            audit_type=audit_type,
-            urls=urls,
-            crawl_depth=crawl_depth,
-            max_pages=max_pages,
-            proxy_enabled=proxy_enabled,
-            max_concurrent=max_concurrent
-        )
-        
-        return result
-        
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-@router.get("/api/audits/{audit_id}/status", response_model=Dict, tags=["ProjectAudits"])
-async def get_audit_status(audit_id: int, db: Session = Depends(get_db)):
-    """Get real-time audit status"""
-    try:
-        from services.audit_service import AuditService
-        
-        audit_service = AuditService(db)
-        result = await audit_service.get_audit_status(audit_id)
-        
-        return result
-        
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-@router.get("/api/audits/{audit_id}/results", response_model=Dict, tags=["ProjectAudits"])
-async def get_audit_results(audit_id: int, db: Session = Depends(get_db)):
-    """Get detailed audit results"""
-    try:
-        from services.audit_service import AuditService
-        
-        audit_service = AuditService(db)
-        result = await audit_service.get_audit_results(audit_id)
-        
-        return result
-        
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-@router.post("/api/audits/{audit_id}/cancel", response_model=Dict, tags=["ProjectAudits"])
-async def cancel_audit(audit_id: int, db: Session = Depends(get_db)):
-    """Cancel a running audit"""
-    try:
-        from services.audit_service import AuditService
-        
-        audit_service = AuditService(db)
-        result = await audit_service.cancel_audit(audit_id)
-        
-        return result
-        
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-@router.get("/api/projects/{project_id}/audits/summary", response_model=Dict, tags=["ProjectAudits"])
-def get_project_audits_summary(project_id: int, db: Session = Depends(get_db)):
-    """Get comprehensive audit summary for a project dashboard"""
-    # Verify project exists
-    project = db.get(ProjectDB, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    # Get all audits for this project
-    statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
-    
-    # Calculate summary statistics
-    total_audits = len(audits)
-    completed_audits = len([a for a in audits if a.status == "completed"])
-    running_audits = len([a for a in audits if a.status in ["running", "crawling", "starting"]])
-    failed_audits = len([a for a in audits if a.status == "failed"])
-    
-    # Get latest audit
-    latest_audit = audits[0] if audits else None
-    
-    # Get audit logs for completed audits
-    completed_audit_ids = [a.id for a in audits if a.status == "completed"]
-    total_pages_analyzed = 0
-    average_score = 0
-    scanning_time = "0m 0s"
-    
-    if completed_audit_ids:
-        logs_statement = select(AuditLogDB).where(AuditLogDB.audit_id.in_(completed_audit_ids))
-        audit_logs = db.exec(logs_statement).all()
-        
-        total_pages_analyzed = len(audit_logs)
-        scores = [log.score for log in audit_logs if log.score is not None]
-        average_score = sum(scores) / len(scores) if scores else 0
-        
-        # Calculate scanning time from latest completed audit
-        if latest_audit and latest_audit.status == "completed" and latest_audit.updated_date:
-            time_diff = latest_audit.updated_date - latest_audit.created_date
-            minutes = int(time_diff.total_seconds() // 60)
-            seconds = int(time_diff.total_seconds() % 60)
-            scanning_time = f"{minutes}m {seconds}s"
-    
-    # Get dashboard metrics from latest completed audit
-    dashboard_metrics = {}
-    if latest_audit and latest_audit.status == "completed":
-        try:
-            from services.audit_service import AuditService
-            audit_service = AuditService(db)
-            latest_logs_statement = select(AuditLogDB).where(AuditLogDB.audit_id == latest_audit.id)
-            latest_audit_logs = db.exec(latest_logs_statement).all()
-            dashboard_metrics = audit_service._calculate_dashboard_metrics(latest_audit_logs)
-        except Exception as e:
-            print(f"Error calculating dashboard metrics: {e}")
-    
-    return {
-        "project_id": project_id,
-        "project_name": project.title,
-        "summary": {
-            "total_audits": total_audits,
-            "completed_audits": completed_audits,
-            "running_audits": running_audits,
-            "failed_audits": failed_audits,
-            "total_pages_analyzed": total_pages_analyzed,
-            "average_score": round(average_score, 2),
-            "scanning_time": scanning_time,
-            "last_audit": latest_audit.audit_date.isoformat() if latest_audit and latest_audit.audit_date else None
-        },
-        "latest_audit": {
-            "id": latest_audit.id,
-            "status": latest_audit.status,
-            "audit_type": latest_audit.audit_type,
-            "tag_health": latest_audit.tag_health,
-            "pages_crawled": latest_audit.pages_crawled,
-            "analytics_tool": latest_audit.analytics_tool,
-            "platform": latest_audit.platform,
-            "created_date": latest_audit.created_date.isoformat(),
-            "audit_date": latest_audit.audit_date.isoformat() if latest_audit.audit_date else None
-        } if latest_audit else None,
-        "dashboard_metrics": dashboard_metrics,
-        "recent_audits": [
-            {
-                "id": audit.id,
-                "status": audit.status,
-                "audit_type": audit.audit_type,
-                "tag_health": audit.tag_health,
-                "pages_crawled": audit.pages_crawled,
-                "created_date": audit.created_date.isoformat()
-            }
-            for audit in audits[:5]  # Last 5 audits
-        ]
     }
