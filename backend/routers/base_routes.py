@@ -6,13 +6,14 @@ from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB
+    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, AuditDB
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
     CategoryCreate, CategoryUpdate, Platform,
     Environment, AnalyticsTool, User, UserCreate, UserLogin,
-    EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest
+    EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest,
+    Audit, AuditCreate, AuditUpdate
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 import json
@@ -1457,3 +1458,192 @@ async def save_config_file(request: Request):
             status_code=500,
             detail=f"Failed to save config file: {str(e)}"
         )
+
+# Audit Management endpoints
+@router.get("/api/audits", response_model=Dict, tags=["Audits"])
+def get_audits(
+    project_id: Optional[int] = None,
+    status: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db)
+):
+    """Get all audits with optional filtering"""
+    statement = select(AuditDB)
+    
+    # Apply filters
+    if project_id:
+        statement = statement.where(AuditDB.project_id == project_id)
+    if status:
+        statement = statement.where(AuditDB.status == status)
+    
+    # Get total count first
+    total_audits = db.exec(statement).all()
+    total_count = len(total_audits)
+    
+    # Apply pagination and ordering
+    statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
+    audits = db.exec(statement).all()
+    
+    return {
+        "count": total_count,
+        "data": [{
+            "id": audit.id,
+            "project_id": audit.project_id,
+            "project_name": audit.project_name,
+            "analytics_tool": audit.analytics_tool,
+            "platform": audit.platform,
+            "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
+            "tag_health": audit.tag_health,
+            "status": audit.status,
+            "created_date": audit.created_date.isoformat(),
+            "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
+        } for audit in audits]
+    }
+
+@router.get("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
+def get_audit(audit_id: int, db: Session = Depends(get_db)):
+    """Get a specific audit by ID"""
+    audit = db.get(AuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    return {
+        "id": audit.id,
+        "project_id": audit.project_id,
+        "project_name": audit.project_name,
+        "analytics_tool": audit.analytics_tool,
+        "platform": audit.platform,
+        "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
+        "tag_health": audit.tag_health,
+        "status": audit.status,
+        "created_date": audit.created_date.isoformat(),
+        "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
+    }
+
+@router.post("/api/audits", response_model=Dict, status_code=201, tags=["Audits"])
+def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
+    """Create a new audit"""
+    # Verify project exists
+    project = db.get(ProjectDB, audit.project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    # Set project_name from project if not provided
+    project_name = audit.project_name or project.title
+    
+    db_audit = AuditDB(
+        project_id=audit.project_id,
+        project_name=project_name,
+        analytics_tool=audit.analytics_tool,
+        platform=audit.platform,
+        audit_date=audit.audit_date,
+        tag_health=audit.tag_health,
+        status=audit.status
+    )
+    
+    db.add(db_audit)
+    db.commit()
+    db.refresh(db_audit)
+    
+    return {
+        "id": db_audit.id,
+        "project_id": db_audit.project_id,
+        "project_name": db_audit.project_name,
+        "analytics_tool": db_audit.analytics_tool,
+        "platform": db_audit.platform,
+        "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
+        "tag_health": db_audit.tag_health,
+        "status": db_audit.status,
+        "created_date": db_audit.created_date.isoformat(),
+        "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
+    }
+
+@router.put("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
+def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends(get_db)):
+    """Update an existing audit"""
+    db_audit = db.get(AuditDB, audit_id)
+    if db_audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    # Update fields if provided
+    if audit_update.project_id is not None:
+        # Verify new project exists
+        project = db.get(ProjectDB, audit_update.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        db_audit.project_id = audit_update.project_id
+    
+    if audit_update.project_name is not None:
+        db_audit.project_name = audit_update.project_name
+    if audit_update.analytics_tool is not None:
+        db_audit.analytics_tool = audit_update.analytics_tool
+    if audit_update.platform is not None:
+        db_audit.platform = audit_update.platform
+    if audit_update.audit_date is not None:
+        db_audit.audit_date = audit_update.audit_date
+    if audit_update.tag_health is not None:
+        db_audit.tag_health = audit_update.tag_health
+    if audit_update.status is not None:
+        db_audit.status = audit_update.status
+    
+    # Update the updated_date
+    db_audit.updated_date = datetime.now()
+    
+    db.add(db_audit)
+    db.commit()
+    db.refresh(db_audit)
+    
+    return {
+        "id": db_audit.id,
+        "project_id": db_audit.project_id,
+        "project_name": db_audit.project_name,
+        "analytics_tool": db_audit.analytics_tool,
+        "platform": db_audit.platform,
+        "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
+        "tag_health": db_audit.tag_health,
+        "status": db_audit.status,
+        "created_date": db_audit.created_date.isoformat(),
+        "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
+    }
+
+@router.delete("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
+def delete_audit(audit_id: int, db: Session = Depends(get_db)):
+    """Delete an audit"""
+    db_audit = db.get(AuditDB, audit_id)
+    if db_audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    db.delete(db_audit)
+    db.commit()
+    
+    return {"message": "Audit deleted successfully"}
+
+@router.get("/api/projects/{project_id}/audits", response_model=Dict, tags=["Audits"])
+def get_project_audits(project_id: int, db: Session = Depends(get_db)):
+    """Get all audits for a specific project"""
+    # Verify project exists
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
+    audits = db.exec(statement).all()
+    
+    return {
+        "project_id": project_id,
+        "project_name": project.title,
+        "count": len(audits),
+        "audits": [{
+            "id": audit.id,
+            "project_id": audit.project_id,
+            "project_name": audit.project_name,
+            "analytics_tool": audit.analytics_tool,
+            "platform": audit.platform,
+            "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
+            "tag_health": audit.tag_health,
+            "status": audit.status,
+            "created_date": audit.created_date.isoformat(),
+            "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
+        } for audit in audits]
+    }

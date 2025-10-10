@@ -83,6 +83,7 @@ class ProjectDB(SQLModel, table=True):
     kpi_structured_details: List["KpiStructuredDetailsDB"] = Relationship(back_populates="project")
     industry: Optional["Industry"] = Relationship(back_populates="projects")
     autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
+    audits: List["AuditDB"] = Relationship(back_populates="project")
     # autotag_configures: List["AutotagConfigureDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
@@ -654,3 +655,31 @@ class AutotagConfigureDB(SQLModel, table=True):
     
     def __str__(self):
         return f"AutotagConfigure {self.id} for Project {self.project_id}"
+
+# Audit model
+class AuditDB(SQLModel, table=True):
+    """Audit table for tracking project audits"""
+    __tablename__ = "audits"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_name: Optional[str] = Field(default=None, max_length=255)
+    analytics_tool: Optional[str] = Field(default=None, max_length=100)
+    platform: Optional[str] = Field(default=None, max_length=100)
+    audit_date: Optional[datetime] = Field(default=None)
+    tag_health: Optional[str] = Field(default=None, max_length=50)  # e.g., "Good", "Poor", "Critical"
+    status: Optional[str] = Field(default="pending", max_length=50)  # e.g., "pending", "completed", "failed"
+    created_date: datetime = Field(default_factory=utc_now)
+    updated_date: Optional[datetime] = Field(default=None)
+    
+    # Relationship
+    project: Optional["ProjectDB"] = Relationship(back_populates="audits")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AuditDB(id={self.id}, project_id={self.project_id}, status={self.status})>"
+    
+    def __str__(self):
+        return f"Audit {self.id} for Project {self.project_id}"

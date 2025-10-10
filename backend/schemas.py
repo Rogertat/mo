@@ -814,3 +814,33 @@ class XrapperGetResponse(BaseModel):
                 }
             }
         }
+
+# Audit Pydantic models
+class AuditBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    project_name: Optional[str] = Field(None, max_length=255, description="Project name")
+    analytics_tool: Optional[str] = Field(None, max_length=100, description="Analytics tool used")
+    platform: Optional[str] = Field(None, max_length=100, description="Platform (Web, Mobile, etc.)")
+    audit_date: Optional[datetime] = Field(None, description="Date when audit was performed")
+    tag_health: Optional[str] = Field(None, max_length=50, description="Tag health status")
+    status: Optional[str] = Field("pending", max_length=50, description="Audit status")
+
+class AuditCreate(AuditBase):
+    pass
+
+class AuditUpdate(BaseModel):
+    project_id: Optional[int] = None
+    project_name: Optional[str] = Field(None, max_length=255)
+    analytics_tool: Optional[str] = Field(None, max_length=100)
+    platform: Optional[str] = Field(None, max_length=100)
+    audit_date: Optional[datetime] = None
+    tag_health: Optional[str] = Field(None, max_length=50)
+    status: Optional[str] = Field(None, max_length=50)
+
+class Audit(AuditBase):
+    id: int
+    created_date: datetime
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
