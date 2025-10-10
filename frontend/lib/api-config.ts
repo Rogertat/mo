@@ -1,125 +1,20 @@
-// API configuration and base URL with environment-specific settings
-type Environment = 'local' | 'development' | 'test' | 'production';
+// Import the comprehensive environment configuration
+import { 
+  Environment, 
+  EnvironmentConfig, 
+  ENVIRONMENT_CONFIGS, 
+  detectEnvironment, 
+  getEnvironmentConfig, 
+  getApiUrl, 
+  getPythonApiUrl,
+  validateEnvironmentConfig
+} from './environment-config';
 
-interface EnvironmentConfig {
-  apiUrl: string;
-  pythonApiUrl: string;
-  name: string;
-}
-
-// Environment-specific API endpoints
-const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
-  local: {
-    apiUrl: 'http://localhost:8000/api',
-    pythonApiUrl: 'http://localhost:8000',
-    name: 'Local Development'
-  },
-  development: {
-    apiUrl: 'https://devxelera-api.xerago.com/api',
-    pythonApiUrl: 'https://devxelera-api.xerago.com',
-    name: 'Development'
-  },
-  test: {
-    apiUrl: 'https://testxelera-api.xerago.com/api',
-    pythonApiUrl: 'https://testxelera-api.xerago.com',
-    name: 'Test'
-  },
-  production: {
-    apiUrl: 'https://xelera-api.xerago.com/api',
-    pythonApiUrl: 'https://xelera-api.xerago.com',
-    name: 'Production'
-  }
-};
-
-// Auto-detect environment based on hostname and environment variables
-const detectEnvironment = (): Environment => {
-  // First check explicit environment variable
-  const envVar = process.env.NEXT_PUBLIC_APP_ENVIRONMENT?.toLowerCase();
-  if (envVar && envVar in ENVIRONMENT_CONFIGS) {
-    console.log(`🏷️ Environment detected from NEXT_PUBLIC_APP_ENVIRONMENT: ${envVar}`);
-    return envVar as Environment;
-  }
-
-  // If running on client side, detect from hostname
-  if (typeof window !== 'undefined') {
-    const hostname = window.location.hostname.toLowerCase();
-    
-    console.log(`🌐 Detecting environment from hostname: ${hostname}`);
-    
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return 'local';
-    } else if (hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
-      return 'development';
-    } else if (hostname.includes('testxelera') || hostname.includes('test-xelera')) {
-      return 'test';
-    } else if (hostname.includes('xelera') && !hostname.includes('dev') && !hostname.includes('test')) {
-      return 'production';
-    }
-  }
-
-  // Default fallback to local for development
-  return 'local';
-};
-
-// Get environment configuration with safe fallbacks
-const getEnvironmentConfig = (): EnvironmentConfig => {
-  const environment = detectEnvironment();
-  const config = ENVIRONMENT_CONFIGS[environment];
-  
-  if (typeof window !== 'undefined') {
-    console.log(`🔧 Using ${config.name} environment configuration`);
-    console.log(`📡 API URL: ${config.apiUrl}`);
-    console.log(`🐍 Python API URL: ${config.pythonApiUrl}`);
-  }
-  
-  return config;
-};
-
-// Get base URL with environment-specific overrides and SSR safety
-const getBaseUrl = (): string => {
-  // Always prioritize explicit environment variable
-  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (envApiUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`🔧 Using explicit API URL from environment: ${envApiUrl}`);
-    }
-    return envApiUrl;
-  }
-  
-  // For server-side rendering, default to local development
-  if (typeof window === 'undefined') {
-    return 'http://localhost:8000/api';
-  }
-  
-  // Use environment-specific configuration for client-side
-  const config = getEnvironmentConfig();
-  return config.apiUrl;
-};
-
-// Get Python API URL with environment-specific overrides and SSR safety
-const getPythonApiUrl = (): string => {
-  // Always prioritize explicit environment variable
-  const envPythonApiUrl = process.env.NEXT_PUBLIC_PYTHON_API_URL;
-  if (envPythonApiUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Using explicit Python API URL from environment: ${envPythonApiUrl}`);
-    }
-    return envPythonApiUrl;
-  }
-  
-  // For server-side rendering, default to local development
-  if (typeof window === 'undefined') {
-    return 'http://localhost:8000';
-  }
-  
-  // Use environment-specific configuration for client-side
-  const config = getEnvironmentConfig();
-  return config.pythonApiUrl;
-};
+// Use imported functions from environment-config.ts
 
 // Create a function to get API config to avoid SSR issues
 const getApiConfig = () => ({
-  BASE_URL: getBaseUrl(),
+  BASE_URL: getApiUrl(),
   PYTHON_API_URL: getPythonApiUrl(),
   ENVIRONMENT: detectEnvironment(),
   TIMEOUT: 10000,

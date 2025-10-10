@@ -1394,3 +1394,768 @@ Exception: Playwright initialization failed:
 2025-10-10 11:02:44 - logging_config - INFO -    - Response logs in separate files by date
 2025-10-10 11:02:44 - logging_config - INFO - ================================================================================
 2025-10-10 11:02:44 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 11:06:05 - logging_config - INFO - ================================================================================
+2025-10-10 11:06:05 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 11:06:05 - logging_config - INFO - ================================================================================
+2025-10-10 11:06:05 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 11:06:05 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 11:06:05 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 11:06:05 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 11:06:05 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 11:06:05 - logging_config - INFO -    - Console logging with colors
+2025-10-10 11:06:05 - logging_config - INFO -    - System log files with rotation
+2025-10-10 11:06:05 - logging_config - INFO -    - JSON structured logging
+2025-10-10 11:06:05 - logging_config - INFO -    - Error-specific logging
+2025-10-10 11:06:05 - logging_config - INFO -    - Performance logging
+2025-10-10 11:06:05 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 11:06:05 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 11:06:05 - logging_config - INFO - ================================================================================
+2025-10-10 11:06:05 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 11:06:05 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-10 11:06:05 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-10 11:06:05 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-10 11:06:05 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-10 11:06:05 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-10 11:06:05 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-10 11:06:05 - __main__ - INFO - 🗄️ Database: active
+2025-10-10 11:06:05 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-10 11:06:05 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-10 11:06:05 - __main__ - INFO - 🖥️ Display: :99
+2025-10-10 11:06:05 - __main__ - INFO - 🌐 Server IP: None
+2025-10-10 11:06:05 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-10 11:06:05 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-10 11:06:05 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-10 11:06:05 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-10 11:06:05 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-10 11:06:05 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-10 11:06:05 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-10 11:06:05 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-10 11:06:05 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-10 11:06:05 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-10 11:06:05 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-10 11:06:05 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-10 11:06:05 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-10 11:06:05 - main - INFO - ✅ Admin panel setup completed
+2025-10-10 11:06:06 - main - INFO - ✅ Base routers included successfully
+2025-10-10 11:06:06 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-10 11:06:06 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-10 11:06:06 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-10 11:06:06 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:30:23 - logging_config - INFO - ================================================================================
+2025-10-10 14:30:23 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 14:30:23 - logging_config - INFO - ================================================================================
+2025-10-10 14:30:23 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 14:30:23 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 14:30:23 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 14:30:23 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 14:30:23 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 14:30:23 - logging_config - INFO -    - Console logging with colors
+2025-10-10 14:30:23 - logging_config - INFO -    - System log files with rotation
+2025-10-10 14:30:23 - logging_config - INFO -    - JSON structured logging
+2025-10-10 14:30:23 - logging_config - INFO -    - Error-specific logging
+2025-10-10 14:30:23 - logging_config - INFO -    - Performance logging
+2025-10-10 14:30:23 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 14:30:23 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 14:30:23 - logging_config - INFO - ================================================================================
+2025-10-10 14:30:23 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:43:07 - logging_config - INFO - ================================================================================
+2025-10-10 14:43:07 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 14:43:07 - logging_config - INFO - ================================================================================
+2025-10-10 14:43:07 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 14:43:07 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 14:43:07 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 14:43:07 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 14:43:07 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 14:43:07 - logging_config - INFO -    - Console logging with colors
+2025-10-10 14:43:07 - logging_config - INFO -    - System log files with rotation
+2025-10-10 14:43:07 - logging_config - INFO -    - JSON structured logging
+2025-10-10 14:43:07 - logging_config - INFO -    - Error-specific logging
+2025-10-10 14:43:07 - logging_config - INFO -    - Performance logging
+2025-10-10 14:43:07 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 14:43:07 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 14:43:07 - logging_config - INFO - ================================================================================
+2025-10-10 14:43:07 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:43:07 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-10 14:43:07 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-10 14:43:07 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-10 14:43:07 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-10 14:43:07 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-10 14:43:07 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-10 14:43:07 - __main__ - INFO - 🗄️ Database: active
+2025-10-10 14:43:07 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-10 14:43:07 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-10 14:43:07 - __main__ - INFO - 🖥️ Display: :99
+2025-10-10 14:43:07 - __main__ - INFO - 🌐 Server IP: None
+2025-10-10 14:43:07 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-10 14:43:07 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-10 14:43:07 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-10 14:43:07 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-10 14:43:07 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-10 14:43:07 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-10 14:43:07 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-10 14:43:07 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-10 14:43:07 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-10 14:43:07 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-10 14:43:07 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-10 14:43:07 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-10 14:43:07 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-10 14:43:07 - main - INFO - ✅ Admin panel setup completed
+2025-10-10 14:43:08 - main - INFO - ✅ Base routers included successfully
+2025-10-10 14:43:08 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-10 14:43:08 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-10 14:43:08 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-10 14:43:08 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:52:02 - logging_config - INFO - ================================================================================
+2025-10-10 14:52:02 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 14:52:02 - logging_config - INFO - ================================================================================
+2025-10-10 14:52:02 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 14:52:02 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 14:52:02 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 14:52:02 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 14:52:02 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 14:52:02 - logging_config - INFO -    - Console logging with colors
+2025-10-10 14:52:02 - logging_config - INFO -    - System log files with rotation
+2025-10-10 14:52:02 - logging_config - INFO -    - JSON structured logging
+2025-10-10 14:52:02 - logging_config - INFO -    - Error-specific logging
+2025-10-10 14:52:02 - logging_config - INFO -    - Performance logging
+2025-10-10 14:52:02 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 14:52:02 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 14:52:02 - logging_config - INFO - ================================================================================
+2025-10-10 14:52:02 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:53:06 - logging_config - INFO - ================================================================================
+2025-10-10 14:53:06 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 14:53:06 - logging_config - INFO - ================================================================================
+2025-10-10 14:53:06 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 14:53:06 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 14:53:06 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 14:53:06 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 14:53:06 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 14:53:06 - logging_config - INFO -    - Console logging with colors
+2025-10-10 14:53:06 - logging_config - INFO -    - System log files with rotation
+2025-10-10 14:53:06 - logging_config - INFO -    - JSON structured logging
+2025-10-10 14:53:06 - logging_config - INFO -    - Error-specific logging
+2025-10-10 14:53:06 - logging_config - INFO -    - Performance logging
+2025-10-10 14:53:06 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 14:53:06 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 14:53:06 - logging_config - INFO - ================================================================================
+2025-10-10 14:53:06 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 14:54:28 - logging_config - INFO - ================================================================================
+2025-10-10 14:54:28 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 14:54:28 - logging_config - INFO - ================================================================================
+2025-10-10 14:54:28 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 14:54:28 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 14:54:28 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 14:54:28 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 14:54:28 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 14:54:28 - logging_config - INFO -    - Console logging with colors
+2025-10-10 14:54:28 - logging_config - INFO -    - System log files with rotation
+2025-10-10 14:54:28 - logging_config - INFO -    - JSON structured logging
+2025-10-10 14:54:28 - logging_config - INFO -    - Error-specific logging
+2025-10-10 14:54:28 - logging_config - INFO -    - Performance logging
+2025-10-10 14:54:28 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 14:54:28 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 14:54:28 - logging_config - INFO - ================================================================================
+2025-10-10 14:54:28 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:10:18 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:10:18 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:10:41 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:10:41 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:10:41 - routers.base_routes - ERROR - Error getting deploy status configurations count: (sqlite3.OperationalError) no such table: autotag_configure
+[SQL: SELECT DISTINCT autotag_configure.project_id 
+FROM autotag_configure JOIN project_complete_details ON autotag_configure.project_id = project_complete_details.project_id JOIN projects ON autotag_configure.project_id = projects.id 
+WHERE project_complete_details.is_active = 1 AND projects.is_active = 1 AND autotag_configure.auto_tag_status = ?]
+[parameters: ('completed',)]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:10:41 - routers.base_routes - ERROR - Error getting deploy status configurations count: (sqlite3.OperationalError) no such table: autotag_configure
+[SQL: SELECT DISTINCT autotag_configure.project_id 
+FROM autotag_configure JOIN project_complete_details ON autotag_configure.project_id = project_complete_details.project_id JOIN projects ON autotag_configure.project_id = projects.id 
+WHERE project_complete_details.is_active = 1 AND projects.is_active = 1 AND autotag_configure.auto_tag_status = ?]
+[parameters: ('completed',)]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:11:25 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:12:40 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:13:18 - logging_config - INFO - ================================================================================
+2025-10-10 15:13:18 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:13:18 - logging_config - INFO - ================================================================================
+2025-10-10 15:13:18 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:13:18 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:13:18 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:13:18 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:13:18 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:13:18 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:13:18 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:13:18 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:13:18 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:13:18 - logging_config - INFO -    - Performance logging
+2025-10-10 15:13:18 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:13:18 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:13:18 - logging_config - INFO - ================================================================================
+2025-10-10 15:13:18 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:17:47 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:20:03 - logging_config - INFO - ================================================================================
+2025-10-10 15:20:03 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:20:03 - logging_config - INFO - ================================================================================
+2025-10-10 15:20:03 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:20:03 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:20:03 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:20:03 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:20:03 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:20:03 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:20:03 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:20:03 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:20:03 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:20:03 - logging_config - INFO -    - Performance logging
+2025-10-10 15:20:03 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:20:03 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:20:03 - logging_config - INFO - ================================================================================
+2025-10-10 15:20:03 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:20:03 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.project_industry_id
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:22:15 - logging_config - INFO - ================================================================================
+2025-10-10 15:22:15 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:22:15 - logging_config - INFO - ================================================================================
+2025-10-10 15:22:15 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:22:15 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:22:15 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:22:15 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:22:15 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:22:15 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:22:15 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:22:15 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:22:15 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:22:15 - logging_config - INFO -    - Performance logging
+2025-10-10 15:22:15 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:22:15 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:22:15 - logging_config - INFO - ================================================================================
+2025-10-10 15:22:15 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:22:15 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.tag_management_type
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:22:15 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 15:22:15 - database - ERROR - 📋 Full stack trace:
+2025-10-10 15:22:15 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlite3.OperationalError: no such column: projects.tag_management_type
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 550, in get_projects
+    projects = db.exec(statement).all()
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+              ^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2308, in execute
+    return self._execute_internal(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2190, in _execute_internal
+    result: Result[Any] = compile_state_cls.orm_execute_statement(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\context.py", line 293, in orm_execute_statement
+    result = conn.execute(
+             ^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such column: projects.tag_management_type
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 573, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-10 15:23:27 - logging_config - INFO - ================================================================================
+2025-10-10 15:23:27 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:23:27 - logging_config - INFO - ================================================================================
+2025-10-10 15:23:27 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:23:27 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:23:27 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:23:27 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:23:27 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:23:27 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:23:27 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:23:27 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:23:27 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:23:27 - logging_config - INFO -    - Performance logging
+2025-10-10 15:23:27 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:23:27 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:23:27 - logging_config - INFO - ================================================================================
+2025-10-10 15:23:28 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:23:28 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:23:28 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 15:23:28 - database - ERROR - 📋 Full stack trace:
+2025-10-10 15:23:28 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlite3.OperationalError: no such column: projects.is_active
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 550, in get_projects
+    projects = db.exec(statement).all()
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+              ^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2308, in execute
+    return self._execute_internal(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2190, in _execute_internal
+    result: Result[Any] = compile_state_cls.orm_execute_statement(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\context.py", line 293, in orm_execute_statement
+    result = conn.execute(
+             ^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 573, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-10 15:26:24 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:26:24 - routers.base_routes - ERROR - Error getting deploy status configurations count: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT DISTINCT autotag_configure.project_id 
+FROM autotag_configure JOIN project_complete_details ON autotag_configure.project_id = project_complete_details.project_id JOIN projects ON autotag_configure.project_id = projects.id 
+WHERE project_complete_details.is_active = 1 AND projects.is_active = 1 AND autotag_configure.auto_tag_status = ?]
+[parameters: ('completed',)]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:26:42 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:27:06 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:27:06 - routers.base_routes - ERROR - Error getting deploy status configurations count: (sqlite3.OperationalError) no such column: projects.is_active
+[SQL: SELECT DISTINCT autotag_configure.project_id 
+FROM autotag_configure JOIN project_complete_details ON autotag_configure.project_id = project_complete_details.project_id JOIN projects ON autotag_configure.project_id = projects.id 
+WHERE project_complete_details.is_active = 1 AND projects.is_active = 1 AND autotag_configure.auto_tag_status = ?]
+[parameters: ('completed',)]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:27:25 - logging_config - INFO - ================================================================================
+2025-10-10 15:27:25 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:27:25 - logging_config - INFO - ================================================================================
+2025-10-10 15:27:25 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:27:25 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:27:25 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:27:25 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:27:25 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:27:25 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:27:25 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:27:25 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:27:25 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:27:25 - logging_config - INFO -    - Performance logging
+2025-10-10 15:27:25 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:27:25 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:27:25 - logging_config - INFO - ================================================================================
+2025-10-10 15:27:25 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:27:25 - routers.base_routes - ERROR - Error in get_projects: (sqlite3.OperationalError) no such column: projects.xdr_excel_json
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-10 15:27:25 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 15:27:25 - database - ERROR - 📋 Full stack trace:
+2025-10-10 15:27:25 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlite3.OperationalError: no such column: projects.xdr_excel_json
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 550, in get_projects
+    projects = db.exec(statement).all()
+               ^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+              ^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2308, in execute
+    return self._execute_internal(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\session.py", line 2190, in _execute_internal
+    result: Result[Any] = compile_state_cls.orm_execute_statement(
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\orm\context.py", line 293, in orm_execute_statement
+    result = conn.execute(
+             ^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such column: projects.xdr_excel_json
+[SQL: SELECT projects.id, projects.title, projects.owner, projects.created_date, projects.xdr_status, projects.tagxpert_status, projects.project_type, projects.project_name, projects.project_description, projects.project_industry, projects.project_platform, projects.project_domain_url, projects.project_environment, projects.project_analytics_tool, projects.project_industry_id, projects.tag_management_type, projects.is_active, projects.xdr_excel_json, projects.datalayer_json 
+FROM projects 
+WHERE projects.is_active = 1 ORDER BY projects.created_date DESC]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 573, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-10 15:27:59 - logging_config - INFO - ================================================================================
+2025-10-10 15:27:59 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:27:59 - logging_config - INFO - ================================================================================
+2025-10-10 15:27:59 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:27:59 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:27:59 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:27:59 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:27:59 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:27:59 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:27:59 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:27:59 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:27:59 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:27:59 - logging_config - INFO -    - Performance logging
+2025-10-10 15:27:59 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:27:59 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:27:59 - logging_config - INFO - ================================================================================
+2025-10-10 15:28:00 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:55:42 - logging_config - INFO - ================================================================================
+2025-10-10 15:55:42 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:55:42 - logging_config - INFO - ================================================================================
+2025-10-10 15:55:42 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:55:42 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:55:42 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:55:42 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:55:42 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:55:42 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:55:42 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:55:42 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:55:42 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:55:42 - logging_config - INFO -    - Performance logging
+2025-10-10 15:55:42 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:55:42 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:55:42 - logging_config - INFO - ================================================================================
+2025-10-10 15:55:42 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 15:57:32 - logging_config - INFO - ================================================================================
+2025-10-10 15:57:32 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 15:57:32 - logging_config - INFO - ================================================================================
+2025-10-10 15:57:32 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 15:57:32 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 15:57:32 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 15:57:32 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 15:57:32 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 15:57:32 - logging_config - INFO -    - Console logging with colors
+2025-10-10 15:57:32 - logging_config - INFO -    - System log files with rotation
+2025-10-10 15:57:32 - logging_config - INFO -    - JSON structured logging
+2025-10-10 15:57:32 - logging_config - INFO -    - Error-specific logging
+2025-10-10 15:57:32 - logging_config - INFO -    - Performance logging
+2025-10-10 15:57:32 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 15:57:32 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 15:57:32 - logging_config - INFO - ================================================================================
+2025-10-10 15:57:33 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 16:06:32 - logging_config - INFO - ================================================================================
+2025-10-10 16:06:32 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 16:06:32 - logging_config - INFO - ================================================================================
+2025-10-10 16:06:32 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 16:06:32 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 16:06:32 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 16:06:32 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 16:06:32 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 16:06:32 - logging_config - INFO -    - Console logging with colors
+2025-10-10 16:06:32 - logging_config - INFO -    - System log files with rotation
+2025-10-10 16:06:32 - logging_config - INFO -    - JSON structured logging
+2025-10-10 16:06:32 - logging_config - INFO -    - Error-specific logging
+2025-10-10 16:06:32 - logging_config - INFO -    - Performance logging
+2025-10-10 16:06:32 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 16:06:32 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 16:06:32 - logging_config - INFO - ================================================================================
+2025-10-10 16:06:32 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 16:06:32 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-10 16:06:32 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-10 16:06:32 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-10 16:06:32 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-10 16:06:32 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-10 16:06:32 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-10 16:06:32 - __main__ - INFO - 🗄️ Database: active
+2025-10-10 16:06:32 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-10 16:06:32 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-10 16:06:32 - __main__ - INFO - 🖥️ Display: :99
+2025-10-10 16:06:32 - __main__ - INFO - 🌐 Server IP: None
+2025-10-10 16:06:32 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-10 16:06:32 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-10 16:06:32 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-10 16:06:32 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-10 16:06:32 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-10 16:06:32 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-10 16:06:32 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-10 16:06:32 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-10 16:06:32 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-10 16:06:32 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-10 16:06:32 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-10 16:06:32 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-10 16:06:32 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-10 16:06:32 - main - INFO - ✅ Admin panel setup completed
+2025-10-10 16:06:33 - main - INFO - ✅ Base routers included successfully
+2025-10-10 16:06:33 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-10 16:06:33 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-10 16:06:33 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-10 16:06:33 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 16:17:04 - logging_config - INFO - ================================================================================
+2025-10-10 16:17:04 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-10 16:17:04 - logging_config - INFO - ================================================================================
+2025-10-10 16:17:04 - logging_config - INFO - 📁 Log Directory: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs
+2025-10-10 16:17:04 - logging_config - INFO - 📊 System Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-10 16:17:04 - logging_config - INFO - 📋 Response Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-10 16:17:04 - logging_config - INFO - 📅 Today's Logs: D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-10
+2025-10-10 16:17:04 - logging_config - INFO - 🔧 Log Features:
+2025-10-10 16:17:04 - logging_config - INFO -    - Console logging with colors
+2025-10-10 16:17:04 - logging_config - INFO -    - System log files with rotation
+2025-10-10 16:17:04 - logging_config - INFO -    - JSON structured logging
+2025-10-10 16:17:04 - logging_config - INFO -    - Error-specific logging
+2025-10-10 16:17:04 - logging_config - INFO -    - Performance logging
+2025-10-10 16:17:04 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-10 16:17:04 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-10 16:17:04 - logging_config - INFO - ================================================================================
+2025-10-10 16:17:04 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-10 16:17:04 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-10 16:17:04 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-10 16:17:04 - __main__ - INFO - 🐍 Python: 3.12.0
+2025-10-10 16:17:04 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-10 16:17:04 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-10 16:17:04 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-10 16:17:04 - __main__ - INFO - 🗄️ Database: active
+2025-10-10 16:17:04 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-10 16:17:04 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-10 16:17:04 - __main__ - INFO - 🖥️ Display: :99
+2025-10-10 16:17:04 - __main__ - INFO - 🌐 Server IP: None
+2025-10-10 16:17:04 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-10 16:17:04 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-10 16:17:04 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-10 16:17:04 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-10 16:17:04 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-10 16:17:04 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-10 16:17:04 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-10 16:17:04 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-10 16:17:04 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-10 16:17:04 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-10 16:17:04 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-10 16:17:04 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-10 16:17:04 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-10 16:17:04 - main - INFO - ✅ Admin panel setup completed
+2025-10-10 16:17:04 - main - INFO - ✅ Base routers included successfully
+2025-10-10 16:17:04 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-10 16:17:04 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-10 16:17:04 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-10 16:17:04 - main - INFO - ✅ Adobe AEP Integration mounted successfully
