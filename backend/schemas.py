@@ -844,3 +844,31 @@ class Audit(AuditBase):
     
     class Config:
         from_attributes = True
+
+# AuditLog Pydantic models
+class AuditLogBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    project_name: Optional[str] = Field(None, max_length=255, description="Project name")
+    tag_detected: Optional[str] = Field(None, max_length=1000, description="Tags detected during audit")
+    issues_found: Optional[str] = Field(None, max_length=1000, description="Issues found during audit")
+    score: Optional[float] = Field(None, ge=0, le=100, description="Audit score (0-100)")
+    full_analysis: Optional[Dict] = Field(None, description="Full analysis results in JSON format")
+
+class AuditLogCreate(AuditLogBase):
+    pass
+
+class AuditLogUpdate(BaseModel):
+    project_id: Optional[int] = None
+    project_name: Optional[str] = Field(None, max_length=255)
+    tag_detected: Optional[str] = Field(None, max_length=1000)
+    issues_found: Optional[str] = Field(None, max_length=1000)
+    score: Optional[float] = Field(None, ge=0, le=100)
+    full_analysis: Optional[Dict] = None
+
+class AuditLog(AuditLogBase):
+    id: int
+    created_date: datetime
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True

@@ -84,6 +84,7 @@ class ProjectDB(SQLModel, table=True):
     industry: Optional["Industry"] = Relationship(back_populates="projects")
     autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
     audits: List["AuditDB"] = Relationship(back_populates="project")
+    audit_logs: List["AuditLogDB"] = Relationship(back_populates="project")
     # autotag_configures: List["AutotagConfigureDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
@@ -683,3 +684,30 @@ class AuditDB(SQLModel, table=True):
     
     def __str__(self):
         return f"Audit {self.id} for Project {self.project_id}"
+
+# AuditLog model
+class AuditLogDB(SQLModel, table=True):
+    """AuditLog table for storing detailed audit analysis results"""
+    __tablename__ = "audit_logs"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_name: Optional[str] = Field(default=None, max_length=255)
+    tag_detected: Optional[str] = Field(default=None, max_length=1000)  # Comma-separated tags or JSON
+    issues_found: Optional[str] = Field(default=None, max_length=1000)  # Comma-separated issues or JSON
+    score: Optional[float] = Field(default=None)  # Audit score (0-100)
+    full_analysis: Optional[Dict] = Field(default=None, sa_column=Column(JSON))  # Full analysis in JSON format
+    created_date: datetime = Field(default_factory=utc_now)
+    updated_date: Optional[datetime] = Field(default=None)
+    
+    # Relationship
+    project: Optional["ProjectDB"] = Relationship(back_populates="audit_logs")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AuditLogDB(id={self.id}, project_id={self.project_id}, score={self.score})>"
+    
+    def __str__(self):
+        return f"AuditLog {self.id} for Project {self.project_id}"
