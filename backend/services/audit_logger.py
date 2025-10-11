@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""
+Audit Logger Service
+Provides structured logging for audit operations
+"""
+
+import logging
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Dict, List, Any, Optional
+from pathlib import Path
+import os
+
+class AuditLogger:
+    """Structured logger for audit operations"""
+    
+    def __init__(self, audit_session_id: str = None, project_id: int = None):
+        self.audit_session_id = audit_session_id or str(uuid.uuid4())
+        self.project_id = project_id
+        self.logs: List[Dict[str, Any]] = []
+        self.start_time = datetime.now(timezone.utc)
+        self.current_url = None
+        
+        # Setup file logging
+        self.setup_file_logging()
+    
+    def setup_file_logging(self):
+        """Setup file logging for audit operations"""
+        # Create logs directory if it doesn't exist
+        logs_dir = Path("logs")
+        logs_dir.mkdir(exist_ok=True)
+        
+        # Create audit-specific log file
+        log_file = logs_dir / f"audit_{self.audit_session_id}.log"
+        
+        # Setup logger
+        self.logger = logging.getLogger(f"audit_{self.audit_session_id}")
+        self.logger.setLevel(logging.INFO)
+        
+        # Clear existing handlers
+        self.logger.handlers.clear()
+        
+        # File handler
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setLevel(logging.INFO)
+        
+        # Console handler
+        console_handler = logging.StreamHandler()
+        console_handler.setLevel(logging.INFO)
+        
+        # Formatter
+        formatter = logging.Formatter(
+            '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+        )
+        file_handler.setFormatter(formatter)
+        console_handler.setFormatter(formatter)
+        
+        self.logger.addHandler(file_handler)
+        self.logger.addHandler(console_handler)
+    
+    def log(self, level: str, message: str, data: Dict[str, Any] = None):
+        """Log a message with structured data"""
+        log_entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "audit_session_id": self.audit_session_id,
+            "level": level.upper(),
+            "message": message,
+            "data": data or {}
+        }
+        
+        self.logs.append(log_entry)
+        
+        # Log to file
+        log_message = f"{message}"
+        if data:
+            log_message += f" | Data: {json.dumps(data)}"
+        
+        if level.upper() == "INFO":
+            self.logger.info(log_message)
+        elif level.upper() == "WARNING":
+            self.logger.warning(log_message)
+        elif level.upper() == "ERROR":
+            self.logger.error(log_message)
+        elif level.upper() == "SUCCESS":
+            self.logger.info(f"SUCCESS: {log_message}")
+        else:
+            self.logger.info(log_message)
+        
+        # Log to database for real-time access
+        self.log_to_database(level, message, data)
+    
+    def log_to_database(self, level: str, message: str, data: Dict[str, Any] = None):
+        """Log to database for real-time access"""
+        try:
+            from models import AuditSessionLogDB
+            from database import get_db
+            
+            db = next(get_db())
+            audit_log = AuditSessionLogDB(
+                audit_session_id=self.audit_session_id,
+                project_id=self.project_id,
+                level=level.upper(),
+                message=message,
+                url=self.current_url
+            )
+            db.add(audit_log)
+            db.commit()
+        except Exception as e:
+            # Don't fail the audit if database logging fails
+            logging.error(f"Database logging failed: {e}")
+    
+    def info(self, message: str, data: Dict[str, Any] = None):
+        """Log info message"""
+        self.log("INFO", message, data)
+    
+    def warning(self, message: str, data: Dict[str, Any] = None):
+        """Log warning message"""
+        self.log("WARNING", message, data)
+    
+    def error(self, message: str, data: Dict[str, Any] = None):
+        """Log error message"""
+        self.log("ERROR", message, data)
+    
+    def success(self, message: str, data: Dict[str, Any] = None):
+        """Log success message"""
+        self.log("SUCCESS", message, data)
+    
+    def start_audit(self, url: str, project_id: int):
+        """Log audit start"""
+        self.info("Starting analytics presence audit", {
+            "url": url,
+            "project_id": project_id,
+            "audit_session_id": self.audit_session_id
+        })
+    
+    def scenario_start(self, scenario_id: str, scenario_title: str):
+        """Log scenario start"""
+        self.info(f"Starting scenario: {scenario_title}", {
+            "scenario_id": scenario_id,
+            "scenario_title": scenario_title
+        })
+    
+    def scenario_complete(self, scenario_id: str, status: str, evidence: List[str] = None):
+        """Log scenario completion"""
+        self.success(f"Scenario completed: {scenario_id}", {
+            "scenario_id": scenario_id,
+            "status": status,
+            "evidence_count": len(evidence) if evidence else 0
+        })
+    
+    def audit_complete(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int):
+        """Log audit completion"""
+        duration = (datetime.now(timezone.utc) - self.start_time).total_seconds()
+        
+        self.success("Analytics presence audit completed", {
+            "health_score": health_score,
+            "total_scenarios": total_scenarios,
+            "passed_scenarios": passed,
+            "failed_scenarios": failed,
+            "warning_scenarios": warnings,
+            "duration_seconds": duration
+        })
+    
+    def get_logs(self) -> List[Dict[str, Any]]:
+        """Get all logs for this audit session"""
+        return self.logs
+    
+    def get_summary(self) -> Dict[str, Any]:
+        """Get audit summary"""
+        duration = (datetime.now(timezone.utc) - self.start_time).total_seconds()
+        
+        return {
+            "audit_session_id": self.audit_session_id,
+            "start_time": self.start_time.isoformat(),
+            "duration_seconds": duration,
+            "total_logs": len(self.logs),
+            "logs": self.logs
+        }
+
+class AuditLogManager:
+    """Manager for audit logs across multiple sessions"""
+    
+    @staticmethod
+    def get_audit_logs(audit_session_id: str) -> List[Dict[str, Any]]:
+        """Get logs for a specific audit session from database"""
+        try:
+            from models import AuditSessionLogDB
+            from database import get_db
+            from sqlmodel import select
+            
+            db = next(get_db())
+            statement = select(AuditSessionLogDB).where(
+                AuditSessionLogDB.audit_session_id == audit_session_id
+            ).order_by(AuditSessionLogDB.created_date)
+            
+            audit_logs = db.exec(statement).all()
+            
+            logs = []
+            for log in audit_logs:
+                logs.append({
+                    "timestamp": log.created_date.isoformat(),
+                    "level": log.level,
+                    "message": log.message,
+                    "url": log.url
+                })
+            
+            return logs
+            
+        except Exception as e:
+            logging.error(f"Error reading audit logs from database: {e}")
+            # Fallback to file-based logging
+            return AuditLogManager._get_audit_logs_from_file(audit_session_id)
+    
+    @staticmethod
+    def _get_audit_logs_from_file(audit_session_id: str) -> List[Dict[str, Any]]:
+        """Fallback method to get logs from file"""
+        log_file = Path("logs") / f"audit_{audit_session_id}.log"
+        
+        if not log_file.exists():
+            return []
+        
+        logs = []
+        try:
+            with open(log_file, 'r') as f:
+                for line in f:
+                    if line.strip():
+                        # Parse log line (basic parsing)
+                        parts = line.split(' - ', 3)
+                        if len(parts) >= 4:
+                            logs.append({
+                                "timestamp": parts[0],
+                                "logger": parts[1],
+                                "level": parts[2],
+                                "message": parts[3].strip()
+                            })
+        except Exception as e:
+            logging.error(f"Error reading audit logs from file: {e}")
+        
+        return logs
+    
+    @staticmethod
+    def cleanup_old_logs(days: int = 30):
+        """Clean up audit logs older than specified days"""
+        logs_dir = Path("logs")
+        if not logs_dir.exists():
+            return
+        
+        cutoff_time = datetime.now(timezone.utc).timestamp() - (days * 24 * 60 * 60)
+        
+        for log_file in logs_dir.glob("audit_*.log"):
+            if log_file.stat().st_mtime < cutoff_time:
+                try:
+                    log_file.unlink()
+                    logging.info(f"Deleted old audit log: {log_file}")
+                except Exception as e:
+                    logging.error(f"Error deleting log file {log_file}: {e}")
+    
+    @staticmethod
+    def get_recent_audits(limit: int = 10) -> List[Dict[str, Any]]:
+        """Get recent audit sessions"""
+        logs_dir = Path("logs")
+        if not logs_dir.exists():
+            return []
+        
+        audit_files = []
+        for log_file in logs_dir.glob("audit_*.log"):
+            stat = log_file.stat()
+            audit_files.append({
+                "audit_session_id": log_file.stem.replace("audit_", ""),
+                "file_path": str(log_file),
+                "created_time": datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat(),
+                "modified_time": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                "size_bytes": stat.st_size
+            })
+        
+        # Sort by modification time (newest first)
+        audit_files.sort(key=lambda x: x["modified_time"], reverse=True)
+        
+        return audit_files[:limit]

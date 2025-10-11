@@ -872,3 +872,92 @@ class AuditLog(AuditLogBase):
     
     class Config:
         from_attributes = True
+
+# Analytics Presence Audit Pydantic models
+class AnalyticsPresenceScenarioBase(BaseModel):
+    scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
+    scenario_title: str = Field(..., max_length=255, description="Human-readable scenario title")
+    status: str = Field(..., max_length=20, description="Scenario status (PASS, WARN, FAIL, INFO, UNKNOWN)")
+    evidence: Optional[List[str]] = Field(None, description="List of evidence items found")
+    details: Optional[str] = Field(None, max_length=1000, description="Detailed description of findings")
+    recommendation: Optional[str] = Field(None, max_length=1000, description="Recommendation for improvement")
+
+class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
+    audit_id: int = Field(..., description="Parent audit ID")
+
+class AnalyticsPresenceScenarioUpdate(BaseModel):
+    scenario_id: Optional[str] = Field(None, max_length=100)
+    scenario_title: Optional[str] = Field(None, max_length=255)
+    status: Optional[str] = Field(None, max_length=20)
+    evidence: Optional[List[str]] = None
+    details: Optional[str] = Field(None, max_length=1000)
+    recommendation: Optional[str] = Field(None, max_length=1000)
+
+class AnalyticsPresenceScenario(AnalyticsPresenceScenarioBase):
+    id: int
+    audit_id: int
+    created_date: datetime
+    
+    class Config:
+        from_attributes = True
+
+class AnalyticsPresenceAuditBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    audit_session_id: str = Field(..., max_length=255, description="Unique audit session identifier")
+    url: str = Field(..., max_length=500, description="URL that was audited")
+    overall_status: str = Field(..., max_length=20, description="Overall audit status (PASS, WARN, FAIL, UNKNOWN)")
+    health_score: int = Field(0, ge=0, le=100, description="Health score (0-100)")
+    total_scenarios: int = Field(0, ge=0, description="Total number of scenarios tested")
+    passed_scenarios: int = Field(0, ge=0, description="Number of scenarios that passed")
+    failed_scenarios: int = Field(0, ge=0, description="Number of scenarios that failed")
+    warning_scenarios: int = Field(0, ge=0, description="Number of scenarios with warnings")
+    evidence_summary: Optional[Dict] = Field(None, description="Summary of evidence found")
+    recommendations: Optional[List[str]] = Field(None, description="List of recommendations")
+    technical_details: Optional[Dict] = Field(None, description="Technical details and metadata")
+
+class AnalyticsPresenceAuditCreate(AnalyticsPresenceAuditBase):
+    pass
+
+class AnalyticsPresenceAuditUpdate(BaseModel):
+    project_id: Optional[int] = None
+    audit_session_id: Optional[str] = Field(None, max_length=255)
+    url: Optional[str] = Field(None, max_length=500)
+    overall_status: Optional[str] = Field(None, max_length=20)
+    health_score: Optional[int] = Field(None, ge=0, le=100)
+    total_scenarios: Optional[int] = Field(None, ge=0)
+    passed_scenarios: Optional[int] = Field(None, ge=0)
+    failed_scenarios: Optional[int] = Field(None, ge=0)
+    warning_scenarios: Optional[int] = Field(None, ge=0)
+    evidence_summary: Optional[Dict] = None
+    recommendations: Optional[List[str]] = None
+    technical_details: Optional[Dict] = None
+
+class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
+    id: int
+    created_date: datetime
+    scenario_results: Optional[List[AnalyticsPresenceScenario]] = None
+    
+    class Config:
+        from_attributes = True
+
+# Request/Response models for API endpoints
+class AnalyticsPresenceAuditRequest(BaseModel):
+    project_id: int = Field(..., description="Project ID to audit")
+    url: str = Field(..., max_length=500, description="URL to audit")
+    enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
+    max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
+    audit_depth: str = Field("0-10", description="Audit depth (0-10, 10-50, 50+, all)")
+
+class AnalyticsPresenceAuditResponse(BaseModel):
+    audit_session_id: str = Field(..., description="Unique audit session identifier")
+    status: str = Field(..., description="Audit status (started, completed, failed)")
+    message: str = Field(..., description="Status message")
+    audit_id: Optional[int] = Field(None, description="Database audit ID if completed")
+
+class AnalyticsPresenceAuditSummary(BaseModel):
+    total_audits: int = Field(..., description="Total number of audits performed")
+    successful_audits: int = Field(..., description="Number of successful audits")
+    failed_audits: int = Field(..., description="Number of failed audits")
+    average_health_score: float = Field(..., description="Average health score across all audits")
+    most_common_issues: List[str] = Field(..., description="Most common issues found")
+    recent_audits: List[AnalyticsPresenceAudit] = Field(..., description="Recent audit results")

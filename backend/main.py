@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
-    print("🖥️ Display set to: %s" % os.environ['DISPLAY'])
+    print("Display set to: %s" % os.environ['DISPLAY'])
 
 # CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
 if platform.system() == "Windows":
@@ -31,9 +31,9 @@ if platform.system() == "Windows":
     if sys.version_info >= (3, 8):
         try:
             asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            print("✅ Windows event loop policy set successfully")
+            print("Windows event loop policy set successfully")
         except AttributeError:
-            print("⚠️ Windows event loop policy not available, using default")
+            print("Windows event loop policy not available, using default")
 
 # Set environment
 if not os.getenv("ENVIRONMENT"):
@@ -50,14 +50,14 @@ try:
     from database import get_db, engine, create_db_and_tables
     database_available = True
 except ImportError as e:
-    print("💾 Database import failed: %s" % e)
+    print("Database import failed: %s" % e)
     database_available = False
 
 try:
     from routers import base_routes, mapping_routes, autotag_routes
     routers_available = True
 except ImportError as e:
-    print("🔌 Routers import failed: %s" % e)
+    print("Routers import failed: %s" % e)
     routers_available = False
 
 # Try to import adobe_aep_routes
@@ -84,10 +84,10 @@ except ImportError:
 try:
     from validation_endpoints import router as validation_router
     validation_available = True
-    print("✅ XRapper Analytics Validation module imported successfully")
+    print("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
     validation_available = False
-    print("⚠️ XRapper Analytics Validation import failed: %s" % e)
+    print("XRapper Analytics Validation import failed: %s" % e)
 
 # Server-specific configurationGuide customers across the banking funnel with AI that prompts discovery, surfaces the right options, and even supports application completion.
 SERVER_IP = os.getenv('SERVER_IP')

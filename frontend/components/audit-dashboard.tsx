@@ -1,52 +1,48 @@
 "use client"
 
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText } from "lucide-react"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search } from "lucide-react"
+import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
+import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
 
 interface AuditDashboardProps {
   onStartAudit: (projectName?: string) => void
+  projectId?: number
+  projectName?: string
+  projects?: any[]
 }
 
-const auditProjects = [
-  {
-    name: "XeraBank.com",
-    analyticsTool: "Adobe Analytics",
-    platform: "Web",
-    auditDate: "09 Oct 2025",
-    tagHealth: 95,
-    status: "Completed",
-  },
-  {
-    name: "SBI Bank",
-    analyticsTool: "Google Tag Manager",
-    platform: "Web",
-    auditDate: "09 Oct 2025",
-    tagHealth: 72,
-    status: "In Progress",
-  },
-  {
-    name: "FinCorp",
-    analyticsTool: "Adobe Analytics",
-    platform: "Web",
-    auditDate: "08 Oct 2025",
-    tagHealth: 48,
-    status: "Action Needed",
-  },
-  {
-    name: "TestSite",
-    analyticsTool: "Google Analytics 4",
-    platform: "Web",
-    auditDate: "07 Oct 2025",
-    tagHealth: 88,
-    status: "Completed",
-  },
-]
+// Removed hardcoded auditProjects - now using real data from API
 
-export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
+export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [] }: AuditDashboardProps) {
+  const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
+  const [loadingSummary, setLoadingSummary] = useState(true)
+  const [errorSummary, setErrorSummary] = useState<string | null>(null)
+
+  useEffect(() => {
+    loadSummary()
+  }, [])
+
+  const loadSummary = async () => {
+    try {
+      setLoadingSummary(true)
+      setErrorSummary(null)
+      const summaryData = await AuditApiService.getAuditSummary()
+      setSummary(summaryData)
+    } catch (err) {
+      console.error("Error loading audit summary:", err)
+      setErrorSummary("Failed to load audit summary.")
+    } finally {
+      setLoadingSummary(false)
+    }
+  }
+
   const getHealthColor = (score: number) => {
     if (score >= 80) return "text-green-600"
     if (score >= 60) return "text-yellow-600"
@@ -65,6 +61,77 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
     return "bg-red-100 text-red-700"
   }
 
+  const handleDownloadProjectReport = async (project: any) => {
+    try {
+      // Get project audits
+      const projectAudits = await AuditApiService.getProjectAudits(project.id)
+      
+      if (projectAudits.audits.length === 0) {
+        alert("No audit data available for this project")
+        return
+      }
+
+      // Get the latest audit
+      const latestAudit = projectAudits.audits[0]
+      
+      // Get scenarios for the latest audit
+      const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
+
+      // Create project report data
+      const reportData = {
+        project_info: {
+          project_id: project.id,
+          project_name: project.title || project.project_name,
+          project_url: project.project_domain_url || project.project_url,
+          created_date: project.created_date,
+          analytics_tool: project.analytics_tool,
+          platform: project.platform
+        },
+        audit_summary: {
+          total_audits: projectAudits.count,
+          latest_audit: {
+            audit_id: latestAudit.id,
+            audit_session_id: latestAudit.audit_session_id,
+            url: latestAudit.url,
+            overall_status: latestAudit.overall_status,
+            health_score: latestAudit.health_score,
+            created_date: latestAudit.created_date
+          }
+        },
+        latest_audit_details: {
+          evidence_summary: latestAudit.evidence_summary,
+          technical_details: latestAudit.technical_details,
+          recommendations: latestAudit.recommendations,
+          scenarios: scenarios.map((scenario: AnalyticsPresenceScenario) => ({
+            scenario_id: scenario.scenario_id,
+            scenario_title: scenario.scenario_title,
+            status: scenario.status,
+            evidence: scenario.evidence,
+            details: scenario.details,
+            recommendation: scenario.recommendation
+          }))
+        },
+        generated_at: new Date().toISOString(),
+        generated_by: "Quantix Analytics Audit System"
+      }
+
+      // Create and download JSON file
+      const dataStr = JSON.stringify(reportData, null, 2)
+      const dataBlob = new Blob([dataStr], { type: 'application/json' })
+      const url = URL.createObjectURL(dataBlob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `project-audit-report-${project.id}-${new Date().toISOString().split('T')[0]}.json`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error("Error downloading project report:", error)
+      alert("Failed to download project report")
+    }
+  }
+
   return (
     <div className="p-8">
       {/* Header */}
@@ -74,6 +141,9 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
           Tag your digital experience with confidence. Analyze, validate, and optimize tracking across your website.
         </p>
       </div>
+
+          {/* Main dashboard content */}
+          <div className="space-y-6">
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
@@ -85,7 +155,7 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Websites Audited</p>
-                <p className="text-2xl font-bold text-gray-900">24</p>
+                <p className="text-2xl font-bold text-gray-900">{projects.length}</p>
               </div>
             </div>
           </CardContent>
@@ -99,7 +169,9 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Tags Detected</p>
-                <p className="text-2xl font-bold text-gray-900">1,247</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {loadingSummary ? "..." : (summary?.total_audits || 0)}
+                </p>
               </div>
             </div>
           </CardContent>
@@ -113,7 +185,9 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Issues Found</p>
-                <p className="text-2xl font-bold text-gray-900">38</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {loadingSummary ? "..." : (summary?.failed_audits || 0)}
+                </p>
               </div>
             </div>
           </CardContent>
@@ -127,7 +201,9 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
               </div>
               <div>
                 <p className="text-sm text-gray-600">Audit Score</p>
-                <p className="text-2xl font-bold text-gray-900">82%</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {loadingSummary ? "..." : `${Math.round(summary?.average_health_score || 0)}%`}
+                </p>
               </div>
             </div>
           </CardContent>
@@ -142,18 +218,22 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
           </CardHeader>
           <CardContent>
             <ul className="space-y-2">
-              <li className="flex items-start gap-2">
-                <span className="text-red-500 mt-1">•</span>
-                <span className="text-sm text-gray-700">Missing tags on checkout pages</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-red-500 mt-1">•</span>
-                <span className="text-sm text-gray-700">Duplicate triggers detected</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-red-500 mt-1">•</span>
-                <span className="text-sm text-gray-700">Invalid data layer variables</span>
-              </li>
+              {loadingSummary ? (
+                <li className="flex items-start gap-2">
+                  <span className="text-gray-500 mt-1">•</span>
+                  <span className="text-sm text-gray-500">Loading...</span>
+                </li>
+              ) : summary?.most_common_issues?.slice(0, 3).map((issue: string, index: number) => (
+                <li key={index} className="flex items-start gap-2">
+                  <span className="text-red-500 mt-1">•</span>
+                  <span className="text-sm text-gray-700">{issue}</span>
+                </li>
+              )) || (
+                <li className="flex items-start gap-2">
+                  <span className="text-gray-500 mt-1">•</span>
+                  <span className="text-sm text-gray-500">No issues found</span>
+                </li>
+              )}
             </ul>
           </CardContent>
         </Card>
@@ -164,18 +244,22 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
           </CardHeader>
           <CardContent>
             <ul className="space-y-2">
-              <li className="flex items-start gap-2">
-                <span className="text-green-500 mt-1">✓</span>
-                <span className="text-sm text-gray-700">Add missing conversion tags</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-green-500 mt-1">✓</span>
-                <span className="text-sm text-gray-700">Remove duplicate event listeners</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-green-500 mt-1">✓</span>
-                <span className="text-sm text-gray-700">Update data layer schema</span>
-              </li>
+              {loadingSummary ? (
+                <li className="flex items-start gap-2">
+                  <span className="text-gray-500 mt-1">•</span>
+                  <span className="text-sm text-gray-500">Loading...</span>
+                </li>
+              ) : summary?.recent_audits?.[0]?.recommendations?.slice(0, 3).map((rec: string, index: number) => (
+                <li key={index} className="flex items-start gap-2">
+                  <span className="text-green-500 mt-1">✓</span>
+                  <span className="text-sm text-gray-700">{rec}</span>
+                </li>
+              )) || (
+                <li className="flex items-start gap-2">
+                  <span className="text-gray-500 mt-1">•</span>
+                  <span className="text-sm text-gray-500">No recommendations available</span>
+                </li>
+              )}
             </ul>
           </CardContent>
         </Card>
@@ -254,44 +338,61 @@ export function AuditDashboard({ onStartAudit }: AuditDashboardProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {auditProjects.map((project) => (
-                <TableRow key={project.name}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.auditDate}</TableCell>
-                  <TableCell>
-                    <span className={`font-semibold ${getHealthColor(project.tagHealth)}`}>
-                      {getHealthBadge(project.tagHealth)} ({project.tagHealth}%)
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge className={getStatusColor(project.status)} variant="secondary">
-                      {project.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="outline" onClick={() => onStartAudit(project.name)}>
-                        <RefreshCw className="h-4 w-4 mr-1" />
-                        Re-Audit
-                      </Button>
-                      <Button size="sm" variant="outline">
-                        <ScrollText className="h-4 w-4 mr-1" />
-                        View Log
-                      </Button>
-                      <Button size="sm" variant="outline">
-                        <FileDown className="h-4 w-4 mr-1" />
-                        Download
-                      </Button>
+              {projects.length > 0 ? (
+                projects.map((project) => (
+                  <TableRow key={project.id || project.title}>
+                    <TableCell className="font-medium">{project.title || project.project_name}</TableCell>
+                    <TableCell>{project.project_analytics_tool || 'Not specified'}</TableCell>
+                    <TableCell>{project.project_platform || 'Web'}</TableCell>
+                    <TableCell>{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+                    <TableCell>
+                      <span className={`font-semibold ${getHealthColor(project.xdr_status || 0)}`}>
+                        {getHealthBadge(project.xdr_status || 0)} ({project.xdr_status || 0}%)
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={getStatusColor(project.project_type || 'Unknown')} variant="secondary">
+                        {project.project_type || 'Unknown'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex gap-2">
+                        <Button size="sm" variant="outline" onClick={() => onStartAudit(project.title || project.project_name)}>
+                          <RefreshCw className="h-4 w-4 mr-1" />
+                          Re-Audit
+                        </Button>
+                        <Button size="sm" variant="outline">
+                          <ScrollText className="h-4 w-4 mr-1" />
+                          View Log
+                        </Button>
+                        <Button 
+                          size="sm" 
+                          variant="outline"
+                          onClick={() => handleDownloadProjectReport(project)}
+                        >
+                          <FileDown className="h-4 w-4 mr-1" />
+                          Download
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8">
+                    <div className="flex flex-col items-center gap-2">
+                      <Search className="h-8 w-8 text-gray-400" />
+                      <p className="text-gray-500">No projects found</p>
+                      <p className="text-sm text-gray-400">Projects will appear here once they are loaded</p>
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              )}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+          </div>
     </div>
   )
 }

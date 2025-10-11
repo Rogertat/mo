@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict, Any
@@ -6,20 +6,27 @@ from database import get_db
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, AuditDB, AuditLogDB
+    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
     CategoryCreate, CategoryUpdate, Platform,
     Environment, AnalyticsTool, User, UserCreate, UserLogin,
     EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest,
-    Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate
+    Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
+    AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
+    AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
+    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
 import os
 import traceback
 import logging
+from websocket_manager import websocket_manager
+from websocket_auth import get_websocket_auth_middleware
 
 logger = logging.getLogger(__name__)
 
@@ -1831,3 +1838,334 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
             "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
         } for audit_log in audit_logs]
     }
+
+# ============================================================================
+# Analytics Presence Audit Endpoints
+# ============================================================================
+
+@router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
+async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
+    """Run advanced analytics presence audit for a specific URL using 10 core audit logics"""
+    try:
+        # Initialize comprehensive audit service (now uses Advanced Analytics Audit Engine)
+        service = ComprehensiveAuditService(db)
+        
+        # Run the comprehensive audit with advanced analytics engine
+        result = await service.create_comprehensive_audit(
+            project_id=request.project_id,
+            url=request.url,
+            audit_depth=request.audit_depth
+        )
+        
+        return AnalyticsPresenceAuditResponse(
+            audit_session_id=result["audit_session_id"],
+            status=result["status"],
+            message=result["message"],
+            audit_id=result.get("audit_id")
+        )
+        
+    except Exception as e:
+        logger.error(f"Error running advanced analytics presence audit: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+@router.get("/api/analytics-presence-audit/core-logics", response_model=Dict, tags=["AnalyticsPresenceAudit"])
+def get_core_audit_logics():
+    """Get information about the 10 core analytics audit logics"""
+    return {
+        "total_logics": 10,
+        "core_logics": [
+            {
+                "id": 1,
+                "name": "Default Analytics Code Presence Detection",
+                "description": "Detects AppMeasurement.js, Adobe Launch, and Legacy DTM implementations"
+            },
+            {
+                "id": 2,
+                "name": "Implementation Type Detection",
+                "description": "Identifies server-side SDK, Launch, direct AppMeasurement, or legacy DTM"
+            },
+            {
+                "id": 3,
+                "name": "PageName Reporting Validation",
+                "description": "Validates meaningful pageName parameters in analytics calls"
+            },
+            {
+                "id": 4,
+                "name": "Environment Detection",
+                "description": "Detects multiple container environments (Dev/QA/Prod) via RSID/MID values"
+            },
+            {
+                "id": 5,
+                "name": "SPA Implementation Detection",
+                "description": "Identifies SPA frameworks and virtual pageview tracking"
+            },
+            {
+                "id": 6,
+                "name": "Server-side Implementation Detection",
+                "description": "Detects Edge Network/Web SDK implementations"
+            },
+            {
+                "id": 7,
+                "name": "Error Page Tagging",
+                "description": "Validates pageType='errorPage' on 404 pages"
+            },
+            {
+                "id": 8,
+                "name": "Multiple Report Suites",
+                "description": "Checks for multiple RSID configurations"
+            },
+            {
+                "id": 9,
+                "name": "Custom Link Events",
+                "description": "Detects s.tl() calls and pe='lnk_o' parameters"
+            },
+            {
+                "id": 10,
+                "name": "Form Analytics",
+                "description": "Comprehensive form tracking (load, start, error, drop, complete events)"
+            }
+        ],
+        "features": [
+            "Multi-source detection (page source, network requests, DOM inspection, console logs)",
+            "Confidence scoring (high/medium/low)",
+            "Comprehensive evidence collection",
+            "Smart recommendations based on findings",
+            "Real-time network monitoring",
+            "Form analytics with 5 event types",
+            "SPA detection and virtual pageview tracking"
+        ]
+    }
+
+@router.get("/api/analytics-presence-audit/summary", response_model=AnalyticsPresenceAuditSummary, tags=["AnalyticsPresenceAudit"])
+def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
+    """Get summary statistics for analytics presence audits"""
+    service = ComprehensiveAuditService(db)
+    summary = service.get_audit_summary()
+    
+    return AnalyticsPresenceAuditSummary(**summary)
+
+@router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
+def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
+    """Get analytics presence audit results by session ID"""
+    from services.analytics_presence_service import AnalyticsPresenceService
+    
+    service = AnalyticsPresenceService(db)
+    audit = service.get_audit_by_session_id(audit_session_id)
+    
+    if audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    return audit
+
+@router.get("/api/analytics-presence-audit", response_model=List[AnalyticsPresenceAudit], tags=["AnalyticsPresenceAudit"])
+def get_analytics_presence_audits(
+    project_id: Optional[int] = Query(None, description="Filter by project ID"),
+    limit: int = Query(50, ge=1, le=100, description="Number of results to return"),
+    offset: int = Query(0, ge=0, description="Number of results to skip"),
+    db: Session = Depends(get_db)
+):
+    """Get analytics presence audits with optional filtering"""
+    statement = select(AnalyticsPresenceAuditDB)
+    
+    if project_id is not None:
+        statement = statement.where(AnalyticsPresenceAuditDB.project_id == project_id)
+    
+    statement = statement.order_by(desc(AnalyticsPresenceAuditDB.created_date)).offset(offset).limit(limit)
+    audits = db.exec(statement).all()
+    
+    return audits
+
+@router.get("/api/projects/{project_id}/analytics-presence-audits", response_model=Dict, tags=["AnalyticsPresenceAudit"])
+def get_project_analytics_presence_audits(project_id: int, db: Session = Depends(get_db)):
+    """Get all analytics presence audits for a specific project"""
+    # Verify project exists
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    statement = select(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.project_id == project_id).order_by(desc(AnalyticsPresenceAuditDB.created_date))
+    audits = db.exec(statement).all()
+    
+    return {
+        "project_id": project_id,
+        "project_name": project.title,
+        "count": len(audits),
+        "audits": [{
+            "id": audit.id,
+            "audit_session_id": audit.audit_session_id,
+            "url": audit.url,
+            "overall_status": audit.overall_status,
+            "health_score": audit.health_score,
+            "total_scenarios": audit.total_scenarios,
+            "passed_scenarios": audit.passed_scenarios,
+            "failed_scenarios": audit.failed_scenarios,
+            "warning_scenarios": audit.warning_scenarios,
+            "created_date": audit.created_date.isoformat(),
+            "recommendations": audit.recommendations
+        } for audit in audits]
+    }
+
+@router.get("/api/analytics-presence-audit/{audit_id}/scenarios", response_model=List[AnalyticsPresenceScenario], tags=["AnalyticsPresenceAudit"])
+def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(get_db)):
+    """Get all scenarios for a specific analytics presence audit"""
+    # Verify audit exists
+    audit = db.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.scenario_id)
+    scenarios = db.exec(statement).all()
+    
+    return scenarios
+
+@router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
+def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):
+    """Delete an analytics presence audit and all its scenarios"""
+    from services.analytics_presence_service import AnalyticsPresenceService
+    
+    service = AnalyticsPresenceService(db)
+    success = service.delete_audit(audit_id)
+    
+    if not success:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    
+    return {"message": "Analytics presence audit deleted successfully"}
+
+@router.get("/api/analytics-presence-audit/{audit_session_id}/logs", tags=["AnalyticsPresenceAudit"])
+def get_audit_logs(audit_session_id: str):
+    """Get audit logs for a specific audit session"""
+    from services.audit_logger import AuditLogManager
+    
+    try:
+        logs = AuditLogManager.get_audit_logs(audit_session_id)
+        return {
+            "audit_session_id": audit_session_id,
+            "logs": logs,
+            "count": len(logs)
+        }
+    except Exception as e:
+        logger.error(f"Error retrieving audit logs: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve audit logs")
+
+@router.get("/api/analytics-presence-audit/{audit_session_id}/status", tags=["AnalyticsPresenceAudit"])
+def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
+    """Get real-time audit status and progress"""
+    from services.audit_logger import AuditLogManager
+    from sqlmodel import select
+    
+    try:
+        # Get audit logs for real-time status
+        logs = AuditLogManager.get_audit_logs(audit_session_id)
+        
+        # Get audit record from database
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        
+        # Calculate real-time status from logs
+        real_time_status = {
+            "audit_session_id": audit_session_id,
+            "status": "RUNNING",
+            "progress_percentage": 0,
+            "current_activity": "Initializing...",
+            "total_logs": len(logs),
+            "last_activity": None,
+            "start_time": None,
+            "estimated_completion": None
+        }
+        
+        if logs:
+            # Get the latest log entry
+            latest_log = logs[-1]
+            real_time_status["last_activity"] = latest_log.get("message", "")
+            real_time_status["start_time"] = logs[0].get("timestamp", "") if logs else None
+            
+            # Extract progress information from logs
+            for log in reversed(logs):  # Check from most recent
+                message = log.get("message", "")
+                if "progress_percentage" in str(log):
+                    # Try to extract progress from log data
+                    try:
+                        import json
+                        if "data" in log and isinstance(log["data"], dict):
+                            if "progress_percentage" in log["data"]:
+                                real_time_status["progress_percentage"] = log["data"]["progress_percentage"]
+                        elif "progress_percentage" in message:
+                            # Extract from message
+                            import re
+                            match = re.search(r'progress_percentage["\']?\s*:\s*(\d+)', message)
+                            if match:
+                                real_time_status["progress_percentage"] = int(match.group(1))
+                    except:
+                        pass
+                
+                if "current_activity" in str(log):
+                    try:
+                        if "data" in log and isinstance(log["data"], dict):
+                            if "current_activity" in log["data"]:
+                                real_time_status["current_activity"] = log["data"]["current_activity"]
+                    except:
+                        pass
+                
+                # Check for completion
+                if "completed" in message.lower() or "finished" in message.lower():
+                    real_time_status["status"] = "COMPLETED"
+                    real_time_status["progress_percentage"] = 100
+                    break
+        
+        # If audit exists in database, update status
+        if audit:
+            real_time_status["status"] = audit.overall_status
+            real_time_status["health_score"] = audit.health_score
+            real_time_status["total_scenarios"] = audit.total_scenarios
+            real_time_status["passed_scenarios"] = audit.passed_scenarios
+            real_time_status["failed_scenarios"] = audit.failed_scenarios
+            real_time_status["warning_scenarios"] = audit.warning_scenarios
+            
+            if audit.overall_status in ["PASS", "WARN", "FAIL"]:
+                real_time_status["status"] = "COMPLETED"
+                real_time_status["progress_percentage"] = 100
+                real_time_status["current_activity"] = "Audit completed"
+        
+        return real_time_status
+        
+    except Exception as e:
+        logger.error(f"Error retrieving audit status: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+
+@router.websocket("/ws/audit/{audit_session_id}")
+async def websocket_audit_endpoint(
+    websocket: WebSocket, 
+    audit_session_id: str
+):
+    """
+    WebSocket endpoint for real-time audit tracking with authentication
+    """
+    # Get database session
+    db = next(get_db())
+    
+    # Get WebSocket authentication middleware
+    auth_middleware = get_websocket_auth_middleware(db)
+    
+    try:
+        # Authenticate WebSocket connection
+        auth_details = await auth_middleware.validate_websocket_connection(
+            websocket, 
+            audit_session_id
+        )
+        
+        # Log authenticated connection
+        logger.info(
+            f"WebSocket authenticated: User {auth_details['username']} "
+            f"connected to audit session {audit_session_id}"
+        )
+        
+        # Handle WebSocket connection
+        await websocket_manager.handle_websocket(websocket, audit_session_id)
+    
+    except WebSocketDisconnect:
+        logger.info(f"WebSocket disconnected for audit session: {audit_session_id}")
+    except Exception as e:
+        logger.error(f"WebSocket error for audit session {audit_session_id}: {e}")
+        # WebSocket will be closed by authentication middleware

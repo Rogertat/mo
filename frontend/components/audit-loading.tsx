@@ -4,9 +4,11 @@ import { useState, useEffect } from "react"
 import { Card } from "@/components/ui/card"
 import { CheckCircle, Loader2 } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { AuditApiService } from "@/lib/audit-api"
 
 interface AuditLoadingProps {
   depth?: string
+  auditSessionId?: string
 }
 
 const auditSteps = [
@@ -15,7 +17,7 @@ const auditSteps = [
   { id: 3, label: "Tag Integration Checking", duration: 2000 },
 ]
 
-export function AuditLoading({ depth = "0-10" }: AuditLoadingProps) {
+export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingProps) {
   const [currentStep, setCurrentStep] = useState(0)
   const [logs, setLogs] = useState<string[]>([])
 
@@ -26,6 +28,39 @@ export function AuditLoading({ depth = "0-10" }: AuditLoadingProps) {
       `[${new Date().toLocaleTimeString()}] Connecting to website...`,
     ])
   }, [depth])
+
+  // Real-time log fetching
+  useEffect(() => {
+    if (!auditSessionId) return
+
+    const fetchLogs = async () => {
+      try {
+        const logData = await AuditApiService.getAuditLogs(auditSessionId)
+        if (logData && Array.isArray(logData.logs)) {
+          const formattedLogs = logData.logs.map(log => 
+            `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`
+          )
+          setLogs(prev => {
+            // Only add new logs to avoid duplicates
+            const existingLogs = prev.length
+            const newLogs = formattedLogs.slice(existingLogs)
+            return [...prev, ...newLogs]
+          })
+        }
+      } catch (error) {
+        console.error("Error fetching audit logs:", error)
+        // Add error log to display
+        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Error fetching logs: ${error}`])
+      }
+    }
+
+    // Initial fetch
+    fetchLogs()
+    
+    // Set up interval for real-time updates
+    const interval = setInterval(fetchLogs, 2000) // Fetch logs every 2 seconds
+    return () => clearInterval(interval)
+  }, [auditSessionId])
 
   useEffect(() => {
     if (currentStep < auditSteps.length) {

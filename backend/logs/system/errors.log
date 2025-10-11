@@ -617,3 +617,249 @@ Traceback (most recent call last):
     raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 fastapi.exceptions.HTTPException
 
+2025-10-10 20:05:24 - audit_ae935ab6-bc78-4875-9c34-c18cfd469a3b - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:05:24 - services.analytics_presence_service - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:06:04 - audit_acc16685-5e15-4397-96d5-9a2694fc3a82 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:06:04 - services.analytics_presence_service - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:07:47 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:07:47 - services.analytics_presence_service - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:29:47 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 20:29:47 - services.analytics_presence_service - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
+2025-10-10 21:39:37 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 21:39:37 - database - ERROR - 📋 Full stack trace:
+2025-10-10 21:39:37 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1877, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-10 21:39:50 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 21:39:50 - database - ERROR - 📋 Full stack trace:
+2025-10-10 21:39:50 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1877, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-10 21:40:57 - database - ERROR - ❌ Unexpected database error: 
+2025-10-10 21:40:57 - database - ERROR - 📋 Full stack trace:
+2025-10-10 21:40:58 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1877, in get_analytics_presence_audit
+    def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+fastapi.exceptions.HTTPException
+
+2025-10-11 17:13:37 - audit_95ac0ae7-1139-4ff6-a955-6994018f6001 - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:13:37 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:13:37 - audit_95ac0ae7-1139-4ff6-a955-6994018f6001 - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:13:40 - audit_95ac0ae7-1139-4ff6-a955-6994018f6001 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:14:43 - audit_1e09309c-8e53-4605-9c85-3e8444bd98ad - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:14:43 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:14:43 - audit_1e09309c-8e53-4605-9c85-3e8444bd98ad - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:14:46 - audit_1e09309c-8e53-4605-9c85-3e8444bd98ad - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:15:18 - audit_8f2673cd-8dd9-451d-8b49-5d81d60ebf6e - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:15:18 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:15:18 - audit_8f2673cd-8dd9-451d-8b49-5d81d60ebf6e - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:15:20 - audit_8f2673cd-8dd9-451d-8b49-5d81d60ebf6e - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:23:24 - audit_4acd9296-d177-4ba1-ba56-c356d19ac36c - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:23:24 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:23:24 - audit_4acd9296-d177-4ba1-ba56-c356d19ac36c - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:23:27 - audit_4acd9296-d177-4ba1-ba56-c356d19ac36c - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:23:56 - audit_cc1c00b2-e7b3-40eb-9d13-48c711900f29 - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:23:56 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:23:56 - audit_cc1c00b2-e7b3-40eb-9d13-48c711900f29 - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:23:58 - audit_cc1c00b2-e7b3-40eb-9d13-48c711900f29 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:33:06 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 142)
+2025-10-11 17:33:06 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 142)
+2025-10-11 17:33:10 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:54:42 - audit_bce8fcaf-e5be-447c-b7e1-1d6707e7c97a - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:54:42 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:54:42 - audit_bce8fcaf-e5be-447c-b7e1-1d6707e7c97a - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:54:46 - audit_bce8fcaf-e5be-447c-b7e1-1d6707e7c97a - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:56:06 - database - ERROR - ❌ Unexpected database error: 
+2025-10-11 17:56:06 - database - ERROR - 📋 Full stack trace:
+2025-10-11 17:56:06 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-11 17:56:49 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:56:49 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:56:49 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:56:51 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:57:15 - database - ERROR - ❌ Unexpected database error: 
+2025-10-11 17:57:15 - database - ERROR - 📋 Full stack trace:
+2025-10-11 17:57:15 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Roaming\Python\Python312\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-11 18:00:13 - audit_9fbe3000-22b7-4bf2-82d1-b7bb669139d7 - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 18:03:59 - audit_b5ee92c7-dead-434d-a84d-7ce34c7e18d7 - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 18:04:26 - audit_e6d7d9d4-e631-470a-aca5-12d73213a883 - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 18: Duplicate Analytics Libraries Detection - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_duplicate_analytics_libraries'
+2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 19: Multiple Server Calls Detection - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_multiple_server_calls'
+2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 20: Link Tracking (Internal/Custom/Download) - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_link_tracking'

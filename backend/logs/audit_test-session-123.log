@@ -1,0 +1,4 @@
+2025-10-11 12:13:03,297 - audit_test-session-123 - INFO - Test info message
+2025-10-11 12:13:05,568 - audit_test-session-123 - WARNING - Test warning message
+2025-10-11 12:13:05,578 - audit_test-session-123 - ERROR - Test error message
+2025-10-11 12:13:05,583 - audit_test-session-123 - INFO - SUCCESS: Test success message

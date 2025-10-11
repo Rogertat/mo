@@ -85,6 +85,8 @@ class ProjectDB(SQLModel, table=True):
     autotag_configs: List["AutotagDB"] = Relationship(back_populates="project")
     audits: List["AuditDB"] = Relationship(back_populates="project")
     audit_logs: List["AuditLogDB"] = Relationship(back_populates="project")
+    audit_session_logs: List["AuditSessionLogDB"] = Relationship(back_populates="project")
+    analytics_presence_audits: List["AnalyticsPresenceAuditDB"] = Relationship(back_populates="project")
     # autotag_configures: List["AutotagConfigureDB"] = Relationship(back_populates="project")
     
     complete_details: Optional["ProjectCompleteDetailsDB"] = Relationship(
@@ -702,6 +704,21 @@ class AuditLogDB(SQLModel, table=True):
     
     # Relationship
     project: Optional["ProjectDB"] = Relationship(back_populates="audit_logs")
+
+class AuditSessionLogDB(SQLModel, table=True):
+    """Real-time audit session logs for live monitoring"""
+    __tablename__ = "audit_session_logs"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    audit_session_id: str = Field(max_length=255, index=True)
+    project_id: Optional[int] = Field(foreign_key="projects.id", index=True)
+    level: str = Field(max_length=20)  # INFO, WARN, ERROR, SUCCESS
+    message: str = Field(max_length=1000)
+    url: Optional[str] = Field(max_length=500, default=None)
+    created_date: datetime = Field(default_factory=utc_now)
+    
+    # Relationship
+    project: Optional["ProjectDB"] = Relationship(back_populates="audit_session_logs")
     
     class Config:
         from_attributes = True
@@ -711,3 +728,62 @@ class AuditLogDB(SQLModel, table=True):
     
     def __str__(self):
         return f"AuditLog {self.id} for Project {self.project_id}"
+
+# Analytics Presence Audit Models
+class AnalyticsPresenceAuditDB(SQLModel, table=True):
+    """Analytics Presence Audit table for storing comprehensive analytics audit results"""
+    __tablename__ = "analytics_presence_audits"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    audit_session_id: str = Field(max_length=255, index=True)
+    url: str = Field(max_length=500)
+    overall_status: str = Field(max_length=20)  # PASS, WARN, FAIL, UNKNOWN
+    health_score: int = Field(default=0)  # 0-100
+    total_scenarios: int = Field(default=0)
+    passed_scenarios: int = Field(default=0)
+    failed_scenarios: int = Field(default=0)
+    warning_scenarios: int = Field(default=0)
+    evidence_summary: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    recommendations: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
+    technical_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    created_date: datetime = Field(default_factory=utc_now)
+    
+    # Relationships
+    project: Optional["ProjectDB"] = Relationship(back_populates="analytics_presence_audits")
+    scenario_results: List["AnalyticsPresenceScenarioDB"] = Relationship(back_populates="audit")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AnalyticsPresenceAuditDB(id={self.id}, project_id={self.project_id}, status={self.overall_status})>"
+    
+    def __str__(self):
+        return f"AnalyticsPresenceAudit {self.id} - {self.url}"
+
+class AnalyticsPresenceScenarioDB(SQLModel, table=True):
+    """Analytics Presence Scenario table for storing individual scenario results"""
+    __tablename__ = "analytics_presence_scenarios"
+    
+    id: Optional[int] = Field(default=None, primary_key=True)
+    audit_id: int = Field(foreign_key="analytics_presence_audits.id", index=True)
+    scenario_id: str = Field(max_length=100)  # scenario_1, scenario_2, etc.
+    scenario_title: str = Field(max_length=255)
+    status: str = Field(max_length=20)  # PASS, WARN, FAIL, INFO, UNKNOWN
+    evidence: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
+    details: Optional[str] = Field(default=None, max_length=1000)
+    recommendation: Optional[str] = Field(default=None, max_length=1000)
+    created_date: datetime = Field(default_factory=utc_now)
+    
+    # Relationships
+    audit: Optional["AnalyticsPresenceAuditDB"] = Relationship(back_populates="scenario_results")
+    
+    class Config:
+        from_attributes = True
+    
+    def __repr__(self) -> str:
+        return f"<AnalyticsPresenceScenarioDB(id={self.id}, scenario_id={self.scenario_id}, status={self.status})>"
+    
+    def __str__(self):
+        return f"Scenario {self.scenario_id} - {self.status}"

@@ -23,367 +23,529 @@ import {
   ChevronUp,
   ChevronDown,
 } from "lucide-react"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
+import { 
+  AuditApiService, 
+  AnalyticsPresenceAudit, 
+  AnalyticsPresenceScenario,
+  formatAuditDate,
+  getHealthScoreColor,
+  getHealthScoreBadge,
+  getStatusColor
+} from "@/lib/audit-api"
+import React, { useMemo, useCallback } from 'react';
+
+// Advanced type definitions with strict typing
+export interface TagPerformance {
+  tool: string;
+  status: 'Active' | 'Inactive';
+  score: number;
+  loadTime?: string;
+}
+
+export interface Issue {
+  id?: string;
+  type: 'error' | 'warning' | 'info';
+  message: string;
+  severity: 'high' | 'medium' | 'low';
+  page?: string;
+}
+
+export interface PageDetailsContent {
+  tagPerformance?: TagPerformance[];
+  issues?: Issue[];
+  recommendations?: string[];
+}
+
+export interface PageData {
+  url: string;
+  score: number;
+  tags_found: number;
+  issues: number;
+  status: string;
+  details?: PageDetailsContent;
+}
+
+// Advanced type transformer and renderer
+type RenderableContent = React.ReactNode;
+
+// Utility to safely transform complex objects to renderable content
+function transformToRenderableContent(content: any): RenderableContent {
+  if (content === null || content === undefined) return null;
+  
+  if (Array.isArray(content)) {
+    return content as React.ReactNode;
+  }
+
+  if (typeof content === 'object') {
+    try {
+      // Intelligent object to string conversion
+      return JSON.stringify(content, (_, value) => 
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.keys(value).reduce((acc, key) => {
+              acc[key] = String(value[key]);
+              return acc;
+            }, {} as any)
+          : value
+      );
+    } catch {
+      return '[Unrenderable Object]';
+    }
+  }
+  
+  return content as RenderableContent;
+}
+
+// Enhanced rendering utility with advanced type handling
+function useDetailsRenderer(
+  title: string, 
+  renderContent: () => RenderableContent
+): React.ReactNode | null {
+  const content = useMemo(() => {
+    const rawContent = renderContent();
+    return transformToRenderableContent(rawContent);
+  }, [renderContent]);
+  
+  if (!content) return null;
+
+  return (
+    <div key={title} className="mb-4">
+      <h4 className="mb-3 font-semibold text-gray-900">{title}</h4>
+      <div className="space-y-2">
+        {typeof content === 'string' ? (
+          <pre className="text-sm text-gray-600 bg-gray-50 p-2 rounded">
+            {content}
+          </pre>
+        ) : (
+          content
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Rendering hooks with advanced type safety
+const useTagPerformanceRenderer = (page: PageData) => 
+  useCallback((): RenderableContent => {
+    const tagPerformance = page.details?.tagPerformance || [];
+    if (tagPerformance.length === 0) return null;
+
+    return tagPerformance.map((tag: TagPerformance, idx: number) => (
+      <div 
+        key={idx} 
+        className="flex justify-between items-center rounded-lg border p-2"
+      >
+        <span className="text-sm font-medium">{tag.tool}</span>
+        <Badge 
+          variant={
+            tag.score >= 80 ? 'default' : 
+            tag.score >= 60 ? 'secondary' : 'destructive'
+          }
+        >
+          {tag.status} ({tag.score}%)
+        </Badge>
+      </div>
+    ));
+  }, [page.details?.tagPerformance]);
+
+const useIssuesRenderer = (page: PageData) => 
+  useCallback((): RenderableContent => {
+    const issues = page.details?.issues || [];
+    if (issues.length === 0) return null;
+
+    return issues.map((issue: Issue, idx: number) => (
+      <div 
+        key={idx} 
+        className="flex items-center justify-between rounded-lg border p-2"
+      >
+        <div className="flex items-center space-x-2">
+          <Badge 
+            variant={
+              issue.severity === 'high' ? 'destructive' : 
+              issue.severity === 'medium' ? 'default' : 'secondary'
+            }
+          >
+            {issue.severity.toUpperCase()}
+          </Badge>
+          <span className="text-sm">{issue.message}</span>
+        </div>
+      </div>
+    ));
+  }, [page.details?.issues]);
+
+const useRecommendationsRenderer = (page: PageData) => 
+  useCallback((): RenderableContent => {
+    const recommendations = page.details?.recommendations || [];
+    if (recommendations.length === 0) return null;
+
+    return recommendations.map((rec: string, idx: number) => (
+      <div 
+        key={idx} 
+        className="text-sm text-gray-600 rounded-lg border p-2"
+      >
+        {rec}
+      </div>
+    ));
+  }, [page.details?.recommendations]);
+
+interface IssueCategory {
+  name: string;
+  count: number;
+  issues: Issue[];
+}
 
 interface AuditResultsProps {
   onBack: () => void
+  auditId?: number
+  projectId?: number
 }
 
-const pageData = [
-  {
-    url: "/",
-    tagsFound: 3,
-    issues: 0,
-    score: 95,
-    status: "Excellent",
-    details: {
-      tags: ["Google Analytics", "Facebook Pixel", "Hotjar"],
-      tagPerformance: [
-        { name: "Google Analytics", status: "Active", loadTime: "0.8s" },
-        { name: "Facebook Pixel", status: "Active", loadTime: "1.2s" },
-        { name: "Hotjar", status: "Active", loadTime: "0.9s" },
-      ],
-      issues: [],
-      recommendations: ["Consider lazy loading Hotjar for better performance"],
-    },
-  },
-  {
-    url: "/products",
-    tagsFound: 4,
-    issues: 1,
-    score: 88,
-    status: "Excellent",
-    details: {
-      tags: ["Google Analytics", "Facebook Pixel", "LinkedIn Insight", "Google Tag Manager"],
-      tagPerformance: [
-        { name: "Google Analytics", status: "Active", loadTime: "0.7s" },
-        { name: "Facebook Pixel", status: "Active", loadTime: "1.1s" },
-        { name: "LinkedIn Insight", status: "Active", loadTime: "1.5s" },
-        { name: "Google Tag Manager", status: "Active", loadTime: "0.9s" },
-      ],
-      issues: [{ type: "warning", message: "LinkedIn Insight has slow load time" }],
-      recommendations: ["Optimize LinkedIn Insight tag loading"],
-    },
-  },
-  {
-    url: "/checkout",
-    tagsFound: 5,
-    issues: 2,
-    score: 72,
-    status: "Good",
-    details: {
-      tags: ["Google Analytics", "Facebook Pixel", "Google Ads", "Stripe", "Hotjar"],
-      tagPerformance: [
-        { name: "Google Analytics", status: "Duplicate", loadTime: "0.8s" },
-        { name: "Facebook Pixel", status: "Duplicate", loadTime: "1.2s" },
-        { name: "Google Ads", status: "Active", loadTime: "1.0s" },
-        { name: "Stripe", status: "Active", loadTime: "0.6s" },
-        { name: "Hotjar", status: "Active", loadTime: "0.9s" },
-      ],
-      issues: [
-        { type: "error", message: "Duplicate Google Analytics tag detected" },
-        { type: "error", message: "Duplicate Facebook Pixel tag detected" },
-      ],
-      recommendations: ["Remove duplicate tags", "Consolidate tracking implementation"],
-    },
-  },
-  {
-    url: "/about",
-    tagsFound: 2,
-    issues: 0,
-    score: 92,
-    status: "Excellent",
-    details: {
-      tags: ["Google Analytics", "Facebook Pixel"],
-      tagPerformance: [
-        { name: "Google Analytics", status: "Active", loadTime: "0.7s" },
-        { name: "Facebook Pixel", status: "Active", loadTime: "1.0s" },
-      ],
-      issues: [],
-      recommendations: ["Consider adding conversion tracking"],
-    },
-  },
-  {
-    url: "/contact",
-    tagsFound: 1,
-    issues: 3,
-    score: 35,
-    status: "Low",
-    details: {
-      tags: ["Google Analytics"],
-      tagPerformance: [{ name: "Google Analytics", status: "Active", loadTime: "0.8s" }],
-      issues: [
-        { type: "error", message: "Missing Facebook Pixel" },
-        { type: "error", message: "Missing form tracking" },
-        { type: "warning", message: "No UTM parameters configured" },
-      ],
-      recommendations: [
-        "Add Facebook Pixel for conversion tracking",
-        "Implement form submission tracking",
-        "Configure UTM parameters for campaign tracking",
-      ],
-    },
-  },
-  {
-    url: "/blog",
-    tagsFound: 3,
-    issues: 1,
-    score: 85,
-    status: "Excellent",
-    details: {
-      tags: ["Google Analytics", "Facebook Pixel", "Twitter Pixel"],
-      tagPerformance: [
-        { name: "Google Analytics", status: "Active", loadTime: "0.7s" },
-        { name: "Facebook Pixel", status: "Active", loadTime: "1.1s" },
-        { name: "Twitter Pixel", status: "Active", loadTime: "1.3s" },
-      ],
-      issues: [{ type: "warning", message: "Twitter Pixel has slow load time" }],
-      recommendations: ["Optimize Twitter Pixel loading"],
-    },
-  },
-]
+// Comprehensive Audit Data Transformation Utility
+const transformAuditData = (
+  auditData: AnalyticsPresenceAudit | null, 
+  scenarios: AnalyticsPresenceScenario[]
+): {
+  issuesData: Issue[];
+  issueCategories: IssueCategory[];
+  pageData: PageData[];
+  summaryMetrics: {
+    overallHealthScore: number;
+    totalPagesScanned: number;
+    scanningTime: string;
+    totalIssuesFound: number;
+    tagsDetected: number;
+    activeTags: number;
+    failedTags: number;
+    coverageRate: number;
+    lastAudit: string;
+    dataQuality: number;
+    tagLoadSpeed: number;
+    errorRate: number;
+    totalEventsTracked: number;
+    missingParameters: number;
+    analyticsTool: string;
+    tagManager: string;
+  };
+} => {
+  // Default empty/zero state
+  if (!auditData) {
+    return {
+      issuesData: [],
+      issueCategories: [],
+      pageData: [],
+      summaryMetrics: {
+        overallHealthScore: 0,
+        totalPagesScanned: 0,
+        scanningTime: "0s",
+        totalIssuesFound: 0,
+        tagsDetected: 0,
+        activeTags: 0,
+        failedTags: 0,
+        coverageRate: 0,
+        lastAudit: new Date().toLocaleDateString(),
+        dataQuality: 0,
+        tagLoadSpeed: 0,
+        errorRate: 0,
+        totalEventsTracked: 0,
+        missingParameters: 0,
+        analyticsTool: "Not Detected",
+        tagManager: "Not Configured"
+      }
+    };
+  }
 
-const issueCategories = [
-  { name: "Analytics Code", count: 5, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "Form Tracking", count: 3, icon: FormInput, color: "bg-purple-100 text-purple-600" },
-  { name: "Calculator Tracking", count: 2, icon: Calculator, color: "bg-green-100 text-green-600" },
-  { name: "Login Page", count: 1, icon: LogIn, color: "bg-orange-100 text-orange-600" },
-  { name: "Internal Banners/Links", count: 4, icon: Link2, color: "bg-pink-100 text-pink-600" },
-  { name: "Page Interaction", count: 6, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
-  { name: "Technical Recommendation", count: 8, icon: Wrench, color: "bg-yellow-100 text-yellow-600" },
-]
+  const evidence = auditData.evidence_summary as any || {};
 
-const issuesData = [
-  {
-    tag: "Analytics Code",
-    issue: "Missing Google Analytics on checkout page",
-    severity: "High",
-    page: "/checkout",
-    status: "Open",
-  },
-  {
-    tag: "Analytics Code",
-    issue: "Duplicate Facebook Pixel firing",
-    severity: "High",
-    page: "/products",
-    status: "Open",
-  },
-  {
-    tag: "Analytics Code",
-    issue: "GTM container not loading on mobile",
-    severity: "Critical",
-    page: "/",
-    status: "Open",
-  },
-  {
-    tag: "Analytics Code",
-    issue: "Adobe Analytics tracking ID mismatch",
-    severity: "Medium",
-    page: "/about",
-    status: "Resolved",
-  },
-  {
-    tag: "Analytics Code",
-    issue: "Missing UTM parameters on landing pages",
-    severity: "Low",
-    page: "/landing/*",
-    status: "Open",
-  },
-  {
-    tag: "Form Tracking",
-    issue: "Contact form submission not tracked",
-    severity: "High",
-    page: "/contact",
-    status: "Open",
-  },
-  {
-    tag: "Form Tracking",
-    issue: "Newsletter signup missing event tracking",
-    severity: "Medium",
-    page: "/",
-    status: "Open",
-  },
-  {
-    tag: "Form Tracking",
-    issue: "Form validation errors not logged",
-    severity: "Low",
-    page: "/contact",
-    status: "Open",
-  },
-  {
-    tag: "Calculator Tracking",
-    issue: "Loan calculator interactions not tracked",
-    severity: "Medium",
-    page: "/calculator",
-    status: "Open",
-  },
-  {
-    tag: "Calculator Tracking",
-    issue: "Result submission missing analytics event",
-    severity: "Medium",
-    page: "/calculator",
-    status: "Open",
-  },
-  {
-    tag: "Login Page",
-    issue: "Login success/failure events not tracked",
-    severity: "High",
-    page: "/login",
-    status: "Open",
-  },
-  {
-    tag: "Internal Banners/Links",
-    issue: "Hero banner clicks not tracked",
-    severity: "Medium",
-    page: "/",
-    status: "Open",
-  },
-  {
-    tag: "Internal Banners/Links",
-    issue: "Promotional banner missing click tracking",
-    severity: "Low",
-    page: "/products",
-    status: "Open",
-  },
-  {
-    tag: "Internal Banners/Links",
-    issue: "Footer links not tracked",
-    severity: "Low",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Internal Banners/Links",
-    issue: "CTA button clicks missing event data",
-    severity: "Medium",
-    page: "/",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Scroll depth not tracked",
-    severity: "Medium",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Video play/pause events missing",
-    severity: "High",
-    page: "/about",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Tab switching not tracked",
-    severity: "Low",
-    page: "/products",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Accordion expand/collapse not logged",
-    severity: "Low",
-    page: "/faq",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Image carousel interactions missing",
-    severity: "Medium",
-    page: "/",
-    status: "Open",
-  },
-  {
-    tag: "Page Interaction",
-    issue: "Search functionality not tracked",
-    severity: "High",
-    page: "/search",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Implement lazy loading for analytics scripts",
-    severity: "Medium",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Use async loading for third-party tags",
-    severity: "Medium",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Consolidate duplicate tracking codes",
-    severity: "High",
-    page: "/checkout",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Implement error boundary for tag failures",
-    severity: "Low",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Add consent management for GDPR compliance",
-    severity: "Critical",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Optimize data layer structure",
-    severity: "Medium",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Implement tag load timeout handling",
-    severity: "Low",
-    page: "/*",
-    status: "Open",
-  },
-  {
-    tag: "Technical Recommendation",
-    issue: "Add performance monitoring for tags",
-    severity: "Medium",
-    page: "/*",
-    status: "Open",
-  },
-]
+  // Transform scenarios to issues
+  const issuesData: Issue[] = scenarios.map(scenario => ({
+    id: scenario.scenario_id,
+    type: scenario.status === 'FAIL' ? 'error' : 
+           scenario.status === 'WARN' ? 'warning' : 'info',
+    message: scenario.scenario_title,
+    severity: scenario.status === 'FAIL' ? 'high' : 
+              scenario.status === 'WARN' ? 'medium' : 'low',
+    page: auditData.url
+  }));
 
-export function AuditResults({ onBack }: AuditResultsProps) {
+  // Group issues by category
+  const issueCategories: IssueCategory[] = [
+    {
+      name: "Analytics Implementation",
+      count: issuesData.length,
+      issues: issuesData
+    }
+  ];
+
+  // Create page data
+  const pageData: PageData[] = [{
+    url: auditData.url,
+    score: auditData.health_score,
+    tags_found: (evidence as any).tags_detected || 0,
+    issues: auditData.failed_scenarios + auditData.warning_scenarios,
+    status: auditData.overall_status,
+    details: {
+      tagPerformance: (evidence as any).tags_detected ? 
+        [{ 
+          tool: (evidence as any).analytics_tool || 'Unknown', 
+          status: 'Active', 
+          score: auditData.health_score,
+          loadTime: (evidence as any).tag_load_speed?.toString() 
+        }] : 
+        [],
+      issues: issuesData,
+      recommendations: auditData.recommendations || []
+    }
+  }];
+
+  // Comprehensive summary metrics
+  const summaryMetrics = {
+    overallHealthScore: auditData.health_score || 0,
+    totalPagesScanned: (evidence as any).total_pages_scanned || 0,
+    scanningTime: (evidence as any).scanning_time || "0s",
+    totalIssuesFound: (evidence as any).total_issues_found || 0,
+    tagsDetected: (evidence as any).tags_detected || 0,
+    activeTags: (evidence as any).active_tags || 0,
+    failedTags: (evidence as any).failed_tags || 0,
+    coverageRate: (evidence as any).coverage_rate || 0,
+    lastAudit: formatAuditDate(auditData.created_date),
+    dataQuality: (evidence as any).data_quality || 0,
+    tagLoadSpeed: (evidence as any).tag_load_speed || 0,
+    errorRate: (evidence as any).error_rate || 0,
+    totalEventsTracked: (evidence as any).total_events_tracked || 0,
+    missingParameters: (evidence as any).missing_parameters || 0,
+    analyticsTool: (evidence as any).analytics_tool || "Unknown",
+    tagManager: (evidence as any).tag_manager || "Unknown"
+  };
+
+  return { 
+    issuesData, 
+    issueCategories, 
+    pageData, 
+    summaryMetrics 
+  };
+};
+
+export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) {
   const [showLogDialog, setShowLogDialog] = useState(false)
   const [viewMode, setViewMode] = useState<"overall" | "pagewise">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
+  const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
+  const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Initialize state with proper types
+  const [issuesData, setIssuesData] = useState<Issue[]>([])
+  const [issueCategories, setIssueCategories] = useState<IssueCategory[]>([])
+  const [pageData, setPageData] = useState<PageData[]>([])
+
+  // Load audit data when component mounts
+  useEffect(() => {
+    if (auditId) {
+      loadAuditData()
+    } else if (projectId) {
+      loadLatestAudit()
+    }
+  }, [auditId, projectId])
+
+  const loadAuditData = async () => {
+    if (!auditId) return;
+    
+    try {
+      setLoading(true);
+      setError(null);
+      
+      // Load audit details
+      const audit = await AuditApiService.getAuditBySessionId(auditId.toString());
+      setAuditData(audit);
+      
+      // Load scenarios
+      const scenarioData = await AuditApiService.getAuditScenarios(audit.id);
+      setScenarios(scenarioData);
+
+      // Transform audit data with comprehensive metrics
+      const { 
+        issuesData, 
+        issueCategories, 
+        pageData, 
+        summaryMetrics 
+      } = transformAuditData(audit, scenarioData);
+
+      setIssuesData(issuesData);
+      setIssueCategories(issueCategories);
+      setPageData(pageData);
+
+      // Optional: Set summary metrics if needed in component state
+      // setSummaryMetrics(summaryMetrics);
+
+    } catch (err) {
+      console.error("Error loading audit data:", err);
+      setError("Failed to load audit data");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadLatestAudit = async () => {
+    if (!projectId) return;
+    
+    try {
+      setLoading(true);
+      setError(null);
+      
+      const projectAudits = await AuditApiService.getProjectAudits(projectId);
+      if (projectAudits.audits.length > 0) {
+        const latestAudit = projectAudits.audits[0];
+        setAuditData(latestAudit);
+        
+        // Load scenarios
+        const scenarioData = await AuditApiService.getAuditScenarios(latestAudit.id);
+        setScenarios(scenarioData);
+
+        // Transform audit data with comprehensive metrics
+        const { 
+          issuesData, 
+          issueCategories, 
+          pageData, 
+          summaryMetrics 
+        } = transformAuditData(latestAudit, scenarioData);
+
+        setIssuesData(issuesData);
+        setIssueCategories(issueCategories);
+        setPageData(pageData);
+      }
+    } catch (err) {
+      console.error("Error loading latest audit:", err);
+      setError("Failed to load latest audit data");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleDownloadReport = () => {
-    const reportData = {
-      timestamp: new Date().toISOString(),
-      overallScore: 87,
-      totalIssues: issueCategories.reduce((sum, cat) => sum + cat.count, 0),
-      issuesByCategory: issueCategories,
-      detailedIssues: issuesData,
+    if (!auditData) return
+    
+    // Generate comprehensive CSV report
+    const timestamp = new Date().toISOString().split("T")[0];
+    const csvData: string[] = [];
+    const evidence = auditData.evidence_summary as any || {};
+    
+    // Header Section
+    csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
+    csvData.push(`Generated: ${new Date().toLocaleString()}`);
+    csvData.push(`URL: ${auditData.url || 'N/A'}`);
+    csvData.push(`Health Score: ${auditData.health_score || 0}/100`);
+    csvData.push(`Status: ${auditData.overall_status || 'Unknown'}`);
+    csvData.push("");
+    
+    // === SUMMARY SECTION ===
+    csvData.push("=== AUDIT SUMMARY ===");
+    csvData.push("Metric,Value");
+    csvData.push(`Total Scenarios,${auditData.total_scenarios || 0}`);
+    csvData.push(`Passed Scenarios,${auditData.passed_scenarios || 0}`);
+    csvData.push(`Failed Scenarios,${auditData.failed_scenarios || 0}`);
+    csvData.push(`Warning Scenarios,${auditData.warning_scenarios || 0}`);
+    csvData.push(`Total Pages Scanned,${evidence.total_pages_scanned || 0}`);
+    csvData.push(`Scanning Time,${evidence.scanning_time || 'N/A'}`);
+    csvData.push(`Total Issues Found,${evidence.total_issues_found || 0}`);
+    csvData.push(`Tags Detected,${evidence.tags_detected || 0}`);
+    csvData.push(`Active Tags,${evidence.active_tags || 0}`);
+    csvData.push(`Failed Tags,${evidence.failed_tags || 0}`);
+    csvData.push(`Coverage Rate,${evidence.coverage_rate || 0}%`);
+    csvData.push(`Data Quality,${evidence.data_quality || 0}%`);
+    csvData.push(`Tag Load Speed,${evidence.tag_load_speed || 0}s`);
+    csvData.push(`Error Rate,${evidence.error_rate || 0}%`);
+    csvData.push("");
+    
+    // === PAGE-BASED REPORT ===
+    csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
+    csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
+    
+    const pageUrl = auditData.url || '/';
+    scenarios.forEach(scenario => {
+      const scenarioId = scenario.scenario_id || 'N/A';
+      const scenarioTitle = `"${(scenario.scenario_title || '').replace(/"/g, '""')}"`;
+      const status = scenario.status || 'UNKNOWN';
+      const details = `"${(scenario.details || '').replace(/"/g, '""')}"`;
+      const recommendation = `"${(scenario.recommendation || '').replace(/"/g, '""')}"`;
+      const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
+      
+      csvData.push(`${pageUrl},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
+    });
+    csvData.push("");
+    
+    // === ISSUES-BASED REPORT ===
+    csvData.push("=== ISSUES-BASED REPORT ===");
+    csvData.push("Issue Category,Issue Description,Severity,Status,Page URL");
+    
+    issuesData.forEach(issue => {
+      const category = `"${(issue.type || 'Other').replace(/"/g, '""')}"`;
+      const description = `"${(issue.message || '').replace(/"/g, '""')}"`;
+      const severity = issue.severity || 'Low';
+      const status = 'Open';
+      const page = issue.page || '/';
+      
+      csvData.push(`${category},${description},${severity},${status},${page}`);
+    });
+    csvData.push("");
+    
+    // === FOUND CODE / EVIDENCE DETAILS ===
+    csvData.push("=== FOUND CODE AND EVIDENCE DETAILS ===");
+    csvData.push("Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence");
+    
+    scenarios.forEach(scenario => {
+      const scenarioId = scenario.scenario_id || 'N/A';
+      const scenarioTitle = `"${(scenario.scenario_title || '').replace(/"/g, '""')}"`;
+      const status = scenario.status || 'UNKNOWN';
+      
+      if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
+        scenario.evidence.forEach((evidence) => {
+          const evidenceType = evidence.includes('http') ? 'URL' : 
+                              evidence.includes('script') ? 'Script' :
+                              evidence.includes('AppMeasurement') ? 'Analytics Code' :
+                              evidence.includes('RSID') ? 'RSID' :
+                              evidence.includes('form') ? 'Form Element' :
+                              'Other';
+          const foundCode = `"${evidence.replace(/"/g, '""')}"`;
+          
+          csvData.push(`${scenarioId},${scenarioTitle},${status},${evidenceType},${foundCode}`);
+        });
+      } else {
+        csvData.push(`${scenarioId},${scenarioTitle},${status},No Evidence,N/A`);
+      }
+    });
+    csvData.push("");
+    
+    // === RECOMMENDATIONS ===
+    csvData.push("=== RECOMMENDATIONS ===");
+    csvData.push("Priority,Recommendation");
+    if (auditData.recommendations && Array.isArray(auditData.recommendations)) {
+      auditData.recommendations.forEach((rec) => {
+        const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
+                        rec.includes('❌') ? 'HIGH' :
+                        rec.includes('🟡') ? 'MEDIUM' :
+                        rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
+                        'NORMAL';
+        const recText = `"${rec.replace(/"/g, '""')}"`;
+        csvData.push(`${priority},${recText}`);
+      });
     }
-    const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `audit-report-${new Date().toISOString().split("T")[0]}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    csvData.push("");
+    
+    // Create and download CSV
+    const csvContent = csvData.join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `quantix-audit-report-${timestamp}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   }
 
   const getScoreStatus = (score: number) => {
@@ -419,7 +581,7 @@ export function AuditResults({ onBack }: AuditResultsProps) {
     setExpandedRows(newExpanded)
   }
 
-  const overallScore = 87
+  const overallScore = auditData?.health_score || 0
   const scoreStatus = getScoreStatus(overallScore)
 
   const getArcPath = (startAngle: number, endAngle: number) => {
@@ -442,7 +604,38 @@ export function AuditResults({ onBack }: AuditResultsProps) {
   const scoreAngle = (overallScore / 100) * 180
 
   const filteredIssues =
-    selectedCategory === "All" ? issuesData : issuesData.filter((issue) => issue.tag === selectedCategory)
+    selectedCategory === "All" ? issuesData : issuesData.filter((issue) => issue.type === selectedCategory)
+
+  // Update existing methods with type annotations
+  const renderIssueCategories = () => {
+    return issueCategories.map((category: IssueCategory, index: number) => (
+      <div key={index} className="mb-4">
+        <h3 className="text-lg font-semibold">{category.name}</h3>
+        {category.issues.map((issue: Issue, idx: number) => (
+          <div key={idx} className="flex items-center space-x-2 mb-2">
+            <Badge 
+              variant={
+                issue.severity === 'high' ? 'destructive' : 
+                issue.severity === 'medium' ? 'default' : 
+                'secondary'
+              }
+            >
+              {issue.severity.toUpperCase()}
+            </Badge>
+            <span>{issue.message}</span>
+          </div>
+        ))}
+      </div>
+    ))
+  }
+
+  const renderPageDetails = (page: PageData): React.ReactNode => {
+    return page.details ? (
+      <div className="text-sm text-gray-600">
+        {JSON.stringify(page.details, null, 2)}
+      </div>
+    ) : null;
+  }
 
   return (
     <div className="p-8">
@@ -604,13 +797,13 @@ export function AuditResults({ onBack }: AuditResultsProps) {
             <h2 className="mb-4 text-xl font-bold text-gray-900">Issues by Category</h2>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {issueCategories.map((category) => {
-                const Icon = category.icon
+                const Icon = category.name === "Missing UTM Parameters" ? AlertTriangle : category.name === "Slow Tag Load Time" ? AlertTriangle : AlertTriangle; // Placeholder for icons
                 return (
                   <Card key={category.name} className="cursor-pointer transition-shadow hover:shadow-md">
                     <CardContent className="p-6">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                          <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.color}`}>
+                          <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.name === "Missing UTM Parameters" ? "bg-yellow-100" : category.name === "Slow Tag Load Time" ? "bg-yellow-100" : "bg-gray-100"}`}>
                             <Icon className="h-5 w-5" />
                           </div>
                           <div>
@@ -665,10 +858,10 @@ export function AuditResults({ onBack }: AuditResultsProps) {
                       <tr key={idx} className="hover:bg-gray-50">
                         <td className="py-3">
                           <Badge variant="outline" className="font-normal">
-                            {issue.tag}
+                            {issue.type}
                           </Badge>
                         </td>
-                        <td className="py-3 text-sm text-gray-900">{issue.issue}</td>
+                        <td className="py-3 text-sm text-gray-900">{issue.message}</td>
                         <td className="py-3">
                           <Badge className={getSeverityColor(issue.severity)}>{issue.severity}</Badge>
                         </td>
@@ -676,12 +869,12 @@ export function AuditResults({ onBack }: AuditResultsProps) {
                         <td className="py-3">
                           <Badge
                             className={
-                              issue.status === "Open"
+                              issue.type === "error"
                                 ? "bg-yellow-100 text-yellow-700 border-yellow-200"
                                 : "bg-green-100 text-green-700 border-green-200"
                             }
                           >
-                            {issue.status}
+                            {issue.type}
                           </Badge>
                         </td>
                       </tr>
@@ -757,7 +950,7 @@ export function AuditResults({ onBack }: AuditResultsProps) {
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tracking ID</span>
-                      <span className="font-mono text-sm text-gray-900">UA-123456-1</span>
+                      <span className="font-mono text-sm text-gray-900">N/A</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Data Layer</span>
@@ -951,129 +1144,30 @@ export function AuditResults({ onBack }: AuditResultsProps) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {pageData.map((page) => {
-                        const isExpanded = expandedRows.has(page.url)
-                        const status = getScoreStatus(page.score)
+                      {pageData.map((page, index) => {
+                        // Use custom hooks for rendering
+                        const tagPerformanceRenderer = useTagPerformanceRenderer(page);
+                        const issuesRenderer = useIssuesRenderer(page);
+                        const recommendationsRenderer = useRecommendationsRenderer(page);
+
                         return (
-                          <>
-                            <tr key={page.url} className="hover:bg-gray-50">
-                              <td className="py-3">
-                                <button
-                                  onClick={() => toggleRow(page.url)}
-                                  className="rounded p-1 hover:bg-gray-200"
-                                  aria-label={isExpanded ? "Collapse details" : "Expand details"}
-                                >
-                                  {isExpanded ? (
-                                    <ChevronUp className="h-4 w-4 text-gray-600" />
-                                  ) : (
-                                    <ChevronDown className="h-4 w-4 text-gray-600" />
-                                  )}
-                                </button>
-                              </td>
-                              <td className="py-3 text-sm font-medium text-gray-900">{page.url}</td>
-                              <td className="py-3 text-sm text-gray-900">{page.tagsFound}</td>
-                              <td className="py-3 text-sm text-gray-900">{page.issues}</td>
-                              <td
-                                className="py-3 text-sm font-semibold"
-                                style={{ color: status.color.replace("text-", "") }}
-                              >
-                                {page.score}
-                              </td>
-                              <td className="py-3">
-                                <Badge className={`${status.bgColor} ${status.textColor}`}>{page.status}</Badge>
-                              </td>
-                            </tr>
-                            {isExpanded && (
-                              <tr>
-                                <td colSpan={6} className="bg-gray-50 p-6">
-                                  <div className="grid gap-6 lg:grid-cols-2">
-                                    {/* Tags Detected */}
-                                    <div>
-                                      <h4 className="mb-3 font-semibold text-gray-900">Tags Detected</h4>
-                                      <div className="space-y-2">
-                                        {page.details.tagPerformance.map((tag, idx) => (
-                                          <div
-                                            key={idx}
-                                            className="flex items-center justify-between rounded-lg border border-gray-200 bg-white p-3"
-                                          >
-                                            <div className="flex items-center gap-2">
-                                              <Tag className="h-4 w-4 text-gray-500" />
-                                              <span className="text-sm font-medium text-gray-900">{tag.name}</span>
-                                            </div>
-                                            <div className="flex items-center gap-3">
-                                              <span className="text-xs text-gray-500">{tag.loadTime}</span>
-                                              <Badge
-                                                variant="outline"
-                                                className={
-                                                  tag.status === "Active"
-                                                    ? "border-green-200 bg-green-50 text-green-700"
-                                                    : "border-red-200 bg-red-50 text-red-700"
-                                                }
-                                              >
-                                                {tag.status}
-                                              </Badge>
-                                            </div>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-
-                                    {/* Issues & Recommendations */}
-                                    <div className="space-y-4">
-                                      {/* Issues */}
-                                      {page.details.issues.length > 0 && (
-                                        <div>
-                                          <h4 className="mb-3 font-semibold text-gray-900">Issues</h4>
-                                          <div className="space-y-2">
-                                            {page.details.issues.map((issue, idx) => (
-                                              <div
-                                                key={idx}
-                                                className={`flex gap-2 rounded-lg border p-3 ${
-                                                  issue.type === "error"
-                                                    ? "border-red-200 bg-red-50"
-                                                    : "border-yellow-200 bg-yellow-50"
-                                                }`}
-                                              >
-                                                {issue.type === "error" ? (
-                                                  <XCircle className="h-4 w-4 flex-shrink-0 text-red-600" />
-                                                ) : (
-                                                  <AlertTriangle className="h-4 w-4 flex-shrink-0 text-yellow-600" />
-                                                )}
-                                                <span
-                                                  className={`text-sm ${
-                                                    issue.type === "error" ? "text-red-700" : "text-yellow-700"
-                                                  }`}
-                                                >
-                                                  {issue.message}
-                                                </span>
-                                              </div>
-                                            ))}
-                                          </div>
-                                        </div>
-                                      )}
-
-                                      {/* Recommendations */}
-                                      <div>
-                                        <h4 className="mb-3 font-semibold text-gray-900">Recommendations</h4>
-                                        <div className="space-y-2">
-                                          {page.details.recommendations.map((rec, idx) => (
-                                            <div
-                                              key={idx}
-                                              className="flex gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3"
-                                            >
-                                              <CheckCircle className="h-4 w-4 flex-shrink-0 text-blue-600" />
-                                              <span className="text-sm text-blue-700">{rec}</span>
-                                            </div>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
+                          <React.Fragment key={index}>
+                            {useDetailsRenderer(
+                              "Tags Detected", 
+                              tagPerformanceRenderer
                             )}
-                          </>
-                        )
+
+                            {useDetailsRenderer(
+                              "Issues", 
+                              issuesRenderer
+                            )}
+
+                            {useDetailsRenderer(
+                              "Recommendations", 
+                              recommendationsRenderer
+                            )}
+                          </React.Fragment>
+                        );
                       })}
                     </tbody>
                   </table>
@@ -1159,4 +1253,9 @@ export function AuditResults({ onBack }: AuditResultsProps) {
       </Dialog>
     </div>
   )
+}
+
+// Debugging utility for development
+if (process.env.NODE_ENV === 'development') {
+  console.log('Advanced type-safe rendering initialized');
 }
