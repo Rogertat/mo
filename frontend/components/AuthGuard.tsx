@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
@@ -9,6 +9,7 @@ interface AuthGuardProps {
 
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const router = useRouter();
+  const pathname = usePathname();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -20,6 +21,34 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       // If no session, check localStorage (remember me)
       if (!authToken) {
         authToken = localStorage.getItem('authToken');
+      }
+      
+      // If user is on login page but already authenticated, redirect to dashboard
+      if (pathname === '/login' && authToken) {
+        // Check session expiry if available
+        if (sessionExpiry) {
+          const expiryTime = new Date(sessionExpiry);
+          const currentTime = new Date();
+          
+          if (currentTime > expiryTime) {
+            // Session expired, clear storage and allow login
+            sessionStorage.clear();
+            localStorage.removeItem('authToken');
+            setIsAuthenticated(true);
+            return;
+          }
+        }
+        
+        // User is authenticated, redirect away from login
+        router.replace('/');
+        setIsAuthenticated(true);
+        return;
+      }
+      
+      // Allow login page to render without authentication
+      if (pathname === '/login') {
+        setIsAuthenticated(true);
+        return;
       }
       
       if (!authToken) {
@@ -49,7 +78,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     };
 
     checkAuth();
-  }, [router]);
+  }, [router, pathname]);
 
   // Show loading or nothing while checking authentication
   if (isAuthenticated === null) {

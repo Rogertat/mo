@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import { TipsProvider } from "@/context/tips-context"
+import { usePreventBackNavigation } from "@/hooks/usePreventBackNavigation"
 
 interface LayoutWrapperProps {
   readonly children: React.ReactNode
@@ -12,6 +13,9 @@ interface LayoutWrapperProps {
 export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const pathname = usePathname()
   const isLoginPage = pathname === "/login"
+
+  // Prevent back navigation to login page for authenticated users
+  usePreventBackNavigation('/')
 
   if (isLoginPage) {
     return <>{children}</>
