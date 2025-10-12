@@ -535,17 +535,30 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     }
     csvData.push("");
     
-    // Create and download CSV
+    // Create and download CSV with proper headers and encoding
     const csvContent = csvData.join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const BOM = "\uFEFF"; // UTF-8 BOM for Excel compatibility
+    const blob = new Blob([BOM + csvContent], { 
+      type: "text/csv;charset=utf-8;",
+      endings: "native"
+    });
+    
+    // Create download link with proper attributes
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `quantix-audit-report-${timestamp}.csv`;
+    a.style.display = "none";
+    a.setAttribute("type", "text/csv");
+    
+    // Force download
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    
+    // Show success message
+    console.log("CSV report downloaded successfully");
   }
 
   const getScoreStatus = (score: number) => {
@@ -727,31 +740,31 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                <span className="text-lg font-bold text-gray-900">47</span>
+                <span className="text-lg font-bold text-gray-900">{summaryMetrics.totalPagesScanned}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Scanning Time</span>
-                <span className="text-lg font-bold text-gray-900">2m 15s</span>
+                <span className="text-lg font-bold text-gray-900">{summaryMetrics.scanningTime}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Total Issues Found</span>
-                <span className="text-lg font-bold text-red-600">29</span>
+                <span className="text-lg font-bold text-red-600">{summaryMetrics.totalIssuesFound}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Tags Detected</span>
-                <span className="text-lg font-bold text-gray-900">18</span>
+                <span className="text-lg font-bold text-gray-900">{summaryMetrics.tagsDetected}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Active Tags</span>
-                <span className="text-lg font-bold text-green-600">16</span>
+                <span className="text-lg font-bold text-green-600">{summaryMetrics.activeTags}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Failed Tags</span>
-                <span className="text-lg font-bold text-red-600">2</span>
+                <span className="text-lg font-bold text-red-600">{summaryMetrics.failedTags}</span>
               </div>
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Coverage Rate</span>
-                <span className="text-lg font-bold text-green-600">93.6%</span>
+                <span className="text-lg font-bold text-green-600">{summaryMetrics.coverageRate}%</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Last Audit</span>
@@ -1246,7 +1259,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
             </div>
             <div className="rounded bg-gray-50 p-3">
               <span className="text-gray-500">[13:45:40]</span> <span className="text-blue-600">INFO</span> Overall
-              Score: 87/100
+              Score: {auditData?.health_score || 0}/100
             </div>
           </div>
         </DialogContent>

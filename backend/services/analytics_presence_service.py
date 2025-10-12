@@ -107,7 +107,10 @@ class AnalyticsPresenceService:
                     "audit_summary": summary,
                     "scenario_details": scenario_details,
                     "recommendations": engine_result.get("recommendations", []),
-                    "technical_details": engine_result.get("technical_details", {})
+                    "technical_details": engine_result.get("technical_details", {}),
+                    "all_issues": engine_result.get("all_issues", []),  # Include all_issues from comprehensive validator
+                    "category_validation": engine_result.get("category_validation", {}),  # Include category validation results
+                    "validation_summary": engine_result.get("validation_summary", {})  # Include validation summary
                 }
 
                 # Save results to database
@@ -163,6 +166,23 @@ class AnalyticsPresenceService:
         scenarios = report.get("scenario_details", {})
         recommendations = report.get("recommendations", [])
         technical_details = report.get("technical_details", {})
+        all_issues = report.get("all_issues", [])
+        category_validation = report.get("category_validation", {})
+        validation_summary = report.get("validation_summary", {})
+        
+        # Merge all_issues into evidence_summary for frontend access
+        evidence_summary_with_issues = {
+            **summary,
+            "all_issues": all_issues,
+            "category_validation": category_validation,
+            "validation_summary": validation_summary
+        }
+        
+        # Also add all_issues to technical_details as a backup
+        technical_details_with_issues = {
+            **technical_details,
+            "all_issues": all_issues
+        }
         
         try:
             # Create main audit record
@@ -176,9 +196,9 @@ class AnalyticsPresenceService:
                 passed_scenarios=summary.get("passed_scenarios", 0),
                 failed_scenarios=summary.get("failed_scenarios", 0),
                 warning_scenarios=summary.get("warning_scenarios", 0),
-                evidence_summary=summary,
+                evidence_summary=evidence_summary_with_issues,
                 recommendations=recommendations,
-                technical_details=technical_details
+                technical_details=technical_details_with_issues
             )
             
             self.db.add(audit)

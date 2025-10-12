@@ -105,6 +105,31 @@ class ComprehensiveAuditService:
                     
                     audit_data = self._get_comprehensive_audit_data(url, audit_logger)
             
+            # Extract all_issues and validation data from audit_data
+            all_issues = audit_data.get("all_issues", [])
+            category_validation = audit_data.get("category_validation", {})
+            validation_summary = audit_data.get("validation_summary", {})
+            
+            # Log for debugging
+            logger.info(f"Audit data contains {len(all_issues)} issues from comprehensive validator")
+            audit_logger.info(f"Extracted {len(all_issues)} issues from audit_data")
+            
+            # Merge all_issues into evidence_summary for frontend access
+            evidence_summary = audit_data.get("evidence_summary", {})
+            if all_issues:
+                evidence_summary["all_issues"] = all_issues
+                evidence_summary["category_validation"] = category_validation
+                evidence_summary["validation_summary"] = validation_summary
+                logger.info(f"Added {len(all_issues)} issues to evidence_summary")
+            else:
+                logger.warning("No all_issues found in audit_data - this may indicate a problem")
+            
+            # Also add all_issues to technical_details as a backup
+            technical_details = audit_data.get("technical_details", {})
+            if all_issues:
+                technical_details["all_issues"] = all_issues
+                logger.info(f"Added {len(all_issues)} issues to technical_details")
+            
             # Create audit record
             audit = AnalyticsPresenceAuditDB(
                 project_id=project_id,
@@ -116,16 +141,25 @@ class ComprehensiveAuditService:
                 passed_scenarios=audit_data["passed_scenarios"],
                 failed_scenarios=audit_data["failed_scenarios"],
                 warning_scenarios=audit_data["warning_scenarios"],
-                evidence_summary=audit_data["evidence_summary"],
-                recommendations=audit_data["recommendations"],
-                technical_details=audit_data["technical_details"]
+                evidence_summary=evidence_summary,
+                recommendations=audit_data.get("recommendations", []),
+                technical_details=technical_details
             )
             
             self.db.add(audit)
             self.db.flush()  # Get the audit ID
             
             # Create scenario results
-            for scenario_data in audit_data["scenario_results"]:
+            logger.info(f"Audit data keys: {list(audit_data.keys())}")
+            logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+            logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
+            
+            scenario_results = audit_data.get("scenario_results", [])
+            if not scenario_results:
+                logger.warning("No scenario results found in audit_data!")
+                logger.info(f"Available keys: {list(audit_data.keys())}")
+            
+            for scenario_data in scenario_results:
                 scenario = AnalyticsPresenceScenarioDB(
                     audit_id=audit.id,
                     scenario_id=scenario_data["scenario_id"],

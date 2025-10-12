@@ -1,0 +1,8 @@
+2025-10-12 15:48:59,773 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - Starting analytics presence audit | Data: {"url": "www.citibank.ae", "project_id": 588, "audit_session_id": "fc1148ed-621e-48a5-8d76-0fb80f38bc8b"}
+2025-10-12 15:48:59,807 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 15:48:59,816 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - Falling back to legacy real audit engine
+2025-10-12 15:48:59,824 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - Starting comprehensive audit for URL: www.citibank.ae
+2025-10-12 15:49:04,174 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - Navigating to www.citibank.ae
+2025-10-12 15:49:04,295 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 15:49:04,302 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - Legacy real audit engine completed successfully
+2025-10-12 15:49:04,319 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 86, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 4.562713}

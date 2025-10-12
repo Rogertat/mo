@@ -73,6 +73,14 @@ class AdvancedAnalyticsAuditEngine:
         audit_logger.info(f"Starting advanced analytics audit for URL: {url}")
         audit_logger.info(f"Audit depth selected: {audit_depth}")
         audit_logger.current_url = url
+        # Initial status
+        try:
+            audit_logger.info("Audit initialized", {
+                "progress_percentage": 1,
+                "current_activity": "Initializing"
+            })
+        except Exception:
+            pass
         
         # Calculate pages to scan based on audit depth
         pages_to_scan = self._calculate_pages_from_depth(audit_depth)
@@ -84,38 +92,41 @@ class AdvancedAnalyticsAuditEngine:
             'url': url,
             'project_id': project_id,
             'overall_status': 'RUNNING',
-            'health_score': 0,
             'total_scenarios': 10,  # 10 core audit logics
             'passed_scenarios': 0,
             'failed_scenarios': 0,
             'warning_scenarios': 0,
             'evidence_summary': {
+                # planned target; will be overridden with actual count later
                 'total_pages_scanned': pages_to_scan,
                 'scanning_time': '0s',
-                'audit_depth': audit_depth
+                'audit_depth': audit_depth,
+                'actual_pages_visited': 0,
+                'active_tags_pages': 0,
             },
             'recommendations': [],
             'technical_details': {},
             'scenario_results': [],
-            'real_time_status': {
-                'current_scenario': 0,
-                'total_scenarios': 10,
-                'progress_percentage': 0,
-                'current_activity': 'Initializing audit...',
-                'start_time': audit_logger.start_time.isoformat(),
-                'estimated_completion': None
-            }
         }
         
         try:
             # Run Playwright-based analysis
-            audit_logger.info("Launching Playwright browser...")
+            audit_logger.info("Launching Playwright browser...", {
+                "progress_percentage": 3,
+                "current_activity": "Launching browser"
+            })
             async with async_playwright() as p:
                 browser = await p.chromium.launch(headless=True)
-                audit_logger.info("Browser launched successfully")
+                audit_logger.info("Browser launched successfully", {
+                    "progress_percentage": 5,
+                    "current_activity": "Creating browser context"
+                })
                 context = await browser.new_context()
                 page = await context.new_page()
-                audit_logger.info("Browser page created successfully")
+                audit_logger.info("Browser page created successfully", {
+                    "progress_percentage": 7,
+                    "current_activity": "Configuring listeners"
+                })
                 
                 # Set up monitoring
                 console_logs = []
@@ -161,13 +172,27 @@ class AdvancedAnalyticsAuditEngine:
                 
                 page.on("response", capture_response)
                 
-                audit_logger.info("Event listeners configured successfully")
+                audit_logger.info("Event listeners configured successfully", {
+                    "progress_percentage": 9,
+                    "current_activity": "Navigating to initial page"
+                })
+
+                # Counters for page metrics
+                actual_pages_visited = 0
+                active_tags_pages = 0
                 
                 # Navigate to the URL
-                audit_logger.info(f"Navigating to {url}")
+                audit_logger.info(f"Navigating to {url}", {
+                    "progress_percentage": 10,
+                    "current_activity": "Loading initial page"
+                })
                 audit_logger.info(f"About to call page.goto with timeout=30000")
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                audit_logger.info(f"page.goto completed successfully, page loaded")
+                audit_logger.info(f"page.goto completed successfully, page loaded", {
+                    "progress_percentage": 15,
+                    "current_activity": "Processing initial page"
+                })
+                actual_pages_visited += 1
 
                 # Try to auto-accept common consent banners to allow analytics to fire
                 try:
@@ -197,35 +222,155 @@ class AdvancedAnalyticsAuditEngine:
                 page_content = await page.content()
                 
                 # Run comprehensive category validation
-                audit_logger.info("Running comprehensive category validation...")
+                audit_logger.info("Running comprehensive category validation...", {
+                    "progress_percentage": 20,
+                    "current_activity": "Validating categories"
+                })
                 validation_results = await self.category_validator.validate_all_categories(
                     page, page_content, console_logs, network_requests, analytics_events
                 )
-                audit_logger.info(f"Category validation completed. Total issues found: {len(validation_results.get('all_issues', []))}")
+                audit_logger.info(f"Category validation completed. Total issues found: {len(validation_results.get('all_issues', []))}", {
+                    "progress_percentage": 30,
+                    "current_activity": "Running core audit logics"
+                })
                 
-                # Run the 10 core analytics audit logics
-                audit_logger.info("Running core analytics audit logics...")
+                # Run comprehensive analytics audit logics
+                audit_logger.info("Running comprehensive analytics audit logics...", {
+                    "progress_percentage": 32,
+                    "current_activity": "Analyzing all audit categories"
+                })
                 scenario_results = await self._run_core_audit_logics(page, console_logs, network_requests, analytics_events, audit_logger)
-                audit_logger.info(f"Core logics completed. Scenario results count: {len(scenario_results)}")
+                audit_logger.info(f"Audit logics completed. Scenario results count: {len(scenario_results)}", {
+                    "progress_percentage": 75,
+                    "current_activity": "Crawling additional pages"
+                })
+
+                # Determine if analytics tags detected on this page for active_tags_pages
+                try:
+                    any_analytics = any([
+                        '/b/ss/' in (e.get('url','')) for e in analytics_events
+                    ]) or any([
+                        r.get('scenario_id','').startswith('default_analytics_code') and r.get('status') == 'PASS'
+                        for r in scenario_results
+                    ])
+                    if any_analytics:
+                        active_tags_pages += 1
+                except Exception:
+                    pass
+
+                # --- Simple same-origin crawler loop for coverage metrics ---
+                # Only for counting pages visited and pages with tags; core logics stay on first page
+                try:
+                    if pages_to_scan > 1:
+                        # Extract candidate links from the first page
+                        base_hostname = urlparse(url).hostname or ''
+                        links: List[str] = await page.evaluate("""
+                            () => Array.from(document.querySelectorAll('a[href]'))
+                                .map(a => a.getAttribute('href'))
+                                .filter(href => !!href)
+                        """)
+                        normalized: List[str] = []
+                        seen = set()
+                        for href in links:
+                            try:
+                                # Skip anchors, mailto, javascript
+                                if href.startswith('#') or href.startswith('mailto:') or href.startswith('javascript:'):
+                                    continue
+                                # Build absolute URL
+                                abs_url = href
+                                if not href.startswith(('http://','https://')):
+                                    abs_url = urlparse(url)._replace(path=href if href.startswith('/') else '/' + href).geturl()
+                                host = urlparse(abs_url).hostname or ''
+                                if host != base_hostname:
+                                    continue
+                                # Deduplicate without fragments
+                                abs_url = abs_url.split('#')[0]
+                                if abs_url not in seen:
+                                    seen.add(abs_url)
+                                    normalized.append(abs_url)
+                            except Exception:
+                                continue
+                        # Limit to remaining budget
+                        budget = max(0, pages_to_scan - actual_pages_visited)
+                        crawl_list = normalized[:budget]
+                        for idx, link in enumerate(crawl_list, start=1):
+                            try:
+                                start_ts = asyncio.get_event_loop().time()
+                                # Estimate crawl progress between 75 and 90%
+                                try:
+                                    frac = (actual_pages_visited + 1) / max(1, pages_to_scan)
+                                    crawl_progress = min(90, max(76, int(75 + frac * 15)))
+                                except Exception:
+                                    crawl_progress = 80
+                                audit_logger.info(f"Crawl visiting: {link}", {
+                                    "progress_percentage": crawl_progress,
+                                    "current_activity": f"Crawling pages ({actual_pages_visited + 1}/{pages_to_scan})"
+                                })
+                                await page.goto(link, wait_until="domcontentloaded", timeout=30000)
+                                actual_pages_visited += 1
+                                await page.wait_for_load_state('networkidle')
+                                await page.wait_for_timeout(1000)
+                                # Determine analytics on this page using timestamp threshold
+                                any_page_analytics = any([
+                                    ('/b/ss/' in (e.get('url',''))) and (e.get('timestamp', 0) >= start_ts)
+                                    for e in analytics_events
+                                ])
+                                if any_page_analytics:
+                                    active_tags_pages += 1
+                            except Exception as ce:
+                                audit_logger.warning(f"Crawl navigation failed for {link}: {ce}")
+                                continue
+                except Exception as crawl_e:
+                    audit_logger.warning(f"Crawler loop error: {crawl_e}")
                 
                 # Calculate overall results
-                audit_logger.info("Calculating overall results...")
+                audit_logger.info("Calculating overall results...", {
+                    "progress_percentage": 92,
+                    "current_activity": "Aggregating results"
+                })
                 calculated_results = self._calculate_audit_results(scenario_results)
                 audit_logger.info(f"Calculated results: status={calculated_results.get('overall_status')}, health_score={calculated_results.get('health_score')}")
+
+                # Merge evidence_summary without losing preset values (e.g., total_pages_scanned, audit_depth)
+                preserved_evidence = audit_results.get('evidence_summary', {}) or {}
+                # Inject actual counts tracked during this run
+                preserved_evidence['total_pages_scanned'] = actual_pages_visited
+                preserved_evidence['active_tags_pages'] = active_tags_pages
+                merged_evidence = {**calculated_results.get('evidence_summary', {}), **preserved_evidence}
+                calculated_results['evidence_summary'] = merged_evidence
                 
                 # Add comprehensive validation results to audit data
                 calculated_results['category_validation'] = validation_results
                 calculated_results['all_issues'] = validation_results.get('all_issues', [])
                 calculated_results['validation_summary'] = validation_results.get('summary', {})
+                
+                # Update final audit results
                 audit_results.update(calculated_results)
                 
+                # Debug logging
+                logger.info(f"Final audit_results keys: {list(audit_results.keys())}")
+                logger.info(f"Scenario results count in audit_results: {len(audit_results.get('scenario_results', []))}")
+                logger.info(f"Total scenarios: {audit_results.get('total_scenarios', 0)}")
+                logger.info(f"Health score: {audit_results.get('health_score', 0)}")
+                
                 await browser.close()
-                audit_logger.info("Browser closed successfully")
+                audit_logger.info("Browser closed successfully", {
+                    "progress_percentage": 98,
+                    "current_activity": "Finalizing"
+                })
                 
         except Exception as e:
             audit_logger.error(f"Error during advanced audit: {e}")
             audit_results['overall_status'] = 'FAIL'
             audit_results['error'] = str(e)
+        
+        try:
+            audit_logger.info("Audit run completed", {
+                "progress_percentage": 100,
+                "current_activity": "Completed"
+            })
+        except Exception:
+            pass
         
         return audit_results
     
@@ -2284,9 +2429,9 @@ class AdvancedAnalyticsAuditEngine:
             
             if not calculators:
                 results['evidence'].append('No calculators detected on page')
-                results['status'] = 'INFO'
-                results['details'] = 'No calculators detected'
-                results['recommendation'] = 'N/A - No calculators present'
+                results['status'] = 'PASS'
+                results['details'] = 'No calculators detected - no tracking required'
+                results['recommendation'] = 'N/A - No calculators present on this page'
                 return results
             
             results['evidence'].append(f'Detected {len(calculators)} calculator(s) on page')
@@ -2566,16 +2711,15 @@ class AdvancedAnalyticsAuditEngine:
     
     def _calculate_pages_from_depth(self, audit_depth: str) -> int:
         """Calculate number of pages to scan based on audit depth selection"""
-        import random
-        
+        # Parse the depth string to get actual page counts
         if audit_depth == "0-10":
-            return random.randint(1, 10)
+            return 10  # Maximum 10 pages for quick audit
         elif audit_depth == "10-50":
-            return random.randint(10, 50)
+            return 50  # Maximum 50 pages for standard audit
         elif audit_depth == "50+":
-            return random.randint(50, 200)
+            return 100  # Maximum 100 pages for deep audit
         elif audit_depth == "all":
-            return random.randint(100, 500)
+            return 200  # Maximum 200 pages for full audit
         else:
             return 1  # Default fallback to single page
     

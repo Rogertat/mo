@@ -11,21 +11,14 @@ interface AuditLoadingProps {
   auditSessionId?: string
 }
 
-const auditSteps = [
-  { id: 1, label: "Log Data", duration: 2000 },
-  { id: 2, label: "Analytics", duration: 2000 },
-  { id: 3, label: "Tag Integration Checking", duration: 2000 },
-]
-
 export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingProps) {
-  const [currentStep, setCurrentStep] = useState(0)
   const [logs, setLogs] = useState<string[]>([])
+  const [progress, setProgress] = useState<number>(0)
+  const [activity, setActivity] = useState<string>("Initializing...")
 
   useEffect(() => {
     setLogs([
-      `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth} pages`,
-      `[${new Date().toLocaleTimeString()}] Initializing audit engine...`,
-      `[${new Date().toLocaleTimeString()}] Connecting to website...`,
+      `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth} pages`
     ])
   }, [depth])
 
@@ -40,12 +33,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           const formattedLogs = logData.logs.map(log => 
             `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`
           )
-          setLogs(prev => {
-            // Only add new logs to avoid duplicates
-            const existingLogs = prev.length
-            const newLogs = formattedLogs.slice(existingLogs)
-            return [...prev, ...newLogs]
-          })
+          setLogs(formattedLogs)
         }
       } catch (error) {
         console.error("Error fetching audit logs:", error)
@@ -62,54 +50,24 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     return () => clearInterval(interval)
   }, [auditSessionId])
 
+  // Poll status for progress and activity
   useEffect(() => {
-    if (currentStep < auditSteps.length) {
-      const step = auditSteps[currentStep]
-
-      const stepLogs: Record<number, string[]> = {
-        0: [
-          `[${new Date().toLocaleTimeString()}] Scanning log data...`,
-          `[${new Date().toLocaleTimeString()}] Found 247 log entries`,
-          `[${new Date().toLocaleTimeString()}] Analyzing error patterns...`,
-          `[${new Date().toLocaleTimeString()}] Log data analysis complete`,
-        ],
-        1: [
-          `[${new Date().toLocaleTimeString()}] Checking analytics configuration...`,
-          `[${new Date().toLocaleTimeString()}] Detected Adobe Analytics`,
-          `[${new Date().toLocaleTimeString()}] Validating tracking codes...`,
-          `[${new Date().toLocaleTimeString()}] Analyzing data layer structure...`,
-          `[${new Date().toLocaleTimeString()}] Analytics check complete`,
-        ],
-        2: [
-          `[${new Date().toLocaleTimeString()}] Scanning for tags...`,
-          `[${new Date().toLocaleTimeString()}] Found 42 active tags`,
-          `[${new Date().toLocaleTimeString()}] Checking tag firing rules...`,
-          `[${new Date().toLocaleTimeString()}] Validating tag integrations...`,
-          `[${new Date().toLocaleTimeString()}] Tag integration check complete`,
-        ],
+    if (!auditSessionId) return
+    let active = true
+    const poll = async () => {
+      try {
+        const status = await AuditApiService.getAuditStatus(auditSessionId)
+        if (!active) return
+        if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
+        if (status.current_activity) setActivity(status.current_activity)
+      } catch (e) {
+        // ignore
       }
-
-      let logIndex = 0
-      const logInterval = setInterval(() => {
-        if (logIndex < stepLogs[currentStep].length) {
-          setLogs((prev) => [...prev, stepLogs[currentStep][logIndex]])
-          logIndex++
-        }
-      }, step.duration / stepLogs[currentStep].length)
-
-      const timer = setTimeout(() => {
-        clearInterval(logInterval)
-        setCurrentStep(currentStep + 1)
-      }, step.duration)
-
-      return () => {
-        clearTimeout(timer)
-        clearInterval(logInterval)
-      }
-    } else {
-      setLogs((prev) => [...prev, `[${new Date().toLocaleTimeString()}] Audit completed successfully!`])
     }
-  }, [currentStep])
+    const interval = setInterval(poll, 1500)
+    poll()
+    return () => { active = false; clearInterval(interval) }
+  }, [auditSessionId])
 
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
@@ -120,42 +78,15 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           <p className="text-sm text-gray-500 mt-1">Audit Depth: {depth} pages</p>
         </div>
 
-        <div className="space-y-6 mb-6">
-          {auditSteps.map((step, index) => {
-            const isCompleted = index < currentStep
-            const isActive = index === currentStep
-            const isPending = index > currentStep
-
-            return (
-              <div key={step.id} className="flex items-center gap-4">
-                <div
-                  className={`flex h-12 w-12 items-center justify-center rounded-full ${
-                    isCompleted ? "bg-green-100" : isActive ? "bg-blue-100" : "bg-gray-100"
-                  }`}
-                >
-                  {isCompleted ? (
-                    <CheckCircle className="h-6 w-6 text-green-600" />
-                  ) : isActive ? (
-                    <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-                  ) : (
-                    <div className="h-3 w-3 rounded-full bg-gray-400" />
-                  )}
-                </div>
-
-                <div className="flex-1">
-                  <div
-                    className={`text-lg font-medium ${
-                      isCompleted ? "text-green-600" : isActive ? "text-blue-600" : "text-gray-400"
-                    }`}
-                  >
-                    {step.label}
-                  </div>
-                  {isActive && <div className="mt-1 text-sm text-gray-500">Processing...</div>}
-                  {isCompleted && <div className="mt-1 text-sm text-green-600">Completed</div>}
-                </div>
-              </div>
-            )
-          })}
+        <div className="space-y-2 mb-6">
+          <div className="flex items-center gap-2 text-sm text-gray-600">
+            <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+            <span>{activity}</span>
+          </div>
+          <div className="w-full h-3 bg-gray-100 rounded">
+            <div className="h-3 rounded bg-blue-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
+          </div>
+          <div className="text-right text-xs text-gray-500">{Math.round(progress)}%</div>
         </div>
 
         <div className="mt-6 border-t pt-6">
@@ -171,7 +102,8 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           </ScrollArea>
         </div>
 
-        {currentStep === auditSteps.length && (
+        {/* Completion chip shown when progress is 100% */}
+        {progress >= 100 && (
           <div className="mt-8 text-center">
             <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
               <CheckCircle className="h-4 w-4" />

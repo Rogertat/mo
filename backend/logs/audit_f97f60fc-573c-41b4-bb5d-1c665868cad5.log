@@ -1,0 +1,8 @@
+2025-10-12 16:26:29,195 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - Starting analytics presence audit | Data: {"url": "www.axisbank.com", "project_id": 586, "audit_session_id": "f97f60fc-573c-41b4-bb5d-1c665868cad5"}
+2025-10-12 16:26:29,219 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:26:29,228 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - Falling back to legacy real audit engine
+2025-10-12 16:26:29,233 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - Starting comprehensive audit for URL: www.axisbank.com
+2025-10-12 16:26:30,854 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - Navigating to www.axisbank.com
+2025-10-12 16:26:30,934 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 16:26:30,938 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - Legacy real audit engine completed successfully
+2025-10-12 16:26:30,947 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 86, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 1.757197}

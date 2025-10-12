@@ -863,3 +863,83 @@ fastapi.exceptions.HTTPException
 2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 18: Duplicate Analytics Libraries Detection - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_duplicate_analytics_libraries'
 2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 19: Multiple Server Calls Detection - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_multiple_server_calls'
 2025-10-11 23:13:36 - audit_5d6f599c-dd7d-4e67-8cd8-97c33cc85d4f - ERROR - Error in Logic 20: Link Tracking (Internal/Custom/Download) - 'AdvancedAnalyticsAuditEngine' object has no attribute '_check_link_tracking'
+2025-10-12 15:48:59 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 15:48:59 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 15:49:04 - audit_fc1148ed-621e-48a5-8d76-0fb80f38bc8b - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 15:49:51 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 15:49:51 - audit_dae3279e-bac9-435c-a9ff-3ccea0a78f6c - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 15:49:55 - audit_dae3279e-bac9-435c-a9ff-3ccea0a78f6c - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 15:50:35 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 15:50:35 - audit_1237c6ff-1c4d-4bc8-9791-abba2d848439 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 15:50:37 - audit_1237c6ff-1c4d-4bc8-9791-abba2d848439 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 16:25:39 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 16:25:39 - audit_536e4f85-0936-40ed-9a2a-3d536072d77c - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:25:42 - audit_536e4f85-0936-40ed-9a2a-3d536072d77c - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 16:26:29 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 16:26:29 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:26:30 - audit_f97f60fc-573c-41b4-bb5d-1c665868cad5 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 16:43:44 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 16:43:44 - audit_2788e6fa-2000-4d7a-abac-a55f7a67fd0c - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:43:46 - audit_2788e6fa-2000-4d7a-abac-a55f7a67fd0c - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-12 16:44:02 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 16:44:02 - audit_745277d4-9974-4e24-aa2a-0448208b178a - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:44:06 - audit_745277d4-9974-4e24-aa2a-0448208b178a - ERROR - Error during audit: net::ERR_NAME_NOT_RESOLVED at https://test.example.com/
+2025-10-12 16:44:23 - services.comprehensive_audit_service - ERROR - Advanced analytics audit engine failed with error: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 63, in create_comprehensive_audit
+    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\advanced_analytics_audit_engine.py", line 111
+    }
+    ^
+SyntaxError: unmatched '}'
+2025-10-12 16:44:23 - audit_6e240337-8841-40cd-b440-0be8a686da32 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
+2025-10-12 16:44:25 - audit_6e240337-8841-40cd-b440-0be8a686da32 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL

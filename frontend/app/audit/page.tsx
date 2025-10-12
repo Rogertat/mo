@@ -5,11 +5,13 @@ import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
 import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { AuditApiService } from "@/lib/audit-api"
 
 export default function AuditPage() {
   const [view, setView] = useState<"dashboard" | "loading" | "results">("dashboard")
   const [selectedProject, setSelectedProject] = useState<any>(null)
+  const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
   const [auditDepth, setAuditDepth] = useState<string>("0-10")
   const [currentAuditId, setCurrentAuditId] = useState<number | null>(null)
@@ -39,14 +41,28 @@ export default function AuditPage() {
   }
 
   const handleStartAudit = (projectName?: string) => {
-    // Ensure projects is an array before calling find
+    // If a specific project name is provided, find and select it directly
+    if (projectName && Array.isArray(projects) && projects.length > 0) {
+      const project = projects.find(p => p.title === projectName || p.project_name === projectName)
+      if (project) {
+        setSelectedProject(project)
+        setShowDepthDialog(true)
+        return
+      }
+    }
+    
+    // Otherwise, show project selection dialog
     if (!Array.isArray(projects) || projects.length === 0) {
       console.error("No projects available for audit")
       return
     }
     
-    const project = projects.find(p => p.title === projectName || p.project_name === projectName) || projects[0]
+    setShowProjectDialog(true)
+  }
+
+  const handleProjectSelected = (project: any) => {
     setSelectedProject(project)
+    setShowProjectDialog(false)
     setShowDepthDialog(true)
   }
 
@@ -116,7 +132,14 @@ export default function AuditPage() {
         open={showDepthDialog}
         onClose={() => setShowDepthDialog(false)}
         onConfirm={handleDepthConfirm}
-        projectName={selectedProject?.title || undefined}
+        projectName={selectedProject?.title || selectedProject?.project_name}
+      />
+      
+      <ProjectSelectionDialog
+        open={showProjectDialog}
+        onClose={() => setShowProjectDialog(false)}
+        onConfirm={handleProjectSelected}
+        projects={projects}
       />
     </div>
   )
@@ -142,7 +165,9 @@ function useAuditStatusPolling(
         if (!disableStatusEndpoint) {
           const status = await AuditApiService.getAuditStatus(auditSessionId)
           if (!active) return
-          if (status?.status === 'COMPLETED') {
+          // Check for completion - status can be COMPLETED or any final status (CRITICAL, POOR, FAIR, GOOD, EXCELLENT)
+          if (status?.status === 'COMPLETED' || 
+              (status?.status && ['CRITICAL', 'POOR', 'FAIR', 'GOOD', 'EXCELLENT'].includes(status.status))) {
             onCompleted()
             return
           }
@@ -150,7 +175,7 @@ function useAuditStatusPolling(
           // Status endpoint disabled; use audit-by-session polling to detect completion
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (!active) return
-          if (audit?.overall_status && ["PASS","WARN","FAIL"].includes(audit.overall_status)) {
+          if (audit?.overall_status && ["PASS","WARN","FAIL","CRITICAL","POOR","FAIR","GOOD","EXCELLENT"].includes(audit.overall_status)) {
             onCompleted()
             return
           }
