@@ -15,9 +15,10 @@ import os
 class AuditLogger:
     """Structured logger for audit operations"""
     
-    def __init__(self, audit_session_id: str = None, project_id: int = None):
+    def __init__(self, audit_session_id: str = None, project_id: int = None, task_id: str = None):
         self.audit_session_id = audit_session_id or str(uuid.uuid4())
         self.project_id = project_id
+        self.task_id = task_id
         self.logs: List[Dict[str, Any]] = []
         self.start_time = datetime.now(timezone.utc)
         self.current_url = None

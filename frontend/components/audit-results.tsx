@@ -341,6 +341,24 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
   const [issuesData, setIssuesData] = useState<Issue[]>([])
   const [issueCategories, setIssueCategories] = useState<IssueCategory[]>([])
   const [pageData, setPageData] = useState<PageData[]>([])
+  const [summaryMetrics, setSummaryMetrics] = useState({
+    overallHealthScore: 0,
+    totalPagesScanned: 0,
+    scanningTime: "0s",
+    totalIssuesFound: 0,
+    tagsDetected: 0,
+    activeTags: 0,
+    failedTags: 0,
+    coverageRate: 0,
+    lastAudit: new Date().toLocaleDateString(),
+    dataQuality: 0,
+    tagLoadSpeed: 0,
+    errorRate: 0,
+    totalEventsTracked: 0,
+    missingParameters: 0,
+    analyticsTool: "Not Detected",
+    tagManager: "Not Configured"
+  })
 
   // Load audit data when component mounts
   useEffect(() => {
@@ -377,9 +395,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
       setIssuesData(issuesData);
       setIssueCategories(issueCategories);
       setPageData(pageData);
-
-      // Optional: Set summary metrics if needed in component state
-      // setSummaryMetrics(summaryMetrics);
+      setSummaryMetrics(summaryMetrics);
 
     } catch (err) {
       console.error("Error loading audit data:", err);
@@ -416,6 +432,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
         setIssuesData(issuesData);
         setIssueCategories(issueCategories);
         setPageData(pageData);
+        setSummaryMetrics(summaryMetrics);
       }
     } catch (err) {
       console.error("Error loading latest audit:", err);

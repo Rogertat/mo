@@ -10,6 +10,8 @@ import logging
 import re
 import time
 import uuid
+import random
+import os
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 from urllib.parse import urlparse, parse_qs
@@ -20,6 +22,57 @@ from sqlmodel import Session
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 from services.audit_logger import AuditLogger
 from services.comprehensive_category_validator import ComprehensiveCategoryValidator
+
+# Proxy configuration
+PROXY_FILE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "..", "proxies.txt")
+
+def load_proxies():
+    """Load proxies from proxies.txt file"""
+    proxies = []
+    try:
+        if os.path.exists(PROXY_FILE_PATH):
+            with open(PROXY_FILE_PATH, 'r') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and ':' in line:
+                        proxies.append(line)
+        else:
+            # Fallback proxies if file doesn't exist
+            proxies = [
+                "142.111.48.253:7030:teamqcipm:8akwukkki70r",
+                "31.59.20.176:6754:teamqcipm:8akwukkki70r",
+                "23.95.150.145:6114:teamqcipm:8akwukkki70r"
+            ]
+    except Exception as e:
+        logging.error(f"Error loading proxies: {e}")
+        proxies = []
+    
+    return proxies
+
+def parse_proxy_string(proxy_string):
+    """Parse proxy string format: host:port:username:password"""
+    try:
+        parts = proxy_string.split(':')
+        if len(parts) != 4:
+            return None
+        
+        host, port, username, password = parts
+        return {
+            "server": f"http://{host}:{port}",
+            "username": username,
+            "password": password
+        }
+    except Exception:
+        return None
+
+def get_random_proxy():
+    """Get a random proxy from the loaded proxies"""
+    proxies = load_proxies()
+    if not proxies:
+        return None
+    
+    proxy_string = random.choice(proxies)
+    return parse_proxy_string(proxy_string)
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +174,22 @@ class AdvancedAnalyticsAuditEngine:
                     "progress_percentage": 5,
                     "current_activity": "Creating browser context"
                 })
-                context = await browser.new_context()
+                
+                # Get random proxy for this audit
+                proxy_config = get_random_proxy()
+                if proxy_config:
+                    audit_logger.info(f"Using proxy: {proxy_config['server']}", {
+                        "progress_percentage": 6,
+                        "current_activity": "Configuring proxy"
+                    })
+                    context = await browser.new_context(proxy=proxy_config)
+                else:
+                    audit_logger.info("No proxy available, running without proxy", {
+                        "progress_percentage": 6,
+                        "current_activity": "Creating context without proxy"
+                    })
+                    context = await browser.new_context()
+                
                 page = await context.new_page()
                 audit_logger.info("Browser page created successfully", {
                     "progress_percentage": 7,
@@ -181,18 +249,62 @@ class AdvancedAnalyticsAuditEngine:
                 actual_pages_visited = 0
                 active_tags_pages = 0
                 
-                # Navigate to the URL
+                # Navigate to the URL with proxy retry logic
                 audit_logger.info(f"Navigating to {url}", {
                     "progress_percentage": 10,
                     "current_activity": "Loading initial page"
                 })
-                audit_logger.info(f"About to call page.goto with timeout=30000")
-                await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                audit_logger.info(f"page.goto completed successfully, page loaded", {
-                    "progress_percentage": 15,
-                    "current_activity": "Processing initial page"
-                })
-                actual_pages_visited += 1
+                
+                navigation_success = False
+                retry_count = 0
+                max_retries = 3
+                
+                while not navigation_success and retry_count < max_retries:
+                    try:
+                        audit_logger.info(f"About to call page.goto with timeout=30000 (attempt {retry_count + 1})")
+                        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                        audit_logger.info(f"page.goto completed successfully, page loaded", {
+                            "progress_percentage": 15,
+                            "current_activity": "Processing initial page"
+                        })
+                        navigation_success = True
+                        actual_pages_visited += 1
+                        
+                    except Exception as e:
+                        retry_count += 1
+                        audit_logger.warning(f"Navigation attempt {retry_count} failed: {e}", {
+                            "progress_percentage": 12,
+                            "current_activity": f"Retrying navigation (attempt {retry_count})"
+                        })
+                        
+                        if retry_count < max_retries:
+                            # Try with a different proxy
+                            new_proxy = get_random_proxy()
+                            if new_proxy and new_proxy != proxy_config:
+                                try:
+                                    await context.close()
+                                    context = await browser.new_context(proxy=new_proxy)
+                                    page = await context.new_page()
+                                    proxy_config = new_proxy
+                                    audit_logger.info(f"Switched to new proxy: {proxy_config['server']}", {
+                                        "progress_percentage": 13,
+                                        "current_activity": "Switching proxy"
+                                    })
+                                    # Re-setup listeners
+                                    page.on("console", capture_console)
+                                    page.on("request", capture_request)
+                                    page.on("response", capture_response)
+                                except Exception as proxy_e:
+                                    audit_logger.error(f"Failed to switch proxy: {proxy_e}")
+                            
+                            # Wait before retry
+                            await asyncio.sleep(2)
+                        else:
+                            audit_logger.error(f"Failed to load page after {max_retries} attempts: {e}", {
+                                "progress_percentage": 15,
+                                "current_activity": "Page load failed"
+                            })
+                            raise
 
                 # Try to auto-accept common consent banners to allow analytics to fire
                 try:
@@ -306,8 +418,43 @@ class AdvancedAnalyticsAuditEngine:
                                     "progress_percentage": crawl_progress,
                                     "current_activity": f"Crawling pages ({actual_pages_visited + 1}/{pages_to_scan})"
                                 })
-                                await page.goto(link, wait_until="domcontentloaded", timeout=30000)
-                                actual_pages_visited += 1
+                                
+                                # Navigate with proxy retry logic
+                                page_navigation_success = False
+                                page_retry_count = 0
+                                max_page_retries = 2
+                                
+                                while not page_navigation_success and page_retry_count < max_page_retries:
+                                    try:
+                                        await page.goto(link, wait_until="domcontentloaded", timeout=30000)
+                                        page_navigation_success = True
+                                        actual_pages_visited += 1
+                                        
+                                    except Exception as page_e:
+                                        page_retry_count += 1
+                                        audit_logger.warning(f"Page navigation attempt {page_retry_count} failed for {link}: {page_e}")
+                                        
+                                        if page_retry_count < max_page_retries:
+                                            # Try with a different proxy
+                                            new_proxy = get_random_proxy()
+                                            if new_proxy and new_proxy != proxy_config:
+                                                try:
+                                                    await context.close()
+                                                    context = await browser.new_context(proxy=new_proxy)
+                                                    page = await context.new_page()
+                                                    proxy_config = new_proxy
+                                                    audit_logger.info(f"Switched to new proxy for page crawl: {proxy_config['server']}")
+                                                    # Re-setup listeners
+                                                    page.on("console", capture_console)
+                                                    page.on("request", capture_request)
+                                                    page.on("response", capture_response)
+                                                except Exception as proxy_e:
+                                                    audit_logger.error(f"Failed to switch proxy for page crawl: {proxy_e}")
+                                            
+                                            await asyncio.sleep(1)
+                                        else:
+                                            audit_logger.error(f"Failed to load page {link} after {max_page_retries} attempts")
+                                            break
                                 await page.wait_for_load_state('networkidle')
                                 await page.wait_for_timeout(1000)
                                 # Determine analytics on this page using timestamp threshold
