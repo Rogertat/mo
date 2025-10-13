@@ -7,3 +7,4 @@ venv
 backend/Dockerfile
 docker-compose.yml
 frontend/Dockerfile
+nginx.conf
