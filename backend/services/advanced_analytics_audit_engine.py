@@ -149,6 +149,7 @@ class AdvancedAnalyticsAuditEngine:
             'passed_scenarios': 0,
             'failed_scenarios': 0,
             'warning_scenarios': 0,
+            'health_score': 0,  # Initialize health score
             'evidence_summary': {
                 # planned target; will be overridden with actual count later
                 'total_pages_scanned': pages_to_scan,
@@ -160,6 +161,7 @@ class AdvancedAnalyticsAuditEngine:
             'recommendations': [],
             'technical_details': {},
             'scenario_results': [],
+            'all_issues': [],  # Initialize all_issues field
         }
         
         try:
@@ -475,7 +477,7 @@ class AdvancedAnalyticsAuditEngine:
                     "progress_percentage": 92,
                     "current_activity": "Aggregating results"
                 })
-                calculated_results = self._calculate_audit_results(scenario_results)
+                calculated_results = self._calculate_audit_results(scenario_results, validation_results)
                 audit_logger.info(f"Calculated results: status={calculated_results.get('overall_status')}, health_score={calculated_results.get('health_score')}")
 
                 # Merge evidence_summary without losing preset values (e.g., total_pages_scanned, audit_depth)
@@ -485,6 +487,9 @@ class AdvancedAnalyticsAuditEngine:
                 preserved_evidence['active_tags_pages'] = active_tags_pages
                 merged_evidence = {**calculated_results.get('evidence_summary', {}), **preserved_evidence}
                 calculated_results['evidence_summary'] = merged_evidence
+                
+                # Merge calculated results into main audit_results (including health_score)
+                audit_results.update(calculated_results)
                 
                 # Add comprehensive validation results to audit data
                 calculated_results['category_validation'] = validation_results
@@ -542,8 +547,12 @@ class AdvancedAnalyticsAuditEngine:
              lambda: self._detect_server_side_implementation(page, console_logs, network_requests)),
             ("error_page_tagging", "Error Page Tagging", 
              lambda: self._check_error_page_tagging(page, analytics_events)),
+            ("hierarchy_language_props", "Hierarchy & Language Props Validation", 
+             lambda: self._check_hierarchy_language_props(page, analytics_events)),
             ("multiple_report_suites", "Multiple Report Suites", 
              lambda: self._check_multiple_report_suites(page, analytics_events)),
+            ("performance_metrics", "Performance Metrics Plugin", 
+             lambda: self._check_performance_metrics(page, analytics_events)),
             ("custom_link_events", "Custom Link Events", 
              lambda: self._check_custom_link_events(page, analytics_events)),
             ("form_analytics", "Form Analytics", 
@@ -730,6 +739,42 @@ class AdvancedAnalyticsAuditEngine:
                 results['appmeasurement_direct']['confidence'] = 'high'
                 results['appmeasurement_direct']['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
                 results['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
+                
+                # Enhanced: Check POST data for analytics configuration
+                for req in bss_requests:
+                    post_data = req.get('post_data') or {}
+                    if post_data:
+                        # Check for RSID/Account in POST data
+                        rsid = post_data.get('rsid') or post_data.get('account') or post_data.get('s_account')
+                        if rsid:
+                            results['appmeasurement_direct']['detected'] = True
+                            results['appmeasurement_direct']['confidence'] = 'high'
+                            results['appmeasurement_direct']['evidence'].append(f'RSID/Account found in POST data: {rsid}')
+                            results['evidence'].append(f'RSID/Account in POST payload: {rsid}')
+                        
+                        # Check for tracking server in POST data
+                        tracking_server = post_data.get('trackingServer') or post_data.get('s_trackingServer') or post_data.get('server')
+                        if tracking_server:
+                            results['appmeasurement_direct']['detected'] = True
+                            results['appmeasurement_direct']['confidence'] = 'high'
+                            results['appmeasurement_direct']['evidence'].append(f'Tracking server found in POST data: {tracking_server}')
+                            results['evidence'].append(f'Tracking server in POST payload: {tracking_server}')
+                        
+                        # Check for pageName in POST data
+                        page_name = post_data.get('pageName') or post_data.get('gn') or post_data.get('pagename')
+                        if page_name:
+                            results['appmeasurement_direct']['detected'] = True
+                            results['appmeasurement_direct']['confidence'] = 'high'
+                            results['appmeasurement_direct']['evidence'].append(f'PageName found in POST data: {page_name}')
+                            results['evidence'].append(f'PageName in POST payload: {page_name}')
+                        
+                        # Check for events parameter in POST data
+                        events = post_data.get('events') or post_data.get('event')
+                        if events:
+                            results['appmeasurement_direct']['detected'] = True
+                            results['appmeasurement_direct']['confidence'] = 'high'
+                            results['appmeasurement_direct']['evidence'].append(f'Events parameter found in POST data: {events}')
+                            results['evidence'].append(f'Events in POST payload: {events}')
             
             # 2. Adobe Launch container
             launch_matches = re.findall(r'launch-[^"\'>\s]*\.min\.js', page_content, re.IGNORECASE)
@@ -747,6 +792,26 @@ class AdvancedAnalyticsAuditEngine:
                 results['adobe_launch']['confidence'] = 'high'
                 results['adobe_launch']['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
                 results['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
+                
+                # Enhanced: Check POST data for Launch configuration
+                for req in launch_requests:
+                    post_data = req.get('post_data') or {}
+                    if post_data:
+                        # Check for Launch-specific parameters
+                        launch_id = post_data.get('launchId') or post_data.get('launch_id') or post_data.get('containerId')
+                        if launch_id:
+                            results['adobe_launch']['detected'] = True
+                            results['adobe_launch']['confidence'] = 'high'
+                            results['adobe_launch']['evidence'].append(f'Launch ID found in POST data: {launch_id}')
+                            results['evidence'].append(f'Launch ID in POST payload: {launch_id}')
+                        
+                        # Check for Adobe Data Layer references
+                        adobe_data_layer = post_data.get('adobeDataLayer') or post_data.get('dataLayer')
+                        if adobe_data_layer:
+                            results['adobe_launch']['detected'] = True
+                            results['adobe_launch']['confidence'] = 'high'
+                            results['adobe_launch']['evidence'].append(f'Adobe Data Layer found in POST data: {adobe_data_layer}')
+                            results['evidence'].append(f'Adobe Data Layer in POST payload: {adobe_data_layer}')
             
             # Check for _satellite object
             satellite_present = await page.evaluate("() => typeof window._satellite !== 'undefined'")
@@ -1213,80 +1278,141 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     async def _check_multiple_report_suites(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Logic 8: Check for multiple report suites configuration."""
-        
+        """
+        Logic 8: Enhanced RSID consistency validation.
+        PRD Requirement: "Validate report suite consistency - Only one RSID active per environment"
+        """
         results = {
             'report_suites_detected': [],
+            'unique_rsids': set(),
             'multiple_report_suites': False,
             'rsid_count': 0,
+            'rsid_details': [],
             'evidence': [],
             'status': 'UNKNOWN',
             'details': '',
             'recommendation': ''
         }
-        
         try:
+            # Track RSID occurrences
+            rsid_occurrences: Dict[str, int] = {}
+
             # Check for /b/ss/ requests and extract RSIDs
             for event in analytics_events:
-                if event.get('type') == 'network_response':
+                if event.get('type') in ['network_request', 'network_response']:
                     url = event.get('url', '')
                     if '/b/ss/' in url:
-                        results['evidence'].append(f"Analytics request found: {url}")
-                        
-                        # Extract RSID from URL path
-                        # Format: /b/ss/RSID/...
+                        results['evidence'].append(f"Analytics request found: {url[:100]}...")
+                        # Extract RSID from URL path: /b/ss/RSID/...
                         url_parts = url.split('/b/ss/')
                         if len(url_parts) > 1:
                             rsid_part = url_parts[1].split('/')[0]
-                            
-                            # Check if multiple RSIDs (comma-separated)
                             if ',' in rsid_part:
-                                rsids = [rsid.strip() for rsid in rsid_part.split(',')]
-                                results['multiple_report_suites'] = True
-                                results['rsid_count'] = len(rsids)
-                                results['report_suites_detected'] = rsids
-                                results['evidence'].append(f"Multiple RSIDs detected: {rsids}")
+                                rsids = [rsid.strip() for rsid in rsid_part.split(',') if rsid.strip()]
+                                if rsids:
+                                    results['multiple_report_suites'] = True
+                                    results['unique_rsids'].update(rsids)
+                                    for r in rsids:
+                                        rsid_occurrences[r] = rsid_occurrences.get(r, 0) + 1
+                                    results['evidence'].append(f"Multiple RSIDs detected: {rsids}")
+                                    results['rsid_details'].append({'type': 'multi_suite', 'rsids': rsids, 'url': url[:100]})
                             else:
-                                results['report_suites_detected'].append(rsid_part)
-                                results['rsid_count'] = 1
-                                results['evidence'].append(f"Single RSID detected: {rsid_part}")
-            
-            # Check page source for s.account configuration
+                                rsid = rsid_part.strip()
+                                if rsid:
+                                    results['unique_rsids'].add(rsid)
+                                    rsid_occurrences[rsid] = rsid_occurrences.get(rsid, 0) + 1
+                                    results['evidence'].append(f"Single RSID detected: {rsid}")
+                                    results['rsid_details'].append({'type': 'single', 'rsid': rsid, 'url': url[:100]})
+
+            # Also look for s.account in page source
             page_content = await page.content()
             account_matches = re.findall(r's\.account\s*=\s*["\']([^"\']+)["\']', page_content, re.IGNORECASE)
-            
             for account_value in account_matches:
                 if ',' in account_value:
-                    rsids = [rsid.strip() for rsid in account_value.split(',')]
-                    results['multiple_report_suites'] = True
-                    results['rsid_count'] = len(rsids)
-                    results['report_suites_detected'] = rsids
-                    results['evidence'].append(f"Multiple RSIDs in s.account: {rsids}")
+                    rsids = [rsid.strip() for rsid in account_value.split(',') if rsid.strip()]
+                    if rsids:
+                        results['multiple_report_suites'] = True
+                        results['unique_rsids'].update(rsids)
+                        for r in rsids:
+                            rsid_occurrences[r] = rsid_occurrences.get(r, 0) + 1
+                        results['evidence'].append(f"Multiple RSIDs in s.account: {rsids}")
                 else:
-                    if account_value not in results['report_suites_detected']:
-                        results['report_suites_detected'].append(account_value)
-                        results['rsid_count'] += 1
-                        results['evidence'].append(f"RSID in s.account: {account_value}")
-            
-            # Set status and recommendations
+                    val = account_value.strip()
+                    if val:
+                        if val not in results['unique_rsids']:
+                            results['unique_rsids'].add(val)
+                        rsid_occurrences[val] = rsid_occurrences.get(val, 0) + 1
+                        results['evidence'].append(f"RSID in s.account: {val}")
+
+            # Convert set to list for JSON serialization
+            results['report_suites_detected'] = list(results['unique_rsids'])
+            results['rsid_count'] = len(results['unique_rsids'])
+
+            # Validate RSID format and naming
+            malformed_rsids: List[str] = []
+            for rsid in results['unique_rsids']:
+                if ' ' in rsid:
+                    malformed_rsids.append(rsid)
+                    results['evidence'].append(f"Malformed RSID (contains spaces): '{rsid}'")
+                if len(rsid) < 3 or len(rsid) > 50:
+                    malformed_rsids.append(rsid)
+                    results['evidence'].append(f"Malformed RSID (unusual length): '{rsid}' ({len(rsid)} chars)")
+
+            # Detect environment hints in RSID naming
+            environment_hints = {
+                'dev': ['dev', 'development', 'local'],
+                'stage': ['stage', 'staging', 'qa', 'test', 'uat'],
+                'prod': ['prod', 'production', 'live']
+            }
+            detected_environments: List[str] = []
+            for rsid in results['unique_rsids']:
+                rsid_lower = rsid.lower()
+                for env, hints in environment_hints.items():
+                    if any(hint in rsid_lower for hint in hints):
+                        detected_environments.append(env)
+                        results['evidence'].append(f"RSID '{rsid}' suggests {env} environment")
+                        break
+
+            # Determine status per PRD
             if results['rsid_count'] == 0:
                 results['status'] = 'FAIL'
                 results['details'] = 'No report suites detected'
-                results['recommendation'] = 'Verify analytics implementation'
+                results['recommendation'] = 'Verify analytics implementation - no RSID found in analytics calls'
             elif results['rsid_count'] == 1:
-                results['status'] = 'PASS'
-                results['details'] = f'Single report suite detected: {results["report_suites_detected"][0]}'
-                results['recommendation'] = 'Consider if multiple RSIDs are needed for cross-domain tracking'
+                rsid = results['report_suites_detected'][0]
+                if malformed_rsids:
+                    results['status'] = 'WARN'
+                    results['details'] = f'Single report suite detected but has formatting issues: {rsid}'
+                    results['recommendation'] = 'Fix RSID formatting (remove spaces, check naming convention)'
+                else:
+                    count = rsid_occurrences.get(rsid, 1)
+                    results['status'] = 'PASS'
+                    results['details'] = f'Single report suite detected: {rsid} (appears {count} times)'
+                    results['recommendation'] = 'RSID configuration is correct for single environment'
+            elif results['rsid_count'] > 1 and not results['multiple_report_suites']:
+                results['status'] = 'WARN'
+                results['details'] = (
+                    f"Multiple different RSIDs detected across calls ({results['rsid_count']}): {results['report_suites_detected']}"
+                )
+                results['recommendation'] = 'Review RSID configuration - inconsistent RSIDs may indicate environment mixing or incorrect setup'
             else:
                 results['status'] = 'WARN'
-                results['details'] = f'Multiple report suites detected ({results["rsid_count"]}): {results["report_suites_detected"]}'
-                results['recommendation'] = 'Verify all RSIDs are correct and necessary'
-                
+                results['details'] = (
+                    f"Multi-suite tagging detected ({results['rsid_count']} RSIDs): {results['report_suites_detected']}"
+                )
+                results['recommendation'] = 'Verify all RSIDs are correct and necessary. Multi-suite tagging should be intentional for global + specific reporting.'
+
+            # Additional environment mixing hint
+            if len(set(detected_environments)) > 1:
+                results['status'] = 'WARN'
+                results['details'] += f" | Multiple environments detected: {set(detected_environments)}"
+                results['recommendation'] += ' Check if dev/stage/prod RSIDs are mixed.'
+
         except Exception as e:
             results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
+            results['details'] = f'Error during RSID validation: {str(e)}'
             results['recommendation'] = 'Manual review required'
-        
+
         return results
     
     async def _check_custom_link_events(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
@@ -1715,7 +1841,7 @@ class AdvancedAnalyticsAuditEngine:
         if invisible_forms:
             results['recommendation'] += f'Review {len(invisible_forms)} invisible/hidden forms - ensure they do not trigger unnecessary analytics events. '
     
-    def _calculate_audit_results(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _calculate_audit_results(self, scenario_results: List[Dict[str, Any]], validation_results: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
         Calculate overall audit results from scenario results using PRD-based scoring logic.
         
@@ -1733,8 +1859,36 @@ class AdvancedAnalyticsAuditEngine:
         failed_scenarios = len([r for r in scenario_results if r['status'] == 'FAIL'])
         warning_scenarios = len([r for r in scenario_results if r['status'] == 'WARN'])
         info_scenarios = len([r for r in scenario_results if r['status'] == 'INFO'])
-        
-        # PRD-based weighted scoring by category
+
+        # ===== PRD BINARY SCORING =====
+        # Compute 9 binary items from PRD
+        prd_binary_items = self._compute_prd_binary_items(scenario_results, validation_results or {})
+        # Calculate PRD score: (implemented items / 9) × 100
+        prd_items_implemented = sum(1 for value in prd_binary_items.values() if value)
+        prd_score = int((prd_items_implemented / 9) * 100)
+        # Map to PRD bands
+        if prd_score >= 90:
+            prd_band = 'Excellent'
+            prd_status = 'EXCELLENT'
+            prd_description = 'All core analytics components implemented successfully'
+        elif prd_score >= 75:
+            prd_band = 'Good'
+            prd_status = 'GOOD'
+            prd_description = 'Minor gaps or isolated missing elements'
+        elif prd_score >= 60:
+            prd_band = 'Fair'
+            prd_status = 'FAIR'
+            prd_description = 'Key areas incomplete or partially configured'
+        elif prd_score >= 40:
+            prd_band = 'Poor'
+            prd_status = 'POOR'
+            prd_description = 'Several components missing or misfiring'
+        else:
+            prd_band = 'Critical'
+            prd_status = 'CRITICAL'
+            prd_description = 'Major tracking failure; analytics unreliable'
+
+        # ===== WEIGHTED HEALTH SCORING (existing logic) =====
         category_weights = {
             'Analytics Code Validation': 1.5,  # Critical - Core tracking
             'Form Tracking': 1.2,              # High importance
@@ -1829,50 +1983,86 @@ class AdvancedAnalyticsAuditEngine:
             # Reward well-maintained sites with a small boost (max 5 points)
             health_score = min(100, health_score + 5)
         
-        # PRD-based status determination
-        if health_score >= 90:
-            overall_status = 'EXCELLENT'
-            status_label = 'Excellent'
-            status_description = 'All core analytics components implemented successfully'
-        elif health_score >= 75:
-            overall_status = 'GOOD'
-            status_label = 'Good'
-            status_description = 'Minor gaps or isolated missing elements'
-        elif health_score >= 60:
-            overall_status = 'FAIR'
-            status_label = 'Fair'
-            status_description = 'Key areas incomplete or partially configured'
-        elif health_score >= 40:
-            overall_status = 'POOR'
-            status_label = 'Poor'
-            status_description = 'Several components missing or misfiring'
-        else:
-            overall_status = 'CRITICAL'
-            status_label = 'Critical'
-            status_description = 'Major tracking failure; analytics unreliable'
-        
-        # Generate PRD-based recommendations
-        recommendations = self._generate_prd_recommendations(
-            categorized_scores, health_score, overall_status, scenario_results
-        )
-        
-        # Generate evidence summary with category breakdown
+        # Use PRD status for overall_status and labels for consistency with PRD view
+        overall_status = prd_status
+        status_label = prd_band
+        status_description = prd_description
+
+        # Generate evidence summary including PRD fields
         evidence_summary = {
-            'total_pages_scanned': 1,  # Single page audit
-            'scanning_time': f"{total_scenarios * 0.5}s",  # Estimated time
             'total_issues_found': failed_scenarios + warning_scenarios,
-            'tags_detected': len([r for r in scenario_results if 'analytics' in r['scenario_title'].lower() and r['status'] == 'PASS']),
-            'active_tags': passed_scenarios,
-            'failed_tags': failed_scenarios,
             'coverage_rate': health_score,
-            'last_audit': datetime.now().strftime("%b %d, %Y"),
-            'data_quality': health_score,
-            'tag_load_speed': 2.0,  # Default value
-            'error_rate': (failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0,
-            'category_scores': {cat: int((scores['passed'] / scores['total']) * 100) if scores['total'] > 0 else 0 
-                               for cat, scores in categorized_scores.items()}
+            'prd_score': prd_score,
+            'prd_band': prd_band,
+            'prd_items_implemented': prd_items_implemented,
+            'prd_items_total': 9,
+            'prd_binary_details': prd_binary_items
         }
-        
+
+    # ===== Scroll Depth Helper Utilities (from scrolldepth.py, adapted) =====
+    def _extract_params(self, url: str) -> Dict[str, Any]:
+        parsed = urlparse(url)
+        params = parse_qs(parsed.query)
+        return {k: (v[0] if isinstance(v, list) and len(v) == 1 else v) for k, v in params.items()}
+
+    def _deep_search_payload(self, data: Any, keyword: str) -> List[tuple]:
+        found: List[tuple] = []
+        if isinstance(data, dict):
+            for k, v in data.items():
+                if keyword in str(k).lower():
+                    found.append((k, v))
+                found.extend(self._deep_search_payload(v, keyword))
+        elif isinstance(data, list):
+            for item in data:
+                found.extend(self._deep_search_payload(item, keyword))
+        elif isinstance(data, str):
+            if keyword in data.lower():
+                found.append(("", data))
+        return found
+
+    def _detect_analytics_platform(self, url: str) -> str:
+        if "/b/ss/" in url:
+            return "AppMeasurement (AA)"
+        elif any(p in url for p in ["/interact", "/collect", "/ee/"]):
+            return "AEP Web SDK"
+        elif "omtrdc.net" in url or "2o7.net" in url:
+            return "Adobe Analytics"
+        return "Unknown"
+
+    def _extract_scroll_percent(self, payload: Dict[str, Any]) -> Optional[int]:
+        percent_re = re.compile(r"\b(25|50|75|100)%?\b")
+        try:
+            payload_str = json.dumps(payload)
+        except Exception:
+            payload_str = str(payload)
+        match = percent_re.search(payload_str)
+        if match:
+            return int(match.group(1))
+        common_fields = ['events', 'event', 'scrollDepth', 'scroll_depth', 'scrollPercent', 'highestPercent', 'c.scroll.depth']
+        for field in common_fields:
+            results = self._deep_search_payload(payload, field)
+            for _k, v in results:
+                if isinstance(v, (int, float)):
+                    try:
+                        val = int(v)
+                        if val in (25, 50, 75, 100):
+                            return val
+                    except Exception:
+                        pass
+                elif isinstance(v, str):
+                    m = percent_re.search(v)
+                    if m:
+                        return int(m.group(1))
+        return None
+
+    def _is_scroll_beacon(self, payload: Dict[str, Any]) -> bool:
+        indicators = ['scroll', 'scrolldepth', 'scroll_depth', 'scrollpercent', 'scroll_percent', 'event21', 'event22', 'event23', 'event24']
+        try:
+            s = json.dumps(payload).lower()
+        except Exception:
+            s = str(payload).lower()
+        return any(ind in s for ind in indicators)
+
         # Generate technical details with PRD category mapping
         technical_details = {
             'issues_by_category': self._categorize_issues(scenario_results),
@@ -1883,13 +2073,24 @@ class AdvancedAnalyticsAuditEngine:
                 'status': overall_status,
                 'label': status_label,
                 'description': status_description,
-                'score': health_score
+                'health_score': health_score,
+                'prd_score': prd_score
             }
         }
+        
+        # Generate PRD-based recommendations leveraging category breakdown
+        recommendations = self._generate_prd_recommendations(
+            categorized_scores, health_score, overall_status, scenario_results
+        )
         
         return {
             'overall_status': overall_status,
             'health_score': health_score,
+            'prd_score': prd_score,
+            'prd_band': prd_band,
+            'prd_description': prd_description,
+            'prd_items_implemented': prd_items_implemented,
+            'prd_binary_items': prd_binary_items,
             'total_scenarios': total_scenarios,
             'passed_scenarios': passed_scenarios,
             'failed_scenarios': failed_scenarios,
@@ -1901,6 +2102,74 @@ class AdvancedAnalyticsAuditEngine:
             'scenario_results': scenario_results,
             'status_label': status_label,
             'status_description': status_description
+        }
+
+    def _compute_prd_binary_items(self, scenario_results: List[Dict[str, Any]], validation_results: Dict[str, Any]) -> Dict[str, bool]:
+        """Compute 9 PRD binary items based on scenarios and validator categories."""
+        # Helper: scenario lookup
+        scenarios = {r.get('scenario_id'): r for r in scenario_results}
+
+        def scen_pass(key: str) -> bool:
+            """Check if a scenario passed"""
+            r = scenarios.get(key)
+            return bool(r and r.get('status') == 'PASS')
+
+        # 1) Tag Manager Detection: basic presence signals
+        tag_mgr_present = any([
+            scen_pass('default_analytics_code'),
+            scen_pass('implementation_type')
+        ])
+
+        # 2) RSID Consistency: single RSID scenario must PASS
+        rsid_consistent = scen_pass('multiple_report_suites')
+
+        # 3) Error Page Tagging
+        error_tagging_ok = scen_pass('error_page_tagging')
+
+        # 4) Hierarchy & Language Props (new validator ID)
+        hierarchy_lang_ok = scen_pass('hierarchy_language_props')
+
+        # 5) Form Tracking Complete: all 5 events present within form_analytics
+        form_scenario = scenarios.get('form_analytics')
+        form_tracking_ok = False
+        if form_scenario and form_scenario.get('status') == 'PASS':
+            details_text = str(form_scenario.get('details', '')).lower()
+            form_tracking_ok = all([
+                ('load' in details_text),
+                ('interaction' in details_text or 'start' in details_text),
+                ('error' in details_text),
+                ('drop' in details_text or 'abandon' in details_text),
+                ('complete' in details_text)
+            ])
+
+        # 6) Calculator Tracking
+        calculator_ok = scen_pass('calculator_tracking')
+
+        # 7) Internal Search
+        internal_search_ok = scen_pass('search_functionality')
+
+        # 8) Interaction Tracking: all core interactions must PASS
+        interaction_ok = all([
+            scen_pass('button_click_tracking'),
+            scen_pass('scroll_depth_tracking'),
+            scen_pass('exit_link_tracking'),
+            scen_pass('file_downloads'),
+            scen_pass('video_tracking'),
+        ])
+
+        # 9) Performance Metrics (new validator ID)
+        performance_ok = scen_pass('performance_metrics')
+
+        return {
+            'tag_manager_detected': tag_mgr_present,
+            'rsid_consistent_single': rsid_consistent,
+            'error_page_tagging': error_tagging_ok,
+            'hierarchy_language_props': hierarchy_lang_ok,
+            'form_tracking_complete': form_tracking_ok,
+            'calculator_tracking': calculator_ok,
+            'internal_search_tracking': internal_search_ok,
+            'interaction_tracking_all': interaction_ok,
+            'performance_metrics_present': performance_ok,
         }
     
     def _map_scenario_to_prd_category(self, scenario: Dict[str, Any]) -> str:
@@ -2035,27 +2304,31 @@ class AdvancedAnalyticsAuditEngine:
         categories = {}
         for result in scenario_results:
             if result['status'] in ['FAIL', 'WARN']:
-                # Extract category from scenario_id and title
+                # Extract category from scenario_id - use specific scenario ID mapping
                 scenario_id = result.get('scenario_id', '').lower()
-                title = result['scenario_title'].lower()
                 
-                # Match categories to frontend categoryMap
-                if 'analytics' in scenario_id or 'analytics' in title:
+                # Map specific scenario IDs to correct categories
+                if scenario_id in ['default_analytics_code', 'implementation_type', 'duplicate_analytics_libraries']:
                     category = 'Analytics Code'
-                elif 'form' in scenario_id or 'form' in title:
+                elif scenario_id in ['form_analytics']:
                     category = 'Form Tracking'
-                elif 'login' in scenario_id or 'login' in title:
-                    category = 'Login Page'
-                elif 'calculator' in scenario_id or 'calculator' in title:
+                elif scenario_id in ['calculator_tracking']:
                     category = 'Calculator Tracking'
-                elif 'banner' in scenario_id or 'banner' in title or 'link' in scenario_id:
-                    category = 'Internal Banners/Links'
-                elif 'button' in scenario_id or 'scroll' in scenario_id or 'video' in scenario_id or 'search' in scenario_id or 'interaction' in scenario_id:
+                elif scenario_id in ['button_click_tracking', 'scroll_depth_tracking', 'video_tracking', 'file_downloads', 'exit_link_tracking', 'search_functionality', 'custom_link_events', 'link_tracking']:
                     category = 'Page Interaction'
-                elif 'environment' in scenario_id or 'spa' in scenario_id or 'server' in scenario_id or 'implementation' in scenario_id or 'error' in scenario_id or 'report' in scenario_id:
+                elif scenario_id in ['environment_detection', 'spa_detection', 'server_side_detection', 'error_page_tagging', 'multiple_report_suites', 'multiple_server_calls', 'page_name_reporting']:
                     category = 'Technical Recommendation'
                 else:
-                    category = 'Other'
+                    # Fallback to keyword matching for any unmapped scenarios
+                    title = result['scenario_title'].lower()
+                    if 'form' in scenario_id or 'form' in title:
+                        category = 'Form Tracking'
+                    elif 'calculator' in scenario_id or 'calculator' in title:
+                        category = 'Calculator Tracking'
+                    elif 'button' in scenario_id or 'scroll' in scenario_id or 'video' in scenario_id or 'search' in scenario_id or 'interaction' in scenario_id:
+                        category = 'Page Interaction'
+                    else:
+                        category = 'Technical Recommendation'
                 
                 categories[category] = categories.get(category, 0) + 1
         
@@ -2080,6 +2353,263 @@ class AdvancedAnalyticsAuditEngine:
         return performance
     
     # ===== ADDITIONAL CORE AUDIT LOGIC IMPLEMENTATIONS =====
+    async def _check_hierarchy_language_props(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
+        """Validate hierarchy variables (hier1-3) and language/locale props in analytics payloads.
+        Checks both query params and POST data for /b/ss/ requests.
+        - hier1 required; validate format with delimiters | / : and at least 2 segments
+        - collect hier2/hier3 if present (for evidence)
+        - language props from prop1..prop5, language/lang, c.language, etc.
+        - validate language codes roughly per ISO 639-1 (xx or xx-XX)
+        - check consistency across calls
+        Returns scenario-like dict with status/evidence/details/recommendation.
+        """
+        evidence: List[str] = []
+        hier_values: List[str] = []
+        langs_found: List[str] = []
+
+        def extract_from_params(params: Dict[str, Any]) -> None:
+            # Hierarchy keys
+            for key in ["hier1", "hier2", "hier3", "h1", "h2", "h3"]:
+                val = params.get(key)
+                if isinstance(val, list):
+                    val = val[0] if val else None
+                if isinstance(val, str) and val.strip():
+                    if key.lower() in ("hier1", "h1"):
+                        hier_values.append(val.strip())
+            # Language keys
+            lang_keys = ["language", "lang", "c.language", "propLanguage"] + [f"prop{i}" for i in range(1,6)] + [f"c{i}" for i in range(1,6)]
+            for lk in lang_keys:
+                lv = params.get(lk)
+                if isinstance(lv, list):
+                    lv = lv[0] if lv else None
+                if isinstance(lv, str) and lv.strip():
+                    langs_found.append(lv.strip())
+
+        # Iterate analytics events
+        for ev in analytics_events:
+            url = (ev.get('url') or '').lower()
+            if '/b/ss/' not in url:
+                continue
+            # Query params
+            try:
+                parsed = urlparse(ev.get('url') or '')
+                qparams = parse_qs(parsed.query)
+            except Exception:
+                qparams = {}
+            extract_from_params(qparams)
+            # POST data
+            post = ev.get('post_data')
+            if isinstance(post, dict):
+                extract_from_params(post)
+
+        # Validation rules
+        status = 'PASS'
+        details_parts: List[str] = []
+        rec_parts: List[str] = []
+
+        # Hier1 presence and format
+        if len(hier_values) == 0:
+            status = 'FAIL'
+            details_parts.append('hier1 not found in analytics payloads')
+            rec_parts.append('Populate hier1 with site hierarchy e.g., "Section|Subsection|Page"')
+        else:
+            # Sanity check first sample
+            sample = hier_values[0]
+            # Accept multiple delimiters
+            import re as _re
+            parts = _re.split(r'[\|/:]', sample)
+            parts = [p for p in parts if p is not None and str(p).strip() != '']
+            if len(parts) < 2:
+                status = 'WARN' if status != 'FAIL' else status
+                details_parts.append(f'hier1 format looks shallow: "{sample}" (segments={len(parts)})')
+                rec_parts.append('Use clear hierarchy with 2-3+ levels, e.g., "Section|Subsection|Page"')
+            evidence.append(f"hier1 sample: {sample}")
+
+        # Language validation
+        def normalize_lang(l: str) -> str:
+            l = l.strip()
+            if '-' in l:
+                a, b = l.split('-', 1)
+                return f"{a.lower()}-{b.upper()}"
+            return l.lower()
+
+        iso_like = []
+        invalid_langs = []
+        for l in langs_found:
+            nl = normalize_lang(l)
+            # Accept xx or xx-XX
+            if _re.match(r'^[a-z]{2}(-[A-Z]{2})?$', nl):
+                iso_like.append(nl)
+            else:
+                invalid_langs.append(l)
+        if invalid_langs:
+            status = 'FAIL'
+            details_parts.append(f"Invalid language codes: {invalid_langs[:3]}")
+            rec_parts.append('Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties')
+
+        unique_bases = set([x.split('-')[0] for x in iso_like]) if iso_like else set()
+        if len(unique_bases) > 1:
+            status = 'WARN' if status != 'FAIL' else status
+            details_parts.append(f"Multiple language bases detected: {sorted(list(unique_bases))}")
+            rec_parts.append('Ensure consistent locale per environment/page unless truly multilingual on load')
+
+        if iso_like:
+            evidence.append(f"language samples: {list(dict.fromkeys(iso_like))[:3]}")
+        else:
+            details_parts.append('No language properties detected in payloads')
+            rec_parts.append('Populate language/locale in a dedicated prop (e.g., prop1) or c.language')
+            status = 'WARN' if status != 'FAIL' else status
+
+        # Compile result
+        details = '; '.join(details_parts) if details_parts else 'Hierarchy and language properties appear valid'
+        recommendation = ' '.join(rec_parts) if rec_parts else 'Continue maintaining hierarchy and locale standards'
+        # Derived booleans for tests
+        hierarchy_detected = len(hier_values) > 0
+        language_props_detected = len(langs_found) > 0
+        # language_values = language bases (e.g., en) from iso_like
+        language_values = sorted(set([v.split('-')[0] for v in iso_like])) if iso_like else []
+        locale_values = sorted(set(iso_like))
+        return {
+            'status': status,
+            'details': details,
+            'evidence': evidence,
+            'recommendation': recommendation,
+            # Additional fields
+            'hierarchy_detected': hierarchy_detected,
+            'language_props_detected': language_props_detected,
+            'hier1_values': hier_values[:5],
+            'language_values': language_values[:5],
+            'locale_values': locale_values[:5]
+        }
+
+    async def _check_performance_metrics(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
+        """
+        Logic: Validate getPageLoadTime and performance plugin presence.
+        PRD Requirement: "Validate getPageLoadTime and performance plugin presence - Mark Pass/Fail for load-time tracking"
+        """
+        results = {
+            'performance_plugin_detected': False,
+            'page_load_time_tracked': False,
+            'performance_timing_values': [],
+            'plugin_evidence': [],
+            'evidence': [],
+            'status': 'FAIL',
+            'details': '',
+            'recommendation': ''
+        }
+        try:
+            # Check for performance plugin in page content
+            page_content = await page.content()
+
+            # Look for performance plugin references
+            performance_plugin_patterns = [
+                r'getPageLoadTime',
+                r's\.usePlugins\s*=\s*true.*?s\.doPlugins',
+                r'performance\.timing',
+                r'navigationStart',
+                r'loadEventEnd'
+            ]
+
+            for pattern in performance_plugin_patterns:
+                matches = re.findall(pattern, page_content, re.IGNORECASE | re.DOTALL)
+                if matches:
+                    results['performance_plugin_detected'] = True
+                    results['plugin_evidence'].append(f"Found performance plugin reference: {pattern}")
+                    results['evidence'].append(f"Performance plugin code detected: {pattern}")
+
+            # Check analytics events for performance tracking
+            for event in analytics_events:
+                if event.get('type') == 'network_request' and '/b/ss/' in event.get('url', ''):
+                    # Check POST data
+                    post_data = event.get('post_data') or {}
+
+                    # Check for getPageLoadTime in pev2 (link tracking)
+                    pev2 = post_data.get('pev2', '')
+                    if 'pageloadtime' in str(pev2).lower() or 'getpageloadtime' in str(pev2).lower():
+                        results['page_load_time_tracked'] = True
+                        results['evidence'].append(f"Page load time event detected: {pev2}")
+
+                    # Check for performance timing in eVars/props (v1..v75 represent eVar1..eVar75)
+                    for i in range(1, 76):
+                        evar_key = f'v{i}'
+                        evar_value = post_data.get(evar_key)
+                        if evar_value and str(evar_value).isdigit():
+                            try:
+                                load_time = int(evar_value)
+                                # Reasonable load times: 0 < t < 60000 ms
+                                if 0 < load_time < 60000:
+                                    results['page_load_time_tracked'] = True
+                                    results['performance_timing_values'].append({
+                                        'evar': f'eVar{i}',
+                                        'value': load_time,
+                                        'value_seconds': round(load_time / 1000, 2)
+                                    })
+                                    results['evidence'].append(
+                                        f"Performance timing detected in eVar{i}: {load_time}ms ({round(load_time/1000, 2)}s)"
+                                    )
+                            except ValueError:
+                                pass
+
+                    # Check events for performance indicators
+                    events_val = post_data.get('events', '')
+                    if 'performance' in str(events_val).lower() or 'loadtime' in str(events_val).lower():
+                        results['page_load_time_tracked'] = True
+                        results['evidence'].append(f"Performance event detected: {events_val}")
+
+            # Try to get actual performance timing from the page (Navigation Timing API)
+            try:
+                perf_timing = await page.evaluate("""
+                    () => {
+                        if (window.performance && window.performance.timing) {
+                            const t = window.performance.timing;
+                            const loadTime = t.loadEventEnd - t.navigationStart;
+                            return {
+                                navigationStart: t.navigationStart,
+                                loadEventEnd: t.loadEventEnd,
+                                loadTime: loadTime,
+                                domContentLoaded: t.domContentLoadedEventEnd - t.navigationStart,
+                                domInteractive: t.domInteractive - t.navigationStart
+                            };
+                        }
+                        return null;
+                    }
+                """)
+                if perf_timing and isinstance(perf_timing.get('loadTime', 0), (int, float)):
+                    lt = perf_timing.get('loadTime', 0)
+                    if 0 < lt < 60000:
+                        results['evidence'].append(f"Browser performance timing available: {int(lt)}ms page load")
+                        results['plugin_evidence'].append(f"Navigation Timing API available (load time: {int(lt)}ms)")
+            except Exception as e:
+                results['evidence'].append(f"Could not retrieve browser performance timing: {str(e)}")
+
+            # Determine status
+            if results['performance_plugin_detected'] and results['page_load_time_tracked']:
+                results['status'] = 'PASS'
+                results['details'] = (
+                    f"Performance metrics tracking is properly configured ({len(results['performance_timing_values'])} timing values tracked)"
+                )
+                results['recommendation'] = 'Performance tracking is correctly implemented'
+            elif results['performance_plugin_detected'] and not results['page_load_time_tracked']:
+                results['status'] = 'WARN'
+                results['details'] = 'Performance plugin detected but load time not captured in analytics payload'
+                results['recommendation'] = 'Ensure getPageLoadTime plugin is firing and capturing load time in an eVar'
+            elif not results['performance_plugin_detected'] and results['page_load_time_tracked']:
+                results['status'] = 'WARN'
+                results['details'] = 'Load time tracked but performance plugin implementation unclear'
+                results['recommendation'] = 'Verify performance plugin is properly configured'
+            else:
+                results['status'] = 'FAIL'
+                results['details'] = 'No performance metrics tracking detected'
+                results['recommendation'] = (
+                    'Implement getPageLoadTime plugin to track page load performance (add s.usePlugins=true and s.doPlugins function)'
+                )
+
+        except Exception as e:
+            results['status'] = 'UNKNOWN'
+            results['details'] = f'Error during performance metrics validation: {str(e)}'
+            results['recommendation'] = 'Manual review required'
+
+        return results
     
     async def _check_button_click_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
         """Check for button click tracking implementation."""
@@ -2161,60 +2691,174 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     async def _check_scroll_depth_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Check for scroll depth tracking implementation."""
-        
-        results = {
+        """Enhanced scroll depth tracking validation with thresholds and evidence."""
+
+        results: Dict[str, Any] = {
             'scroll_events_detected': False,
-            'scroll_depth_percentages': [],
+            'thresholds_detected': [],
+            'thresholds_missing': [],
+            'platform': 'Unknown',
+            'duplicate_listeners': False,
+            'scroll_plugin_detected': False,
+            'total_scroll_beacons': 0,
+            'evar_prop_mapping': {},
             'evidence': [],
             'status': 'UNKNOWN',
             'details': '',
             'recommendation': ''
         }
-        
+
         try:
-            # Check for scroll depth events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    events_param = post_data.get('events', '')
-                    
-                    # Look for scroll events
-                    if 'scroll' in events_param.lower():
+            # Step 1: Determine scrollability
+            page_height = await page.evaluate("document.body.scrollHeight")
+            viewport_height = await page.evaluate("window.innerHeight")
+            if isinstance(page_height, (int, float)) and isinstance(viewport_height, (int, float)):
+                if page_height <= viewport_height:
+                    results['status'] = 'INFO'
+                    results['evidence'].append(f"Page not scrollable (height: {int(page_height)}px)")
+                    results['details'] = 'Non-scrollable page'
+                    results['recommendation'] = 'N/A - Page too short to require scroll tracking'
+                    results['thresholds_missing'] = [25, 50, 75, 100]
+                    return results
+
+            # Step 2: Analyze existing analytics events AND actively capture new beacons during simulated scroll
+            thresholds = [25, 50, 75, 100]
+            threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
+
+            # Seed with pre-captured analytics_events
+            for ev in analytics_events:
+                url = ev.get('url', '') or ''
+                if '/b/ss/' not in url:
+                    continue
+                post_data = ev.get('post_data') or {}
+                payload = post_data if isinstance(post_data, dict) else {}
+                if not payload:
+                    payload = self._extract_params(url)
+                if payload and self._is_scroll_beacon(payload):
+                    results['scroll_events_detected'] = True
+                    percent = self._extract_scroll_percent(payload)
+                    plat = self._detect_analytics_platform(url)
+                    if percent in thresholds:
+                        threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': plat})
+
+            # Temporary beacon capture during active scroll
+            live_beacons: List[Dict[str, Any]] = []
+            def _on_request(req):
+                try:
+                    url = req.url or ''
+                    if '/b/ss/' in url:
+                        pd = req.post_data or ''
+                        payload: Dict[str, Any] = {}
+                        if pd:
+                            try:
+                                payload = json.loads(pd)
+                            except Exception:
+                                from urllib.parse import parse_qs
+                                payload = {k: v[0] if isinstance(v, list) else v for k, v in parse_qs(pd).items()}
+                        if not payload:
+                            payload = self._extract_params(url)
+                        live_beacons.append({'url': url, 'payload': payload, 'platform': self._detect_analytics_platform(url)})
+                except Exception:
+                    pass
+
+            page.on('request', _on_request)
+            try:
+                for th in thresholds:
+                    start_idx = len(live_beacons)
+                    # Scroll to threshold and wait briefly for analytics to fire
+                    await page.evaluate(f"window.scrollTo(0, Math.floor(document.body.scrollHeight * {th}/100))")
+                    await page.wait_for_timeout(1500)
+                    new_beacons = live_beacons[start_idx:]
+                    # Strictly attribute only beacons that carry the exact threshold
+                    per_threshold: List[Dict[str, Any]] = []
+                    for b in new_beacons:
+                        payload = b.get('payload') or {}
+                        if not payload:
+                            continue
+                        if self._is_scroll_beacon(payload):
+                            percent = self._extract_scroll_percent(payload)
+                            if percent == th:
+                                per_threshold.append(b)
+                    if per_threshold:
                         results['scroll_events_detected'] = True
-                        
-                        # Try to extract scroll percentage
-                        for key in ['scrollDepth', 'scroll_depth', 'scrollPercent', 'highestPercent']:
-                            if key in post_data:
-                                results['scroll_depth_percentages'].append(post_data[key])
-                        
-                        results['evidence'].append(f"Scroll depth event detected: {events_param}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    events_query = params.get('events', [''])[0]
-                    if 'scroll' in events_query.lower():
-                        results['scroll_events_detected'] = True
-                        results['evidence'].append(f"Scroll depth event detected in query: {events_query}")
-            
-            # Set status and recommendations
-            if results['scroll_events_detected']:
+                        threshold_hits[th].extend(per_threshold)
+            finally:
+                try:
+                    page.off('request', _on_request)
+                except Exception:
+                    pass
+
+            # Collate thresholds
+            for t in thresholds:
+                beacons = threshold_hits.get(t, [])
+                if beacons:
+                    results['thresholds_detected'].append(t)
+                    if len(beacons) > 1:
+                        results['duplicate_listeners'] = True
+                    # set platform from first match if unknown
+                    if results['platform'] == 'Unknown':
+                        results['platform'] = beacons[0]['platform']
+                else:
+                    results['thresholds_missing'].append(t)
+
+            # Total beacons count
+            results['total_scroll_beacons'] = sum(len(v) for v in threshold_hits.values())
+
+            # Step 3: Detect scroll plugin cues in page source
+            try:
+                page_content = await page.content()
+            except Exception:
+                page_content = ''
+            for indicator in ['getpercentpageviewed', 'scrolldepth', 'scroll-depth', 's.getPercentPageViewed', 'scrollTracking']:
+                if indicator.lower() in page_content.lower():
+                    results['scroll_plugin_detected'] = True
+                    results['evidence'].append(f"Scroll plugin indicator found: {indicator}")
+                    break
+
+            # Step 4: eVar/prop mapping from any detected beacon
+            for t, beacons in threshold_hits.items():
+                if not beacons:
+                    continue
+                payload = beacons[0]['payload']
+                for k, v in list(payload.items())[:50]:
+                    kl = str(k).lower()
+                    if ('evar' in kl) or ('prop' in kl) or str(k).startswith(('c', 'v')):
+                        if str(t) in str(v) or 'scroll' in str(v).lower():
+                            results['evar_prop_mapping'][k] = v
+
+            if results['evar_prop_mapping']:
+                results['evidence'].append(f"eVar/prop mapping detected: {results['evar_prop_mapping']}")
+
+            # Step 5: Determine status
+            detected_count = len(results['thresholds_detected'])
+            total_count = len(thresholds)
+            if detected_count == total_count:
                 results['status'] = 'PASS'
-                results['details'] = f'Scroll depth tracking detected'
-                results['recommendation'] = 'Verify scroll tracking at 25%, 50%, 75%, 100% milestones'
-            else:
+                results['details'] = 'Scroll depth tracking detected at 25%, 50%, 75%, 100%'
+                results['recommendation'] = 'Scroll depth tracking is properly implemented for all thresholds'
+            elif detected_count >= 2:
                 results['status'] = 'WARN'
-                results['details'] = 'No scroll depth tracking detected'
-                results['recommendation'] = 'Implement scroll depth tracking for page engagement insights'
-                
+                results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count})"
+                results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
+            else:
+                results['status'] = 'WARN' if results['scroll_events_detected'] else 'FAIL'
+                results['details'] = 'No or insufficient scroll depth tracking detected'
+                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, and 100% thresholds'
+
+            if results['duplicate_listeners']:
+                if results['status'] == 'PASS':
+                    results['status'] = 'WARN'
+                results['evidence'].append('Multiple beacons for same threshold detected (possible duplicate listeners)')
+                results['recommendation'] += ' WARNING: Duplicate listeners may inflate metrics.'
+
+            if not results['scroll_plugin_detected']:
+                results['evidence'].append('No explicit scroll plugin detected in page source')
+
         except Exception as e:
             results['status'] = 'UNKNOWN'
             results['details'] = f'Error during analysis: {str(e)}'
             results['recommendation'] = 'Manual review required'
-        
+
         return results
     
     async def _check_video_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:

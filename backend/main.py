@@ -99,6 +99,8 @@ NOVNC_URL = os.getenv('NOVNC_URL', f"{NOVNC_PROTOCOL}://{SERVER_IP}:{NOVNC_PORT}
 # Global variables for process management
 novnc_processes = []
 vnc_server_running = False
+_novnc_path_cache = None
+_novnc_path_cache_time = 0
 
 def cleanup_processes():
     """Enhanced cleanup function using platform-specific commands"""
@@ -158,7 +160,14 @@ def cleanup_processes():
     print("🧹 Cleanup completed")
 
 def find_novnc_path():
-    """Find noVNC installation path on the server"""
+    """Find noVNC installation path on the server with caching to prevent excessive logging"""
+    global _novnc_path_cache, _novnc_path_cache_time
+    
+    # Cache the result for 5 minutes to prevent excessive logging
+    current_time = time.time()
+    if _novnc_path_cache is not None and (current_time - _novnc_path_cache_time) < 300:
+        return _novnc_path_cache
+    
     possible_paths = [
         # Standard system installation paths
         "/usr/share/novnc",
@@ -190,13 +199,13 @@ def find_novnc_path():
         "/var/www/noVNC",
     ]
     
-    print("🔍 Searching for noVNC installation...")
+    logger.info("🔍 Searching for noVNC installation...")
     
     for path in possible_paths:
         expanded_path = os.path.expanduser(path) if path.startswith("~") else path
         
         if os.path.exists(expanded_path):
-            print("📁 Checking: %s" % expanded_path)
+            logger.info("📁 Checking: %s" % expanded_path)
             
             # Check for noVNC files
             vnc_html = os.path.join(expanded_path, "vnc.html")
@@ -210,6 +219,8 @@ def find_novnc_path():
                 os.path.exists(launch_sh)):
                 
                 logger.info(f"✅ Found noVNC at: {expanded_path}")
+                _novnc_path_cache = expanded_path
+                _novnc_path_cache_time = current_time
                 return expanded_path
             else:
                 logger.info(f"❌ No noVNC files found in {expanded_path}")
@@ -226,11 +237,15 @@ def find_novnc_path():
         
         if result == 0:
             logger.info("✅ noVNC web interface is accessible - running as system service")
+            _novnc_path_cache = "system_service"
+            _novnc_path_cache_time = current_time
             return "system_service"
     except Exception as e:
         logger.warning(f"⚠️ Service check failed: {e}")
     
     logger.error("❌ noVNC installation not found")
+    _novnc_path_cache = None
+    _novnc_path_cache_time = current_time
     return None
 
 def execute_bash_commands():
@@ -448,7 +463,7 @@ def get_novnc_status():
             "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
             "novnc_web": NOVNC_URL
         },
-        "novnc_path": find_novnc_path(),
+        "novnc_path": _novnc_path_cache,  # Use cached value instead of calling find_novnc_path()
         "bash_commands_used": True
     }
     
@@ -601,6 +616,14 @@ try:
     logger.info("✅ Celery Analytics Router included successfully")
 except ImportError as e:
     logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+
+# Include WebSocket routes for realtime audit tracking
+try:
+    from routers.websocket_routes import router as websocket_router
+    app.include_router(websocket_router)
+    logger.info("✅ WebSocket Router included successfully")
+except ImportError as e:
+    logger.warning(f"⚠️ WebSocket Router not available: {e}")
 
 # Enhanced analytics test function for compatibility
 async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id: str):
@@ -1063,6 +1086,11 @@ if __name__ == "__main__":
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")
+    
+    # Initialize noVNC path cache to prevent excessive logging
+    if platform.system() != "Windows":
+        logger.info("🔍 Initializing noVNC path cache...")
+        find_novnc_path()  # This will populate the cache
     
     if platform.system() == "Windows":
         import asyncio

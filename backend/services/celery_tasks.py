@@ -26,7 +26,14 @@ engine = create_engine(DATABASE_URL)
 logger = logging.getLogger(__name__)
 
 @celery_app.task(bind=True, name='services.celery_tasks.run_analytics_audit')
-def run_analytics_audit(self, project_id: int, url: str, audit_depth: str = "0-10", user_id: Optional[int] = None):
+def run_analytics_audit(
+    self,
+    project_id: int,
+    url: str,
+    audit_depth: str = "0-10",
+    user_id: Optional[int] = None,
+    audit_session_id: Optional[str] = None,
+):
     """
     Main Celery task for running analytics audit
     """
@@ -47,8 +54,8 @@ def run_analytics_audit(self, project_id: int, url: str, audit_depth: str = "0-1
         
         # Create database session
         with Session(engine) as db:
-            # Create audit record
-            audit_session_id = f"celery_{task_id}_{int(time.time())}"
+            # Create or reuse provided audit session id
+            audit_session_id = audit_session_id or f"celery_{task_id}_{int(time.time())}"
             
             audit_record = AnalyticsPresenceAuditDB(
                 project_id=project_id,
@@ -66,8 +73,14 @@ def run_analytics_audit(self, project_id: int, url: str, audit_depth: str = "0-1
             # Initialize audit engine
             audit_engine = AdvancedAnalyticsAuditEngine(db)
             
-            # Create audit logger with task ID
-            audit_logger = AuditLogger(audit_record.id, task_id=task_id)
+            # Create audit logger with correct audit_session_id and project_id
+            audit_logger = AuditLogger(
+                audit_session_id=audit_session_id,
+                project_id=project_id,
+                task_id=task_id
+            )
+            # Ensure an audit session log row exists for WS auth and realtime updates
+            audit_logger.start_audit(url, project_id)
             
             # Run audit asynchronously
             loop = asyncio.new_event_loop()
@@ -77,10 +90,10 @@ def run_analytics_audit(self, project_id: int, url: str, audit_depth: str = "0-1
                 # Run comprehensive audit
                 audit_results = loop.run_until_complete(
                     audit_engine.run_comprehensive_audit(
+                        project_id=project_id,
                         url=url,
-                        audit_depth=audit_depth,
                         audit_logger=audit_logger,
-                        task_id=task_id
+                        audit_depth=audit_depth
                     )
                 )
                 
@@ -145,7 +158,7 @@ def run_analytics_audit(self, project_id: int, url: str, audit_depth: str = "0-1
         try:
             with Session(engine) as db:
                 audit_record = db.query(AnalyticsPresenceAuditDB).filter(
-                    AnalyticsPresenceAuditDB.audit_session_id == f"celery_{task_id}_{int(time.time())}"
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
                 ).first()
                 
                 if audit_record:
@@ -192,8 +205,14 @@ def run_comprehensive_audit(self, audit_id: int, url: str, audit_depth: str = "0
             # Initialize audit engine
             audit_engine = AdvancedAnalyticsAuditEngine(db)
             
-            # Create audit logger
-            audit_logger = AuditLogger(audit_id, task_id=task_id)
+            # Create audit logger with the existing audit session and project
+            audit_logger = AuditLogger(
+                audit_session_id=audit_record.audit_session_id,
+                project_id=audit_record.project_id,
+                task_id=task_id
+            )
+            # Ensure an audit session log row exists for WS auth and realtime updates
+            audit_logger.start_audit(url, audit_record.project_id)
             
             # Run audit asynchronously
             loop = asyncio.new_event_loop()
@@ -202,10 +221,10 @@ def run_comprehensive_audit(self, audit_id: int, url: str, audit_depth: str = "0
             try:
                 audit_results = loop.run_until_complete(
                     audit_engine.run_comprehensive_audit(
+                        project_id=audit_record.project_id,
                         url=url,
-                        audit_depth=audit_depth,
                         audit_logger=audit_logger,
-                        task_id=task_id
+                        audit_depth=audit_depth
                     )
                 )
                 

@@ -1,0 +1,20 @@
+2025-10-12 22:28:09,550 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Starting analytics presence audit | Data: {"url": "http://fsxyhduy.com/", "project_id": 590, "audit_session_id": "13cb35c1-16e6-4734-8a6e-a77d663c9275"}
+2025-10-12 22:28:09,562 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Starting advanced analytics audit engine...
+2025-10-12 22:28:09,571 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Using audit session ID: 13cb35c1-16e6-4734-8a6e-a77d663c9275
+2025-10-12 22:28:09,579 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Audit depth: 0-10
+2025-10-12 22:28:09,587 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Starting advanced analytics audit for URL: http://fsxyhduy.com/
+2025-10-12 22:28:09,595 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Audit depth selected: 0-10
+2025-10-12 22:28:09,628 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-12 22:28:09,646 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Target pages to scan: 10
+2025-10-12 22:28:09,685 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-12 22:28:11,492 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-12 22:28:11,698 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-12 22:28:11,731 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-12 22:28:11,737 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Navigating to http://fsxyhduy.com/ | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-12 22:28:11,742 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - About to call page.goto with timeout=30000
+2025-10-12 22:28:11,878 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - ERROR - Error during advanced audit: net::ERR_NAME_NOT_RESOLVED at http://fsxyhduy.com/
+2025-10-12 22:28:11,885 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-12 22:28:11,920 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Advanced analytics audit engine completed successfully
+2025-10-12 22:28:11,944 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Audit data session ID: 13cb35c1-16e6-4734-8a6e-a77d663c9275
+2025-10-12 22:28:11,979 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Scenario results count: 0
+2025-10-12 22:28:12,012 - audit_13cb35c1-16e6-4734-8a6e-a77d663c9275 - INFO - Extracted 0 issues from audit_data

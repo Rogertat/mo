@@ -112,7 +112,7 @@ async def validate_synchronous(request: ValidationRequest):
         if not request.project_id and not request.website_url:
             print("Fetching configuration from API...")
             try:
-                response = requests.get("https://devxelera-api.xerago.com/api/xrapper", timeout=30)
+                response = requests.get("/api/xrapper", timeout=30)
                 
                 if response.status_code != 200:
                     raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")

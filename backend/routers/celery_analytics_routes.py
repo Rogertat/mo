@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
 from sqlmodel import Session, select
 from typing import Dict, List, Any, Optional
 from pydantic import BaseModel
+import uuid
 import logging
 import time
 
@@ -70,12 +71,16 @@ async def run_celery_audit(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
         
-        # Start Celery task
+        # Generate stable audit session id for this run
+        audit_session_id = f"audit_{uuid.uuid4()}"
+        
+        # Start Celery task with explicit audit_session_id
         task = run_analytics_audit.delay(
             project_id=request.project_id,
             url=request.url,
             audit_depth=request.audit_depth,
-            user_id=request.user_id
+            user_id=request.user_id,
+            audit_session_id=audit_session_id,
         )
         
         logger.info(f"Started Celery audit task {task.id} for URL: {request.url}")
@@ -84,7 +89,7 @@ async def run_celery_audit(
             "status": "success",
             "message": "Audit started successfully",
             "task_id": task.id,
-            "audit_session_id": f"celery_{task.id}_{int(time.time())}",
+            "audit_session_id": audit_session_id,
             "estimated_completion_time": "2-5 minutes"
         }
         

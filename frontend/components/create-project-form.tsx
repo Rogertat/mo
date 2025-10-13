@@ -57,9 +57,7 @@ const formSchema = z.object({
     }),
   platform: z.string().min(1, "Please select a platform"),
   domainUrl: z.string()
-    .min(1, "Domain URL is required")
-    .regex(/^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$/, "Please enter a valid domain URL (eg., www.example.com)")
-    .refine(val => !val.includes('://'), "Do not include http:// or https://"),
+    .min(1, "Domain URL is required"),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
   tagManagementType: z.string().min(1, "Please select a tag management type"),
   description: z.string()
@@ -299,7 +297,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             <FormItem className="relative mb-8">
               <FormLabel className="text-gray-900">Domain URL</FormLabel>
               <FormControl>
-                <Input placeholder="www.example.com" {...field} />
+                <Input placeholder="hlb.com.my/en/personal-banking/home.html" {...field} />
               </FormControl>
               <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
             </FormItem>

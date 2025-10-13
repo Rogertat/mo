@@ -10,31 +10,25 @@ import {
   ArrowLeft,
   FileDown,
   ScrollText,
-  Code2,
-  FormInput,
-  Calculator,
-  LogIn,
-  Link2,
-  MousePointer,
   Wrench,
   Activity,
   TrendingUp,
   Tag,
+  Copy,
+  ExternalLink,
   ChevronUp,
-  ChevronDown,
+  ChevronDown
 } from "lucide-react"
 import { useState, useEffect } from "react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate,
-  getHealthScoreColor,
-  getHealthScoreBadge,
-  getStatusColor
+  formatAuditDate
 } from "@/lib/audit-api"
+import { auditWebSocket } from "@/services/audit-websocket"
 import React, { useMemo, useCallback } from 'react';
 
 // Advanced type definitions with strict typing
@@ -51,6 +45,10 @@ export interface Issue {
   message: string;
   severity: 'high' | 'medium' | 'low';
   page?: string;
+  evidence?: string[];
+  details?: string;
+  recommendation?: string;
+  scenario_id?: string;
 }
 
 export interface PageDetailsContent {
@@ -98,26 +96,27 @@ function transformToRenderableContent(content: any): RenderableContent {
   return content as RenderableContent;
 }
 
-// Enhanced rendering utility with advanced type handling
-function useDetailsRenderer(
-  title: string, 
-  renderContent: () => RenderableContent
-): React.ReactNode | null {
+// Enhanced rendering component with advanced type handling
+function DetailsRenderer({
+  title,
+  renderContent,
+}: {
+  title: string;
+  renderContent: () => RenderableContent;
+}): React.ReactElement | null {
   const content = useMemo(() => {
     const rawContent = renderContent();
     return transformToRenderableContent(rawContent);
   }, [renderContent]);
-  
+
   if (!content) return null;
 
   return (
-    <div key={title} className="mb-4">
+    <div className="mb-4">
       <h4 className="mb-3 font-semibold text-gray-900">{title}</h4>
       <div className="space-y-2">
         {typeof content === 'string' ? (
-          <pre className="text-sm text-gray-600 bg-gray-50 p-2 rounded">
-            {content}
-          </pre>
+          <pre className="text-sm text-gray-600 bg-gray-50 p-2 rounded">{content}</pre>
         ) : (
           content
         )}
@@ -266,7 +265,11 @@ const transformAuditData = (
     message: scenario.scenario_title,
     severity: scenario.status === 'FAIL' ? 'high' : 
               scenario.status === 'WARN' ? 'medium' : 'low',
-    page: auditData.url
+    page: auditData.url,
+    evidence: scenario.evidence || [],
+    details: scenario.details || '',
+    recommendation: scenario.recommendation || '',
+    scenario_id: scenario.scenario_id
   }));
 
   // Group issues by category
@@ -332,10 +335,21 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
   const [viewMode, setViewMode] = useState<"overall" | "pagewise">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
+  const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null)
+  const [isModalOpen, setIsModalOpen] = useState(false)
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  
+  // WebSocket realtime updates state
+  const [realtimeProgress, setRealtimeProgress] = useState<{
+    progress_percentage: number;
+    current_activity: string;
+    status: string;
+  } | null>(null)
+  const [websocketConnected, setWebsocketConnected] = useState(false)
+  const [realtimeScenarios, setRealtimeScenarios] = useState<Map<string, any>>(new Map())
 
   // Initialize state with proper types
   const [issuesData, setIssuesData] = useState<Issue[]>([])
@@ -368,6 +382,66 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
       loadLatestAudit()
     }
   }, [auditId, projectId])
+
+  // WebSocket connection for realtime updates
+  useEffect(() => {
+    if (!auditId) return;
+
+    // Set up WebSocket event listeners
+    auditWebSocket.onStatusUpdate((status) => {
+      console.log('WebSocket status update:', status);
+      setRealtimeProgress({
+        progress_percentage: status.progress_percentage || 0,
+        current_activity: status.current_activity || status.message || 'Processing...',
+        status: status.status || 'running'
+      });
+    });
+
+    auditWebSocket.onScenarioUpdate((scenario) => {
+      console.log('WebSocket scenario update:', scenario);
+      setRealtimeScenarios(prev => {
+        const newMap = new Map(prev);
+        newMap.set(scenario.scenario_id, scenario);
+        return newMap;
+      });
+    });
+
+    auditWebSocket.onComplete((finalResults) => {
+      console.log('WebSocket audit completed:', finalResults);
+      setRealtimeProgress(prev => ({
+        ...prev,
+        progress_percentage: 100,
+        current_activity: 'Audit completed',
+        status: 'completed'
+      }));
+      
+      // Reload audit data to get final results
+      if (auditId) {
+        loadAuditData();
+      }
+    });
+
+    auditWebSocket.onError((error) => {
+      console.error('WebSocket error:', error);
+      setWebsocketConnected(false);
+    });
+
+    // Connect to WebSocket
+    auditWebSocket.connect(auditId.toString());
+    setWebsocketConnected(true);
+
+    // Cleanup on unmount
+    return () => {
+      auditWebSocket.disconnect();
+      setWebsocketConnected(false);
+    };
+  }, [auditId]);
+
+  // Debug useEffect to monitor modal state changes
+  useEffect(() => {
+    console.log('Modal state changed:', isModalOpen);
+    console.log('Selected issue changed:', selectedIssue);
+  }, [isModalOpen, selectedIssue])
 
   const loadAuditData = async () => {
     if (!auditId) return;
@@ -637,35 +711,6 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     selectedCategory === "All" ? issuesData : issuesData.filter((issue) => issue.type === selectedCategory)
 
   // Update existing methods with type annotations
-  const renderIssueCategories = () => {
-    return issueCategories.map((category: IssueCategory, index: number) => (
-      <div key={index} className="mb-4">
-        <h3 className="text-lg font-semibold">{category.name}</h3>
-        {category.issues.map((issue: Issue, idx: number) => (
-          <div key={idx} className="flex items-center space-x-2 mb-2">
-            <Badge 
-              variant={
-                issue.severity === 'high' ? 'destructive' : 
-                issue.severity === 'medium' ? 'default' : 
-                'secondary'
-              }
-            >
-              {issue.severity.toUpperCase()}
-            </Badge>
-            <span>{issue.message}</span>
-          </div>
-        ))}
-      </div>
-    ))
-  }
-
-  const renderPageDetails = (page: PageData): React.ReactNode => {
-    return page.details ? (
-      <div className="text-sm text-gray-600">
-        {JSON.stringify(page.details, null, 2)}
-      </div>
-    ) : null;
-  }
 
   return (
     <div className="p-8">
@@ -692,6 +737,54 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
           </div>
         </div>
       </div>
+
+      {/* Realtime Progress Indicator */}
+      {realtimeProgress && (
+        <Card className="mb-6 border-blue-200 bg-blue-50">
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-5 w-5 text-blue-600" />
+                <h3 className="font-semibold text-blue-900">Live Audit Progress</h3>
+                <Badge variant={websocketConnected ? "default" : "secondary"} className="ml-2">
+                  {websocketConnected ? "Connected" : "Disconnected"}
+                </Badge>
+              </div>
+              <div className="text-sm text-blue-700">
+                {realtimeProgress.progress_percentage}% Complete
+              </div>
+            </div>
+            
+            <div className="space-y-2">
+              <Progress 
+                value={realtimeProgress.progress_percentage} 
+                className="h-2"
+              />
+              <div className="text-sm text-blue-700">
+                {realtimeProgress.current_activity}
+              </div>
+            </div>
+            
+            {/* Real-time scenario updates */}
+            {realtimeScenarios.size > 0 && (
+              <div className="mt-3 pt-3 border-t border-blue-200">
+                <div className="text-xs text-blue-600 mb-2">Recent Updates:</div>
+                <div className="space-y-1 max-h-20 overflow-y-auto">
+                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario, idx) => (
+                    <div key={idx} className="text-xs text-blue-700 flex items-center gap-2">
+                      <div className={`w-2 h-2 rounded-full ${
+                        scenario.status === 'PASS' ? 'bg-green-500' : 
+                        scenario.status === 'FAIL' ? 'bg-red-500' : 'bg-yellow-500'
+                      }`} />
+                      <span className="truncate">{scenario.scenario_id}: {scenario.status}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-8 lg:grid-cols-[350px_1fr]">
         {/* Left Column - Summary Metrics */}
@@ -854,20 +947,47 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Detailed Issues List</CardTitle>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-gray-600">Filter by:</span>
-                  <select
-                    value={selectedCategory}
-                    onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500"
+                <div className="flex items-center gap-4">
+                  {/* Debug Info */}
+                  <div className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
+                    Modal: {isModalOpen ? 'Open' : 'Closed'} | Issues: {filteredIssues.length} | Selected: {selectedIssue ? 'Yes' : 'No'}
+                  </div>
+                  {/* Test Button */}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      console.log('Test button clicked');
+                      setSelectedIssue({
+                        id: 'test',
+                        type: 'error',
+                        message: 'Test Issue',
+                        severity: 'high',
+                        page: 'https://example.com',
+                        evidence: ['Test evidence'],
+                        details: 'This is a test issue for debugging',
+                        recommendation: 'This is a test recommendation'
+                      });
+                      setIsModalOpen(true);
+                    }}
                   >
-                    <option value="All">All Categories</option>
-                    {issueCategories.map((cat) => (
-                      <option key={cat.name} value={cat.name}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
+                    Test Modal
+                  </Button>
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-gray-600">Filter by:</span>
+                    <select
+                      value={selectedCategory}
+                      onChange={(e) => setSelectedCategory(e.target.value)}
+                      className="rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500"
+                    >
+                      <option value="All">All Categories</option>
+                      {issueCategories.map((cat) => (
+                        <option key={cat.name} value={cat.name}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
             </CardHeader>
@@ -881,21 +1001,40 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Severity</th>
                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Page</th>
                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Status</th>
+                      <th className="pb-3 text-left text-sm font-medium text-gray-600">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {filteredIssues.map((issue, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50">
+                      <tr 
+                        key={idx} 
+                        className="hover:bg-gray-50 cursor-pointer transition-colors group"
+                        onClick={() => {
+                          console.log('Row clicked, issue:', issue);
+                          console.log('Current modal state:', isModalOpen);
+                          setSelectedIssue(issue);
+                          setIsModalOpen(true);
+                          console.log('Modal should be open now, selectedIssue:', issue);
+                        }}
+                      >
                         <td className="py-3">
                           <Badge variant="outline" className="font-normal">
                             {issue.type}
                           </Badge>
                         </td>
-                        <td className="py-3 text-sm text-gray-900">{issue.message}</td>
+                        <td className="py-3 text-sm text-gray-900">
+                          <div className="max-w-xs truncate" title={issue.message}>
+                            {issue.message}
+                          </div>
+                        </td>
                         <td className="py-3">
                           <Badge className={getSeverityColor(issue.severity)}>{issue.severity}</Badge>
                         </td>
-                        <td className="py-3 font-mono text-sm text-gray-600">{issue.page}</td>
+                        <td className="py-3 font-mono text-sm text-gray-600">
+                          <div className="max-w-xs truncate" title={issue.page}>
+                            {issue.page}
+                          </div>
+                        </td>
                         <td className="py-3">
                           <Badge
                             className={
@@ -906,6 +1045,23 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                           >
                             {issue.type}
                           </Badge>
+                        </td>
+                        <td className="py-3">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              console.log('Button clicked, issue:', issue);
+                              console.log('Current modal state:', isModalOpen);
+                              setSelectedIssue(issue);
+                              setIsModalOpen(true);
+                              console.log('Modal should be open now, selectedIssue:', issue);
+                            }}
+                            className="opacity-100 transition-opacity"
+                          >
+                            <ScrollText className="h-4 w-4" />
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -920,7 +1076,6 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
 
           {/* Conditional Content Based on View Mode */}
           {viewMode === "overall" ? (
-            // Two Column Layout - Overall View
             <div className="grid gap-8 lg:grid-cols-2">
               {/* Left Column */}
               <div className="space-y-6">
@@ -1175,26 +1330,65 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </thead>
                     <tbody className="divide-y divide-gray-100">
                       {pageData.map((page, index) => {
-                        // Use custom hooks for rendering
                         const tagPerformanceRenderer = useTagPerformanceRenderer(page);
                         const issuesRenderer = useIssuesRenderer(page);
                         const recommendationsRenderer = useRecommendationsRenderer(page);
+                        const isExpanded = expandedRows.has(page.url);
 
                         return (
                           <React.Fragment key={index}>
-                            {useDetailsRenderer(
-                              "Tags Detected", 
-                              tagPerformanceRenderer
-                            )}
-
-                            {useDetailsRenderer(
-                              "Issues", 
-                              issuesRenderer
-                            )}
-
-                            {useDetailsRenderer(
-                              "Recommendations", 
-                              recommendationsRenderer
+                            <tr 
+                              className="hover:bg-gray-50 cursor-pointer transition-colors"
+                              onClick={() => toggleRow(page.url)}
+                            >
+                              <td className="py-3">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleRow(page.url);
+                                  }}
+                                >
+                                  {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                </Button>
+                              </td>
+                              <td className="py-3 font-mono text-sm text-gray-600">
+                                <div className="max-w-xs truncate" title={page.url}>
+                                  {page.url}
+                                </div>
+                              </td>
+                              <td className="py-3">
+                                <span className="text-lg font-bold text-gray-900">{page.tags_found}</span>
+                              </td>
+                              <td className="py-3">
+                                <span className="text-lg font-bold text-red-600">{page.issues}</span>
+                              </td>
+                              <td className="py-3">
+                                <Badge 
+                                  variant={page.score >= 80 ? 'default' : page.score >= 40 ? 'secondary' : 'destructive'}
+                                >
+                                  {page.score}/100
+                                </Badge>
+                              </td>
+                              <td className="py-3">
+                                <Badge 
+                                  variant={page.status === 'PASS' ? 'default' : page.status === 'FAIL' ? 'destructive' : 'secondary'}
+                                >
+                                  {page.status}
+                                </Badge>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr>
+                                <td colSpan={6} className="py-4 bg-gray-50">
+                                  <div className="space-y-4">
+                                    <DetailsRenderer title="Tags Detected" renderContent={tagPerformanceRenderer} />
+                                    <DetailsRenderer title="Issues" renderContent={issuesRenderer} />
+                                    <DetailsRenderer title="Recommendations" renderContent={recommendationsRenderer} />
+                                  </div>
+                                </td>
+                              </tr>
                             )}
                           </React.Fragment>
                         );
@@ -1208,84 +1402,84 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
         </div>
       </div>
 
-      <Dialog open={showLogDialog} onOpenChange={setShowLogDialog}>
-        <DialogContent className="max-h-[80vh] max-w-3xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Audit Log</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2 font-mono text-sm">
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:23]</span> <span className="text-blue-600">INFO</span> Starting
-              website audit...
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:24]</span> <span className="text-blue-600">INFO</span> Scanning
-              homepage (1/47)
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:25]</span> <span className="text-green-600">SUCCESS</span> Found 3
-              tags on homepage
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:26]</span> <span className="text-blue-600">INFO</span> Scanning
-              /products (2/47)
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:27]</span> <span className="text-green-600">SUCCESS</span> Found 4
-              tags on /products
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:28]</span> <span className="text-blue-600">INFO</span> Scanning
-              /checkout (3/47)
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:29]</span> <span className="text-yellow-600">WARNING</span>{" "}
-              Duplicate tag detected on /checkout
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:30]</span> <span className="text-blue-600">INFO</span> Analyzing
-              data layer configuration...
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:32]</span> <span className="text-green-600">SUCCESS</span> Data
-              layer properly configured
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:33]</span> <span className="text-blue-600">INFO</span> Validating
-              tag integrations...
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:35]</span> <span className="text-green-600">SUCCESS</span> Google
-              Analytics: Active
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:36]</span> <span className="text-green-600">SUCCESS</span> Facebook
-              Pixel: Active
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:37]</span> <span className="text-red-600">ERROR</span> Hotjar:
-              Failed to load
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:38]</span> <span className="text-blue-600">INFO</span> Calculating
-              performance metrics...
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:40]</span> <span className="text-green-600">SUCCESS</span> Audit
-              completed successfully
-            </div>
-            <div className="rounded bg-gray-50 p-3">
-              <span className="text-gray-500">[13:45:40]</span> <span className="text-blue-600">INFO</span> Overall
-              Score: {auditData?.health_score || 0}/100
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
+        <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+          <DialogContent>
+            {selectedIssue ? (
+              <div>
+                {selectedIssue?.details && (
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                      <ScrollText className="h-4 w-4" />
+                      Technical Details
+                    </h4>
+                    <div className="bg-white border rounded-lg p-4">
+                      <p className="text-sm text-gray-700 leading-relaxed">{selectedIssue.details}</p>
+                    </div>
+                  </div>
+                )}
+
+                {selectedIssue?.recommendation && (
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                      <Wrench className="h-4 w-4" />
+                      Recommendation
+                    </h4>
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                      <p className="text-sm text-blue-800 leading-relaxed">{selectedIssue.recommendation}</p>
+                    </div>
+                  </div>
+                )}
+
+                {selectedIssue?.scenario_id && selectedIssue?.page && (
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                      <ExternalLink className="h-4 w-4" />
+                      Debug Commands
+                    </h4>
+                    <div className="space-y-3">
+                      <div className="bg-gray-900 rounded-lg p-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-gray-300 font-medium">Basic Request</span>
+                          <Button size="sm" variant="ghost" className="text-gray-300 hover:text-white" onClick={() => navigator.clipboard.writeText(`curl -X GET "${selectedIssue.page}" -H "User-Agent: Mozilla/5.0" -v`)}>
+                            <Copy className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        <code className="text-sm text-white block">curl -X GET "{selectedIssue.page}" -H "User-Agent: Mozilla/5.0" -v</code>
+                      </div>
+                      <div className="bg-gray-900 rounded-lg p-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm text-gray-300 font-medium">Analytics Debug</span>
+                          <Button size="sm" variant="ghost" className="text-gray-300 hover:text-white" onClick={() => navigator.clipboard.writeText(`curl -X GET "${selectedIssue.page}" -H "User-Agent: Mozilla/5.0" -H "Accept: text/html" -v | grep -E "(b/ss/|AppMeasurement|launch)"`)}>
+                            <Copy className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        <code className="text-sm text-white block">curl -X GET "{selectedIssue.page}" -H "User-Agent: Mozilla/5.0" -H "Accept: text/html" -v | grep -E "(b/ss/|AppMeasurement|launch)"</code>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-3 pt-4 border-t">
+                  <Button variant="outline" onClick={() => setIsModalOpen(false)}>Close</Button>
+                  {selectedIssue?.page && (
+                    <Button onClick={() => window.open(selectedIssue.page, '_blank')} className="flex items-center gap-2">
+                      <ExternalLink className="h-4 w-4" />
+                      Open Page
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8 text-gray-500">No issue selected</div>
+            )}
+          </DialogContent>
+        </Dialog>
+      </div>
+    )
+  }
 
 // Debugging utility for development
 if (process.env.NODE_ENV === 'development') {
   console.log('Advanced type-safe rendering initialized');
 }
+

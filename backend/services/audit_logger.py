@@ -88,6 +88,21 @@ class AuditLogger:
         else:
             self.logger.info(log_message)
         
+        try:
+            from celery import current_task
+            meta_data = {}
+            if data and isinstance(data, dict):
+                if "progress_percentage" in data:
+                    meta_data["progress_percentage"] = data.get("progress_percentage")
+                if "current_activity" in data:
+                    meta_data["current_activity"] = data.get("current_activity")
+            if meta_data and getattr(current_task, "update_state", None):
+                meta = {"status": "RUNNING", "task_id": self.task_id}
+                meta.update(meta_data)
+                current_task.update_state(state="PROGRESS", meta=meta)
+        except Exception:
+            pass
+        
         # Log to database for real-time access
         self.log_to_database(level, message, data)
     
@@ -107,9 +122,50 @@ class AuditLogger:
             )
             db.add(audit_log)
             db.commit()
+            
+            # Send WebSocket update for real-time progress
+            self.send_websocket_update(level, message, data)
+            
         except Exception as e:
             # Don't fail the audit if database logging fails
             logging.error(f"Database logging failed: {e}")
+    
+    def send_websocket_update(self, level: str, message: str, data: Dict[str, Any] = None):
+        """Send real-time update via WebSocket"""
+        try:
+            from websocket_manager import websocket_manager
+            import asyncio
+            
+            # Prepare WebSocket message
+            websocket_message = {
+                "type": "audit_status_update",
+                "payload": {
+                    "level": level.upper(),
+                    "message": message,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "audit_session_id": self.audit_session_id,
+                    "project_id": self.project_id,
+                    "url": self.current_url,
+                    "data": data or {}
+                }
+            }
+            
+            # Send WebSocket update asynchronously
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                # If we're in an async context, schedule the coroutine
+                asyncio.create_task(
+                    websocket_manager.broadcast(self.audit_session_id, websocket_message)
+                )
+            else:
+                # If we're not in an async context, run it in a new event loop
+                asyncio.run(
+                    websocket_manager.broadcast(self.audit_session_id, websocket_message)
+                )
+                
+        except Exception as e:
+            # Don't fail the audit if WebSocket update fails
+            logging.error(f"WebSocket update failed: {e}")
     
     def info(self, message: str, data: Dict[str, Any] = None):
         """Log info message"""
@@ -149,6 +205,43 @@ class AuditLogger:
             "status": status,
             "evidence_count": len(evidence) if evidence else 0
         })
+        
+        # Send scenario update via WebSocket
+        self.send_scenario_update(scenario_id, status, evidence)
+    
+    def send_scenario_update(self, scenario_id: str, status: str, evidence: List[str] = None):
+        """Send scenario update via WebSocket"""
+        try:
+            from websocket_manager import websocket_manager
+            import asyncio
+            
+            # Prepare scenario update message
+            scenario_message = {
+                "type": "scenario_update",
+                "payload": {
+                    "scenario_id": scenario_id,
+                    "status": status,
+                    "evidence": evidence or [],
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "audit_session_id": self.audit_session_id,
+                    "project_id": self.project_id,
+                    "url": self.current_url
+                }
+            }
+            
+            # Send WebSocket update asynchronously
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.create_task(
+                    websocket_manager.broadcast(self.audit_session_id, scenario_message)
+                )
+            else:
+                asyncio.run(
+                    websocket_manager.broadcast(self.audit_session_id, scenario_message)
+                )
+                
+        except Exception as e:
+            logging.error(f"Scenario WebSocket update failed: {e}")
     
     def audit_complete(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int):
         """Log audit completion"""
@@ -162,6 +255,47 @@ class AuditLogger:
             "warning_scenarios": warnings,
             "duration_seconds": duration
         })
+        
+        # Send audit completion via WebSocket
+        self.send_audit_completion(health_score, total_scenarios, passed, failed, warnings, duration)
+    
+    def send_audit_completion(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int, duration: float):
+        """Send audit completion via WebSocket"""
+        try:
+            from websocket_manager import websocket_manager
+            import asyncio
+            
+            # Prepare audit completion message
+            completion_message = {
+                "type": "audit_completed",
+                "payload": {
+                    "health_score": health_score,
+                    "total_scenarios": total_scenarios,
+                    "passed_scenarios": passed,
+                    "failed_scenarios": failed,
+                    "warning_scenarios": warnings,
+                    "duration_seconds": duration,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "audit_session_id": self.audit_session_id,
+                    "project_id": self.project_id,
+                    "url": self.current_url,
+                    "overall_status": "PASS" if failed == 0 else "FAIL" if warnings == 0 else "WARN"
+                }
+            }
+            
+            # Send WebSocket update asynchronously
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.create_task(
+                    websocket_manager.broadcast(self.audit_session_id, completion_message)
+                )
+            else:
+                asyncio.run(
+                    websocket_manager.broadcast(self.audit_session_id, completion_message)
+                )
+                
+        except Exception as e:
+            logging.error(f"Audit completion WebSocket update failed: {e}")
     
     def get_logs(self) -> List[Dict[str, Any]]:
         """Get all logs for this audit session"""

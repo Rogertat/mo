@@ -1,0 +1,10 @@
+2025-10-13 17:03:56,204 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Starting analytics presence audit | Data: {"url": "www.citibank.com.sg/", "project_id": 591, "audit_session_id": "946356eb-5766-4447-ad09-b91d9c9def79"}
+2025-10-13 17:03:56,260 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Starting advanced analytics audit engine...
+2025-10-13 17:03:56,274 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Using audit session ID: 946356eb-5766-4447-ad09-b91d9c9def79
+2025-10-13 17:03:56,285 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Audit depth: 0-10
+2025-10-13 17:03:56,294 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - URL normalized to: https://www.citibank.com.sg/
+2025-10-13 17:03:56,302 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Starting advanced analytics audit for URL: https://www.citibank.com.sg/
+2025-10-13 17:03:56,312 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Audit depth selected: 0-10
+2025-10-13 17:03:56,322 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-13 17:03:56,332 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Target pages to scan: 10
+2025-10-13 17:03:56,340 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}

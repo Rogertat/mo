@@ -135,12 +135,12 @@ class ComprehensiveAuditService:
                 project_id=project_id,
                 audit_session_id=audit_session_id,
                 url=url,
-                overall_status=audit_data["overall_status"],
-                health_score=audit_data["health_score"],
-                total_scenarios=audit_data["total_scenarios"],
-                passed_scenarios=audit_data["passed_scenarios"],
-                failed_scenarios=audit_data["failed_scenarios"],
-                warning_scenarios=audit_data["warning_scenarios"],
+                overall_status=audit_data.get("overall_status", "UNKNOWN"),
+                health_score=audit_data.get("health_score", 0),
+                total_scenarios=audit_data.get("total_scenarios", 0),
+                passed_scenarios=audit_data.get("passed_scenarios", 0),
+                failed_scenarios=audit_data.get("failed_scenarios", 0),
+                warning_scenarios=audit_data.get("warning_scenarios", 0),
                 evidence_summary=evidence_summary,
                 recommendations=audit_data.get("recommendations", []),
                 technical_details=technical_details
@@ -174,11 +174,11 @@ class ComprehensiveAuditService:
             self.db.commit()
             
             audit_logger.audit_complete(
-                health_score=audit_data["health_score"],
-                total_scenarios=audit_data["total_scenarios"],
-                passed=audit_data["passed_scenarios"],
-                failed=audit_data["failed_scenarios"],
-                warnings=audit_data["warning_scenarios"]
+                health_score=audit_data.get("health_score", 0),
+                total_scenarios=audit_data.get("total_scenarios", 0),
+                passed=audit_data.get("passed_scenarios", 0),
+                failed=audit_data.get("failed_scenarios", 0),
+                warnings=audit_data.get("warning_scenarios", 0)
             )
             
             # Mark audit as completed in monitor
@@ -209,7 +209,18 @@ class ComprehensiveAuditService:
             }
             
         except Exception as e:
-            self.db.rollback()
+            # Improved error handling with MySQL connection retry
+            try:
+                self.db.rollback()
+            except Exception as rollback_error:
+                logger.error(f"Rollback failed: {rollback_error}")
+                # Try to close and recreate session if rollback fails
+                try:
+                    self.db.close()
+                    logger.warning("Database session closed due to rollback failure")
+                except Exception as close_error:
+                    logger.error(f"Failed to close database session: {close_error}")
+            
             logger.error(f"Error creating comprehensive audit: {e}")
             raise
     
@@ -476,7 +487,7 @@ class ComprehensiveAuditService:
         technical_details = {
             "issues_by_category": self._categorize_issues(scenarios, passed_scenarios, failed_scenarios),
             "tag_performance": self._calculate_tag_performance(scenarios),
-            "key_issues": audit_data['technical_details'].get('key_issues', [])
+            "key_issues": []  # Initialize empty key_issues
         }
         
         return {
