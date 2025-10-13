@@ -12410,3 +12410,27 @@ fastapi.exceptions.HTTPException
 2025-10-13 17:04:37 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Crawl visiting: https://www.citibank.com.sg/wealth-management/accredited-investor?lid=SGENCBGNFMITLAccreditedInvestor | Data: {"progress_percentage": 84, "current_activity": "Crawling pages (6/10)"}
 2025-10-13 17:04:42 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Crawl visiting: https://www.citibank.com.sg/wealth-management/elevate-your-relationship?lid=SGENCBGNFMITLElevateYourRelationship | Data: {"progress_percentage": 85, "current_activity": "Crawling pages (7/10)"}
 2025-10-13 17:04:53 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Crawl visiting: https://www.citibank.com.sg/wealth-management/citigold-wealth-journey?lid=SGENCGGCGMITLApplyCitiGold | Data: {"progress_percentage": 87, "current_activity": "Crawling pages (8/10)"}
+2025-10-13 17:05:00 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Crawl visiting: https://www.citibank.com.sg/wealth-management/citigold-wealth-journey?lid=SGENCGGCGMITLApplyCPC | Data: {"progress_percentage": 88, "current_activity": "Crawling pages (9/10)"}
+2025-10-13 17:05:10 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Crawl visiting: https://www.citibank.com.sg/personal-banking/online-services/mobile-banking/citi-mobile-app?lid=SGENCBGCCMITLDigitalBanking | Data: {"progress_percentage": 90, "current_activity": "Crawling pages (10/10)"}
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Calculating overall results... | Data: {"progress_percentage": 92, "current_activity": "Aggregating results"}
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Calculated results: status=CRITICAL, health_score=7
+2025-10-13 17:05:19 - services.advanced_analytics_audit_engine - INFO - Final audit_results keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'health_score', 'info_scenarios', 'status_label', 'status_description', 'category_validation', 'all_issues', 'validation_summary']
+2025-10-13 17:05:19 - services.advanced_analytics_audit_engine - INFO - Scenario results count in audit_results: 20
+2025-10-13 17:05:19 - services.advanced_analytics_audit_engine - INFO - Total scenarios: 20
+2025-10-13 17:05:19 - services.advanced_analytics_audit_engine - INFO - Health score: 7
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Browser closed successfully | Data: {"progress_percentage": 98, "current_activity": "Finalizing"}
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Advanced analytics audit engine completed successfully
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Audit data session ID: 946356eb-5766-4447-ad09-b91d9c9def79
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Scenario results count: 20
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Audit data contains 11 issues from comprehensive validator
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - Extracted 11 issues from audit_data
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Added 11 issues to evidence_summary
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Added 11 issues to technical_details
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Audit data keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'health_score', 'info_scenarios', 'status_label', 'status_description', 'category_validation', 'all_issues', 'validation_summary']
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Scenario results count: 20
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Scenario results type: <class 'list'>
+2025-10-13 17:05:19 - audit_946356eb-5766-4447-ad09-b91d9c9def79 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 7, "total_scenarios": 20, "passed_scenarios": 3, "failed_scenarios": 5, "warning_scenarios": 8, "duration_seconds": 83.63605}
+2025-10-13 17:05:19 - services.real_time_audit_monitor - INFO - Completed audit session: 946356eb-5766-4447-ad09-b91d9c9def79
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Comprehensive audit created successfully with ID: 149
+2025-10-13 17:05:19 - services.comprehensive_audit_service - INFO - Saved 20 scenario results
