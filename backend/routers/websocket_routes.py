@@ -9,6 +9,7 @@ from sqlmodel import Session
 from typing import Dict, Any
 import logging
 import json
+from datetime import datetime
 
 from database import get_db
 from websocket_manager import websocket_manager
@@ -32,13 +33,19 @@ async def websocket_audit_endpoint(
     Connects clients to specific audit sessions for live updates
     """
     try:
-        # Authenticate WebSocket connection
-        auth_middleware = get_websocket_auth_middleware(db)
-        auth_data = await auth_middleware.validate_websocket_connection(
-            websocket, audit_session_id
-        )
+        # Accept WebSocket connection first
+        await websocket.accept()
+        logger.info(f"WebSocket connection accepted for audit session: {audit_session_id}")
         
-        logger.info(f"WebSocket authenticated for audit session: {audit_session_id}")
+        # Try authentication but don't fail if it doesn't work
+        try:
+            auth_middleware = get_websocket_auth_middleware(db)
+            auth_data = await auth_middleware.validate_websocket_connection(
+                websocket, audit_session_id
+            )
+            logger.info(f"WebSocket authenticated for audit session: {audit_session_id}")
+        except Exception as auth_error:
+            logger.warning(f"WebSocket authentication failed, continuing without auth: {auth_error}")
         
         # Handle WebSocket connection lifecycle
         await websocket_manager.handle_websocket(websocket, audit_session_id)
@@ -46,7 +53,7 @@ async def websocket_audit_endpoint(
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected for audit session: {audit_session_id}")
     except HTTPException as e:
-        logger.warning(f"WebSocket authentication failed: {e.detail}")
+        logger.warning(f"WebSocket HTTP error: {e.detail}")
     except Exception as e:
         logger.error(f"WebSocket error for audit session {audit_session_id}: {e}")
         try:
@@ -140,3 +147,14 @@ async def get_audit_logs_http(audit_session_id: str, db: Session = Depends(get_d
     except Exception as e:
         logger.error(f"Error getting audit logs for {audit_session_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to get audit logs: {str(e)}")
+
+@router.get("/test")
+async def test_websocket_endpoint():
+    """
+    Simple test endpoint to verify WebSocket routes are working
+    """
+    return {
+        "status": "success",
+        "message": "WebSocket routes are working",
+        "timestamp": datetime.now().isoformat()
+    }

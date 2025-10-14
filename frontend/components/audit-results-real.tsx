@@ -45,15 +45,21 @@ interface AuditResultsProps {
   projectId?: number
 }
 
-// Issue categories mapping (matching your design)
+// Issue categories mapping (updated per requested list)
 const issueCategories = [
-  { name: "Analytics Code", count: 5, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "Form Tracking", count: 3, icon: FormInput, color: "bg-purple-100 text-purple-600" },
-  { name: "Calculator Tracking", count: 2, icon: Calculator, color: "bg-green-100 text-green-600" },
-  { name: "Login Page", count: 1, icon: LogIn, color: "bg-orange-100 text-orange-600" },
-  { name: "Internal Banners/Links", count: 4, icon: Link2, color: "bg-pink-100 text-pink-600" },
-  { name: "Page Interaction", count: 6, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
-  { name: "Technical Recommendation", count: 8, icon: Wrench, color: "bg-yellow-100 text-yellow-600" },
+  { name: "Default analytics code presence in all pages", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
+  { name: "404 Error Page Tagging", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
+  { name: "Multiple Report Suites Check", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
+  { name: "Multiple Report Suites", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
+  { name: "Multiple Server Call Check", count: 0, icon: Activity, color: "bg-yellow-100 text-yellow-700" },
+  { name: "Button Click Tracking", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
+  { name: "Scroll Depth", count: 0, icon: ScrollText, color: "bg-purple-100 text-purple-600" },
+  { name: "Video Play", count: 0, icon: Activity, color: "bg-blue-100 text-blue-700" },
+  { name: "Form Load", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "FormInteractions", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "Form Error", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
+  { name: "Form Drop / Abandonment Tracking", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
+  { name: "Form Complete", count: 0, icon: CheckCircle, color: "bg-green-100 text-green-700" },
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
@@ -472,14 +478,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const title = scenarioTitle.toLowerCase();
     const id = (scenarioId || '').toLowerCase();
     
-    // Analytics Code category
-    if (title.includes('analytics code') || title.includes('appmeasurement') || 
-        title.includes('launch') || title.includes('dtm') || title.includes('tag manager') ||
-        title.includes('report suite') || title.includes('rsid') || title.includes('server call') ||
-        title.includes('page name') || title.includes('pagename') || title.includes('duplicate analytics') ||
-        id.includes('analytics') || id.includes('appmeasurement') || id.includes('launch') ||
-        id.includes('rsid') || id.includes('server_call') || id.includes('page_name')) {
-      return 'Analytics Code';
+    // Default analytics code presence in all pages
+    if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics')) {
+      return 'Default analytics code presence in all pages';
     }
     
     // Form Tracking category
@@ -492,18 +493,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return 'Calculator Tracking';
     }
     
-    // Page Interaction category
-    if (title.includes('scroll') || title.includes('click') || title.includes('button') ||
-        title.includes('interaction') || title.includes('link') || title.includes('mouse') ||
-        id.includes('scroll') || id.includes('click') || id.includes('button') || id.includes('link')) {
-      return 'Page Interaction';
+    // Button Click Tracking
+    if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button')) {
+      return 'Button Click Tracking';
+    }
+
+    // Scroll Depth
+    if (title.includes('scroll') || id.includes('scroll')) {
+      return 'Scroll Depth';
     }
     
-    // Technical Recommendation category
-    if (title.includes('404') || title.includes('error page') || title.includes('technical') ||
-        title.includes('implementation') || title.includes('spa') || title.includes('server-side') ||
-        id.includes('error') || id.includes('404') || id.includes('technical')) {
-      return 'Technical Recommendation';
+    // 404 Error Page Tagging
+    if (title.includes('404') || title.includes('error page') || id.includes('404')) {
+      return '404 Error Page Tagging';
+    }
+
+    // Multiple Report Suites / Checks
+    if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite')) {
+      return title.includes('check') ? 'Multiple Report Suites Check' : 'Multiple Report Suites';
+    }
+
+    // Multiple Server Call Check
+    if (title.includes('duplicate') || title.includes('multiple') || id.includes('server_call') || id.includes('duplicate')) {
+      return 'Multiple Server Call Check';
     }
     
     // Login Page category
@@ -511,13 +523,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return 'Login Page';
     }
     
-    // Internal Banners/Links category
-    if (title.includes('banner') || title.includes('exit link') || title.includes('internal link') ||
-        id.includes('banner') || id.includes('exit_link')) {
-      return 'Internal Banners/Links';
+    // Video Play
+    if (title.includes('video') || id.includes('video')) {
+      return 'Video Play';
     }
     
-    // Default to Other
+    // Form categories
+    if (title.includes('form load') || id.includes('form_load')) return 'Form Load';
+    if (title.includes('form error') || id.includes('form_error')) return 'Form Error';
+    if (title.includes('form drop') || title.includes('abandon') || id.includes('form_drop')) return 'Form Drop / Abandonment Tracking';
+    if (title.includes('form complete') || id.includes('form_complete')) return 'Form Complete';
+    if (title.includes('form') || id.includes('form')) return 'FormInteractions';
+
+    // Default to Other (will be hidden if count 0)
     return 'Other';
   };
 

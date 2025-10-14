@@ -1845,28 +1845,82 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
 
 @router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
 async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
-    """Run advanced analytics presence audit for a specific URL using 10 core audit logics"""
+    """Run advanced analytics presence audit. Uses Celery when available; otherwise runs inline (no Redis)."""
+    # Verify project exists
+    project = db.get(ProjectDB, request.project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+
+    # Try Celery path only if enabled via env
+    import os as _os
+    celery_enabled = _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True")
+    if celery_enabled:
+        try:
+            from services.celery_tasks import run_analytics_audit  # type: ignore
+            import uuid
+
+            audit_session_id = f"audit_{uuid.uuid4()}"
+            task = run_analytics_audit.delay(
+                project_id=request.project_id,
+                url=request.url,
+                audit_depth=request.audit_depth,
+                user_id=None,
+                audit_session_id=audit_session_id,
+            )
+            logger.info(f"Started Celery audit task {task.id} for URL: {request.url}")
+
+            return AnalyticsPresenceAuditResponse(
+                audit_session_id=audit_session_id,
+                status="RUNNING",
+                message="Audit started successfully",
+                audit_id=None,
+                task_id=task.id,
+            )
+        except Exception as celery_error:
+            logger.warning(f"Celery path failed ({celery_error}); running inline.")
+    else:
+        logger.info("Celery disabled; running audit inline.")
+
     try:
-        # Initialize comprehensive audit service (now uses Advanced Analytics Audit Engine)
+        # Fallback: run inline without Celery/Redis
         service = ComprehensiveAuditService(db)
-        
-        # Run the comprehensive audit with advanced analytics engine
         result = await service.create_comprehensive_audit(
             project_id=request.project_id,
             url=request.url,
-            audit_depth=request.audit_depth
+            audit_depth=request.audit_depth,
         )
-        
         return AnalyticsPresenceAuditResponse(
             audit_session_id=result["audit_session_id"],
             status=result["status"],
             message=result["message"],
-            audit_id=result.get("audit_id")
+            audit_id=result.get("audit_id"),
+            task_id=None,
         )
+    except Exception as e:
+        logger.error(f"Inline audit failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+@router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])
+async def get_analytics_audit_status(task_id: str):
+    """Get the status of an analytics audit task"""
+    try:
+        from services.celery_tasks import get_task_status
+        
+        # Get task status using Celery
+        status_result = get_task_status.delay(task_id).get(timeout=5)
+        
+        return {
+            "task_id": task_id,
+            "status": status_result.get('status', 'UNKNOWN'),
+            "progress_percentage": status_result.get('progress_percentage', 0),
+            "current_activity": status_result.get('current_activity', 'Processing'),
+            "result": status_result.get('result'),
+            "error": status_result.get('error')
+        }
         
     except Exception as e:
-        logger.error(f"Error running advanced analytics presence audit: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+        logger.error(f"Error getting task status for {task_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to get task status: {str(e)}")
 
 @router.get("/api/analytics-presence-audit/core-logics", response_model=Dict, tags=["AnalyticsPresenceAudit"])
 def get_core_audit_logics():

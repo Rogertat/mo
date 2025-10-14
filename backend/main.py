@@ -609,13 +609,17 @@ if validation_available:
     app.include_router(validation_router)
     logger.info("✅ XRapper Analytics Validation Router included successfully")
 
-# Include Celery Analytics Router
-try:
-    from routers.celery_analytics_routes import router as celery_analytics_router
-    app.include_router(celery_analytics_router)
-    logger.info("✅ Celery Analytics Router included successfully")
-except ImportError as e:
-    logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+# Include Celery Analytics Router only if explicitly enabled
+import os as _os
+if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
+    try:
+        from routers.celery_analytics_routes import router as celery_analytics_router
+        app.include_router(celery_analytics_router)
+        logger.info("✅ Celery Analytics Router included successfully (CELERY ENABLED)")
+    except ImportError as e:
+        logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+else:
+    logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
 
 # Include WebSocket routes for realtime audit tracking
 try:

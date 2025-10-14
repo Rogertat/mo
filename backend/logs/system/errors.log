@@ -1111,3 +1111,1531 @@ Traceback (most recent call last):
     raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
 fastapi.exceptions.HTTPException
 
+2025-10-13 18:54:39 - audit_643097b6-b800-4417-b834-2d0f79dcadc9 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 18:54:56 - audit_765669ea-bbf9-4539-a5ae-e5e29d2690c6 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 18:55:11 - audit_318cf066-6d12-489d-85d7-461ee2b4632e - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 18:57:10 - audit_efee157d-c08f-4d36-ac31-6409ee0748a6 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 18:59:07 - audit_f7be327a-6201-4f9b-b721-9623eac94a85 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 18:59:09 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 18:59:09 - database - ERROR - 📋 Full stack trace:
+2025-10-13 18:59:09 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 18:59:21 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 18:59:21 - database - ERROR - 📋 Full stack trace:
+2025-10-13 18:59:21 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 18:59:33 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 18:59:33 - database - ERROR - 📋 Full stack trace:
+2025-10-13 18:59:33 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 18:59:45 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 18:59:45 - database - ERROR - 📋 Full stack trace:
+2025-10-13 18:59:45 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 18:59:57 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 18:59:57 - database - ERROR - 📋 Full stack trace:
+2025-10-13 18:59:57 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:00:09 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:00:09 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:00:09 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:00:21 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:00:21 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:00:21 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:00:27 - audit_ff7f1d13-df02-430e-81bf-c62f67cec11b - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:00:33 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:00:33 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:00:33 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:00:46 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:00:46 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:00:46 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:00:58 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:00:58 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:00:58 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:01:10 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:01:10 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:01:10 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:01:22 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:01:22 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:01:22 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:01:34 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:01:34 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:01:34 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:01:46 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:01:46 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:01:46 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:01:58 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:01:58 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:01:58 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:02:10 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:02:10 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:02:10 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:02:22 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:02:22 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:02:22 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:02:34 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:02:34 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:02:34 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:02:46 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:02:46 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:02:46 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:02:58 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:02:58 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:02:58 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:03:10 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:03:10 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:03:10 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:03:22 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:03:22 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:03:22 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:05:41 - database - ERROR - ❌ Unexpected database error: 
+2025-10-13 19:05:41 - database - ERROR - 📋 Full stack trace:
+2025-10-13 19:05:41 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 193, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\concurrency.py", line 41, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\to_thread.py", line 33, in run_sync
+    return await get_asynclib().run_sync_in_worker_thread(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 877, in run_sync_in_worker_thread
+    return await future
+           ^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 807, in run
+    result = context.run(func, *args)
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1956, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException
+
+2025-10-13 19:09:48 - audit_f5fa38b8-3a62-4f56-b355-ff4ebd62a673 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:11:11 - audit_9317b5da-0326-4f97-9c3c-0c6d306d5c47 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:15:17 - audit_33c08b23-d037-472c-8e67-73711195c2bb - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:17:13 - audit_6f01682b-1858-4f48-9b72-770ba3a85122 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:19:20 - audit_4772b955-592d-4217-af90-b3ada592ab61 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:20:34 - audit_f507b0de-f9dd-44ea-9226-67bcbcd49ae2 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:23:41 - audit_c422692a-61f3-442e-8b15-846ac6ff98cd - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:24:44 - audit_aa64143b-664d-4b06-8a44-67a82af57791 - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-13 19:46:14 - audit_cbb3d213-06ef-4459-bbac-b5cc1a9dd22b - ERROR - Error during advanced audit: Browser needs to be launched with the global proxy. If all contexts override the proxy, global proxy will be never used and can be any string, for example "launch({ proxy: { server: 'http://per-context' } })"
+2025-10-14 07:49:37 - audit_2c57ce15-7ea2-4300-b2f3-e738a66d5786 - ERROR - Error during advanced audit: 'NoneType' object has no attribute 'get'
+2025-10-14 10:34:45 - audit_e1008c89-99ff-4a26-85d4-30f68993d037 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 10:35:09 - audit_e1008c89-99ff-4a26-85d4-30f68993d037 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-cards.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 10:35:12 - audit_e1008c89-99ff-4a26-85d4-30f68993d037 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-mutual-funds.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 10:47:33 - audit_914ecf31-705e-4b67-8dba-1e098a72d666 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 10:47:53 - audit_914ecf31-705e-4b67-8dba-1e098a72d666 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-cards.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 10:47:56 - audit_914ecf31-705e-4b67-8dba-1e098a72d666 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-mutual-funds.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 10:47:59 - audit_914ecf31-705e-4b67-8dba-1e098a72d666 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-equities.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 11:24:48 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 177, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1457 characters truncated) ... /?lid=HKENCBGHOHETLMortgages?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1527 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (996 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 5, 54, 48, 268574, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+2025-10-14 11:24:48 - routers.base_routes - ERROR - Error running advanced analytics presence audit: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 177, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1457 characters truncated) ... /?lid=HKENCBGHOHETLMortgages?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1527 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (996 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 5, 54, 48, 268574, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+2025-10-14 11:24:48 - database - ERROR - ❌ Unexpected database error: 
+2025-10-14 11:24:48 - database - ERROR - 📋 Full stack trace:
+2025-10-14 11:24:48 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.DataError: (1406, "Data too long for column 'details' at row 1")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1854, in run_analytics_presence_audit
+    result = await service.create_comprehensive_audit(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 174, in create_comprehensive_audit
+    self.db.commit()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1969, in commit
+    trans.commit(_to_root=True)
+  File "<string>", line 2, in commit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1256, in commit
+    self._prepare_impl()
+  File "<string>", line 2, in _prepare_impl
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1231, in _prepare_impl
+    self.session.flush()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4312, in flush
+    self._flush(objects)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4447, in _flush
+    with util.safe_reraise():
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\util\langhelpers.py", line 146, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4408, in _flush
+    flush_context.execute()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 466, in execute
+    rec.execute(self)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 642, in execute
+    util.preloaded.orm_persistence.save_obj(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 93, in save_obj
+    _emit_insert_statements(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 1226, in _emit_insert_statements
+    result = connection.execute(
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.DataError: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 177, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1457 characters truncated) ... /?lid=HKENCBGHOHETLMortgages?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1527 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (996 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 5, 54, 48, 268574, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1869, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-14 11:37:24 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 178, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1639 characters truncated) ... nglish/loans/personal-loans?lid=HKENCBGHOHETLPersonalLoans] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1730 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (1140 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 6, 7, 24, 737143, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+2025-10-14 11:37:24 - routers.base_routes - ERROR - Error running advanced analytics presence audit: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 178, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1639 characters truncated) ... nglish/loans/personal-loans?lid=HKENCBGHOHETLPersonalLoans] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1730 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (1140 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 6, 7, 24, 737143, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+2025-10-14 11:37:24 - database - ERROR - ❌ Unexpected database error: 
+2025-10-14 11:37:24 - database - ERROR - 📋 Full stack trace:
+2025-10-14 11:37:24 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.DataError: (1406, "Data too long for column 'details' at row 1")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1854, in run_analytics_presence_audit
+    result = await service.create_comprehensive_audit(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 174, in create_comprehensive_audit
+    self.db.commit()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1969, in commit
+    trans.commit(_to_root=True)
+  File "<string>", line 2, in commit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1256, in commit
+    self._prepare_impl()
+  File "<string>", line 2, in _prepare_impl
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1231, in _prepare_impl
+    self.session.flush()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4312, in flush
+    self._flush(objects)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4447, in _flush
+    with util.safe_reraise():
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\util\langhelpers.py", line 146, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4408, in _flush
+    flush_context.execute()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 466, in execute
+    rec.execute(self)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 642, in execute
+    util.preloaded.orm_persistence.save_obj(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 93, in save_obj
+    _emit_insert_statements(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 1226, in _emit_insert_statements
+    result = connection.execute(
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.DataError: (pymysql.err.DataError) (1406, "Data too long for column 'details' at row 1")
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 178, 'scenario_id': 'hierarchy_language_props', 'scenario_title': 'Hierarchy & Language Props Validation', 'status': 'FAIL', 'evidence': '["[https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard] hier1 sample: HK|english|personal-banking|services| ... (1639 characters truncated) ... nglish/loans/personal-loans?lid=HKENCBGHOHETLPersonalLoans] hier1 sample: HK|english|personal-banking|services|online-and-mobile|citi-mobile-token|"]', 'details': "Invalid language codes: ['HK/english/personal-banking/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mo ... (1730 characters truncated) ... g/', 'HK/english/personal-banking/services/', 'HK/english/personal-banking/services/online-and-mobile/']; No language properties detected in payloads", 'recommendation': 'Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language; Use I ... (1140 characters truncated) ... guage; Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties Populate language/locale in a dedicated prop (e.g., prop1) or c.language', 'created_date': datetime.datetime(2025, 10, 14, 6, 7, 24, 737143, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/9h9h)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1869, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-14 12:21:49 - audit_5b9c9489-ea7f-47f1-90b0-26a971d7e0c0 - ERROR - Failed to load page after 3 attempts: Timeout 60000ms exceeded. | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 12:21:49 - audit_5b9c9489-ea7f-47f1-90b0-26a971d7e0c0 - ERROR - Error during advanced audit: Timeout 60000ms exceeded.
+2025-10-14 12:40:52 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:41:31 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:42:10 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:43:50 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Failed to load page https://hlb.com.my/en/personal-banking/home.html?icp=hlb-en-home-header-txt-webhlb-segment after 2 attempts
+2025-10-14 12:43:51 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:44:53 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Failed to load page https://hlb.com.my/en/business-banking/home.html?icp=hlb-en-home-header-txt-bcb-segment after 2 attempts
+2025-10-14 12:44:54 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:45:57 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Failed to load page https://hlb.com.my/en/private-banking/home.html?icp=hlb-en-home-header-txt-private-segment after 2 attempts
+2025-10-14 12:46:28 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:47:16 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:48:28 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Failed to load page https://hlb.com.my/en/islamic.html after 2 attempts
+2025-10-14 12:48:29 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:48:38 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Failed to load page https://hlb.com.my/en/global-markets.html after 2 attempts
+2025-10-14 12:48:39 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:49:45 - audit_8d9f87e0-7f10-4d6e-970a-4c6d76cc6888 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 12:53:56 - routers.base_routes - ERROR - Error starting analytics presence audit: No module named 'celery'
+2025-10-14 12:53:56 - database - ERROR - ❌ Unexpected database error: 
+2025-10-14 12:53:56 - database - ERROR - 📋 Full stack trace:
+2025-10-14 12:53:56 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1851, in run_analytics_presence_audit
+    from services.celery_tasks import run_analytics_audit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\celery_tasks.py", line 12, in <module>
+    from celery import current_task
+ModuleNotFoundError: No module named 'celery'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1883, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to start audit: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-14 14:15:54 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (0/20) now.
+2025-10-14 14:15:58 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (1/20) in 1.00 second.
+2025-10-14 14:16:03 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (2/20) in 1.00 second.
+2025-10-14 14:16:08 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (3/20) in 1.00 second.
+2025-10-14 14:16:13 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (4/20) in 1.00 second.
+2025-10-14 14:16:18 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (5/20) in 1.00 second.
+2025-10-14 14:16:23 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (6/20) in 1.00 second.
+2025-10-14 14:16:28 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (7/20) in 1.00 second.
+2025-10-14 14:16:33 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (8/20) in 1.00 second.
+2025-10-14 14:16:38 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (9/20) in 1.00 second.
+2025-10-14 14:16:43 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (10/20) in 1.00 second.
+2025-10-14 14:16:48 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (11/20) in 1.00 second.
+2025-10-14 14:16:54 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (12/20) in 1.00 second.
+2025-10-14 14:16:59 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (13/20) in 1.00 second.
+2025-10-14 14:17:04 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (14/20) in 1.00 second.
+2025-10-14 14:17:09 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (15/20) in 1.00 second.
+2025-10-14 14:17:14 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (16/20) in 1.00 second.
+2025-10-14 14:17:19 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (17/20) in 1.00 second.
+2025-10-14 14:17:24 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (18/20) in 1.00 second.
+2025-10-14 14:17:29 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (19/20) in 1.00 second.
+2025-10-14 14:17:34 - celery.backends.redis - CRITICAL - 
+Retry limit exceeded while trying to reconnect to the Celery redis result store backend. The Celery application must be restarted.
+
+2025-10-14 14:17:34 - routers.base_routes - ERROR - Error starting analytics presence audit: Error 10061 connecting to localhost:6379. No connection could be made because the target machine actively refused it.
+2025-10-14 14:17:34 - database - ERROR - ❌ Unexpected database error: 
+2025-10-14 14:17:34 - database - ERROR - 📋 Full stack trace:
+2025-10-14 14:17:34 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 389, in connect_check_health
+    sock = self.retry.call_with_retry(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\retry.py", line 105, in call_with_retry
+    return do()
+           ^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 390, in <lambda>
+    lambda: self._connect(), lambda error: self.disconnect(error)
+            ^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 803, in _connect
+    raise err
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 787, in _connect
+    sock.connect(socket_address)
+ConnectionRefusedError: [WinError 10061] No connection could be made because the target machine actively refused it
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 127, in reconnect_on_error
+    yield
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 177, in _consume_from
+    self._pubsub.subscribe(key)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\client.py", line 1030, in subscribe
+    ret_val = self.execute_command("SUBSCRIBE", *new_channels.keys())
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\client.py", line 860, in execute_command
+    self.connection = self.connection_pool.get_connection()
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\utils.py", line 195, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 1533, in get_connection
+    connection.connect()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 380, in connect
+    self.connect_check_health(check_health=True)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 397, in connect_check_health
+    raise ConnectionError(self._error_message(e))
+redis.exceptions.ConnectionError: Error 10061 connecting to localhost:6379. No connection could be made because the target machine actively refused it.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 389, in connect_check_health
+    sock = self.retry.call_with_retry(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\retry.py", line 105, in call_with_retry
+    return do()
+           ^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 390, in <lambda>
+    lambda: self._connect(), lambda error: self.disconnect(error)
+            ^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 803, in _connect
+    raise err
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 787, in _connect
+    sock.connect(socket_address)
+ConnectionRefusedError: [WinError 10061] No connection could be made because the target machine actively refused it
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\kombu\connection.py", line 472, in _reraise_as_library_errors
+    yield
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\app\base.py", line 929, in send_task
+    self.backend.on_task_call(P, task_id)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 378, in on_task_call
+    self.result_consumer.consume_from(task_id)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 169, in consume_from
+    return self.start(task_id)
+           ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 147, in start
+    self._consume_from(initial_task_id)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 176, in _consume_from
+    with self.reconnect_on_error():
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\contextlib.py", line 155, in __exit__
+    self.gen.throw(value)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 130, in reconnect_on_error
+    self._ensure(self._reconnect_pubsub, ())
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 389, in ensure
+    return retry_over_time(
+           ^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\kombu\utils\functional.py", line 318, in retry_over_time
+    return fun(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\backends\redis.py", line 106, in _reconnect_pubsub
+    metas = self.backend.client.mget(self.subscribed_to)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\commands\core.py", line 1994, in mget
+    return self.execute_command("MGET", *args, **options)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\client.py", line 621, in execute_command
+    return self._execute_command(*args, **options)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\client.py", line 627, in _execute_command
+    conn = self.connection or pool.get_connection()
+                              ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\utils.py", line 195, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 1533, in get_connection
+    connection.connect()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 380, in connect
+    self.connect_check_health(check_health=True)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\redis\connection.py", line 397, in connect_check_health
+    raise ConnectionError(self._error_message(e))
+redis.exceptions.ConnectionError: Error 10061 connecting to localhost:6379. No connection could be made because the target machine actively refused it.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1863, in run_analytics_presence_audit
+    task = run_analytics_audit.delay(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\app\task.py", line 444, in delay
+    return self.apply_async(args, kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\app\task.py", line 601, in apply_async
+    return app.send_task(
+           ^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\celery\app\base.py", line 927, in send_task
+    with P.connection._reraise_as_library_errors():
+  File "C:\Users\karthickvel\AppData\Local\Programs\Python\Python312\Lib\contextlib.py", line 155, in __exit__
+    self.gen.throw(value)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\kombu\connection.py", line 476, in _reraise_as_library_errors
+    raise ConnectionError(str(exc)) from exc
+kombu.exceptions.OperationalError: Error 10061 connecting to localhost:6379. No connection could be made because the target machine actively refused it.
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1883, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to start audit: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-14 14:42:37 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (0/20) now.
+2025-10-14 14:42:41 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (1/20) in 1.00 second.
+2025-10-14 14:42:46 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (2/20) in 1.00 second.
+2025-10-14 14:42:51 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (3/20) in 1.00 second.
+2025-10-14 14:42:57 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (4/20) in 1.00 second.
+2025-10-14 14:43:02 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (5/20) in 1.00 second.
+2025-10-14 14:43:07 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (6/20) in 1.00 second.
+2025-10-14 14:43:12 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (7/20) in 1.00 second.
+2025-10-14 14:43:17 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (8/20) in 1.00 second.
+2025-10-14 14:43:22 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (9/20) in 1.00 second.
+2025-10-14 14:43:27 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (10/20) in 1.00 second.
+2025-10-14 14:43:32 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (11/20) in 1.00 second.
+2025-10-14 14:43:37 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (12/20) in 1.00 second.
+2025-10-14 14:43:42 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (13/20) in 1.00 second.
+2025-10-14 14:43:47 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (14/20) in 1.00 second.
+2025-10-14 14:43:52 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (15/20) in 1.00 second.
+2025-10-14 14:43:58 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (16/20) in 1.00 second.
+2025-10-14 14:45:14 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (0/20) now.
+2025-10-14 14:45:18 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (1/20) in 1.00 second.
+2025-10-14 14:45:23 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (2/20) in 1.00 second.
+2025-10-14 14:45:29 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (3/20) in 1.00 second.
+2025-10-14 14:45:34 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (4/20) in 1.00 second.
+2025-10-14 14:45:39 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (5/20) in 1.00 second.
+2025-10-14 14:45:44 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (6/20) in 1.00 second.
+2025-10-14 14:45:49 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (7/20) in 1.00 second.
+2025-10-14 14:45:54 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (8/20) in 1.00 second.
+2025-10-14 14:45:59 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (9/20) in 1.00 second.
+2025-10-14 14:46:04 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (10/20) in 1.00 second.
+2025-10-14 14:46:09 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (11/20) in 1.00 second.
+2025-10-14 14:46:14 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (12/20) in 1.00 second.
+2025-10-14 14:46:19 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (13/20) in 1.00 second.
+2025-10-14 14:46:24 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (14/20) in 1.00 second.
+2025-10-14 14:46:30 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (15/20) in 1.00 second.
+2025-10-14 14:46:35 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (16/20) in 1.00 second.
+2025-10-14 14:46:40 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (17/20) in 1.00 second.
+2025-10-14 14:46:45 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (18/20) in 1.00 second.
+2025-10-14 14:46:50 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (19/20) in 1.00 second.
+2025-10-14 14:46:55 - celery.backends.redis - CRITICAL - 
+Retry limit exceeded while trying to reconnect to the Celery redis result store backend. The Celery application must be restarted.
+
+2025-10-14 14:47:08 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 14:47:08 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/
+2025-10-14 14:50:47 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (0/20) now.
+2025-10-14 14:50:51 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (1/20) in 1.00 second.
+2025-10-14 14:50:56 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (2/20) in 1.00 second.
+2025-10-14 14:51:01 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (3/20) in 1.00 second.
+2025-10-14 14:51:07 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (4/20) in 1.00 second.
+2025-10-14 14:51:12 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (5/20) in 1.00 second.
+2025-10-14 14:51:17 - celery.backends.redis - ERROR - Connection to Redis lost: Retry (6/20) in 1.00 second.
+2025-10-14 14:53:14 - audit_11613a54-90f9-41ef-9ba9-0ed364c88c7a - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 14:53:14 - audit_11613a54-90f9-41ef-9ba9-0ed364c88c7a - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/
+2025-10-14 15:01:54 - audit_bd071a0c-0371-4b38-98ab-8fae60a10192 - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 15:01:54 - audit_bd071a0c-0371-4b38-98ab-8fae60a10192 - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard
+2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/

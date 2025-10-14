@@ -52,6 +52,18 @@ def run_analytics_audit(
             }
         )
         
+        # Update task status to RUNNING immediately
+        self.update_state(
+            state='PROGRESS',
+            meta={
+                'status': 'RUNNING',
+                'progress_percentage': 5,
+                'current_activity': 'Initializing audit engine...',
+                'task_id': task_id,
+                'audit_session_id': audit_session_id
+            }
+        )
+        
         # Create database session
         with Session(engine) as db:
             # Create or reuse provided audit session id
@@ -82,11 +94,35 @@ def run_analytics_audit(
             # Ensure an audit session log row exists for WS auth and realtime updates
             audit_logger.start_audit(url, project_id)
             
+            # Update progress - Database setup complete
+            self.update_state(
+                state='PROGRESS',
+                meta={
+                    'status': 'RUNNING',
+                    'progress_percentage': 15,
+                    'current_activity': 'Database setup complete, starting browser...',
+                    'task_id': task_id,
+                    'audit_session_id': audit_session_id
+                }
+            )
+            
             # Run audit asynchronously
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             
             try:
+                # Update progress - Starting audit
+                self.update_state(
+                    state='PROGRESS',
+                    meta={
+                        'status': 'RUNNING',
+                        'progress_percentage': 25,
+                        'current_activity': 'Starting comprehensive audit...',
+                        'task_id': task_id,
+                        'audit_session_id': audit_session_id
+                    }
+                )
+                
                 # Run comprehensive audit
                 audit_results = loop.run_until_complete(
                     audit_engine.run_comprehensive_audit(
@@ -95,6 +131,18 @@ def run_analytics_audit(
                         audit_logger=audit_logger,
                         audit_depth=audit_depth
                     )
+                )
+                
+                # Update progress - Audit complete, saving results
+                self.update_state(
+                    state='PROGRESS',
+                    meta={
+                        'status': 'RUNNING',
+                        'progress_percentage': 90,
+                        'current_activity': 'Audit complete, saving results...',
+                        'task_id': task_id,
+                        'audit_session_id': audit_session_id
+                    }
                 )
                 
                 # Update audit record with results
@@ -117,21 +165,60 @@ def run_analytics_audit(
                 
                 db.commit()
                 
-                # Save individual scenarios
+                # Delete existing scenarios for this audit to replace data instead of creating new entries
+                db.query(AnalyticsPresenceScenarioDB).filter(
+                    AnalyticsPresenceScenarioDB.audit_id == audit_record.id
+                ).delete()
+                db.commit()
+                
+                # Save individual scenarios with proper truncation
                 for scenario_data in audit_results.get('scenario_results', []):
+                    # Truncate fields to fit database constraints
+                    details = scenario_data.get('details', '')
+                    recommendation = scenario_data.get('recommendation', '')
+                    evidence = scenario_data.get('evidence', [])
+                    
+                    # Truncate details and recommendation to 1000 characters
+                    if len(details) > 1000:
+                        details = details[:997] + "..."
+                    if len(recommendation) > 1000:
+                        recommendation = recommendation[:997] + "..."
+                    
+                    # Truncate evidence items if they're too long
+                    truncated_evidence = []
+                    for item in evidence:
+                        if isinstance(item, str) and len(item) > 2000:
+                            truncated_evidence.append(item[:1997] + "...")
+                        else:
+                            truncated_evidence.append(item)
+                    
                     scenario_record = AnalyticsPresenceScenarioDB(
                         audit_id=audit_record.id,
                         scenario_id=scenario_data.get('scenario_id', ''),
                         scenario_title=scenario_data.get('scenario_title', ''),
                         status=scenario_data.get('status', 'UNKNOWN'),
-                        details=scenario_data.get('details', ''),
-                        evidence=scenario_data.get('evidence', []),
-                        recommendation=scenario_data.get('recommendation', ''),
+                        details=details,
+                        evidence=truncated_evidence,
+                        recommendation=recommendation,
                         created_date=datetime.utcnow()
                     )
                     db.add(scenario_record)
                 
                 db.commit()
+                
+                # Update final status - Task completed
+                self.update_state(
+                    state='SUCCESS',
+                    meta={
+                        'status': 'COMPLETED',
+                        'progress_percentage': 100,
+                        'current_activity': 'Audit completed successfully',
+                        'task_id': task_id,
+                        'audit_session_id': audit_session_id,
+                        'audit_id': audit_record.id,
+                        'health_score': audit_record.health_score
+                    }
+                )
                 
                 logger.info(f"Audit task {task_id} completed successfully")
                 

@@ -149,6 +149,12 @@ class ComprehensiveAuditService:
             self.db.add(audit)
             self.db.flush()  # Get the audit ID
             
+            # Delete existing scenarios for this audit to replace data instead of creating new entries
+            self.db.query(AnalyticsPresenceScenarioDB).filter(
+                AnalyticsPresenceScenarioDB.audit_id == audit.id
+            ).delete()
+            self.db.commit()
+            
             # Create scenario results
             logger.info(f"Audit data keys: {list(audit_data.keys())}")
             logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
@@ -160,14 +166,33 @@ class ComprehensiveAuditService:
                 logger.info(f"Available keys: {list(audit_data.keys())}")
             
             for scenario_data in scenario_results:
+                # Truncate fields to fit database constraints
+                details = scenario_data.get("details", "")
+                recommendation = scenario_data.get("recommendation", "")
+                evidence = scenario_data.get("evidence", [])
+                
+                # Truncate details and recommendation to 1000 characters
+                if len(details) > 1000:
+                    details = details[:997] + "..."
+                if len(recommendation) > 1000:
+                    recommendation = recommendation[:997] + "..."
+                
+                # Truncate evidence items if they're too long
+                truncated_evidence = []
+                for item in evidence:
+                    if isinstance(item, str) and len(item) > 2000:
+                        truncated_evidence.append(item[:1997] + "...")
+                    else:
+                        truncated_evidence.append(item)
+                
                 scenario = AnalyticsPresenceScenarioDB(
                     audit_id=audit.id,
                     scenario_id=scenario_data["scenario_id"],
                     scenario_title=scenario_data["scenario_title"],
                     status=scenario_data["status"],
-                    evidence=scenario_data["evidence"],
-                    details=scenario_data["details"],
-                    recommendation=scenario_data["recommendation"]
+                    evidence=truncated_evidence,
+                    details=details,
+                    recommendation=recommendation
                 )
                 self.db.add(scenario)
             

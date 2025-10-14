@@ -953,6 +953,7 @@ class AnalyticsPresenceAuditResponse(BaseModel):
     status: str = Field(..., description="Audit status (started, completed, failed)")
     message: str = Field(..., description="Status message")
     audit_id: Optional[int] = Field(None, description="Database audit ID if completed")
+    task_id: Optional[str] = Field(None, description="Celery task ID for status polling")
 
 class AnalyticsPresenceAuditSummary(BaseModel):
     total_audits: int = Field(..., description="Total number of audits performed")

@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card"
 import { CheckCircle, Loader2 } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { AuditApiService } from "@/lib/audit-api"
+import { auditWebSocket } from "@/services/audit-websocket"
 
 interface AuditLoadingProps {
   depth?: string
@@ -22,32 +23,67 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     ])
   }, [depth])
 
-  // Real-time log fetching
+  // Real-time progress and logs via WebSocket with HTTP fallback
   useEffect(() => {
     if (!auditSessionId) return
 
+    let disconnected = false
+
+    // Wire WebSocket listeners
+    auditWebSocket.onStatusUpdate((status) => {
+      if (disconnected) return
+      if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
+      if (status.current_activity) setActivity(status.current_activity)
+    })
+
+    auditWebSocket.onScenarioUpdate((scenario) => {
+      if (disconnected) return
+      // Append concise scenario update to logs
+      const ts = new Date().toLocaleTimeString()
+      const line = `[${ts}] ${scenario.scenario_id || 'SCENARIO'}: ${scenario.status || ''}`
+      setLogs(prev => [...prev.slice(-500), line])
+    })
+
+    auditWebSocket.onComplete(() => {
+      if (disconnected) return
+      setProgress(100)
+      setActivity('Audit completed')
+    })
+
+    auditWebSocket.onError(async () => {
+      // Fallback: poll logs and status periodically
+      try {
+        const status = await AuditApiService.getAuditStatus(auditSessionId)
+        if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
+        if (status.current_activity) setActivity(status.current_activity)
+      } catch {}
+    })
+
+    // Connect WS
+    auditWebSocket.connect(auditSessionId)
+
+    // Also poll logs periodically as a supplemental source
     const fetchLogs = async () => {
       try {
         const logData = await AuditApiService.getAuditLogs(auditSessionId)
         if (logData && Array.isArray(logData.logs)) {
-          const formattedLogs = logData.logs.map(log => 
+          const formattedLogs = logData.logs.map((log: any) =>
             `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`
           )
           setLogs(formattedLogs)
         }
       } catch (error) {
-        console.error("Error fetching audit logs:", error)
-        // Add error log to display
-        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Error fetching logs: ${error}`])
+        // keep silent; WS should cover most
       }
     }
-
-    // Initial fetch
     fetchLogs()
-    
-    // Set up interval for real-time updates
-    const interval = setInterval(fetchLogs, 2000) // Fetch logs every 2 seconds
-    return () => clearInterval(interval)
+    const interval = setInterval(fetchLogs, 3000)
+
+    return () => {
+      disconnected = true
+      clearInterval(interval)
+      auditWebSocket.disconnect()
+    }
   }, [auditSessionId])
 
   // Poll status for progress and activity

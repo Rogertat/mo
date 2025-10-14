@@ -273,13 +273,53 @@ const transformAuditData = (
   }));
 
   // Group issues by category
-  const issueCategories: IssueCategory[] = [
-    {
-      name: "Analytics Implementation",
-      count: issuesData.length,
-      issues: issuesData
-    }
-  ];
+  const requestedCategories = [
+    "Default analytics code presence in all pages",
+    "404 Error Page Tagging",
+    "Multiple Report Suites Check",
+    "Multiple Report Suites",
+    "Multiple Server Call Check",
+    "Button Click Tracking",
+    "Scroll Depth",
+    "Video Play",
+    "Form Load",
+    "FormInteractions",
+    "Form Error",
+    "Form Drop / Abandonment Tracking",
+    "Form Complete",
+  ] as const
+
+  // Simple mapper from issue type/message to these categories (heuristic)
+  const categorize = (issue: Issue): string => {
+    const t = (issue.message || '').toLowerCase()
+    if (t.includes('appmeasurement') || t.includes('launch') || t.includes('analytics')) return requestedCategories[0]
+    if (t.includes('404')) return requestedCategories[1]
+    if (t.includes('rsid') && t.includes('check')) return requestedCategories[2]
+    if (t.includes('rsid') || t.includes('report suite')) return requestedCategories[3]
+    if (t.includes('duplicate') || t.includes('multiple') || t.includes('server call')) return requestedCategories[4]
+    if (t.includes('click') || t.includes('button')) return requestedCategories[5]
+    if (t.includes('scroll')) return requestedCategories[6]
+    if (t.includes('video')) return requestedCategories[7]
+    if (t.includes('form load')) return requestedCategories[8]
+    if (t.includes('form error')) return requestedCategories[10]
+    if (t.includes('form drop') || t.includes('abandon')) return requestedCategories[11]
+    if (t.includes('form complete')) return requestedCategories[12]
+    if (t.includes('form')) return requestedCategories[9]
+    return requestedCategories[0]
+  }
+
+  const issuesByCategory = new Map<string, Issue[]>()
+  requestedCategories.forEach(c => issuesByCategory.set(c, []))
+  issuesData.forEach(issue => {
+    const c = categorize(issue)
+    issuesByCategory.get(c)!.push(issue)
+  })
+
+  const issueCategories: IssueCategory[] = requestedCategories.map(name => ({
+    name,
+    count: issuesByCategory.get(name)!.length,
+    issues: issuesByCategory.get(name)!
+  }))
 
   // Create page data
   const pageData: PageData[] = [{
@@ -920,13 +960,13 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
             <h2 className="mb-4 text-xl font-bold text-gray-900">Issues by Category</h2>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {issueCategories.map((category) => {
-                const Icon = category.name === "Missing UTM Parameters" ? AlertTriangle : category.name === "Slow Tag Load Time" ? AlertTriangle : AlertTriangle; // Placeholder for icons
+                const Icon = AlertTriangle
                 return (
                   <Card key={category.name} className="cursor-pointer transition-shadow hover:shadow-md">
                     <CardContent className="p-6">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                          <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.name === "Missing UTM Parameters" ? "bg-yellow-100" : category.name === "Slow Tag Load Time" ? "bg-yellow-100" : "bg-gray-100"}`}>
+                          <div className={`flex h-10 w-10 items-center justify-center rounded-lg bg-gray-100`}>
                             <Icon className="h-5 w-5" />
                           </div>
                           <div>
