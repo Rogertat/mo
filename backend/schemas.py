@@ -58,8 +58,8 @@ class MapGoalIndustryResponse(MapGoalIndustryBase):
 
 class GoalIndustryMappingRequest(BaseModel):
     """Request model for adding industries to goals"""
-    goal_ids: List[int] = Field(..., description="List of goal IDs", min_items=1)
-    industry_ids: List[int] = Field(..., description="List of industry IDs", min_items=1)
+    goal_ids: List[int] = Field(..., description="List of goal IDs", min_length=1)
+    industry_ids: List[int] = Field(..., description="List of industry IDs", min_length=1)
     
     class Config:
         json_schema_extra = {
@@ -491,7 +491,7 @@ class ProjectCompleteDetailsCreate(BaseModel):
     project_title: str
     project_platform: Optional[str] = None
     project_domain: Optional[str] = None
-    goals: List[GoalDetailsCreate] = Field(..., min_items=1, description="List of goals (at least one required)")
+    goals: List[GoalDetailsCreate] = Field(..., min_length=1, description="List of goals (at least one required)")
     project_details: Optional[Dict[str, Any]] = None
     
     class Config:
