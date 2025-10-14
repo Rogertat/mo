@@ -110,8 +110,8 @@ const NewLogin = () => {
           {/* Logo */}
           <div className="mb-0">
             <Image
-              src="/quantix_logo.png"
-              alt="Quantix Logo"
+              src="/tagkpi_logo.png"
+              alt="TagKPI Logo"
               width={250}
               height={125}
               className="mx-auto"

@@ -124,8 +124,8 @@ export function AppSidebar() {
           <div className="flex items-center justify-center py-3 border-b border-border/40">
             <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent p-1">
               <img 
-                src="https://devxelera.xerago.com/quantix_logo.png" 
-                alt="QuantiX Logo" 
+                src="/tagkpi_logo_mini.png" 
+                alt="TagKPI Logo" 
                 className="h-6 w-6 rounded object-contain"
               />
               <span className="sr-only">Toggle Sidebar</span>
@@ -140,8 +140,8 @@ export function AppSidebar() {
             </Button>
             <div className="flex items-center gap-2">
               <img 
-                src="/quantix_logo.png" 
-                alt="QuantiX Logo" 
+                src="/tagkpi_logo.png" 
+                alt="TagKPI Logo" 
                 className="rounded-lg object-contain"
               />
             </div>
