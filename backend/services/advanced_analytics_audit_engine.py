@@ -932,19 +932,33 @@ class AdvancedAnalyticsAuditEngine:
         return scenario_results
     
     def _capture_analytics_response(self, response: Response, analytics_events: List[Dict]):
-        """Capture analytics-related network responses."""
+        """
+        Enhanced response capture with status code tracking.
+        Updated to include 404 detection from page404.py.
+        """
         url = response.url.lower()
         
         # Check for analytics endpoints
         analytics_endpoints = ['/b/ss/', 'omtrdc.net', '2o7.net', 'sc.omtrdc.net',
-                             'metrics.', 'smetrics.', 'google-analytics.com', 'googletagmanager.com', 
-                             'adobedtm.com', 'adobe.com', 'edge.adobedc.net']
+                             'metrics.', 'smetrics.', 'google-analytics.com', 
+                             'googletagmanager.com', 'adobedtm.com', 'adobe.com', 
+                             'edge.adobedc.net']
         
         if any(endpoint in url for endpoint in analytics_endpoints):
             analytics_events.append({
                 'type': 'network_response',
                 'url': response.url,
-                'status': response.status,
+                'status': response.status,  # Capture status code for 404 detection
+                'timestamp': asyncio.get_event_loop().time()
+            })
+        
+        # Also track any 404 responses (not just analytics)
+        if response.status == 404:
+            analytics_events.append({
+                'type': 'network_response',
+                'url': response.url,
+                'status': 404,
+                'resource_type': response.request.resource_type,
                 'timestamp': asyncio.get_event_loop().time()
             })
 
@@ -1538,12 +1552,19 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     async def _check_error_page_tagging(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Logic 7: Check for proper error page tagging (pageType='errorPage' on 404 pages)."""
+        """
+        Enhanced 404/Error page tagging validation.
+        Integrates sophisticated detection from page404.py.
         
+        PRD Requirement: "Check for 404 / error page tagging - Must flag if missing"
+        """
         results = {
             'is_404_page': False,
+            'detection_method': None,
             'error_page_tagging_detected': False,
             'page_type_value': None,
+            'adobe_calls_found': 0,
+            'api_404_responses': [],
             'evidence': [],
             'status': 'INFO',
             'details': '',
@@ -1551,70 +1572,132 @@ class AdvancedAnalyticsAuditEngine:
         }
         
         try:
-            # Check if this is a 404 page
-            page_content = await page.content()
-            page_url = page.url.lower()
+            # Step 1: Check for API 404 responses (from page404.py logic)
+            api_404_count = 0
+            for event in analytics_events:
+                if event.get('type') == 'network_response':
+                    status = event.get('status', 200)
+                    if status == 404:
+                        api_404_count += 1
+                        results['api_404_responses'].append({
+                            'url': event.get('url', ''),
+                            'status': status,
+                            'resource_type': event.get('resource_type', 'unknown')
+                        })
             
-            # Detect 404 page indicators
-            error_indicators = [
-                '404', 'not found', 'page not found', 'error 404',
-                'the page you are looking for', 'page does not exist'
-            ]
+            if api_404_count > 0:
+                results['is_404_page'] = True
+                results['detection_method'] = 'api_404_response'
+                results['evidence'].append(f'{api_404_count} API requests returned 404 status')
             
-            is_404 = any(indicator in page_content.lower() for indicator in error_indicators)
-            is_404_url = '404' in page_url or 'not-found' in page_url or 'error' in page_url
-            
-            results['is_404_page'] = is_404 or is_404_url
-            
-            if results['is_404_page']:
-                results['evidence'].append('404/error page detected')
+            # Step 2: Check page content for 404 indicators (existing logic)
+            if not results['is_404_page']:
+                page_content = await page.content()
+                page_url = page.url.lower()
                 
-                # Check for pageType='errorPage' in analytics requests
-                page_type_found = False
-                for event in analytics_events:
-                    if event.get('type') == 'network_response':
-                        url = event.get('url', '')
-                        if '/b/ss/' in url:
-                            # Parse URL parameters to look for pageType
-                            parsed_url = urlparse(url)
-                            params = parse_qs(parsed_url.query)
-                            
-                            # Check for pageType parameter
-                            if 'pageType' in params:
-                                page_type_value = params['pageType'][0]
-                                results['page_type_value'] = page_type_value
-                                
-                                if page_type_value == 'errorPage':
-                                    results['error_page_tagging_detected'] = True
-                                    page_type_found = True
-                                    results['evidence'].append(f"pageType='errorPage' found in analytics request")
-                                    break
-                                else:
-                                    results['evidence'].append(f"pageType='{page_type_value}' found (expected 'errorPage')")
-                                    page_type_found = True
+                # Enhanced 404 detection patterns
+                error_indicators = [
+                    '404', 'not found', 'page not found', 'error 404',
+                    'the page you are looking for', 'page does not exist',
+                    'page cannot be found', 'page no longer exists',
+                    'broken link', 'dead link', 'page removed'
+                ]
                 
-                if not page_type_found:
-                    results['evidence'].append('No pageType parameter found in analytics requests')
-                    results['status'] = 'FAIL'
-                    results['details'] = '404 page detected but not properly tagged with pageType="errorPage"'
-                    results['recommendation'] = 'Add pageType="errorPage" to analytics tracking on 404 pages'
-                elif not results['error_page_tagging_detected']:
-                    results['status'] = 'WARN'
-                    results['details'] = '404 page detected but pageType is not set to "errorPage"'
-                    results['recommendation'] = 'Ensure pageType is set to "errorPage" on 404 pages'
-                else:
-                    results['status'] = 'PASS'
-                    results['details'] = 'Error page properly tagged with pageType="errorPage"'
-                    results['recommendation'] = 'Error page tagging is properly configured'
-            else:
+                # Check page content
+                content_lower = page_content.lower()
+                is_404_content = any(indicator in content_lower for indicator in error_indicators)
+                
+                # Check URL patterns
+                is_404_url = any(pattern in page_url for pattern in ['404', 'not-found', 'error', 'page-not-found'])
+                
+                if is_404_content or is_404_url:
+                    results['is_404_page'] = True
+                    results['detection_method'] = 'content_analysis' if is_404_content else 'url_pattern'
+                    results['evidence'].append(f'404 page detected via {results["detection_method"]}')
+            
+            # Step 3: If not a 404 page, return early with INFO status
+            if not results['is_404_page']:
                 results['evidence'].append('Not a 404 page - error page tagging check not applicable')
                 results['status'] = 'INFO'
-                results['details'] = 'Not a 404 page - error page tagging check not applicable'
+                results['details'] = 'Not a 404/error page - validation not applicable'
                 results['recommendation'] = 'N/A - Not an error page'
-                
+                return results
+            
+            # Step 4: Analyze Adobe Analytics tracking for pageType parameter
+            adobe_analytics_found = False
+            pageType_found = False
+            
+            for event in analytics_events:
+                if event.get('type') in ['network_request', 'network_response']:
+                    url = event.get('url', '')
+                    if '/b/ss/' in url:
+                        adobe_analytics_found = True
+                        results['adobe_calls_found'] += 1
+                        
+                        # Method 1: Check URL query parameters
+                        parsed_url = urlparse(url)
+                        params = parse_qs(parsed_url.query)
+                        
+                        if 'pageType' in params:
+                            page_type_value = params['pageType'][0]
+                            results['page_type_value'] = page_type_value
+                            pageType_found = True
+                            
+                            if page_type_value == 'errorPage':
+                                results['error_page_tagging_detected'] = True
+                                results['evidence'].append(f"✅ pageType='errorPage' found in query params")
+                                break
+                            else:
+                                results['evidence'].append(f"❌ pageType='{page_type_value}' found (expected 'errorPage')")
+                        
+                        # Method 2: Check POST data
+                        post_data = event.get('post_data', {})
+                        if isinstance(post_data, dict) and 'pageType' in post_data:
+                            page_type_value = post_data['pageType']
+                            results['page_type_value'] = page_type_value
+                            pageType_found = True
+                            
+                            if page_type_value == 'errorPage':
+                                results['error_page_tagging_detected'] = True
+                                results['evidence'].append(f"✅ pageType='errorPage' found in POST data")
+                                break
+                            else:
+                                results['evidence'].append(f"❌ pageType='{page_type_value}' in POST data (expected 'errorPage')")
+            
+            # Step 5: Determine final status and recommendations
+            if not adobe_analytics_found:
+                results['status'] = 'FAIL'
+                results['details'] = '404 page detected but no Adobe Analytics tracking found'
+                results['recommendation'] = (
+                    'CRITICAL: Implement Adobe Analytics on 404 pages with pageType="errorPage". '
+                    'This is essential for tracking broken links and user navigation issues.'
+                )
+            elif results['error_page_tagging_detected']:
+                results['status'] = 'PASS'
+                results['details'] = f'404 page correctly tagged with pageType="errorPage" ({results["adobe_calls_found"]} Adobe calls)'
+                results['recommendation'] = 'Error page tagging is properly configured'
+            elif pageType_found and not results['error_page_tagging_detected']:
+                results['status'] = 'FAIL'
+                results['details'] = f'404 page detected but pageType="{results["page_type_value"]}" (expected "errorPage")'
+                results['recommendation'] = (
+                    f'INCORRECT TAG: Change pageType from "{results["page_type_value"]}" to "errorPage". '
+                    f'Current tagging will not properly classify this as an error page in Adobe Analytics reports.'
+                )
+            else:
+                results['status'] = 'FAIL'
+                results['details'] = f'404 page detected but pageType parameter not found in {results["adobe_calls_found"]} Adobe call(s)'
+                results['recommendation'] = (
+                    'Add pageType="errorPage" to Adobe Analytics tracking on 404 pages. '
+                    'This parameter is crucial for identifying error pages in reports and analyzing site health.'
+                )
+            
+            # Add detection method to details
+            if results['detection_method']:
+                results['details'] += f' (detected via {results["detection_method"]})'
+            
         except Exception as e:
             results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
+            results['details'] = f'Error during 404 page validation: {str(e)}'
             results['recommendation'] = 'Manual review required'
         
         return results

@@ -2639,3 +2639,4 @@ Retry limit exceeded while trying to reconnect to the Celery redis result store 
 2025-10-14 15:01:54 - audit_bd071a0c-0371-4b38-98ab-8fae60a10192 - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard
 2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
 2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/
+2025-10-14 16:16:54 - audit_5f183553-ee35-47c3-89de-f5e0b1a29f98 - ERROR - Error during advanced audit: invalid state

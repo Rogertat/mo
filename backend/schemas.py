@@ -62,7 +62,7 @@ class GoalIndustryMappingRequest(BaseModel):
     industry_ids: List[int] = Field(..., description="List of industry IDs", min_items=1)
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "goal_ids": [1, 2, 3],
                 "industry_ids": [1, 2]
@@ -495,7 +495,7 @@ class ProjectCompleteDetailsCreate(BaseModel):
     project_details: Optional[Dict[str, Any]] = None
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_title": "Test Implementation",
                 "project_platform": "web",
@@ -597,7 +597,7 @@ class KpiRelationshipRequest(BaseModel):
     is_active: Optional[bool] = Field(default=True, description="Filter for active status")
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "kpi_ids": [1, 2, 3],
                 "is_active": True
@@ -682,7 +682,7 @@ class ProjectStatusUpdate(BaseModel):
     is_active: bool = Field(..., description="Active status - if false, will reset/clear project data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "is_active": False  # Changed from false to False
             }
@@ -698,7 +698,7 @@ class XrapperUpdateRequest(BaseModel):
     datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_title": "xera bank punjab",
                 "events": [
@@ -745,7 +745,7 @@ class AutotagCompletionResponse(BaseModel):
     
     class Config:
         from_attributes = True
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "id": 1,
                 "status": "completed",
@@ -778,7 +778,7 @@ class XrapperUpdateResponse(BaseModel):
     project_id: int = Field(..., description="Updated project ID")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "status": "success",
                 "message": "Xrapper updated successfully",
@@ -793,7 +793,7 @@ class XrapperGetResponse(BaseModel):
     datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_id": 1,
                 "website_url": "https://xerabank.xerago.com/",
