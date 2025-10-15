@@ -1,0 +1,28 @@
+2025-10-15 11:18:26,310 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.com.sg/", "project_id": 593, "audit_session_id": "569b110d-0cb3-47d1-9adc-2bb3bd30509e"}
+2025-10-15 11:18:26,329 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Starting advanced analytics audit engine...
+2025-10-15 11:18:26,363 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Using audit session ID: 569b110d-0cb3-47d1-9adc-2bb3bd30509e
+2025-10-15 11:18:26,369 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Audit depth: single
+2025-10-15 11:18:26,374 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Starting advanced analytics audit for URL: https://www.citibank.com.sg/
+2025-10-15 11:18:26,379 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Audit depth selected: single
+2025-10-15 11:18:26,385 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-15 11:18:26,392 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Target pages to scan: 1
+2025-10-15 11:18:26,397 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-15 11:18:27,264 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Attempting to use proxy: http://198.23.239.134:6540 | Data: {"progress_percentage": 6, "current_activity": "Configuring proxy (attempt 1)"}
+2025-10-15 11:18:30,053 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Browser launched successfully with proxy | Data: {"progress_percentage": 6, "current_activity": "Proxy configured"}
+2025-10-15 11:18:30,063 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-15 11:18:30,574 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-15 11:18:30,763 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-15 11:18:30,769 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Preflight: checking proxy connectivity to https://httpbin.org/ip | Data: {"progress_percentage": 8, "current_activity": "Preflight connectivity (attempt 1)"}
+2025-10-15 11:18:40,359 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Navigating to https://www.citibank.com.sg/ | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-15 11:18:40,370 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-15 11:19:36,947 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - page.goto completed successfully, page loaded | Data: {"progress_percentage": 15, "current_activity": "Processing initial page"}
+2025-10-15 11:20:06,967 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - WARNING - Networkidle timeout, continuing with page processing
+2025-10-15 11:20:12,193 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Page height after loading: 5691px | Data: {"progress_percentage": 17, "current_activity": "Verifying page completeness"}
+2025-10-15 11:20:42,482 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - ERROR - Error during advanced audit: invalid state
+2025-10-15 11:20:42,493 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Browser closed after error | Data: {"progress_percentage": 98, "current_activity": "Finalizing after error"}
+2025-10-15 11:20:42,497 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-15 11:20:42,502 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Advanced analytics audit engine completed successfully
+2025-10-15 11:20:42,506 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Audit data session ID: 569b110d-0cb3-47d1-9adc-2bb3bd30509e
+2025-10-15 11:20:42,511 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Scenario results count: 0
+2025-10-15 11:20:42,515 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - Extracted 0 issues from audit_data
+2025-10-15 11:20:42,531 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 10, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 136.22397}

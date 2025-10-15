@@ -946,7 +946,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     url: str = Field(..., max_length=500, description="URL to audit")
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
-    audit_depth: str = Field("0-10", description="Audit depth (0-10, 10-50, 50+, all)")
+    audit_depth: str = Field("single", description="Audit depth (single, 0-10, 10-50, 50+, all)")
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")

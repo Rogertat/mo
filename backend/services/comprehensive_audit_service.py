@@ -21,7 +21,7 @@ class ComprehensiveAuditService:
     def __init__(self, db: Session):
         self.db = db
     
-    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "0-10") -> Dict[str, Any]:
+    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single") -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring
         """
@@ -249,7 +249,7 @@ class ComprehensiveAuditService:
             logger.error(f"Error creating comprehensive audit: {e}")
             raise
     
-    def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "0-10") -> Dict[str, Any]:
+    def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
         Get enhanced audit data that's more realistic and dynamic
         """
@@ -444,7 +444,7 @@ class ComprehensiveAuditService:
         
         return scenarios
 
-    def _get_comprehensive_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "0-10") -> Dict[str, Any]:
+    def _get_comprehensive_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
         Generate comprehensive audit data dynamically
         """
@@ -580,7 +580,9 @@ class ComprehensiveAuditService:
         """Calculate number of pages scanned based on audit depth"""
         import random
         
-        if audit_depth == "0-10":
+        if audit_depth == "single":
+            return 1  # Single page audit
+        elif audit_depth == "0-10":
             return random.randint(1, 10)
         elif audit_depth == "10-50":
             return random.randint(10, 50)

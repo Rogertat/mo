@@ -190,14 +190,10 @@ class RealAuditEngine:
             result = await self._analyze_form_tracking(page, network_requests, scenario)
         elif 'Scroll Depth' in category:
             result = await self._analyze_scroll_tracking(page, network_requests, scenario)
-        elif 'Video Play' in category:
-            result = await self._analyze_video_tracking(page, network_requests, scenario)
         elif 'File Downloads' in category:
             result = await self._analyze_download_tracking(page, network_requests, scenario)
         elif 'Link Clicks' in category:
             result = await self._analyze_link_tracking(page, network_requests, scenario)
-        elif 'Calculator' in category:
-            result = await self._analyze_calculator_tracking(page, network_requests, scenario)
         else:
             # Generic analysis for other scenarios
             result = await self._analyze_generic_scenario(page, network_requests, scenario)
@@ -450,68 +446,6 @@ class RealAuditEngine:
         
         return result
     
-    async def _analyze_video_tracking(self, page: Page, network_requests: List[Dict], scenario: Dict[str, Any]) -> Dict[str, Any]:
-        """Analyze video tracking scenarios"""
-        result = {
-            'scenario_id': scenario['scenario_id'],
-            'scenario_title': scenario['title'],
-            'status': 'UNKNOWN',
-            'evidence': [],
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Find video elements
-            videos = await page.query_selector_all('video')
-            
-            if not videos:
-                result['status'] = 'INFO'
-                result['evidence'].append("No video elements found on page")
-                result['details'] = "No videos detected for tracking analysis"
-                result['recommendation'] = "N/A - No videos present"
-                return result
-            
-            # Analyze video tracking
-            videos_with_tracking = 0
-            
-            for i, video in enumerate(videos):
-                try:
-                    # Check for video analytics attributes
-                    video_id = await video.get_attribute('id')
-                    video_src = await video.get_attribute('src')
-                    
-                    # Look for analytics-related attributes
-                    analytics_attrs = ['data-analytics', 'data-tracking', 'data-gtm', 'data-gtag']
-                    has_analytics_attrs = False
-                    
-                    for attr in analytics_attrs:
-                        if await video.get_attribute(attr):
-                            has_analytics_attrs = True
-                            result['evidence'].append(f"Video {i+1} has {attr} attribute")
-                    
-                    if has_analytics_attrs:
-                        videos_with_tracking += 1
-                    
-                except Exception as e:
-                    result['evidence'].append(f"Error analyzing video {i+1}: {str(e)}")
-            
-            # Determine status
-            if videos_with_tracking > 0:
-                result['status'] = 'PASS'
-                result['details'] = f"Video tracking detected for {videos_with_tracking} videos"
-                result['recommendation'] = "Video tracking is properly implemented"
-            else:
-                result['status'] = 'WARN'
-                result['details'] = "No video tracking attributes detected"
-                result['recommendation'] = "Add analytics tracking attributes to videos"
-                
-        except Exception as e:
-            result['status'] = 'UNKNOWN'
-            result['details'] = f"Error during video analysis: {str(e)}"
-            result['recommendation'] = "Manual review required"
-        
-        return result
     
     async def _analyze_download_tracking(self, page: Page, network_requests: List[Dict], scenario: Dict[str, Any]) -> Dict[str, Any]:
         """Analyze file download tracking scenarios"""
@@ -637,68 +571,6 @@ class RealAuditEngine:
         
         return result
     
-    async def _analyze_calculator_tracking(self, page: Page, network_requests: List[Dict], scenario: Dict[str, Any]) -> Dict[str, Any]:
-        """Analyze calculator tracking scenarios"""
-        result = {
-            'scenario_id': scenario['scenario_id'],
-            'scenario_title': scenario['title'],
-            'status': 'UNKNOWN',
-            'evidence': [],
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Look for calculator-related elements
-            calculator_elements = await page.query_selector_all('[class*="calculator"], [id*="calculator"], [data-calculator]')
-            
-            if not calculator_elements:
-                result['status'] = 'INFO'
-                result['evidence'].append("No calculator elements found on page")
-                result['details'] = "No calculators detected for tracking analysis"
-                result['recommendation'] = "N/A - No calculators present"
-                return result
-            
-            # Analyze calculator tracking
-            calculators_with_tracking = 0
-            
-            for i, element in enumerate(calculator_elements):
-                try:
-                    # Check for calculator analytics attributes
-                    element_id = await element.get_attribute('id')
-                    element_class = await element.get_attribute('class')
-                    
-                    # Look for analytics-related attributes
-                    analytics_attrs = ['data-analytics', 'data-tracking', 'data-gtm', 'data-gtag']
-                    has_analytics_attrs = False
-                    
-                    for attr in analytics_attrs:
-                        if await element.get_attribute(attr):
-                            has_analytics_attrs = True
-                            result['evidence'].append(f"Calculator {i+1} has {attr} attribute")
-                    
-                    if has_analytics_attrs:
-                        calculators_with_tracking += 1
-                    
-                except Exception as e:
-                    result['evidence'].append(f"Error analyzing calculator {i+1}: {str(e)}")
-            
-            # Determine status
-            if calculators_with_tracking > 0:
-                result['status'] = 'PASS'
-                result['details'] = f"Calculator tracking detected for {calculators_with_tracking} calculators"
-                result['recommendation'] = "Calculator tracking is properly implemented"
-            else:
-                result['status'] = 'WARN'
-                result['details'] = "No calculator tracking attributes detected"
-                result['recommendation'] = "Add analytics tracking attributes to calculators"
-                
-        except Exception as e:
-            result['status'] = 'UNKNOWN'
-            result['details'] = f"Error during calculator analysis: {str(e)}"
-            result['recommendation'] = "Manual review required"
-        
-        return result
     
     async def _analyze_generic_scenario(self, page: Page, network_requests: List[Dict], scenario: Dict[str, Any]) -> Dict[str, Any]:
         """Generic analysis for scenarios that don't fit specific categories"""
@@ -825,8 +697,6 @@ class RealAuditEngine:
                     category = 'Download Tracking'
                 elif 'link' in title.lower():
                     category = 'Link Tracking'
-                elif 'calculator' in title.lower():
-                    category = 'Calculator Tracking'
                 else:
                     category = 'Other'
                 

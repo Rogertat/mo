@@ -2640,3 +2640,32 @@ Retry limit exceeded while trying to reconnect to the Celery redis result store 
 2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
 2025-10-14 15:16:48 - audit_d40d7991-b29e-4f78-bc92-4d3161a2b63f - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.com.sg/
 2025-10-14 16:16:54 - audit_5f183553-ee35-47c3-89de-f5e0b1a29f98 - ERROR - Error during advanced audit: invalid state
+2025-10-14 17:57:09 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
+2025-10-14 18:16:16 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:16:38 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:16:55 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:17:09 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:17:21 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-cards.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 18:17:22 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:17:36 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-mutual-funds.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 18:17:37 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:17:52 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-equities.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 18:17:53 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:18:12 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:18:36 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-fixed-income-securities.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 18:18:38 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 18:18:55 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Failed to load page https://www.citibank.ae/content/dam/cgcpc/ae/prelogin/www-citibank-ae/doc/pdf/kfs-structure-products.pdf?icid=AEHPOPIAC1 after 2 attempts
+2025-10-14 18:18:56 - audit_336bb053-7bc5-4342-8076-0180f44da434 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 20:39:16 - audit_c19cfc70-f464-4cf6-93a5-dcd63e42741f - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 20:39:55 - audit_c19cfc70-f464-4cf6-93a5-dcd63e42741f - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 20:42:03 - audit_c0687c34-35c2-4bee-914c-4345db2bb14d - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 20:42:41 - audit_c0687c34-35c2-4bee-914c-4345db2bb14d - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 21:11:22 - audit_9f0ed7f4-e2be-477a-95ec-851696f9bf02 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 21:11:59 - audit_9f0ed7f4-e2be-477a-95ec-851696f9bf02 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 23:07:27 - audit_413e6317-7ccd-42a2-971c-124592d043cf - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 23:08:00 - audit_413e6317-7ccd-42a2-971c-124592d043cf - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 23:17:47 - audit_eab3ac42-6c95-407e-a551-697122b3c770 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-14 23:18:17 - audit_eab3ac42-6c95-407e-a551-697122b3c770 - ERROR - Error in Logic 8: Hierarchy & Language Props Validation - cannot access local variable '_re' where it is not associated with a value
+2025-10-15 11:17:42 - audit_7c541bcd-6cd4-474c-8b55-bdf06dc52f87 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
+2025-10-15 11:18:40 - root - ERROR - Error in extract_links: Timeout 30000ms exceeded.
+2025-10-15 11:20:42 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - ERROR - Error during advanced audit: invalid state

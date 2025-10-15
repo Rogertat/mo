@@ -31,13 +31,13 @@ router = APIRouter(prefix="/api/celery-analytics", tags=["Celery Analytics"])
 class CeleryAuditRequest(BaseModel):
     project_id: int
     url: str
-    audit_depth: str = "0-10"
+    audit_depth: str = "single"
     user_id: Optional[int] = None
 
 class CeleryBatchAuditRequest(BaseModel):
     project_id: int
     urls: List[str]
-    audit_depth: str = "0-10"
+    audit_depth: str = "single"
     user_id: Optional[int] = None
 
 class CeleryPageAnalysisRequest(BaseModel):

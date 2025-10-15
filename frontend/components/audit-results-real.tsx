@@ -60,6 +60,13 @@ const issueCategories = [
   { name: "Form Error", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
   { name: "Form Drop / Abandonment Tracking", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
   { name: "Form Complete", count: 0, icon: CheckCircle, color: "bg-green-100 text-green-700" },
+  { name: "Keyword with results captured", count: 0, icon: Activity, color: "bg-teal-100 text-teal-700" },
+  { name: "Keyword without results captured", count: 0, icon: Activity, color: "bg-teal-50 text-teal-700" },
+  { name: "File Downloads", count: 0, icon: FileDown, color: "bg-sky-100 text-sky-700" },
+  { name: "Exit Link navigation", count: 0, icon: Link2, color: "bg-gray-100 text-gray-700" },
+  { name: "Link Clicks", count: 0, icon: Link2, color: "bg-gray-100 text-gray-700" },
+  { name: "Custom Link Click Event Fires", count: 0, icon: Tag, color: "bg-gray-100 text-gray-700" },
+  { name: "File Download Event Fires", count: 0, icon: FileDown, color: "bg-sky-50 text-sky-700" },
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
@@ -479,64 +486,75 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const id = (scenarioId || '').toLowerCase();
     
     // Default analytics code presence in all pages
-    if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics')) {
+    if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics') || title.includes('default analytics')) {
       return 'Default analytics code presence in all pages';
     }
     
-    // Form Tracking category
-    if (title.includes('form') || id.includes('form')) {
-      return 'Form Tracking';
-    }
-    
-    // Calculator Tracking category
-    if (title.includes('calculator') || id.includes('calculator')) {
-      return 'Calculator Tracking';
-    }
-    
-    // Button Click Tracking
-    if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button')) {
-      return 'Button Click Tracking';
-    }
-
-    // Scroll Depth
-    if (title.includes('scroll') || id.includes('scroll')) {
-      return 'Scroll Depth';
-    }
-    
     // 404 Error Page Tagging
-    if (title.includes('404') || title.includes('error page') || id.includes('404')) {
+    if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
       return '404 Error Page Tagging';
     }
 
     // Multiple Report Suites / Checks
-    if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite')) {
+    if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite') || title.includes('multiple report')) {
       return title.includes('check') ? 'Multiple Report Suites Check' : 'Multiple Report Suites';
     }
 
     // Multiple Server Call Check
-    if (title.includes('duplicate') || title.includes('multiple') || id.includes('server_call') || id.includes('duplicate')) {
+    if (title.includes('duplicate') || title.includes('multiple') || id.includes('server_call') || id.includes('duplicate') || title.includes('multiple server call')) {
       return 'Multiple Server Call Check';
     }
     
-    // Login Page category
-    if (title.includes('login') || id.includes('login')) {
-      return 'Login Page';
+    // Button Click Tracking
+    if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button') || title.includes('button click tracking')) {
+      return 'Button Click Tracking';
+    }
+
+    // Scroll Depth
+    if (title.includes('scroll') || id.includes('scroll') || title.includes('scroll depth')) {
+      return 'Scroll Depth';
     }
     
     // Video Play
-    if (title.includes('video') || id.includes('video')) {
+    if (title.includes('video') || id.includes('video') || title.includes('video play')) {
       return 'Video Play';
     }
     
-    // Form categories
+    // Form categories - check specific form types first
     if (title.includes('form load') || id.includes('form_load')) return 'Form Load';
     if (title.includes('form error') || id.includes('form_error')) return 'Form Error';
-    if (title.includes('form drop') || title.includes('abandon') || id.includes('form_drop')) return 'Form Drop / Abandonment Tracking';
+    if (title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') || title.includes('form drop / abandonment')) return 'Form Drop / Abandonment Tracking';
     if (title.includes('form complete') || id.includes('form_complete')) return 'Form Complete';
+    if (title.includes('form interaction') || id.includes('form_interaction')) return 'FormInteractions';
     if (title.includes('form') || id.includes('form')) return 'FormInteractions';
 
-    // Default to Other (will be hidden if count 0)
-    return 'Other';
+    // Search/Keyword
+    if (title.includes('keyword') && title.includes('with results')) return 'Keyword with results captured';
+    if (title.includes('keyword') && title.includes('without results')) return 'Keyword without results captured';
+    if (title.includes('search') && title.includes('no result')) return 'Keyword without results captured';
+    if (title.includes('search') && (title.includes('result') || title.includes('results'))) return 'Keyword with results captured';
+    if (title.includes('keyword') || title.includes('search')) return 'Keyword with results captured';
+    
+    // File/Links
+    if (title.includes('file download') && title.includes('event')) return 'File Download Event Fires';
+    if (title.includes('file download')) return 'File Downloads';
+    if (title.includes('custom link') && (title.includes('event') || title.includes('click'))) return 'Custom Link Click Event Fires';
+    if (title.includes('link click')) return 'Link Clicks';
+    if (title.includes('exit link') || title.includes('external link') || title.includes('exit link navigation')) return 'Exit Link navigation';
+    if (title.includes('link') || title.includes('trackable link')) return 'Link Clicks';
+    
+    // Page name and SPA related
+    if (title.includes('page name') || title.includes('pagename') || title.includes('page reporting')) {
+      return 'Default analytics code presence in all pages';
+    }
+    
+    // SPA related
+    if (title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')) {
+      return 'Default analytics code presence in all pages';
+    }
+    
+    // Default to Default analytics code presence for unrecognized scenarios
+    return 'Default analytics code presence in all pages';
   };
 
   // Extract real issues from audit data

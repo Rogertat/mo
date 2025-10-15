@@ -1,11 +1,10 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Card } from "@/components/ui/card"
 import { CheckCircle, Loader2 } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { AuditApiService } from "@/lib/audit-api"
-import { auditWebSocket } from "@/services/audit-websocket"
 
 interface AuditLoadingProps {
   depth?: string
@@ -16,6 +15,8 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
+  const logsPollingRef = useRef<NodeJS.Timeout | null>(null)
+  const lastLogIndexRef = useRef(0)
 
   useEffect(() => {
     setLogs([
@@ -23,66 +24,44 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     ])
   }, [depth])
 
-  // Real-time progress and logs via WebSocket with HTTP fallback
   useEffect(() => {
     if (!auditSessionId) return
 
-    let disconnected = false
+    const createDelayedLogUpdate = (logLine: string, delay: number) => {
+      setTimeout(() => {
+        setLogs(prev => [...prev.slice(-500), logLine])
+      }, delay)
+    }
 
-    // Wire WebSocket listeners
-    auditWebSocket.onStatusUpdate((status) => {
-      if (disconnected) return
-      if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
-      if (status.current_activity) setActivity(status.current_activity)
-    })
+    const addLogsWithDelay = (newLogs: string[]) => {
+      if (newLogs.length === 0) return
+      newLogs.forEach((logLine, index) => {
+        createDelayedLogUpdate(logLine, index * 300)
+      })
+    }
 
-    auditWebSocket.onScenarioUpdate((scenario) => {
-      if (disconnected) return
-      // Append concise scenario update to logs
-      const ts = new Date().toLocaleTimeString()
-      const line = `[${ts}] ${scenario.scenario_id || 'SCENARIO'}: ${scenario.status || ''}`
-      setLogs(prev => [...prev.slice(-500), line])
-    })
-
-    auditWebSocket.onComplete(() => {
-      if (disconnected) return
-      setProgress(100)
-      setActivity('Audit completed')
-    })
-
-    auditWebSocket.onError(async () => {
-      // Fallback: poll logs and status periodically
-      try {
-        const status = await AuditApiService.getAuditStatus(auditSessionId)
-        if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
-        if (status.current_activity) setActivity(status.current_activity)
-      } catch {}
-    })
-
-    // Connect WS
-    auditWebSocket.connect(auditSessionId)
-
-    // Also poll logs periodically as a supplemental source
     const fetchLogs = async () => {
       try {
         const logData = await AuditApiService.getAuditLogs(auditSessionId)
-        if (logData && Array.isArray(logData.logs)) {
-          const formattedLogs = logData.logs.map((log: any) =>
-            `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`
-          )
-          setLogs(formattedLogs)
+        const serverLogs: any[] = Array.isArray(logData?.logs) ? logData.logs : []
+        if (serverLogs.length > lastLogIndexRef.current) {
+          const delta = serverLogs.slice(lastLogIndexRef.current)
+          const formatted = delta.map((log: any) => `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`)
+          addLogsWithDelay(formatted)
+          lastLogIndexRef.current = serverLogs.length
         }
-      } catch (error) {
-        // keep silent; WS should cover most
-      }
+      } catch {}
     }
+
+    lastLogIndexRef.current = 0
     fetchLogs()
-    const interval = setInterval(fetchLogs, 3000)
+    logsPollingRef.current = setInterval(fetchLogs, 2000)
 
     return () => {
-      disconnected = true
-      clearInterval(interval)
-      auditWebSocket.disconnect()
+      if (logsPollingRef.current) {
+        clearInterval(logsPollingRef.current)
+        logsPollingRef.current = null
+      }
     }
   }, [auditSessionId])
 
@@ -151,3 +130,4 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     </div>
   )
 }
+

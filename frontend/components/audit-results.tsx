@@ -287,6 +287,13 @@ const transformAuditData = (
     "Form Error",
     "Form Drop / Abandonment Tracking",
     "Form Complete",
+    "Keyword with results captured",
+    "Keyword without results captured",
+    "File Downloads",
+    "Exit Link navigation",
+    "Link Clicks",
+    "Custom Link Click Event Fires",
+    "File Download Event Fires",
   ] as const
 
   // Simple mapper from issue type/message to these categories (heuristic)
@@ -305,6 +312,13 @@ const transformAuditData = (
     if (t.includes('form drop') || t.includes('abandon')) return requestedCategories[11]
     if (t.includes('form complete')) return requestedCategories[12]
     if (t.includes('form')) return requestedCategories[9]
+    if (t.includes('keyword') && t.includes('with results')) return requestedCategories[13]
+    if (t.includes('keyword') && (t.includes('without results') || t.includes('no result'))) return requestedCategories[14]
+    if (t.includes('file download') && t.includes('event')) return requestedCategories[18]
+    if (t.includes('file download')) return requestedCategories[15]
+    if (t.includes('exit link') || t.includes('external link')) return requestedCategories[16]
+    if (t.includes('link click')) return requestedCategories[17]
+    if (t.includes('custom link') && (t.includes('event') || t.includes('click'))) return requestedCategories[17]
     return requestedCategories[0]
   }
 

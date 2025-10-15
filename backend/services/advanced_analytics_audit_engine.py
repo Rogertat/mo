@@ -140,7 +140,7 @@ class AdvancedAnalyticsAuditEngine:
             }
         }
     
-    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "0-10") -> Dict[str, Any]:
+    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """Run comprehensive audit using the 10 core analytics audit logics"""
         
         # Normalize URL to include protocol
@@ -837,20 +837,14 @@ class AdvancedAnalyticsAuditEngine:
              lambda: self._detect_implementation_type(page, console_logs, network_requests)),
             ("page_name_reporting", "PageName Reporting Validation", 
              lambda: self._check_page_name_reporting(page, analytics_events)),
-            ("environment_detection", "Environment Detection", 
-             lambda: self._detect_environments(page, analytics_events)),
             ("spa_detection", "SPA Implementation Detection", 
              lambda: self._detect_spa_implementation(page, console_logs, analytics_events)),
             ("server_side_detection", "Server-side Implementation Detection", 
              lambda: self._detect_server_side_implementation(page, console_logs, network_requests)),
             ("error_page_tagging", "Error Page Tagging", 
              lambda: self._check_error_page_tagging(page, analytics_events)),
-            ("hierarchy_language_props", "Hierarchy & Language Props Validation", 
-             lambda: self._check_hierarchy_language_props(page, analytics_events)),
             ("multiple_report_suites", "Multiple Report Suites", 
              lambda: self._check_multiple_report_suites(page, analytics_events)),
-            ("performance_metrics", "Performance Metrics Plugin", 
-             lambda: self._check_performance_metrics(page, analytics_events)),
             ("custom_link_events", "Custom Link Events", 
              lambda: self._check_custom_link_events(page, analytics_events)),
             ("form_analytics", "Form Analytics", 
@@ -860,16 +854,10 @@ class AdvancedAnalyticsAuditEngine:
              lambda: self._check_button_click_tracking(page, analytics_events)),
             ("scroll_depth_tracking", "Scroll Depth Tracking", 
              lambda: self._check_scroll_depth_tracking(page, analytics_events)),
-            ("video_tracking", "Video Play/Pause Tracking", 
-             lambda: self._check_video_tracking(page, analytics_events)),
             ("file_downloads", "File Download Tracking", 
              lambda: self._check_file_downloads(page, analytics_events)),
             ("exit_link_tracking", "Exit Link Navigation", 
              lambda: self._check_exit_link_tracking(page, analytics_events)),
-            ("search_functionality", "Search Functionality Tracking", 
-             lambda: self._check_search_functionality(page, analytics_events)),
-            ("calculator_tracking", "Calculator Tracking", 
-             lambda: self._check_calculator_tracking(page, analytics_events)),
             # Critical additional detections from Logics.csv
             ("duplicate_analytics_libraries", "Duplicate Analytics Libraries Detection", 
              lambda: self._check_duplicate_analytics_libraries(page, console_logs, network_requests)),
@@ -1357,67 +1345,6 @@ class AdvancedAnalyticsAuditEngine:
         
         return results
     
-    async def _detect_environments(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Logic 4: Detect multiple container environments (Dev/QA/Prod)."""
-        
-        results = {
-            'environments_detected': [],
-            'rsid_values': [],
-            'mid_values': [],
-            'environment_count': 0,
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Extract RSID and MID values from analytics events
-            for event in analytics_events:
-                if event.get('type') == 'network_response':
-                    url = event.get('url', '')
-                    if '/b/ss/' in url:
-                        parsed_url = urlparse(url)
-                        query_params = parse_qs(parsed_url.query)
-                        
-                        # Extract RSID
-                        if 'rsid' in query_params:
-                            rsid = query_params['rsid'][0]
-                            if rsid not in results['rsid_values']:
-                                results['rsid_values'].append(rsid)
-                                results['evidence'].append(f'Found RSID: {rsid}')
-                        
-                        # Extract MID
-                        if 'mid' in query_params:
-                            mid = query_params['mid'][0]
-                            if mid not in results['mid_values']:
-                                results['mid_values'].append(mid)
-                                results['evidence'].append(f'Found MID: {mid}')
-            
-            # Determine environments based on RSID/MID values
-            results['environment_count'] = len(results['rsid_values'])
-            
-            if results['environment_count'] > 1:
-                results['environments_detected'] = results['rsid_values']
-                results['status'] = 'WARN'
-                results['details'] = f'Multiple environments detected: {results["rsid_values"]}'
-                results['recommendation'] = 'Ensure proper environment separation'
-            elif results['environment_count'] == 1:
-                results['environments_detected'] = results['rsid_values']
-                results['status'] = 'PASS'
-                results['details'] = f'Single environment detected: {results["rsid_values"][0]}'
-                results['recommendation'] = 'Verify this is correct for production'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No report suites detected'
-                results['recommendation'] = 'Verify analytics implementation'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
     
     async def _detect_spa_implementation(self, page: Page, console_logs: List[Dict], 
                                      analytics_events: List[Dict]) -> Dict[str, Any]:
@@ -2567,8 +2494,8 @@ class AdvancedAnalyticsAuditEngine:
         return "Unknown"
 
     def _extract_scroll_percent(self, payload: Dict[str, Any]) -> Optional[int]:
-        """Enhanced scroll percent extraction for various Adobe Analytics implementations"""
-        percent_re = re.compile(r"\b(25|50|75|100)%?\b")
+        """Enhanced scroll percent extraction for various Adobe Analytics implementations and GA4"""
+        percent_re = re.compile(r"\b(25|50|75|90|100)%?\b")
         
         try:
             payload_str = json.dumps(payload)
@@ -2580,11 +2507,26 @@ class AdvancedAnalyticsAuditEngine:
         if match:
             return int(match.group(1))
         
+        # GA4 specific scroll percent detection - Check for direct parameter values
+        for key, value in payload.items():
+            key_lower = key.lower()
+            if ('percent_scrolled' in key_lower or 'scroll_depth' in key_lower or 
+                'scroll' in key_lower or 'depth' in key_lower):
+                if isinstance(value, (int, float)):
+                    val = int(value)
+                    if val in (25, 50, 75, 90, 100):
+                        return val
+                elif isinstance(value, str):
+                    # Extract percentage from string values
+                    match = percent_re.search(str(value))
+                    if match:
+                        return int(match.group(1))
+        
         # Check specific fields for scroll depth values
         common_fields = [
             'events', 'event', 'scrollDepth', 'scroll_depth', 'scrollPercent', 
             'highestPercent', 'c.scroll.depth', 'v27', 'v28', 'v29', 'v30',
-            'pev2', 'pe', 'lnk_o'
+            'pev2', 'pe', 'lnk_o', 'percent_scrolled', 'scroll_depth_threshold'
         ]
         
         for field in common_fields:
@@ -2667,6 +2609,327 @@ class AdvancedAnalyticsAuditEngine:
         
         return False
 
+    def _is_adobe_scroll_event(self, params: Dict[str, Any]) -> bool:
+        """
+        EXACT COPY from scroll_depth_analyzer.py - Adobe Analytics scroll event detection
+        """
+        if not params:
+            return False
+        
+        # Method 1: Check for link tracking with scroll in linkName
+        link_type = params.get('pe', '')
+        if link_type == 'lnk_o':  # Custom link
+            link_name = params.get('pev2', '').lower()
+            if 'scroll' in link_name:
+                return True
+        
+        # Method 2: Check events parameter for scroll events
+        events = params.get('events', params.get('e', ''))
+        if events:
+            # Common scroll event patterns: event7, event8, event10, etc.
+            if any(f'event{i}' in events for i in range(1, 101)):
+                # Further validate by checking linkTrackEvents
+                link_track_events = params.get('linkTrackEvents', '')
+                if link_track_events and any(f'event{i}' in link_track_events for i in range(1, 101)):
+                    return True
+        
+        # Method 3: Check linkTrackVars for scroll-related variables
+        link_track_vars = params.get('linkTrackVars', '')
+        if 'events' in link_track_vars and link_type == 'lnk_o':
+            # This is likely a scroll event if it's a custom link with events
+            link_name = params.get('pev2', '').lower()
+            if 'scroll' in link_name or 'depth' in link_name or 'milestone' in link_name:
+                return True
+        
+        # Method 4: Check for getPercentPageViewed plugin context data
+        scroll_context_params = [
+            'c.a.initialPercent', 'c45',
+            'c.a.highestPercent', 'c46',
+            'c.a.foldsAvailable', 'c47',
+            'c.a.foldsSeen', 'c48',
+            'c.a.finalPercent', 'c49'
+        ]
+        if any(params.get(param) for param in scroll_context_params):
+            return True
+        
+        # Method 5: Check eVars/props for scroll depth values
+        for key, value in params.items():
+            if key.startswith(('eVar', 'c', 'v', 'prop')):
+                if self._contains_scroll_data(str(value)):
+                    return True
+        
+        # Method 6: Check context data for scroll patterns
+        for key, value in params.items():
+            if key.startswith('c.') or 'contextdata' in key.lower():
+                if self._contains_scroll_data(str(value)):
+                    return True
+        
+        return False
+
+    def _is_gtm_scroll_event(self, params: Dict[str, Any]) -> bool:
+        """
+        EXACT COPY from scroll_depth_analyzer.py - GTM/GA4 scroll event detection
+        Enhanced with Hit Type: scroll detection
+        """
+        if not params:
+            return False
+        
+        # Method 0: GA4 Hit Type: scroll (CRITICAL for GA4 scroll events)
+        hit_type = params.get('t', '')
+        if hit_type == 'scroll':
+            return True
+        
+        # Method 1: GA4 - Check event name parameter
+        event_name = params.get('en', params.get('event_name', ''))
+        if event_name:
+            event_name_str = str(event_name).lower()
+            if 'scroll' in event_name_str:
+                return True
+        
+        # Method 2: GA4 - Check for percent_scrolled parameter
+        # GA4 sends parameters as ep.parameter_name
+        for key in params.keys():
+            if 'percent_scrolled' in key.lower() or 'scroll_depth' in key.lower():
+                return True
+        
+        # Method 3: Universal Analytics - Check event category/action/label
+        event_category = params.get('ec', params.get('event_category', ''))
+        event_action = params.get('ea', params.get('event_action', ''))
+        event_label = params.get('el', params.get('event_label', ''))
+        
+        scroll_indicators = ['scroll', 'depth', 'threshold', 'milestone']
+        for indicator in scroll_indicators:
+            if (indicator in str(event_category).lower() or 
+                indicator in str(event_action).lower() or 
+                indicator in str(event_label).lower()):
+                return True
+        
+        # Method 4: Check event type (t parameter)
+        event_type = params.get('t', '')
+        if event_type == 'event':
+            # It's an event, check if scroll-related
+            if any(ind in str(event_action).lower() for ind in scroll_indicators):
+                return True
+        
+        # Method 5: GTM built-in variables
+        gtm_scroll_params = [
+            'gtm.scrollThreshold', 'gtm.scrollUnits', 'gtm.scrollDirection',
+            'scroll_depth_threshold', 'scroll_depth_units', 'scroll_direction'
+        ]
+        for param in gtm_scroll_params:
+            if param in params:
+                return True
+        
+        # Method 6: Check custom dimensions/metrics for scroll data
+        for key, value in params.items():
+            if key.startswith(('cd', 'cm', 'dimension', 'metric')):
+                if self._contains_scroll_data(str(value)):
+                    return True
+        
+        return False
+
+    def _is_websdk_scroll_event(self, payload: Dict[str, Any]) -> bool:
+        """
+        EXACT COPY from scroll_depth_analyzer.py - WebSDK scroll event detection
+        """
+        if not payload or not isinstance(payload, dict):
+            return False
+        
+        try:
+            # Check for events array in payload
+            events = payload.get('events', [])
+            if not isinstance(events, list) or len(events) == 0:
+                return False
+            
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                
+                xdm = event.get('xdm', {})
+                if not isinstance(xdm, dict):
+                    continue
+                
+                # Method 1: Check web.webInteraction directly (PRIORITY CHECK)
+                web = xdm.get('web', {})
+                if isinstance(web, dict):
+                    web_interaction = web.get('webInteraction', {})
+                    if isinstance(web_interaction, dict) and web_interaction:
+                        interaction_name = str(web_interaction.get('name', '')).lower()
+                        interaction_type = str(web_interaction.get('type', '')).lower()
+                        
+                        # Check if name contains scroll indicators
+                        scroll_indicators = ['scroll', 'depth', 'percentage', 'percent']
+                        if any(ind in interaction_name for ind in scroll_indicators):
+                            return True
+                        
+                        # Check if it's an "other" type interaction with scroll-related content
+                        if interaction_type in ['other', 'o']:
+                            if any(ind in interaction_name for ind in scroll_indicators):
+                                return True
+                
+                # Method 2: Check eventType for scroll-related types
+                event_type = str(xdm.get('eventType', '')).lower()
+                if 'scroll' in event_type:
+                    return True
+                
+                # If eventType is web.webinteraction.linkClicks, check webInteraction
+                if 'webinteraction' in event_type:
+                    web = xdm.get('web', {})
+                    if isinstance(web, dict):
+                        web_interaction = web.get('webInteraction', {})
+                        if isinstance(web_interaction, dict) and web_interaction:
+                            interaction_name = str(web_interaction.get('name', '')).lower()
+                            if any(ind in interaction_name for ind in ['scroll', 'depth', 'percentage']):
+                                return True
+                
+                # Method 3: Check _experience.analytics for scroll events
+                experience = xdm.get('_experience', {})
+                if isinstance(experience, dict):
+                    analytics = experience.get('analytics', {})
+                    if isinstance(analytics, dict):
+                        # Check for custom events that might be scroll-related
+                        custom_dims = analytics.get('customDimensions', {})
+                        if isinstance(custom_dims, dict):
+                            # Check eVars
+                            for key, value in custom_dims.items():
+                                if key.startswith('eVar') or key.startswith('evar'):
+                                    if self._contains_scroll_data(str(value)):
+                                        return True
+                            
+                            # Check events (might have scroll event numbers)
+                            if 'events' in custom_dims:
+                                events_str = str(custom_dims.get('events', ''))
+                                if 'event' in events_str.lower():
+                                    return True
+                
+                # Method 4: Deep scan for scroll-related data anywhere in XDM
+                def deep_search(obj, depth=0, max_depth=5):
+                    if depth > max_depth:
+                        return False
+                    
+                    if isinstance(obj, dict):
+                        for key, value in obj.items():
+                            # Check key names
+                            if isinstance(key, str):
+                                key_lower = key.lower()
+                                if 'scroll' in key_lower or 'depth' in key_lower:
+                                    return True
+                            
+                            # Check values
+                            if isinstance(value, str):
+                                if self._contains_scroll_data(value):
+                                    return True
+                            elif isinstance(value, (dict, list)):
+                                if deep_search(value, depth + 1, max_depth):
+                                    return True
+                    
+                    elif isinstance(obj, list):
+                        for item in obj:
+                            if isinstance(item, (dict, list)):
+                                if deep_search(item, depth + 1, max_depth):
+                                    return True
+                            elif isinstance(item, str):
+                                if self._contains_scroll_data(item):
+                                    return True
+                    
+                    return False
+                
+                # Perform deep search as last resort
+                if deep_search(xdm):
+                    return True
+            
+            return False
+            
+        except Exception as e:
+            print(f"    [DEBUG] Error in _is_websdk_scroll_event: {str(e)}")
+            return False
+
+    def _contains_scroll_data(self, value: str) -> bool:
+        """EXACT COPY from scroll_depth_analyzer.py - Check if a parameter value contains scroll depth data"""
+        if not value or value == 'Not found':
+            return False
+        
+        value_lower = str(value).lower()
+        
+        # Check for percentage patterns (25%, 50%, 75%, 90%, 100%)
+        import re
+        percentage_pattern = r'\b(25|50|75|90|100)%?\b'
+        if re.search(percentage_pattern, value_lower):
+            return True
+        
+        # Check for scroll-related keywords
+        scroll_keywords = ['scroll', 'depth', 'threshold', 'milestone', 'fold', 'percent']
+        if any(keyword in value_lower for keyword in scroll_keywords):
+            return True
+        
+        # Check for range patterns (e.g., "40%-50%", "70% to 80%")
+        range_pattern = r'\d+%?\s*(?:to|-|–)\s*\d+%?'
+        if re.search(range_pattern, value_lower):
+            return True
+        
+        return False
+
+    def _get_adobe_scroll_detection_method(self, params: Dict[str, Any]) -> str:
+        """Get the specific detection method used for Adobe Analytics scroll events"""
+        if not params:
+            return "Unknown"
+        
+        # Method 1: Link tracking
+        if params.get('pe') == 'lnk_o' and 'scroll' in str(params.get('pev2', '')).lower():
+            return "Link tracking with scroll in linkName"
+        
+        # Method 2: Events parameter
+        events = params.get('events', params.get('e', ''))
+        if events and any(f'event{i}' in str(events) for i in range(1, 101)):
+            return "Events parameter with scroll events"
+        
+        # Method 3: Context data
+        scroll_context_params = ['c.a.initialPercent', 'c45', 'c.a.highestPercent', 'c46']
+        if any(params.get(param) for param in scroll_context_params):
+            return "getPercentPageViewed plugin context data"
+        
+        # Method 4: eVars/props
+        for key, value in params.items():
+            if key.startswith(('eVar', 'c', 'v', 'prop')) and self._contains_scroll_data(str(value)):
+                return f"eVar/prop with scroll data ({key})"
+        
+        return "Context data or parameter analysis"
+
+    def _get_gtm_scroll_detection_method(self, params: Dict[str, Any]) -> str:
+        """Get the specific detection method used for GTM/GA4 scroll events - Enhanced for GA4"""
+        if not params:
+            return "Unknown"
+        
+        # Method 0: Hit Type scroll (GA4 specific) - PRIORITY CHECK
+        hit_type = params.get('t', '')
+        if hit_type == 'scroll':
+            return "GA4 Hit Type: scroll"
+        
+        # Method 1: Event name
+        event_name = params.get('en', params.get('event_name', ''))
+        if event_name and 'scroll' in str(event_name).lower():
+            return "Event name contains 'scroll'"
+        
+        # Method 2: Percent scrolled parameter (GA4 specific)
+        for key, value in params.items():
+            key_lower = key.lower()
+            if 'percent_scrolled' in key_lower or 'scroll_depth' in key_lower:
+                return f"GA4 Percent Scrolled parameter ({key})"
+        
+        # Method 3: Event category/action/label
+        event_category = params.get('ec', params.get('event_category', ''))
+        event_action = params.get('ea', params.get('event_action', ''))
+        if 'scroll' in str(event_category).lower() or 'scroll' in str(event_action).lower():
+            return "Event category/action contains 'scroll'"
+        
+        # Method 4: GTM built-in variables
+        gtm_scroll_params = ['gtm.scrollThreshold', 'gtm.scrollUnits', 'gtm.scrollDirection']
+        for param in gtm_scroll_params:
+            if param in params:
+                return f"GTM built-in variable ({param})"
+        
+        return "Custom dimension/metric analysis"
+
         # Generate technical details with PRD category mapping
         technical_details = {
             'issues_by_category': self._categorize_issues(scenario_results),
@@ -2731,7 +2994,7 @@ class AdvancedAnalyticsAuditEngine:
         error_tagging_ok = scen_pass('error_page_tagging')
 
         # 4) Hierarchy & Language Props (new validator ID)
-        hierarchy_lang_ok = scen_pass('hierarchy_language_props')
+        hierarchy_lang_ok = True  # Removed category
 
         # 5) Form Tracking Complete: all 5 events present within form_analytics
         form_scenario = scenarios.get('form_analytics')
@@ -2747,10 +3010,10 @@ class AdvancedAnalyticsAuditEngine:
             ])
 
         # 6) Calculator Tracking
-        calculator_ok = scen_pass('calculator_tracking')
+        calculator_ok = True  # Removed category
 
         # 7) Internal Search
-        internal_search_ok = scen_pass('search_functionality')
+        internal_search_ok = True  # Removed category
 
         # 8) Interaction Tracking: all core interactions must PASS
         interaction_ok = all([
@@ -2758,11 +3021,10 @@ class AdvancedAnalyticsAuditEngine:
             scen_pass('scroll_depth_tracking'),
             scen_pass('exit_link_tracking'),
             scen_pass('file_downloads'),
-            scen_pass('video_tracking'),
         ])
 
         # 9) Performance Metrics (new validator ID)
-        performance_ok = scen_pass('performance_metrics')
+        performance_ok = True  # Removed category
 
         return {
             'tag_manager_detected': tag_mgr_present,
@@ -2770,7 +3032,6 @@ class AdvancedAnalyticsAuditEngine:
             'error_page_tagging': error_tagging_ok,
             'hierarchy_language_props': hierarchy_lang_ok,
             'form_tracking_complete': form_tracking_ok,
-            'calculator_tracking': calculator_ok,
             'internal_search_tracking': internal_search_ok,
             'interaction_tracking_all': interaction_ok,
             'performance_metrics_present': performance_ok,
@@ -2929,24 +3190,6 @@ class AdvancedAnalyticsAuditEngine:
         ]):
             return 'File Download Event Fires'
         
-        # Calculator load
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'calculator load', 'calculator tracking'
-        ]):
-            return 'Calculator load'
-        
-        # Calculator interaction
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'calculator interaction', 'calculator input'
-        ]):
-            return 'Calculator interaction'
-        
-        # Calculator completion
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'calculator complete', 'calculator completion'
-        ]):
-            return 'Calculator completion'
-        
         # Performance Metrics (fallback category)
         if any(keyword in title or keyword in scenario_id for keyword in [
             'performance', 'hierarchy', 'language', 'page name'
@@ -2976,8 +3219,6 @@ class AdvancedAnalyticsAuditEngine:
             return 'File Downloads'
         elif 'link' in title.lower():
             return 'Link Clicks'
-        elif 'calculator' in title.lower():
-            return 'Calculator load'
         else:
             return 'Default analytics code presence in all pages'
     
@@ -3062,19 +3303,15 @@ class AdvancedAnalyticsAuditEngine:
                     category = 'Analytics Code'
                 elif scenario_id in ['form_analytics']:
                     category = 'Form Tracking'
-                elif scenario_id in ['calculator_tracking']:
-                    category = 'Calculator Tracking'
-                elif scenario_id in ['button_click_tracking', 'scroll_depth_tracking', 'video_tracking', 'file_downloads', 'exit_link_tracking', 'search_functionality', 'custom_link_events', 'link_tracking']:
+                elif scenario_id in ['button_click_tracking', 'scroll_depth_tracking', 'file_downloads', 'exit_link_tracking', 'custom_link_events', 'link_tracking']:
                     category = 'Page Interaction'
-                elif scenario_id in ['environment_detection', 'spa_detection', 'server_side_detection', 'error_page_tagging', 'multiple_report_suites', 'multiple_server_calls', 'page_name_reporting']:
+                elif scenario_id in ['spa_detection', 'server_side_detection', 'error_page_tagging', 'multiple_report_suites', 'multiple_server_calls', 'page_name_reporting']:
                     category = 'Technical Recommendation'
                 else:
                     # Fallback to keyword matching for any unmapped scenarios
                     title = result['scenario_title'].lower()
                     if 'form' in scenario_id or 'form' in title:
                         category = 'Form Tracking'
-                    elif 'calculator' in scenario_id or 'calculator' in title:
-                        category = 'Calculator Tracking'
                     elif 'button' in scenario_id or 'scroll' in scenario_id or 'video' in scenario_id or 'search' in scenario_id or 'interaction' in scenario_id:
                         category = 'Page Interaction'
                     else:
@@ -3103,263 +3340,7 @@ class AdvancedAnalyticsAuditEngine:
         return performance
     
     # ===== ADDITIONAL CORE AUDIT LOGIC IMPLEMENTATIONS =====
-    async def _check_hierarchy_language_props(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Validate hierarchy variables (hier1-3) and language/locale props in analytics payloads.
-        Checks both query params and POST data for /b/ss/ requests.
-        - hier1 required; validate format with delimiters | / : and at least 2 segments
-        - collect hier2/hier3 if present (for evidence)
-        - language props from prop1..prop5, language/lang, c.language, etc.
-        - validate language codes roughly per ISO 639-1 (xx or xx-XX)
-        - check consistency across calls
-        Returns scenario-like dict with status/evidence/details/recommendation.
-        """
-        evidence: List[str] = []
-        hier_values: List[str] = []
-        langs_found: List[str] = []
 
-        def extract_from_params(params: Dict[str, Any]) -> None:
-            # Hierarchy keys
-            for key in ["hier1", "hier2", "hier3", "h1", "h2", "h3"]:
-                val = params.get(key)
-                if isinstance(val, list):
-                    val = val[0] if val else None
-                if isinstance(val, str) and val.strip():
-                    if key.lower() in ("hier1", "h1"):
-                        hier_values.append(val.strip())
-            # Language keys
-            lang_keys = ["language", "lang", "c.language", "propLanguage"] + [f"prop{i}" for i in range(1,6)] + [f"c{i}" for i in range(1,6)]
-            for lk in lang_keys:
-                lv = params.get(lk)
-                if isinstance(lv, list):
-                    lv = lv[0] if lv else None
-                if isinstance(lv, str) and lv.strip():
-                    langs_found.append(lv.strip())
-
-        # Iterate analytics events
-        for ev in analytics_events:
-            url = (ev.get('url') or '').lower()
-            if '/b/ss/' not in url:
-                continue
-            # Query params
-            try:
-                parsed = urlparse(ev.get('url') or '')
-                qparams = parse_qs(parsed.query)
-            except Exception:
-                qparams = {}
-            extract_from_params(qparams)
-            # POST data
-            post = ev.get('post_data')
-            if isinstance(post, dict):
-                extract_from_params(post)
-
-        # Validation rules
-        status = 'PASS'
-        details_parts: List[str] = []
-        rec_parts: List[str] = []
-
-        # Hier1 presence and format
-        if len(hier_values) == 0:
-            status = 'FAIL'
-            details_parts.append('hier1 not found in analytics payloads')
-            rec_parts.append('Populate hier1 with site hierarchy e.g., "Section|Subsection|Page"')
-        else:
-            # Sanity check first sample
-            sample = hier_values[0]
-            # Accept multiple delimiters
-            import re as _re
-            parts = _re.split(r'[\|/:]', sample)
-            parts = [p for p in parts if p is not None and str(p).strip() != '']
-            if len(parts) < 2:
-                status = 'WARN' if status != 'FAIL' else status
-                details_parts.append(f'hier1 format looks shallow: "{sample}" (segments={len(parts)})')
-                rec_parts.append('Use clear hierarchy with 2-3+ levels, e.g., "Section|Subsection|Page"')
-            evidence.append(f"hier1 sample: {sample}")
-
-        # Language validation
-        def normalize_lang(l: str) -> str:
-            l = l.strip()
-            if '-' in l:
-                a, b = l.split('-', 1)
-                return f"{a.lower()}-{b.upper()}"
-            return l.lower()
-
-        iso_like = []
-        invalid_langs = []
-        for l in langs_found:
-            nl = normalize_lang(l)
-            # Accept xx or xx-XX
-            if _re.match(r'^[a-z]{2}(-[A-Z]{2})?$', nl):
-                iso_like.append(nl)
-            else:
-                invalid_langs.append(l)
-        if invalid_langs:
-            status = 'FAIL'
-            details_parts.append(f"Invalid language codes: {invalid_langs[:3]}")
-            rec_parts.append('Use ISO 639-1 (e.g., en, en-US, fr, de) in language/locale properties')
-
-        unique_bases = set([x.split('-')[0] for x in iso_like]) if iso_like else set()
-        if len(unique_bases) > 1:
-            status = 'WARN' if status != 'FAIL' else status
-            details_parts.append(f"Multiple language bases detected: {sorted(list(unique_bases))}")
-            rec_parts.append('Ensure consistent locale per environment/page unless truly multilingual on load')
-
-        if iso_like:
-            evidence.append(f"language samples: {list(dict.fromkeys(iso_like))[:3]}")
-        else:
-            details_parts.append('No language properties detected in payloads')
-            rec_parts.append('Populate language/locale in a dedicated prop (e.g., prop1) or c.language')
-            status = 'WARN' if status != 'FAIL' else status
-
-        # Compile result
-        details = '; '.join(details_parts) if details_parts else 'Hierarchy and language properties appear valid'
-        recommendation = ' '.join(rec_parts) if rec_parts else 'Continue maintaining hierarchy and locale standards'
-        # Derived booleans for tests
-        hierarchy_detected = len(hier_values) > 0
-        language_props_detected = len(langs_found) > 0
-        # language_values = language bases (e.g., en) from iso_like
-        language_values = sorted(set([v.split('-')[0] for v in iso_like])) if iso_like else []
-        locale_values = sorted(set(iso_like))
-        return {
-            'status': status,
-            'details': details,
-            'evidence': evidence,
-            'recommendation': recommendation,
-            # Additional fields
-            'hierarchy_detected': hierarchy_detected,
-            'language_props_detected': language_props_detected,
-            'hier1_values': hier_values[:5],
-            'language_values': language_values[:5],
-            'locale_values': locale_values[:5]
-        }
-
-    async def _check_performance_metrics(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """
-        Logic: Validate getPageLoadTime and performance plugin presence.
-        PRD Requirement: "Validate getPageLoadTime and performance plugin presence - Mark Pass/Fail for load-time tracking"
-        """
-        results = {
-            'performance_plugin_detected': False,
-            'page_load_time_tracked': False,
-            'performance_timing_values': [],
-            'plugin_evidence': [],
-            'evidence': [],
-            'status': 'FAIL',
-            'details': '',
-            'recommendation': ''
-        }
-        try:
-            # Check for performance plugin in page content
-            page_content = await page.content()
-
-            # Look for performance plugin references
-            performance_plugin_patterns = [
-                r'getPageLoadTime',
-                r's\.usePlugins\s*=\s*true.*?s\.doPlugins',
-                r'performance\.timing',
-                r'navigationStart',
-                r'loadEventEnd'
-            ]
-
-            for pattern in performance_plugin_patterns:
-                matches = re.findall(pattern, page_content, re.IGNORECASE | re.DOTALL)
-                if matches:
-                    results['performance_plugin_detected'] = True
-                    results['plugin_evidence'].append(f"Found performance plugin reference: {pattern}")
-                    results['evidence'].append(f"Performance plugin code detected: {pattern}")
-
-            # Check analytics events for performance tracking
-            for event in analytics_events:
-                if event.get('type') == 'network_request' and '/b/ss/' in event.get('url', ''):
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-
-                    # Check for getPageLoadTime in pev2 (link tracking)
-                    pev2 = post_data.get('pev2', '')
-                    if 'pageloadtime' in str(pev2).lower() or 'getpageloadtime' in str(pev2).lower():
-                        results['page_load_time_tracked'] = True
-                        results['evidence'].append(f"Page load time event detected: {pev2}")
-
-                    # Check for performance timing in eVars/props (v1..v75 represent eVar1..eVar75)
-                    for i in range(1, 76):
-                        evar_key = f'v{i}'
-                        evar_value = post_data.get(evar_key)
-                        if evar_value and str(evar_value).isdigit():
-                            try:
-                                load_time = int(evar_value)
-                                # Reasonable load times: 0 < t < 60000 ms
-                                if 0 < load_time < 60000:
-                                    results['page_load_time_tracked'] = True
-                                    results['performance_timing_values'].append({
-                                        'evar': f'eVar{i}',
-                                        'value': load_time,
-                                        'value_seconds': round(load_time / 1000, 2)
-                                    })
-                                    results['evidence'].append(
-                                        f"Performance timing detected in eVar{i}: {load_time}ms ({round(load_time/1000, 2)}s)"
-                                    )
-                            except ValueError:
-                                pass
-
-                    # Check events for performance indicators
-                    events_val = post_data.get('events', '')
-                    if 'performance' in str(events_val).lower() or 'loadtime' in str(events_val).lower():
-                        results['page_load_time_tracked'] = True
-                        results['evidence'].append(f"Performance event detected: {events_val}")
-
-            # Try to get actual performance timing from the page (Navigation Timing API)
-            try:
-                perf_timing = await page.evaluate("""
-                    () => {
-                        if (window.performance && window.performance.timing) {
-                            const t = window.performance.timing;
-                            const loadTime = t.loadEventEnd - t.navigationStart;
-                            return {
-                                navigationStart: t.navigationStart,
-                                loadEventEnd: t.loadEventEnd,
-                                loadTime: loadTime,
-                                domContentLoaded: t.domContentLoadedEventEnd - t.navigationStart,
-                                domInteractive: t.domInteractive - t.navigationStart
-                            };
-                        }
-                        return null;
-                    }
-                """)
-                if perf_timing and isinstance(perf_timing.get('loadTime', 0), (int, float)):
-                    lt = perf_timing.get('loadTime', 0)
-                    if 0 < lt < 60000:
-                        results['evidence'].append(f"Browser performance timing available: {int(lt)}ms page load")
-                        results['plugin_evidence'].append(f"Navigation Timing API available (load time: {int(lt)}ms)")
-            except Exception as e:
-                results['evidence'].append(f"Could not retrieve browser performance timing: {str(e)}")
-
-            # Determine status
-            if results['performance_plugin_detected'] and results['page_load_time_tracked']:
-                results['status'] = 'PASS'
-                results['details'] = (
-                    f"Performance metrics tracking is properly configured ({len(results['performance_timing_values'])} timing values tracked)"
-                )
-                results['recommendation'] = 'Performance tracking is correctly implemented'
-            elif results['performance_plugin_detected'] and not results['page_load_time_tracked']:
-                results['status'] = 'WARN'
-                results['details'] = 'Performance plugin detected but load time not captured in analytics payload'
-                results['recommendation'] = 'Ensure getPageLoadTime plugin is firing and capturing load time in an eVar'
-            elif not results['performance_plugin_detected'] and results['page_load_time_tracked']:
-                results['status'] = 'WARN'
-                results['details'] = 'Load time tracked but performance plugin implementation unclear'
-                results['recommendation'] = 'Verify performance plugin is properly configured'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No performance metrics tracking detected'
-                results['recommendation'] = (
-                    'Implement getPageLoadTime plugin to track page load performance (add s.usePlugins=true and s.doPlugins function)'
-                )
-
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during performance metrics validation: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-
-        return results
     
     async def _check_button_click_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
         """Check for button click tracking implementation."""
@@ -3368,6 +3349,9 @@ class AdvancedAnalyticsAuditEngine:
             'buttons_detected': [],
             'button_click_events_detected': False,
             'click_events_count': 0,
+            'link_tracking_params_detected': False,
+            'link_tracking_types': [],
+            'duplicate_call_events': 0,
             'evidence': [],
             'status': 'UNKNOWN',
             'details': '',
@@ -3400,38 +3384,85 @@ class AdvancedAnalyticsAuditEngine:
             
             results['evidence'].append(f'Detected {len(buttons_info)} button(s) on page')
             
-            # Check for button click events in analytics
+            # Check for button/link click events in analytics, adopting CTA/link tracking conditions
+            link_type_map = {
+                'lnk_o': 'Custom Link',
+                'lnk_d': 'Download Link',
+                'lnk_e': 'Exit Link'
+            }
+            recent_events_key_to_times: Dict[tuple, List[float]] = {}
+            collected_link_types: set = set()
+
             for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data first
-                    post_data = event.get('post_data') or {}
-                    pe = post_data.get('pe', '')
-                    if 'lnk_o' in pe or 'click' in pe.lower():
-                        results['button_click_events_detected'] = True
-                        results['click_events_count'] += 1
-                        label = post_data.get('pev2', 'Unknown')
-                        results['evidence'].append(f"Button click event detected: {label}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    pe_query = params.get('pe', [''])[0]
-                    if 'lnk_o' in pe_query or 'click' in pe_query.lower():
-                        results['button_click_events_detected'] = True
-                        results['click_events_count'] += 1
-                        label = params.get('pev2', ['Unknown'])[0]
-                        results['evidence'].append(f"Button click event detected: {label}")
+                url = event.get('url', '') or ''
+                if '/b/ss/' not in url:
+                    continue
+
+                # Extract payload from POST or query
+                post_data = event.get('post_data') or {}
+                parsed_url = urlparse(url)
+                params = parse_qs(parsed_url.query)
+
+                # Prefer POST values when present
+                pe_value = (post_data.get('pe') or params.get('pe', [''])[0] or '').strip()
+                label_value = (post_data.get('pev2') or params.get('pev2', ['Unknown'])[0] or 'Unknown')
+                ts = event.get('timestamp') or 0.0
+
+                # Normalize and detect button/link events
+                lower_pe = pe_value.lower()
+                is_clickish = ('click' in lower_pe) or any(t in lower_pe for t in ['lnk_o', 'lnk_d', 'lnk_e'])
+                if not is_clickish:
+                    continue
+
+                # Base button click detection (generic click or custom link)
+                results['button_click_events_detected'] = True
+                results['click_events_count'] += 1
+
+                # Determine specific link tracking type if present
+                detected_type = None
+                for key, friendly in link_type_map.items():
+                    if key in lower_pe:
+                        detected_type = friendly
+                        collected_link_types.add(friendly)
+                        break
+
+                if detected_type:
+                    results['link_tracking_params_detected'] = True
+                    results['evidence'].append(f"Link tracking found ({detected_type}) - label: {label_value}")
+                else:
+                    results['evidence'].append(f"Button click event detected - label: {label_value}")
+
+                # Duplicate call detection: same type+label within a short window
+                key = (detected_type or 'generic', label_value)
+                times = recent_events_key_to_times.setdefault(key, [])
+                times.append(ts)
+                # Keep only recent times within 3s window and count duplicates (>1 in window)
+                window_start = ts - 3.0
+                times[:] = [t for t in times if t >= window_start]
+                if len(times) > 1:
+                    results['duplicate_call_events'] += 1
+                    if detected_type:
+                        results['evidence'].append(f"DUPLICATE CALL: multiple {detected_type} events for '{label_value}' within 3s")
+                    else:
+                        results['evidence'].append(f"DUPLICATE CALL: multiple click events for '{label_value}' within 3s")
+
+            if collected_link_types:
+                results['link_tracking_types'] = sorted(collected_link_types)
             
             # Set status and recommendations
             if results['button_click_events_detected']:
                 results['status'] = 'PASS'
-                results['details'] = f'Button click tracking detected ({results["click_events_count"]} events)'
-                results['recommendation'] = 'Continue monitoring button click tracking'
+                details_parts = [f"Button/link tracking detected ({results['click_events_count']} events)"]
+                if results['link_tracking_params_detected']:
+                    details_parts.append(f"link types: {', '.join(results['link_tracking_types'])}")
+                if results['duplicate_call_events']:
+                    details_parts.append(f"duplicates: {results['duplicate_call_events']}")
+                results['details'] = '; '.join(details_parts)
+                results['recommendation'] = 'Continue monitoring; ensure one call per interaction and use lnk_o/d/e appropriately'
             else:
                 results['status'] = 'WARN'
                 results['details'] = 'No button click tracking detected'
-                results['recommendation'] = 'Implement button click tracking using s.tl() for CTA buttons'
+                results['recommendation'] = 'Implement click tracking using s.tl() with pe=lnk_o/d/e and meaningful labels'
                 
         except Exception as e:
             results['status'] = 'UNKNOWN'
@@ -3441,7 +3472,7 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     async def _check_scroll_depth_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Enhanced scroll depth tracking validation with thresholds and evidence."""
+        """Enhanced scroll depth tracking validation with comprehensive platform-specific detection."""
 
         results: Dict[str, Any] = {
             'scroll_events_detected': False,
@@ -3452,6 +3483,10 @@ class AdvancedAnalyticsAuditEngine:
             'scroll_plugin_detected': False,
             'total_scroll_beacons': 0,
             'evar_prop_mapping': {},
+            'adobe_scroll_events': [],
+            'gtm_scroll_events': [],
+            'websdk_scroll_events': [],
+            'scroll_detection_methods': [],
             'evidence': [],
             'status': 'UNKNOWN',
             'details': '',
@@ -3536,22 +3571,54 @@ class AdvancedAnalyticsAuditEngine:
             
             threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
 
-            # Seed with pre-captured analytics_events
+            # Enhanced scroll detection using comprehensive platform-specific methods
             for ev in analytics_events:
                 url = ev.get('url', '') or ''
-                # Enhanced endpoint detection for various Adobe Analytics implementations
-                if not any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', '2o7.net', 'smetrics.', 'metrics.']):
-                    continue
                 post_data = ev.get('post_data') or {}
                 payload = post_data if isinstance(post_data, dict) else {}
                 if not payload:
                     payload = self._extract_params(url)
-                if payload and self._is_scroll_beacon(payload):
-                    results['scroll_events_detected'] = True
-                    percent = self._extract_scroll_percent(payload)
-                    plat = self._detect_analytics_platform(url)
-                    if percent in thresholds:
-                        threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': plat})
+                
+                # Adobe Analytics scroll detection
+                if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
+                    if self._is_adobe_scroll_event(payload):
+                        results['scroll_events_detected'] = True
+                        results['adobe_scroll_events'].append({
+                            'url': url,
+                            'payload': payload,
+                            'detection_method': self._get_adobe_scroll_detection_method(payload)
+                        })
+                        percent = self._extract_scroll_percent(payload)
+                        if percent in thresholds:
+                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
+                
+                # GTM/GA4 scroll detection
+                elif any(pattern in url for pattern in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
+                                                       'google-analytics.com/j/collect', 'analytics.google.com']):
+                    if self._is_gtm_scroll_event(payload):
+                        results['scroll_events_detected'] = True
+                        results['gtm_scroll_events'].append({
+                            'url': url,
+                            'payload': payload,
+                            'detection_method': self._get_gtm_scroll_detection_method(payload)
+                        })
+                        percent = self._extract_scroll_percent(payload)
+                        if percent in thresholds:
+                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'GTM/GA4'})
+                
+                # WebSDK scroll detection
+                elif any(pattern in url for pattern in ['interact', 'collect', 'edge']) and \
+                     any(pattern in url for pattern in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
+                    if self._is_websdk_scroll_event(payload):
+                        results['scroll_events_detected'] = True
+                        results['websdk_scroll_events'].append({
+                            'url': url,
+                            'payload': payload,
+                            'detection_method': 'WebSDK scroll interaction'
+                        })
+                        percent = self._extract_scroll_percent(payload)
+                        if percent in thresholds:
+                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'WebSDK'})
 
             # Temporary beacon capture during active scroll
             live_beacons: List[Dict[str, Any]] = []
@@ -3625,21 +3692,11 @@ class AdvancedAnalyticsAuditEngine:
                 per_threshold: List[Dict[str, Any]] = []
                 for b in new_beacons:
                     # Handle both GET and POST requests
-                    payload = b.get('post_data') or {}
-                    
-                    # For GET requests, extract parameters from URL
-                    if not payload and b.get('method') == 'GET':
-                        from urllib.parse import parse_qs, urlparse
-                        try:
-                            parsed_url = urlparse(b['url'])
-                            query_params = parse_qs(parsed_url.query)
-                            payload = {k: v[0] if isinstance(v, list) and v else v for k, v in query_params.items()}
-                        except Exception:
-                            pass
+                    payload = b.get('payload', {})
                     
                     if not payload:
                         continue
-                        
+                    
                     if self._is_scroll_beacon(payload):
                         percent = self._extract_scroll_percent(payload)
                         if percent is not None:
@@ -3705,31 +3762,75 @@ class AdvancedAnalyticsAuditEngine:
             if results['evar_prop_mapping']:
                 results['evidence'].append(f"eVar/prop mapping detected: {results['evar_prop_mapping']}")
 
-            # Step 5: Determine status
+            # Step 5: Enhanced results analysis with platform-specific detection
+            total_scroll_events = len(results['adobe_scroll_events']) + len(results['gtm_scroll_events']) + len(results['websdk_scroll_events'])
             detected_count = len(results['thresholds_detected'])
             total_count = len(thresholds)
-            if detected_count == total_count:
-                results['status'] = 'PASS'
-                results['details'] = 'Scroll depth tracking detected at 25%, 50%, 75%, 100%'
-                results['recommendation'] = 'Scroll depth tracking is properly implemented for all thresholds'
-            elif detected_count >= 2:
-                results['status'] = 'WARN'
-                results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count})"
-                results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
-            elif detected_count >= 1 and results['scroll_events_detected']:
-                # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
-                if max_height < 3000:
+            
+            # Collect detection methods for evidence
+            detection_methods = []
+            if results['adobe_scroll_events']:
+                for event in results['adobe_scroll_events']:
+                    method = event.get('detection_method', 'Unknown')
+                    if method not in detection_methods:
+                        detection_methods.append(f"Adobe Analytics: {method}")
+            
+            if results['gtm_scroll_events']:
+                for event in results['gtm_scroll_events']:
+                    method = event.get('detection_method', 'Unknown')
+                    if method not in detection_methods:
+                        detection_methods.append(f"GTM/GA4: {method}")
+            
+            if results['websdk_scroll_events']:
+                for event in results['websdk_scroll_events']:
+                    method = event.get('detection_method', 'Unknown')
+                    if method not in detection_methods:
+                        detection_methods.append(f"WebSDK: {method}")
+            
+            results['scroll_detection_methods'] = detection_methods
+            results['total_scroll_beacons'] = total_scroll_events
+            
+            # Enhanced evidence collection
+            if results['adobe_scroll_events']:
+                results['evidence'].append(f"Adobe Analytics scroll events: {len(results['adobe_scroll_events'])}")
+                results['platform'] = 'Adobe Analytics'
+            if results['gtm_scroll_events']:
+                results['evidence'].append(f"GTM/GA4 scroll events: {len(results['gtm_scroll_events'])}")
+                if results['platform'] == 'Unknown':
+                    results['platform'] = 'GTM/GA4'
+            if results['websdk_scroll_events']:
+                results['evidence'].append(f"WebSDK scroll events: {len(results['websdk_scroll_events'])}")
+                if results['platform'] == 'Unknown':
+                    results['platform'] = 'WebSDK'
+            
+            # Determine status with comprehensive platform detection
+            if total_scroll_events > 0:
+                if detected_count == total_count:
                     results['status'] = 'PASS'
-                    results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) - truncated page"
-                    results['recommendation'] = f"Scroll tracking is working (page may be truncated in audit environment)"
+                    results['details'] = f'Scroll depth tracking detected at all thresholds ({detected_count}/{total_count}) via {results["platform"]}'
+                    results['recommendation'] = f'Scroll depth tracking is properly implemented using {results["platform"]}'
+                elif detected_count >= 2:
+                    results['status'] = 'WARN'
+                    results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count}) via {results['platform']}"
+                    results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
+                elif detected_count >= 1:
+                    # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
+                    if max_height < 3000:
+                        results['status'] = 'PASS'
+                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']} - truncated page"
+                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} (page may be truncated in audit environment)"
+                    else:
+                        results['status'] = 'WARN'
+                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']}"
+                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} but may need additional thresholds: {results['thresholds_missing']}"
                 else:
                     results['status'] = 'WARN'
-                    results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds)"
-                    results['recommendation'] = f"Scroll tracking is working but may need additional thresholds: {results['thresholds_missing']}"
+                    results['details'] = f"Scroll events detected via {results['platform']} but no threshold-specific calls found"
+                    results['recommendation'] = f"Scroll tracking is implemented via {results['platform']} but may need threshold-specific configuration"
             else:
                 results['status'] = 'FAIL'
-                results['details'] = 'No scroll depth tracking detected'
-                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, and 100% thresholds'
+                results['details'] = 'No scroll depth tracking detected across any platform'
+                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, and 100% thresholds using Adobe Analytics, GTM/GA4, or WebSDK'
 
             if results['duplicate_listeners']:
                 if results['status'] == 'PASS':
@@ -3747,87 +3848,6 @@ class AdvancedAnalyticsAuditEngine:
 
         return results
     
-    async def _check_video_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Check for video play/pause tracking implementation."""
-        
-        results = {
-            'videos_detected': [],
-            'video_events_detected': False,
-            'video_events': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect videos on the page
-            videos_info = await page.evaluate("""
-                () => {
-                    const videos = Array.from(document.querySelectorAll('video, iframe[src*="youtube"], iframe[src*="vimeo"]'));
-                    return videos.map((vid, index) => ({
-                        index: index,
-                        id: vid.id || `video-${index}`,
-                        type: vid.tagName.toLowerCase(),
-                        src: vid.src || vid.getAttribute('data-src') || '',
-                        visible: vid.offsetParent !== null
-                    }));
-                }
-            """)
-            
-            results['videos_detected'] = videos_info
-            
-            if not videos_info:
-                results['evidence'].append('No videos detected on page')
-                results['status'] = 'INFO'
-                results['details'] = 'No videos detected on page'
-                results['recommendation'] = 'N/A - No videos present'
-                return results
-            
-            results['evidence'].append(f'Detected {len(videos_info)} video(s) on page')
-            
-            # Check for video events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    events_param = post_data.get('events', '')
-                    
-                    # Look for video events
-                    if any(v in events_param.lower() for v in ['video', 'play', 'pause', 'complete', 'milestone']):
-                        results['video_events_detected'] = True
-                        video_name = post_data.get('videoName', post_data.get('video_name', 'Unknown'))
-                        results['video_events'].append({
-                            'event': events_param,
-                            'video_name': video_name
-                        })
-                        results['evidence'].append(f"Video event detected: {events_param} for {video_name}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    events_query = params.get('events', [''])[0]
-                    if any(v in events_query.lower() for v in ['video', 'play', 'pause', 'complete']):
-                        results['video_events_detected'] = True
-                        results['evidence'].append(f"Video event detected: {events_query}")
-            
-            # Set status and recommendations
-            if results['video_events_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'Video tracking detected ({len(results["video_events"])} events)'
-                results['recommendation'] = 'Continue monitoring video event tracking'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = 'No video tracking detected despite videos present'
-                results['recommendation'] = 'Implement video tracking for play, pause, and completion events'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
     
     async def _check_file_downloads(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
         """Check for file download tracking implementation."""
@@ -3992,169 +4012,7 @@ class AdvancedAnalyticsAuditEngine:
         
         return results
     
-    async def _check_search_functionality(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Check for search functionality tracking."""
-        
-        results = {
-            'search_forms_detected': [],
-            'search_events_detected': False,
-            'search_terms': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect search forms/inputs on the page
-            search_forms = await page.evaluate("""
-                () => {
-                    const searchInputs = Array.from(document.querySelectorAll('input[type="search"], input[name*="search"], input[id*="search"], input[placeholder*="search"]'));
-                    return searchInputs.map((input, index) => ({
-                        index: index,
-                        id: input.id || `search-${index}`,
-                        name: input.name || '',
-                        placeholder: input.placeholder || ''
-                    }));
-                }
-            """)
-            
-            results['search_forms_detected'] = search_forms
-            
-            if not search_forms:
-                results['evidence'].append('No search functionality detected on page')
-                results['status'] = 'INFO'
-                results['details'] = 'No search functionality detected'
-                results['recommendation'] = 'N/A - No search present'
-                return results
-            
-            results['evidence'].append(f'Detected {len(search_forms)} search input(s) on page')
-            
-            # Check for search events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    events_param = post_data.get('events', '')
-                    
-                    # Look for search events
-                    if 'search' in events_param.lower():
-                        results['search_events_detected'] = True
-                        search_term = post_data.get('searchTerm', post_data.get('search_term', post_data.get('keyword', 'Unknown')))
-                        results_count = post_data.get('resultsCount', post_data.get('withResults', 'Unknown'))
-                        results['search_terms'].append({
-                            'term': search_term,
-                            'results': results_count
-                        })
-                        results['evidence'].append(f"Search event detected: {search_term} (results: {results_count})")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    events_query = params.get('events', [''])[0]
-                    if 'search' in events_query.lower():
-                        results['search_events_detected'] = True
-                        search_term = params.get('searchTerm', params.get('keyword', ['Unknown']))[0]
-                        results['evidence'].append(f"Search event detected: {search_term}")
-            
-            # Set status and recommendations
-            if results['search_events_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'Search functionality tracking detected ({len(results["search_terms"])} searches)'
-                results['recommendation'] = 'Continue monitoring search tracking'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = 'No search functionality tracking detected'
-                results['recommendation'] = 'Implement search tracking to capture keywords and result counts'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
     
-    async def _check_calculator_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Check for calculator interaction tracking."""
-        
-        results = {
-            'calculators_detected': [],
-            'calculator_events_detected': False,
-            'calculator_events': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect calculators on the page (look for calculator-related elements)
-            calculators = await page.evaluate("""
-                () => {
-                    const calcElements = Array.from(document.querySelectorAll('[class*="calculator"], [id*="calculator"], [data-calculator]'));
-                    return calcElements.map((calc, index) => ({
-                        index: index,
-                        id: calc.id || `calculator-${index}`,
-                        className: calc.className || '',
-                        visible: calc.offsetParent !== null
-                    }));
-                }
-            """)
-            
-            results['calculators_detected'] = calculators
-            
-            if not calculators:
-                results['evidence'].append('No calculators detected on page')
-                results['status'] = 'PASS'
-                results['details'] = 'No calculators detected - no tracking required'
-                results['recommendation'] = 'N/A - No calculators present on this page'
-                return results
-            
-            results['evidence'].append(f'Detected {len(calculators)} calculator(s) on page')
-            
-            # Check for calculator events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    events_param = post_data.get('events', '')
-                    
-                    # Look for calculator events
-                    if any(c in events_param.lower() for c in ['calculator', 'calc', 'calculatorload', 'calculatorinteraction', 'calculatorcomplete']):
-                        results['calculator_events_detected'] = True
-                        calc_id = post_data.get('calculatorId', post_data.get('calculator_id', 'Unknown'))
-                        results['calculator_events'].append({
-                            'event': events_param,
-                            'calculator_id': calc_id
-                        })
-                        results['evidence'].append(f"Calculator event detected: {events_param} for {calc_id}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    events_query = params.get('events', [''])[0]
-                    if any(c in events_query.lower() for c in ['calculator', 'calc']):
-                        results['calculator_events_detected'] = True
-                        results['evidence'].append(f"Calculator event detected: {events_query}")
-            
-            # Set status and recommendations
-            if results['calculator_events_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'Calculator tracking detected ({len(results["calculator_events"])} events)'
-                results['recommendation'] = 'Continue monitoring calculator tracking'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = 'No calculator tracking detected despite calculators present'
-                results['recommendation'] = 'Implement calculator tracking for load, interaction, and completion events'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
     
     async def _check_duplicate_analytics_libraries(self, page: Page, console_logs: List[str], network_requests: List[Dict]) -> Dict[str, Any]:
         """Check for duplicate analytics libraries (multiple Adobe Analytics instances)."""
@@ -4389,7 +4247,9 @@ class AdvancedAnalyticsAuditEngine:
     def _calculate_pages_from_depth(self, audit_depth: str) -> int:
         """Calculate number of pages to scan based on audit depth selection"""
         # Parse the depth string to get actual page counts
-        if audit_depth == "0-10":
+        if audit_depth == "single":
+            return 1  # Single page audit
+        elif audit_depth == "0-10":
             return 10  # Maximum 10 pages for quick audit
         elif audit_depth == "10-50":
             return 50  # Maximum 50 pages for standard audit

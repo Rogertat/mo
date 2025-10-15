@@ -63,10 +63,6 @@ class ComprehensiveCategoryValidator:
         validation_results['categories']['interaction_tracking'] = interaction_tracking
         validation_results['all_issues'].extend(interaction_tracking.get('issues', []))
 
-        # 5. Performance Metrics Category
-        performance_metrics = await self._validate_performance_metrics(page_content, analytics_events)
-        validation_results['categories']['performance_metrics'] = performance_metrics
-        validation_results['all_issues'].extend(performance_metrics.get('issues', []))
         
         # Calculate summary
         for category_results in validation_results['categories'].values():
@@ -194,42 +190,9 @@ class ComprehensiveCategoryValidator:
                 'recommendation': tag_manager_check['recommendation']
             })
 
-        # 8. Hierarchy (hier1) and Language Props
-        hierarchy_lang_check = await self._check_hierarchy_language_props(analytics_events)
-        result['checks'].append(hierarchy_lang_check)
-        if hierarchy_lang_check['status'] != 'PASS':
-            result['issues'].append({
-                'category': 'Analytics Code',
-                'type': 'Hierarchy and Language Props',
-                'severity': hierarchy_lang_check['status'],
-                'issue': hierarchy_lang_check['issue'],
-                'evidence': hierarchy_lang_check['evidence'],
-                'recommendation': hierarchy_lang_check['recommendation']
-            })
         
         return result
 
-    async def _validate_performance_metrics(self, page_content: str, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Validate Performance Metrics category: getPageLoadTime / performance plugin presence"""
-        result = {
-            'category': 'Performance Metrics',
-            'checks': [],
-            'issues': []
-        }
-
-        perf_check = await self._check_performance_plugin(page_content, analytics_events)
-        result['checks'].append(perf_check)
-        if perf_check['status'] != 'PASS':
-            result['issues'].append({
-                'category': 'Performance Metrics',
-                'type': 'Performance Plugin',
-                'severity': perf_check['status'],
-                'issue': perf_check['issue'],
-                'evidence': perf_check['evidence'],
-                'recommendation': perf_check['recommendation']
-            })
-
-        return result
     
     async def _validate_technical_recommendation(self, page: Page, page_content: str, 
                                                 analytics_events: List[Dict]) -> Dict[str, Any]:
@@ -662,98 +625,7 @@ class ComprehensiveCategoryValidator:
                 'recommendation': 'Consider implementing a tag management system for easier tag deployment'
             }
 
-    async def _check_hierarchy_language_props(self, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Check for hierarchy (hier1) and language properties in analytics payloads"""
-        found_hierarchy = False
-        found_language = False
 
-        for event in analytics_events:
-            url = event.get('url', '') or ''
-            if '/b/ss/' not in url:
-                continue
-            # Query params
-            try:
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-            except Exception:
-                params = {}
-            post_data = event.get('post_data', {}) if isinstance(event.get('post_data', {}), dict) else {}
-
-            # Detect hierarchy keys like hier1 or h1
-            if 'hier1' in params or 'hier1' in post_data or 'h1' in params or 'h1' in post_data:
-                found_hierarchy = True
-
-            # Detect language props common names
-            for key in ['language', 'lang', 'propLanguage', 'c.language']:
-                if key in params or key in post_data:
-                    found_language = True
-                    break
-
-        if found_hierarchy and found_language:
-            return {
-                'check': 'Hierarchy & Language Props',
-                'status': 'PASS',
-                'issue': None,
-                'evidence': ['hier1/h1 present', 'language/lang present'],
-                'recommendation': 'Hierarchy and language properties are present'
-            }
-        elif found_hierarchy or found_language:
-            missing = 'language' if found_hierarchy and not found_language else 'hierarchy'
-            return {
-                'check': 'Hierarchy & Language Props',
-                'status': 'WARN',
-                'issue': f'Missing {missing} property',
-                'evidence': [f"Hierarchy present: {found_hierarchy}", f"Language present: {found_language}"],
-                'recommendation': f'Ensure both hier1 and language props are populated'
-            }
-        else:
-            return {
-                'check': 'Hierarchy & Language Props',
-                'status': 'FAIL',
-                'issue': 'hier1 and language props not detected',
-                'evidence': ['No hierarchy or language properties found in analytics payloads'],
-                'recommendation': 'Populate hier1 and language properties for hierarchy and locale consistency'
-            }
-
-    async def _check_performance_plugin(self, page_content: str, analytics_events: List[Dict]) -> Dict[str, Any]:
-        """Detect getPageLoadTime/performance plugin presence via source or analytics calls"""
-        # Look for plugin function or signatures in source
-        has_plugin_source = bool(re.search(r'getPageLoadTime|getpageloadtime|pageLoadTime', page_content, re.IGNORECASE))
-
-        # Look for timing variables in analytics calls
-        timing_keys = {'getPageLoadTime', 'pageLoadTime', 't_time', 'pageload', 'performance'}
-        found_in_calls = False
-        for event in analytics_events:
-            url = event.get('url', '') or ''
-            if '/b/ss/' not in url:
-                continue
-            try:
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-            except Exception:
-                params = {}
-            post_data = event.get('post_data', {}) if isinstance(event.get('post_data', {}), dict) else {}
-            keys = set(params.keys()) | set(post_data.keys())
-            if any(k in keys for k in timing_keys):
-                found_in_calls = True
-                break
-
-        if has_plugin_source or found_in_calls:
-            return {
-                'check': 'Performance Plugin',
-                'status': 'PASS',
-                'issue': None,
-                'evidence': [f"Plugin in source: {has_plugin_source}", f"Timing vars in calls: {found_in_calls}"],
-                'recommendation': 'Performance tracking is present'
-            }
-        else:
-            return {
-                'check': 'Performance Plugin',
-                'status': 'FAIL',
-                'issue': 'No performance plugin detected',
-                'evidence': ['No getPageLoadTime or timing variables found'],
-                'recommendation': 'Implement getPageLoadTime or equivalent to track page load performance'
-            }
     
     # ==================== TECHNICAL RECOMMENDATION CHECK IMPLEMENTATIONS ====================
     

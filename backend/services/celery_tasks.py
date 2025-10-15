@@ -30,7 +30,7 @@ def run_analytics_audit(
     self,
     project_id: int,
     url: str,
-    audit_depth: str = "0-10",
+    audit_depth: str = "single",
     user_id: Optional[int] = None,
     audit_session_id: Optional[str] = None,
 ):
@@ -268,7 +268,7 @@ def run_analytics_audit(
         raise
 
 @celery_app.task(bind=True, name='services.celery_tasks.run_comprehensive_audit')
-def run_comprehensive_audit(self, audit_id: int, url: str, audit_depth: str = "0-10"):
+def run_comprehensive_audit(self, audit_id: int, url: str, audit_depth: str = "single"):
     """
     Celery task for running comprehensive audit with detailed analysis
     """
@@ -420,7 +420,7 @@ def run_scenario_validation(self, audit_id: int, scenarios: List[Dict]):
         raise
 
 @celery_app.task(bind=True, name='services.celery_tasks.batch_audit')
-def batch_audit(self, project_id: int, urls: List[str], audit_depth: str = "0-10"):
+def batch_audit(self, project_id: int, urls: List[str], audit_depth: str = "single"):
     """
     Celery task for running batch audits on multiple URLs
     """

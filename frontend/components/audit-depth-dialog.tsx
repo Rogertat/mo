@@ -22,7 +22,7 @@ interface AuditDepthDialogProps {
 }
 
 export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: AuditDepthDialogProps) {
-  const [selectedDepth, setSelectedDepth] = useState("0-10")
+  const [selectedDepth, setSelectedDepth] = useState("single")
 
   const handleConfirm = () => {
     onConfirm(selectedDepth)
@@ -46,6 +46,14 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
 
         <div className="py-4">
           <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-3">
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="single" id="depth-single" />
+              <Label htmlFor="depth-single" className="flex-1 cursor-pointer">
+                <div className="font-medium">Single Page Audit</div>
+                <div className="text-sm text-gray-500">Analyze only the current page</div>
+              </Label>
+            </div>
+
             <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
               <RadioGroupItem value="0-10" id="depth-0-10" />
               <Label htmlFor="depth-0-10" className="flex-1 cursor-pointer">
