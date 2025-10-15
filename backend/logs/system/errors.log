@@ -2669,3 +2669,4 @@ Retry limit exceeded while trying to reconnect to the Celery redis result store 
 2025-10-15 11:17:42 - audit_7c541bcd-6cd4-474c-8b55-bdf06dc52f87 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
 2025-10-15 11:18:40 - root - ERROR - Error in extract_links: Timeout 30000ms exceeded.
 2025-10-15 11:20:42 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - ERROR - Error during advanced audit: invalid state
+2025-10-15 16:51:09 - audit_ebd80558-369b-4234-b08c-162c97512271 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
