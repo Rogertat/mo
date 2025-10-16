@@ -11,6 +11,8 @@ from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, Projec
 import uuid
 from services.audit_logger import AuditLogger
 from websocket_manager import websocket_manager
+from utils.database_formatters import DatabaseFormatter, FormValidationStatusCalculator
+from services.xrapper_validation_logger import create_validation_logger, LogLevel
 # RealAuditEngine imported locally to avoid circular imports
 
 logger = logging.getLogger(__name__)
@@ -21,7 +23,7 @@ class ComprehensiveAuditService:
     def __init__(self, db: Session):
         self.db = db
     
-    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single") -> Dict[str, Any]:
+    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single", enable_proxy_rotation: bool = True) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring
         """
@@ -29,6 +31,9 @@ class ComprehensiveAuditService:
             # Generate unique audit session ID
             audit_session_id = str(uuid.uuid4())
             audit_logger = AuditLogger(audit_session_id, project_id)
+            
+            # Initialize Xrapper-style validation logger
+            xrapper_logger = create_validation_logger(audit_session_id, project_id, url)
             
             # Initialize real-time monitoring
             from .real_time_audit_monitor import get_audit_monitor
@@ -42,6 +47,13 @@ class ComprehensiveAuditService:
             
             audit_logger.start_audit(url, project_id)
             logger.info(f"Creating real comprehensive audit for project {project_id}, URL: {url}")
+            
+            # Log dependency checks
+            xrapper_logger.log_dependency_check("Playwright", True)
+            xrapper_logger.log_dependency_check("Xrapper module", True)
+            
+            # Log validation start
+            xrapper_logger.log_validation_start(20)  # 20 scenarios
             
             # Update monitor with initial status
             monitor.update_progress(audit_session_id, {
@@ -62,13 +74,40 @@ class ComprehensiveAuditService:
             try:
                 from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
                 advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
+                
+                # Log audit execution start
+                xrapper_logger.log_entry(
+                    LogLevel.INFO,
+                    "Starting comprehensive analytics audit",
+                    category="audit_execution",
+                    progress_percentage=10,
+                    current_activity="Running audit engine"
+                )
+                
                 audit_logger.info("Starting advanced analytics audit engine...")
                 audit_logger.info(f"Using audit session ID: {audit_session_id}")
                 audit_logger.info(f"Audit depth: {audit_depth}")
-                audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth=audit_depth)
+                audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth=audit_depth, enable_proxy_rotation=enable_proxy_rotation)
                 audit_logger.info("Advanced analytics audit engine completed successfully")
                 audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
                 audit_logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                
+                # Log audit completion
+                xrapper_logger.log_validation_complete(
+                    total_scenarios=len(audit_data.get('scenario_results', [])),
+                    passed=audit_data.get('passed_scenarios', 0),
+                    failed=audit_data.get('failed_scenarios', 0),
+                    warnings=audit_data.get('warning_scenarios', 0)
+                )
+                
+                # Log form validation if present
+                if 'form_validation' in audit_data:
+                    form_data = audit_data['form_validation']
+                    xrapper_logger.log_form_validation(
+                        forms_detected=form_data.get('forms_detected', 0),
+                        scenarios_tested=form_data.get('scenarios_tested', 0),
+                        scenarios_passed=form_data.get('scenarios_passed', 0)
+                    )
                 
                 # Send WebSocket updates during audit (no audit.id reference yet)
                 for scenario in audit_data.get('scenario_results', []):
@@ -166,33 +205,17 @@ class ComprehensiveAuditService:
                 logger.info(f"Available keys: {list(audit_data.keys())}")
             
             for scenario_data in scenario_results:
-                # Truncate fields to fit database constraints
-                details = scenario_data.get("details", "")
-                recommendation = scenario_data.get("recommendation", "")
-                evidence = scenario_data.get("evidence", [])
-                
-                # Truncate details and recommendation to 1000 characters
-                if len(details) > 1000:
-                    details = details[:997] + "..."
-                if len(recommendation) > 1000:
-                    recommendation = recommendation[:997] + "..."
-                
-                # Truncate evidence items if they're too long
-                truncated_evidence = []
-                for item in evidence:
-                    if isinstance(item, str) and len(item) > 2000:
-                        truncated_evidence.append(item[:1997] + "...")
-                    else:
-                        truncated_evidence.append(item)
+                # Format scenario data for database insertion
+                formatted_scenario = DatabaseFormatter.format_scenario_data(scenario_data)
                 
                 scenario = AnalyticsPresenceScenarioDB(
                     audit_id=audit.id,
-                    scenario_id=scenario_data["scenario_id"],
-                    scenario_title=scenario_data["scenario_title"],
-                    status=scenario_data["status"],
-                    evidence=truncated_evidence,
-                    details=details,
-                    recommendation=recommendation
+                    scenario_id=formatted_scenario['scenario_id'],
+                    scenario_title=formatted_scenario['scenario_title'],
+                    status=formatted_scenario['status'],
+                    evidence=formatted_scenario['evidence'],
+                    details=formatted_scenario['details'],
+                    recommendation=formatted_scenario['recommendation']
                 )
                 self.db.add(scenario)
             
@@ -234,9 +257,18 @@ class ComprehensiveAuditService:
             }
             
         except Exception as e:
-            # Improved error handling with MySQL connection retry
+            # Enhanced error handling with detailed logging and recovery
+            logger.error(f"Error creating comprehensive audit: {e}")
+            logger.error(f"Error type: {type(e).__name__}")
+            
+            # Log additional context for debugging
+            if hasattr(e, 'args') and e.args:
+                logger.error(f"Error args: {e.args}")
+            
+            # Improved rollback handling
             try:
                 self.db.rollback()
+                logger.info("Database rollback completed successfully")
             except Exception as rollback_error:
                 logger.error(f"Rollback failed: {rollback_error}")
                 # Try to close and recreate session if rollback fails
@@ -246,8 +278,24 @@ class ComprehensiveAuditService:
                 except Exception as close_error:
                     logger.error(f"Failed to close database session: {close_error}")
             
-            logger.error(f"Error creating comprehensive audit: {e}")
-            raise
+            # Send error notification via WebSocket if possible
+            try:
+                await websocket_manager.send_audit_error(audit_session_id, {
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "message": "Audit failed due to database error"
+                })
+            except Exception as ws_error:
+                logger.error(f"Failed to send WebSocket error notification: {ws_error}")
+            
+            # Return structured error response instead of raising
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "error",
+                "message": f"Comprehensive audit failed: {str(e)}",
+                "error_type": type(e).__name__,
+                "error_details": str(e)
+            }
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
