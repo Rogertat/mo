@@ -449,11 +449,49 @@ class AdvancedAnalyticsAuditEngine:
                         # Additional wait for dynamic content and scroll depth initialization
                         await page.wait_for_timeout(3000)
                         
-                        # Force scroll to trigger any lazy loading
-                        await page.evaluate("window.scrollTo(0, 100)")
-                        await page.wait_for_timeout(1000)
+                        # Try to accept cookies silently (like analytics_code.py)
+                        try:
+                            cookie_selectors = [
+                                'button:has-text("Accept")',
+                                'button:has-text("accept")',
+                                'button:has-text("Agree")',
+                                'button:has-text("I agree")',
+                                'button:has-text("Allow")',
+                                '[id*="accept"]',
+                                '[class*="accept"]',
+                                '.cookie-accept',
+                                '#cookie-accept'
+                            ]
+                            
+                            for selector in cookie_selectors:
+                                try:
+                                    button = page.locator(selector).first
+                                    if await button.is_visible(timeout=1000):
+                                        await button.click()
+                                        await asyncio.sleep(2)
+                                        break
+                                except:
+                                    continue
+                        except:
+                            pass
+                        
+                        # Enhanced user interaction simulation (like analytics_code.py)
+                        await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
+                        await asyncio.sleep(2)
+                        
+                        await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
+                        await asyncio.sleep(2)
+                        
                         await page.evaluate("window.scrollTo(0, 0)")
-                        await page.wait_for_timeout(1000)
+                        await asyncio.sleep(2)
+                        
+                        try:
+                            await page.mouse.move(100, 100)
+                            await page.mouse.move(500, 500)
+                        except:
+                            pass
+                        
+                        await asyncio.sleep(10)
                         
                         # Check page height to ensure complete loading
                         page_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
@@ -849,22 +887,16 @@ class AdvancedAnalyticsAuditEngine:
              lambda: self._check_custom_link_events(page, analytics_events, audit_logger)),
             ("form_analytics", "Form Analytics", 
              lambda: self._check_form_analytics(page, analytics_events, audit_logger)),
-            # Additional core logics from Logics.csv
-            ("button_click_tracking", "Button Click Tracking", 
-             lambda: self._check_button_click_tracking(page, analytics_events, audit_logger)),
+            # Comprehensive CTA tracking (consolidates button, file download, exit link, and internal link tracking)
+            ("comprehensive_cta_tracking", "Button Click Tracking", 
+             lambda: self._check_comprehensive_cta_tracking(page, analytics_events, audit_logger)),
             ("scroll_depth_tracking", "Scroll Depth Tracking", 
              lambda: self._check_scroll_depth_tracking(page, analytics_events, audit_logger)),
-            ("file_downloads", "File Download Tracking", 
-             lambda: self._check_file_downloads(page, analytics_events, audit_logger)),
-            ("exit_link_tracking", "Exit Link Navigation", 
-             lambda: self._check_exit_link_tracking(page, analytics_events, audit_logger)),
             # Critical additional detections from Logics.csv
             ("duplicate_analytics_libraries", "Duplicate Analytics Libraries Detection", 
              lambda: self._check_duplicate_analytics_libraries(page, console_logs, network_requests, audit_logger)),
             ("multiple_server_calls", "Multiple Server Calls Detection", 
-             lambda: self._check_multiple_server_calls(page, analytics_events, audit_logger)),
-            ("link_tracking", "Link Tracking (Internal/Custom/Download)", 
-             lambda: self._check_link_tracking(page, analytics_events, audit_logger))
+             lambda: self._check_multiple_server_calls(page, analytics_events, audit_logger))
         ]
         
         for i, (logic_id, logic_name, logic_func) in enumerate(core_logics, 1):
@@ -880,23 +912,51 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 # Run the logic
                 result = await logic_func()
-                scenario_result = self._format_scenario_result(logic_id, logic_name, result, page_url or audit_logger.current_url)
-                scenario_results.append(scenario_result)
                 
-                # Log scenario completion with real-time data
-                audit_logger.scenario_complete(
-                    scenario_id=logic_id,
-                    status=result.get('status', 'UNKNOWN'),
-                    evidence=result.get('evidence', [])
-                )
-                
-                # Update real-time status
-                audit_logger.info(f"Completed Logic {i}: {logic_name} - Status: {result.get('status', 'UNKNOWN')}", {
-                    "scenario_id": logic_id,
-                    "scenario_status": result.get('status', 'UNKNOWN'),
-                    "evidence_count": len(result.get('evidence', [])),
-                    "progress_percentage": progress_percentage
-                })
+                # Special handling for comprehensive CTA tracking which returns multiple scenarios
+                if logic_id == "comprehensive_cta_tracking" and isinstance(result, list):
+                    # Process each individual scenario
+                    for scenario in result:
+                        scenario_result = self._format_scenario_result(
+                            scenario.get('scenario_id', f"{logic_id}_{len(scenario_results)}"),
+                            scenario.get('scenario_title', logic_name),
+                            scenario,
+                            page_url or audit_logger.current_url
+                        )
+                        scenario_results.append(scenario_result)
+                        
+                        # Log individual scenario completion
+                        audit_logger.scenario_complete(
+                            scenario_id=scenario.get('scenario_id', f"{logic_id}_{len(scenario_results)}"),
+                            status=scenario.get('status', 'UNKNOWN'),
+                            evidence=scenario.get('evidence', [])
+                        )
+                    
+                    # Update real-time status for the overall logic
+                    audit_logger.info(f"Completed Logic {i}: {logic_name} - Generated {len(result)} individual scenarios", {
+                        "scenario_id": logic_id,
+                        "scenario_count": len(result),
+                        "progress_percentage": progress_percentage
+                    })
+                else:
+                    # Standard single scenario processing
+                    scenario_result = self._format_scenario_result(logic_id, logic_name, result, page_url or audit_logger.current_url)
+                    scenario_results.append(scenario_result)
+                    
+                    # Log scenario completion with real-time data
+                    audit_logger.scenario_complete(
+                        scenario_id=logic_id,
+                        status=result.get('status', 'UNKNOWN'),
+                        evidence=result.get('evidence', [])
+                    )
+                    
+                    # Update real-time status
+                    audit_logger.info(f"Completed Logic {i}: {logic_name} - Status: {result.get('status', 'UNKNOWN')}", {
+                        "scenario_id": logic_id,
+                        "scenario_status": result.get('status', 'UNKNOWN'),
+                        "evidence_count": len(result.get('evidence', [])),
+                        "progress_percentage": progress_percentage
+                    })
                 
             except Exception as e:
                 audit_logger.error(f"Error in Logic {i}: {logic_name} - {str(e)}")
@@ -1059,9 +1119,88 @@ class AdvancedAnalyticsAuditEngine:
     
     # ===== CORE AUDIT LOGIC IMPLEMENTATIONS =====
     
+    def _analyze_multiple_server_calls(self, ss_call_timestamps, page_load_start):
+        """
+        Analyze multiple server call patterns to detect misconfiguration
+        Based on analytics_code.py robust logic
+        
+        Args:
+            ss_call_timestamps: List of tuples (url, timestamp)
+            page_load_start: Initial page load timestamp
+            
+        Returns:
+            dict: Analysis results with severity and recommendations
+        """
+        if len(ss_call_timestamps) <= 1:
+            return {
+                'has_issue': False,
+                'severity': 'NONE',
+                'message': 'Single beacon detected - optimal configuration',
+                'status': 'PASS'
+            }
+        
+        analysis = {
+            'has_issue': True,
+            'total_beacons': len(ss_call_timestamps),
+            'beacon_details': [],
+            'severity': 'WARNING',
+            'recommendations': [],
+            'status': 'FAIL'
+        }
+        
+        # Calculate time differences
+        for i, (url, timestamp) in enumerate(ss_call_timestamps):
+            time_since_load = (timestamp - page_load_start).total_seconds()
+            
+            if i > 0:
+                prev_timestamp = ss_call_timestamps[i-1][1]
+                time_since_prev = (timestamp - prev_timestamp).total_seconds()
+            else:
+                time_since_prev = 0
+            
+            analysis['beacon_details'].append({
+                'beacon_number': i + 1,
+                'time_since_load': round(time_since_load, 2),
+                'time_since_previous': round(time_since_prev, 2) if i > 0 else 0,
+                'url_snippet': url[:100] + '...' if len(url) > 100 else url
+            })
+        
+        # Determine severity and root cause
+        early_beacons = [b for b in analysis['beacon_details'] if b['time_since_load'] <= 3.0]
+        
+        if len(early_beacons) > 1:
+            analysis['severity'] = 'CRITICAL'
+            analysis['root_cause'] = 'Multiple s.t() calls on page load'
+            analysis['recommendations'] = [
+                'CRITICAL ISSUE: Multiple page view beacons firing on initial load',
+                'Root Cause: s.t() is being called multiple times in your implementation',
+                'Check for:',
+                '  1. Duplicate Adobe Launch rules (multiple "Page Load" rules)',
+                '  2. s.t() called in both custom code AND Launch rule',
+                '  3. Multiple script tags loading AppMeasurement',
+                '  4. SPA (Single Page App) not properly handling route changes',
+                'Action: Review Adobe Launch rules and remove duplicate s.t() calls'
+            ]
+        else:
+            # Some beacons are from interactions
+            interaction_beacons = len(analysis['beacon_details']) - len(early_beacons)
+            analysis['severity'] = 'WARNING'
+            analysis['root_cause'] = 'Mix of page load and interaction tracking'
+            analysis['recommendations'] = [
+                f'Found {len(early_beacons)} page load beacon(s) and {interaction_beacons} interaction beacon(s)',
+                'This may be normal if tracking user interactions (clicks, scrolls, etc.)',
+                'Verify that additional beacons are intentional:',
+                '  1. Link tracking (s.tl()) should be used for clicks, not s.t()',
+                '  2. Event tracking should use s.tl() with link type',
+                '  3. Confirm each beacon serves a specific tracking purpose',
+                'If unexpected, review event handlers and interaction tracking rules'
+            ]
+        
+        return analysis
+
     async def _check_default_analytics_code(self, page: Page, console_logs: List[Dict], 
                                           network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 1: Check for default analytics code presence in all pages."""
+        """Logic 1: Check for default analytics code presence in all pages using robust detection from analytics_code.py"""
         
         results = {
             'appmeasurement_direct': {'detected': False, 'evidence': [], 'confidence': 'low'},
@@ -1071,14 +1210,74 @@ class AdvancedAnalyticsAuditEngine:
             'status': 'FAIL',
             'evidence': [],
             'details': '',
-            'recommendation': ''
+            'recommendation': '',
+            'multiple_server_call_analysis': None,
+            'rsids_found': set(),
+            'pagenames_found': []
         }
         
         try:
-            # Check page source for AppMeasurement.js
+            # Track page load start time for timing analysis
+            page_load_start = datetime.now()
+            
+            # Lists to store specific network calls
+            ss_calls = []
+            ss_call_timestamps = []
+            launch_scripts = []
+            dtm_scripts = []
+            all_requests = []
+            rsids_found = set()
+            pagenames_found = []
+            
+            # Enhanced network request analysis
+            for req in network_requests:
+                url_str = req.get('url', '')
+                resource_type = req.get('resource_type', '')
+                all_requests.append({'url': url_str, 'type': resource_type})
+                
+                # Check for /b/ss/ API calls (Adobe Analytics beacon ONLY)
+                if '/b/ss/' in url_str:
+                    timestamp = datetime.now()
+                    ss_calls.append(url_str)
+                    ss_call_timestamps.append((url_str, timestamp))
+                    
+                    # Extract RSID from URL path
+                    try:
+                        match = re.search(r'/b/ss/([^/]+)/', url_str)
+                        if match:
+                            rsid = match.group(1)
+                            rsid_list = [r.strip() for r in rsid.split(',')]
+                            rsids_found.update(rsid_list)
+                    except:
+                        pass
+                    
+                    # Extract pageName from query parameters
+                    try:
+                        if 'pageName=' in url_str:
+                            pagename_match = re.search(r'pageName=([^&]+)', url_str)
+                            if pagename_match:
+                                pagename = pagename_match.group(1)
+                                pagenames_found.append(pagename)
+                        elif 'gn=' in url_str:
+                            gn_match = re.search(r'gn=([^&]+)', url_str)
+                            if gn_match:
+                                pagename = gn_match.group(1)
+                                pagenames_found.append(pagename)
+                    except:
+                        pass
+                
+                # Check for Adobe Launch Container
+                if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+                    launch_scripts.append(url_str)
+                
+                # Check for DTM (Dynamic Tag Management)
+                if re.search(r'satelliteLib-[a-zA-Z0-9]+\.js', url_str):
+                    dtm_scripts.append(url_str)
+            
+            # Check page source for additional patterns
             page_content = await self._safe_get_page_content(page, audit_logger)
             
-            # 1. Direct AppMeasurement.js embedded
+            # 1. Direct AppMeasurement.js detection
             appmeasurement_matches = re.findall(r'AppMeasurement\.min\.js', page_content, re.IGNORECASE)
             if appmeasurement_matches:
                 results['appmeasurement_direct']['detected'] = True
@@ -1094,53 +1293,37 @@ class AdvancedAnalyticsAuditEngine:
                 results['appmeasurement_direct']['evidence'].append('AppMeasurement configuration found (s.account, s.trackingServer)')
                 results['evidence'].append('AppMeasurement configuration found')
             
-            # Check for b/ss/ requests
-            bss_requests = [req for req in network_requests if '/b/ss/' in req.get('url', '')]
-            if bss_requests:
+            # Enhanced b/ss/ request analysis - PRIMARY DETECTION METHOD
+            if ss_calls:
                 results['appmeasurement_direct']['detected'] = True
                 results['appmeasurement_direct']['confidence'] = 'high'
-                results['appmeasurement_direct']['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
-                results['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
+                results['appmeasurement_direct']['evidence'].append(f'Found {len(ss_calls)} b/ss/ requests')
+                results['evidence'].append(f'Found {len(ss_calls)} b/ss/ requests')
                 
-                # Enhanced: Check POST data for analytics configuration
-                for req in bss_requests:
-                    post_data = req.get('post_data') or {}
-                    if post_data:
-                        # Check for RSID/Account in POST data
-                        rsid = post_data.get('rsid') or post_data.get('account') or post_data.get('s_account')
-                        if rsid:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'RSID/Account found in POST data: {rsid}')
-                            results['evidence'].append(f'RSID/Account in POST payload: {rsid}')
-                        
-                        # Check for tracking server in POST data
-                        tracking_server = post_data.get('trackingServer') or post_data.get('s_trackingServer') or post_data.get('server')
-                        if tracking_server:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'Tracking server found in POST data: {tracking_server}')
-                            results['evidence'].append(f'Tracking server in POST payload: {tracking_server}')
-                        
-                        # Check for pageName in POST data
-                        page_name = post_data.get('pageName') or post_data.get('gn') or post_data.get('pagename')
-                        if page_name:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'PageName found in POST data: {page_name}')
-                            results['evidence'].append(f'PageName in POST payload: {page_name}')
-                        
-                        # Check for events parameter in POST data
-                        events = post_data.get('events') or post_data.get('event')
-                        if events:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'Events parameter found in POST data: {events}')
-                            results['evidence'].append(f'Events in POST payload: {events}')
+                # Analyze multiple server calls
+                results['multiple_server_call_analysis'] = self._analyze_multiple_server_calls(ss_call_timestamps, page_load_start)
+                
+                # Store RSIDs and pageNames
+                results['rsids_found'] = rsids_found
+                results['pagenames_found'] = pagenames_found
+                
+                # Set overall presence based on /b/ss/ requests (PRIMARY INDICATOR)
+                results['overall_presence'] = True
+                results['status'] = 'PASS'
+                results['details'] = f'Adobe Analytics detected via {len(ss_calls)} b/ss/ requests'
+                results['recommendation'] = 'Adobe Analytics is properly implemented'
+                
+                # Check for multiple server call issues
+                if results['multiple_server_call_analysis'] and results['multiple_server_call_analysis']['has_issue']:
+                    results['status'] = 'FAIL'
+                    results['details'] = f"Analytics detected but with issues: {results['multiple_server_call_analysis']['root_cause']}"
+                    results['recommendation'] = '; '.join(results['multiple_server_call_analysis']['recommendations'][:3])
+                
+                return results  # Return early if /b/ss/ requests found
             
-            # 2. Adobe Launch container
+            # 2. Adobe Launch container detection
             launch_matches = re.findall(r'launch-[^"\'>\s]*\.min\.js', page_content, re.IGNORECASE)
-            if launch_matches:
+            if launch_matches or launch_scripts:
                 results['adobe_launch']['detected'] = True
                 results['adobe_launch']['confidence'] = 'high'
                 results['adobe_launch']['evidence'].append('Adobe Launch container script found')
@@ -1154,26 +1337,6 @@ class AdvancedAnalyticsAuditEngine:
                 results['adobe_launch']['confidence'] = 'high'
                 results['adobe_launch']['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
                 results['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
-                
-                # Enhanced: Check POST data for Launch configuration
-                for req in launch_requests:
-                    post_data = req.get('post_data') or {}
-                    if post_data:
-                        # Check for Launch-specific parameters
-                        launch_id = post_data.get('launchId') or post_data.get('launch_id') or post_data.get('containerId')
-                        if launch_id:
-                            results['adobe_launch']['detected'] = True
-                            results['adobe_launch']['confidence'] = 'high'
-                            results['adobe_launch']['evidence'].append(f'Launch ID found in POST data: {launch_id}')
-                            results['evidence'].append(f'Launch ID in POST payload: {launch_id}')
-                        
-                        # Check for Adobe Data Layer references
-                        adobe_data_layer = post_data.get('adobeDataLayer') or post_data.get('dataLayer')
-                        if adobe_data_layer:
-                            results['adobe_launch']['detected'] = True
-                            results['adobe_launch']['confidence'] = 'high'
-                            results['adobe_launch']['evidence'].append(f'Adobe Data Layer found in POST data: {adobe_data_layer}')
-                            results['evidence'].append(f'Adobe Data Layer in POST payload: {adobe_data_layer}')
             
             # Check for _satellite object
             satellite_present = await page.evaluate("() => typeof window._satellite !== 'undefined'")
@@ -1183,22 +1346,48 @@ class AdvancedAnalyticsAuditEngine:
                 results['adobe_launch']['evidence'].append('_satellite object present in window')
                 results['evidence'].append('_satellite object present in window')
             
-            # 3. Legacy DTM
+            # 3. Legacy DTM detection
             dtm_matches = re.findall(r'satelliteLib-[^"\'>\s]*\.js', page_content, re.IGNORECASE)
-            if dtm_matches:
+            if dtm_matches or dtm_scripts:
                 results['legacy_dtm']['detected'] = True
                 results['legacy_dtm']['confidence'] = 'high'
                 results['legacy_dtm']['evidence'].append('Legacy DTM satelliteLib script found (should migrate to Launch)')
                 results['evidence'].append('Legacy DTM satelliteLib script found')
             
-            # Overall presence
+            # Enhanced JavaScript object detection
+            js_check = await page.evaluate("""
+                () => {
+                    return {
+                        hasS: typeof window.s !== 'undefined',
+                        hasSatellite: typeof window._satellite !== 'undefined',
+                        hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
+                        sVersion: window.s && window.s.version ? window.s.version : null,
+                        satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                    }
+                }
+            """)
+            
+            # Update detection based on JavaScript objects
+            if js_check['hasS'] or js_check['hasAppMeasurement']:
+                results['appmeasurement_direct']['detected'] = True
+                results['appmeasurement_direct']['confidence'] = 'high'
+                results['appmeasurement_direct']['evidence'].append('AppMeasurement JavaScript objects detected')
+                results['evidence'].append('AppMeasurement JavaScript objects detected')
+            
+            if js_check['hasSatellite']:
+                results['adobe_launch']['detected'] = True
+                results['adobe_launch']['confidence'] = 'high'
+                results['adobe_launch']['evidence'].append('Adobe Launch _satellite object detected')
+                results['evidence'].append('Adobe Launch _satellite object detected')
+            
+            # Overall presence determination
             results['overall_presence'] = any([
                 results['appmeasurement_direct']['detected'],
                 results['adobe_launch']['detected'],
                 results['legacy_dtm']['detected']
             ])
             
-            # Set status and recommendations
+            # Set status and recommendations based on robust analysis
             if results['overall_presence']:
                 results['status'] = 'PASS'
                 results['details'] = 'Analytics tracking code is properly implemented'
@@ -3369,211 +3558,47 @@ class AdvancedAnalyticsAuditEngine:
     # ===== ADDITIONAL CORE AUDIT LOGIC IMPLEMENTATIONS =====
 
     
-    async def _check_button_click_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
+    async def _check_comprehensive_cta_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> List[Dict[str, Any]]:
         """
-        Comprehensive button click tracking validation using cta.py logic.
-        Actually clicks buttons and tests interactions like the standalone script.
+        Comprehensive CTA tracking validation that returns individual scenarios for each interaction.
+        Each interaction is treated as a separate scenario with its own status (PASS/WARN/FAIL).
+        Only WARN and FAIL scenarios are returned for UI display.
         """
-        results = {
-            'buttons_detected': [],
-            'buttons_tested': [],
-            'button_click_events_detected': False,
-            'click_events_count': 0,
-            'link_tracking_params_detected': False,
-            'link_tracking_types': [],
-            'duplicate_call_events': 0,
-            'interaction_results': [],
-            'popup_handling': [],
-            'navigation_events': 0,
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
+        # Import the comprehensive tracking function from cta_tracking_engine
+        from .cta_tracking_engine import detect_comprehensive_tracking
         
         try:
-            # Step 1: Detect buttons on the page (enhanced from cta.py)
-            buttons_info = await page.evaluate("""
-                () => {
-                    const buttons = Array.from(document.querySelectorAll(
-                        'button, a, [role="button"], input[type="button"], input[type="submit"]'
-                    ));
-                    return buttons.map((btn, index) => ({
-                        index: index,
-                        id: btn.id || `button-${index}`,
-                        text: (btn.innerText || btn.value || '').substring(0, 50),
-                        className: btn.className || '',
-                        tagName: btn.tagName.toLowerCase(),
-                        visible: btn.offsetParent !== null,
-                        enabled: !btn.disabled,
-                        ariaLabel: btn.getAttribute('aria-label') || '',
-                        title: btn.getAttribute('title') || ''
-                    }));
-                }
-            """)
+            audit_logger.info("Starting comprehensive CTA tracking analysis")
             
-            # Step 2: Filter clickable elements (from cta.py logic)
-            filtered_buttons = []
-            for btn_info in buttons_info:
-                # Check if element has meaningful content (from cta.py)
-                has_text = btn_info['text'] and btn_info['text'].strip()
-                has_aria = btn_info['ariaLabel'] and btn_info['ariaLabel'].strip()
-                has_title = btn_info['title'] and btn_info['title'].strip()
-                
-                # Skip decorative elements with no content (from cta.py)
-                if btn_info['tagName'] in ['span', 'div']:
-                    if not (has_text or has_aria or has_title):
-                        continue
-                
-                # Keep all buttons and links (even without text - icon buttons)
-                if btn_info['visible'] and btn_info['enabled']:
-                    filtered_buttons.append(btn_info)
+            # Use the comprehensive tracking function from cta_tracking_engine
+            results = await detect_comprehensive_tracking(page, analytics_events, page.url)
             
-            results['buttons_detected'] = buttons_info
-            results['evidence'].append(f'Detected {len(buttons_info)} total elements, {len(filtered_buttons)} clickable')
+            # Get individual scenarios from the results
+            individual_scenarios = results.get('individual_scenarios', [])
+            ui_scenarios = results.get('ui_scenarios', [])  # Only WARN and FAIL for UI
             
-            if not filtered_buttons:
-                results['status'] = 'INFO'
-                results['details'] = 'No clickable buttons detected on page'
-                results['recommendation'] = 'N/A - No clickable elements present'
-                return results
+            audit_logger.info(f"Found {len(individual_scenarios)} total scenarios, {len(ui_scenarios)} for UI display")
             
-            # Step 3: Scroll page to load lazy elements (from cta.py)
-            await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 4)")
-            await asyncio.sleep(1)
-            await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
-            await asyncio.sleep(1)
-            await page.evaluate("window.scrollTo(0, document.body.scrollHeight * 3 / 4)")
-            await asyncio.sleep(1)
-            await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            await asyncio.sleep(1)
-            await page.evaluate("window.scrollTo(0, 0)")
-            await asyncio.sleep(1)
+            # Debug logging
+            print(f"🔍 Comprehensive CTA Tracking Debug:")
+            print(f"  Total scenarios: {len(individual_scenarios)}")
+            print(f"  UI scenarios (WARN/FAIL): {len(ui_scenarios)}")
+            print(f"  Individual scenarios: {[s.get('scenario_title', 'Unknown') for s in individual_scenarios]}")
             
-            # Step 4: Test button interactions (from cta.py logic)
-            max_iterations = min(5, len(filtered_buttons))
-            tested_buttons = []
-            initial_analytics_count = len(analytics_events)
+            # Return only UI scenarios (WARN and FAIL) for display
+            return ui_scenarios
             
-            for iteration in range(max_iterations):
-                # Select random untested button
-                available_buttons = [b for b in filtered_buttons if b not in tested_buttons]
-                if not available_buttons:
-                    break
-                
-                button_info = random.choice(available_buttons)
-                tested_buttons.append(button_info)
-                
-                interaction_result = {
-                    'button_text': button_info['text'] or 'No text',
-                    'button_id': button_info['id'],
-                    'tag_name': button_info['tagName'],
-                    'analytics_calls_before': len(analytics_events),
-                    'analytics_calls_after': 0,
-                    'new_calls': 0,
-                    'popup_detected': False,
-                    'popup_handled': False,
-                    'navigation_occurred': False,
-                    'link_tracking_found': False,
-                    'link_type': None,
-                    'success': False
-                }
-                
-                try:
-                    # Get button element
-                    button_element = await page.locator(f'#{button_info["id"]}').first
-                    if not await button_element.is_visible():
-                        # Fallback selector
-                        button_element = await page.locator(f'button:has-text("{button_info["text"][:20]}")').first
-                    
-                    original_url = page.url
-                    calls_before = len(analytics_events)
-                    
-                    # Scroll button into view and click (from cta.py)
-                    await button_element.scroll_into_view_if_needed()
-                    await asyncio.sleep(0.5)
-                    
-                    await button_element.click(timeout=5000)
-                    await asyncio.sleep(3)  # Wait for interaction
-                    
-                    # Handle navigation and new tabs (from cta.py)
-                    nav_occurred = await self._handle_navigation_and_new_tabs(page, original_url)
-                    if nav_occurred:
-                        interaction_result['navigation_occurred'] = True
-                        results['navigation_events'] += 1
-                    
-                    # Check for popup (from cta.py)
-                    popup_exists = await self._check_popup_exists(page)
-                    if popup_exists:
-                        interaction_result['popup_detected'] = True
-                        # Try to handle popup
-                        popup_handled = await self._escape_popup(page)
-                        if popup_handled:
-                            interaction_result['popup_handled'] = True
-                            results['popup_handling'].append(f"Popup handled for button '{button_info['text']}'")
-                    
-                    # Check for new analytics calls
-                    calls_after = len(analytics_events)
-                    new_calls = calls_after - calls_before
-                    interaction_result['analytics_calls_after'] = calls_after
-                    interaction_result['new_calls'] = new_calls
-                    
-                    if new_calls > 0:
-                        interaction_result['success'] = True
-                        results['button_click_events_detected'] = True
-                        results['click_events_count'] += new_calls
-                        
-                        # Check for link tracking parameters (from cta.py)
-                        for i in range(calls_before, calls_after):
-                            if i < len(analytics_events):
-                                event = analytics_events[i]
-                                url = event.get('url', '')
-                                if '/b/ss/' in url:
-                                    has_link_tracking, link_type = self._check_link_tracking_in_payload(url)
-                                    if has_link_tracking:
-                                        interaction_result['link_tracking_found'] = True
-                                        interaction_result['link_type'] = link_type
-                                        results['link_tracking_params_detected'] = True
-                                        if link_type not in results['link_tracking_types']:
-                                            results['link_tracking_types'].append(link_type)
-                    
-                    results['interaction_results'].append(interaction_result)
-                    
-                except Exception as e:
-                    interaction_result['error'] = str(e)
-                    results['interaction_results'].append(interaction_result)
-                
-                await asyncio.sleep(1)  # Brief pause between tests
-            
-            # Step 5: Analyze results and set status
-            successful_interactions = sum(1 for r in results['interaction_results'] if r.get('success', False))
-            total_calls = sum(r.get('new_calls', 0) for r in results['interaction_results'])
-            
-            if results['button_click_events_detected']:
-                results['status'] = 'PASS'
-                details_parts = [f"Button click tracking detected ({total_calls} total calls)"]
-                if results['link_tracking_params_detected']:
-                    details_parts.append(f"link types: {', '.join(results['link_tracking_types'])}")
-                if results['navigation_events'] > 0:
-                    details_parts.append(f"navigation events: {results['navigation_events']}")
-                if results['popup_handling']:
-                    details_parts.append(f"popups handled: {len(results['popup_handling'])}")
-                results['details'] = '; '.join(details_parts)
-                results['recommendation'] = 'Button tracking is working. Monitor for duplicate calls and ensure proper link types.'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = f'No analytics events detected on {len(tested_buttons)} button clicks'
-                results['recommendation'] = 'Implement button click tracking using s.tl() with pe=lnk_o/d/e and meaningful labels'
-            
-            results['evidence'].append(f'Tested {len(tested_buttons)} buttons, {successful_interactions} triggered analytics')
-
         except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during button interaction testing: {str(e)}'
-            results['recommendation'] = 'Manual review required'
+            audit_logger.error(f"Error in comprehensive CTA tracking: {str(e)}")
+            return [{
+                'scenario_id': 'cta_error',
+                'scenario_title': 'Button Click Tracking Error',
+                'status': 'FAIL',
+                'evidence': [f'Error during analysis: {str(e)}'],
+                'details': f'Error during comprehensive CTA tracking analysis: {str(e)}',
+                'recommendation': 'Manual review required due to analysis error'
+            }]
 
-        return results
-    
     def _check_link_tracking_in_payload(self, url: str) -> tuple:
         """
         Check if the URL contains link tracking parameters (from cta.py logic).
@@ -4302,170 +4327,6 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     
-    async def _check_file_downloads(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Check for file download tracking implementation."""
-        
-        results = {
-            'download_links_detected': [],
-            'download_events_detected': False,
-            'download_events': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect download links on the page
-            download_links = await page.evaluate("""
-                () => {
-                    const links = Array.from(document.querySelectorAll('a[href*=".pdf"], a[href*=".doc"], a[href*=".xls"], a[href*=".zip"], a[download]'));
-                    return links.slice(0, 20).map((link, index) => ({
-                        index: index,
-                        href: link.href,
-                        text: link.innerText.substring(0, 50),
-                        download: link.hasAttribute('download')
-                    }));
-                }
-            """)
-            
-            results['download_links_detected'] = download_links
-            
-            if not download_links:
-                results['evidence'].append('No download links detected on page')
-                results['status'] = 'INFO'
-                results['details'] = 'No download links detected'
-                results['recommendation'] = 'N/A - No downloadable files present'
-                return results
-            
-            results['evidence'].append(f'Detected {len(download_links)} download link(s) on page')
-            
-            # Check for download events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    pe = post_data.get('pe', '')
-                    
-                    # Look for download events
-                    if 'lnk_d' in pe or 'download' in pe.lower():
-                        results['download_events_detected'] = True
-                        file_name = post_data.get('pev2', post_data.get('fileName', 'Unknown'))
-                        results['download_events'].append(file_name)
-                        results['evidence'].append(f"File download event detected: {file_name}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    pe_query = params.get('pe', [''])[0]
-                    if 'lnk_d' in pe_query or 'download' in pe_query.lower():
-                        results['download_events_detected'] = True
-                        file_name = params.get('pev2', ['Unknown'])[0]
-                        results['evidence'].append(f"File download event detected: {file_name}")
-            
-            # Set status and recommendations
-            if results['download_events_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'File download tracking detected ({len(results["download_events"])} events)'
-                results['recommendation'] = 'Continue monitoring file download tracking'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = 'No file download tracking detected'
-                results['recommendation'] = 'Implement file download tracking using s.tl() with pe=lnk_d'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    async def _check_exit_link_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Check for exit link navigation tracking."""
-        
-        results = {
-            'exit_links_detected': [],
-            'exit_link_events_detected': False,
-            'exit_events': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect exit links (external links)
-            current_domain = urlparse(page.url).netloc
-            exit_links = await page.evaluate(f"""
-                (currentDomain) => {{
-                    const links = Array.from(document.querySelectorAll('a[href^="http"]'));
-                    return links.filter(link => {{
-                        try {{
-                            const linkDomain = new URL(link.href).hostname;
-                            return linkDomain !== currentDomain && !linkDomain.includes(currentDomain);
-                        }} catch(e) {{ return false; }}
-                    }}).slice(0, 20).map((link, index) => ({{
-                        index: index,
-                        href: link.href,
-                        text: link.innerText.substring(0, 50)
-                    }}));
-                }}
-            """, current_domain)
-            
-            results['exit_links_detected'] = exit_links
-            
-            if not exit_links:
-                results['evidence'].append('No exit links detected on page')
-                results['status'] = 'INFO'
-                results['details'] = 'No exit links detected'
-                results['recommendation'] = 'N/A - No external links present'
-                return results
-            
-            results['evidence'].append(f'Detected {len(exit_links)} exit link(s) on page')
-            
-            # Check for exit link events in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    # Check POST data
-                    post_data = event.get('post_data') or {}
-                    pe = post_data.get('pe', '')
-                    
-                    # Look for exit link events
-                    if 'lnk_e' in pe or 'exit' in pe.lower():
-                        results['exit_link_events_detected'] = True
-                        exit_url = post_data.get('pev2', post_data.get('exitUrl', 'Unknown'))
-                        results['exit_events'].append(exit_url)
-                        results['evidence'].append(f"Exit link event detected: {exit_url}")
-                    
-                    # Check query params
-                    parsed_url = urlparse(url)
-                    params = parse_qs(parsed_url.query)
-                    pe_query = params.get('pe', [''])[0]
-                    if 'lnk_e' in pe_query or 'exit' in pe_query.lower():
-                        results['exit_link_events_detected'] = True
-                        exit_url = params.get('pev2', ['Unknown'])[0]
-                        results['evidence'].append(f"Exit link event detected: {exit_url}")
-            
-            # Set status and recommendations
-            if results['exit_link_events_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'Exit link tracking detected ({len(results["exit_events"])} events)'
-                results['recommendation'] = 'Continue monitoring exit link tracking'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = 'No exit link tracking detected'
-                results['recommendation'] = 'Implement exit link tracking using s.tl() with pe=lnk_e'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    
     
     async def _check_duplicate_analytics_libraries(self, page: Page, console_logs: List[str], network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
         """Check for duplicate analytics libraries (multiple Adobe Analytics instances)."""
@@ -4590,110 +4451,6 @@ class AdvancedAnalyticsAuditEngine:
             results['status'] = 'UNKNOWN'
             results['details'] = f'Error during analysis: {str(e)}'
             results['recommendation'] = 'Please check the analytics implementation'
-            
-        return results
-    
-    async def _check_link_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Check for internal, custom, and download link tracking."""
-        
-        results = {
-            'links_detected': {'internal': 0, 'custom': 0, 'download': 0, 'exit': 0},
-            'link_tracking_detected': {'internal': False, 'custom': False, 'download': False, 'exit': False},
-            'tracked_links': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Detect different link types on page
-            links_info = await page.evaluate("""
-                () => {
-                    const links = Array.from(document.querySelectorAll('a[href]'));
-                    const currentDomain = window.location.hostname;
-                    
-                    let internal = 0, custom = 0, download = 0, exit = 0;
-                    
-                    links.forEach(link => {
-                        const href = link.href;
-                        try {
-                            const linkUrl = new URL(href);
-                            
-                            // Check for download links
-                            if (/\\.(pdf|doc|docx|xls|xlsx|zip|rar)$/i.test(href)) {
-                                download++;
-                            }
-                            // Check for external links
-                            else if (linkUrl.hostname !== currentDomain) {
-                                exit++;
-                            }
-                            // Internal links
-                            else if (linkUrl.hostname === currentDomain) {
-                                internal++;
-                                // Check if it has custom attributes
-                                if (link.hasAttribute('data-track') || link.hasAttribute('data-analytics')) {
-                                    custom++;
-                                }
-                            }
-                        } catch(e) {}
-                    });
-                    
-                    return { internal, custom, download, exit };
-                }
-            """)
-            
-            results['links_detected'] = links_info
-            results['evidence'].append(f"Detected {links_info['internal']} internal, {links_info['download']} download, {links_info['exit']} exit links")
-            
-            # Check for link tracking in analytics
-            for event in analytics_events:
-                url = event.get('url', '')
-                if '/b/ss/' in url:
-                    post_data = event.get('post_data') or {}
-                    pe = post_data.get('pe', '')
-                    
-                    # Check for different link types
-                    if 'lnk_o' in pe or 'custom' in pe.lower():
-                        results['link_tracking_detected']['custom'] = True
-                        link_name = post_data.get('pev2', 'Unknown')
-                        results['tracked_links'].append({'type': 'custom', 'name': link_name})
-                        results['evidence'].append(f"Custom link tracked: {link_name}")
-                    
-                    if 'lnk_d' in pe or 'download' in pe.lower():
-                        results['link_tracking_detected']['download'] = True
-                        download_name = post_data.get('pev2', 'Unknown')
-                        results['tracked_links'].append({'type': 'download', 'name': download_name})
-                        results['evidence'].append(f"Download link tracked: {download_name}")
-                    
-                    if 'lnk_e' in pe or 'exit' in pe.lower():
-                        results['link_tracking_detected']['exit'] = True
-                        exit_name = post_data.get('pev2', 'Unknown')
-                        results['tracked_links'].append({'type': 'exit', 'name': exit_name})
-                        results['evidence'].append(f"Exit link tracked: {exit_name}")
-            
-            # Determine status
-            has_tracking = any(results['link_tracking_detected'].values())
-            has_links = sum(links_info.values()) > 0
-            
-            if has_tracking:
-                results['status'] = 'PASS'
-                tracked_types = [k for k, v in results['link_tracking_detected'].items() if v]
-                results['details'] = f'Link tracking detected for: {", ".join(tracked_types)}'
-                results['recommendation'] = 'Continue monitoring link tracking coverage'
-            elif has_links:
-                results['status'] = 'WARN'
-                results['details'] = 'Links detected but no link tracking found'
-                results['recommendation'] = 'Implement s.tl() tracking for internal, custom, download, and exit links'
-            else:
-                results['status'] = 'INFO'
-                results['details'] = 'No trackable links detected on page'
-                results['recommendation'] = 'N/A - No links present'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Please check the link tracking implementation'
             
         return results
     

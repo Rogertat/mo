@@ -728,24 +728,6 @@ class ComprehensiveAuditService:
                     "recommendation": "Add form validation error tracking"
                 },
                 
-                # Calculator Tracking Issues
-                {
-                    "scenario_id": "calculator_tracking_001",
-                    "scenario_title": "Loan calculator interactions not tracked",
-                    "status": "WARN",
-                    "evidence": ["/calculator interactions not tracked"],
-                    "details": "Loan calculator user interactions are not being tracked",
-                    "recommendation": "Add interaction tracking to loan calculator"
-                },
-                {
-                    "scenario_id": "calculator_tracking_002",
-                    "scenario_title": "Result submission missing analytics event",
-                    "status": "WARN",
-                    "evidence": ["/calculator result submission not tracked"],
-                    "details": "Calculator result submissions are not being tracked",
-                    "recommendation": "Add result submission tracking to calculator"
-                },
-                
                 # Login Page Issues
                 {
                     "scenario_id": "login_tracking_001",

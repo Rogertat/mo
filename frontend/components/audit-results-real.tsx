@@ -166,6 +166,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       if (audit && audit.id) {
         setAuditData(audit)
         const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
+        
+        // Debug logging for scenarios
+        console.log('🔍 All Scenarios Debug:', scenariosData.map(s => ({
+          id: s.scenario_id,
+          title: s.scenario_title,
+          status: s.status
+        })));
+        
         setScenarios(scenariosData)
         setLoading(false)
       } else if (retryCount < maxRetries) {
@@ -485,6 +493,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const title = scenarioTitle.toLowerCase();
     const id = (scenarioId || '').toLowerCase();
     
+    // Debug logging for Button Click Tracking
+    if (title.includes('button') || title.includes('click') || id.includes('comprehensive_cta_tracking')) {
+      console.log('🔍 Button Click Tracking Debug:', {
+        originalTitle: scenarioTitle,
+        title: title,
+        id: id,
+        includesButton: title.includes('button'),
+        includesClick: title.includes('click'),
+        includesButtonClick: title.includes('button click tracking')
+      });
+    }
+    
     // Default analytics code presence in all pages
     if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics') || title.includes('default analytics')) {
       return 'Default analytics code presence in all pages';
@@ -507,6 +527,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     // Button Click Tracking
     if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button') || title.includes('button click tracking')) {
+      console.log('✅ Button Click Tracking matched:', { originalTitle: scenarioTitle, title, id });
       return 'Button Click Tracking';
     }
 
@@ -608,6 +629,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     if (scenarios && scenarios.length > 0) {
       console.log('📊 [Audit Results] Processing scenarios:', scenarios);
       scenarios.forEach((scenario) => {
+        // Only process WARN and FAIL scenarios for UI display
         if (scenario.status !== 'PASS') {
           const category = mapScenarioToCategory(
             scenario.scenario_title || '', 
@@ -615,7 +637,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           );
           
           const issue = scenario.details || scenario.scenario_title || 'Issue detected';
-          console.log('📊 [Audit Results] Adding issue from scenario:', { 
+          
+          console.log('📊 [Audit Results] Adding scenario:', { 
             category, 
             issue, 
             severity: scenario.status,

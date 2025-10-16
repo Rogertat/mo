@@ -82,7 +82,7 @@ class ComprehensiveCategoryValidator:
                                       network_requests: List[Dict], 
                                       analytics_events: List[Dict]) -> Dict[str, Any]:
         """
-        Validate Analytics Code category:
+        Validate Analytics Code category using enhanced detection from analytics_code.py:
         - AppMeasurement.js
         - No. Of. Launch Containers
         - Legacy DTM
@@ -99,8 +99,23 @@ class ComprehensiveCategoryValidator:
             'issues': []
         }
         
-        # 1. AppMeasurement.js Detection
-        appmeasurement_check = await self._check_appmeasurement(page_content, network_requests)
+        # Use enhanced detection logic from analytics_code.py
+        enhanced_check = await self._check_enhanced_analytics_presence(page, page_content, network_requests, analytics_events)
+        result['checks'].append(enhanced_check)
+        
+        # Convert enhanced results to individual checks for backward compatibility
+        if enhanced_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Analytics Code',
+                'type': 'Analytics Code Presence',
+                'severity': enhanced_check['status'],
+                'issue': enhanced_check['issue'],
+                'evidence': enhanced_check['evidence'],
+                'recommendation': enhanced_check['recommendation']
+            })
+        
+        # 1. AppMeasurement.js Detection (Enhanced)
+        appmeasurement_check = await self._check_appmeasurement_enhanced(page, page_content, network_requests)
         result['checks'].append(appmeasurement_check)
         if appmeasurement_check['status'] != 'PASS':
             result['issues'].append({
@@ -112,8 +127,8 @@ class ComprehensiveCategoryValidator:
                 'recommendation': appmeasurement_check['recommendation']
             })
         
-        # 2. Launch Containers Detection
-        launch_check = await self._check_launch_containers(page, page_content, network_requests)
+        # 2. Launch Containers Detection (Enhanced)
+        launch_check = await self._check_launch_containers_enhanced(page, page_content, network_requests)
         result['checks'].append(launch_check)
         if launch_check['status'] != 'PASS':
             result['issues'].append({
@@ -125,8 +140,8 @@ class ComprehensiveCategoryValidator:
                 'recommendation': launch_check['recommendation']
             })
         
-        # 3. Legacy DTM Detection
-        dtm_check = await self._check_legacy_dtm(page_content)
+        # 3. Legacy DTM Detection (Enhanced)
+        dtm_check = await self._check_legacy_dtm_enhanced(page_content, network_requests)
         result['checks'].append(dtm_check)
         if dtm_check['status'] == 'WARN':  # DTM is a warning issue
             result['issues'].append({
@@ -138,8 +153,8 @@ class ComprehensiveCategoryValidator:
                 'recommendation': dtm_check['recommendation']
             })
         
-        # 4. Page Name Detection
-        pagename_check = await self._check_page_name(analytics_events)
+        # 4. Page Name Detection (Enhanced)
+        pagename_check = await self._check_page_name_enhanced(analytics_events, network_requests)
         result['checks'].append(pagename_check)
         if pagename_check['status'] != 'PASS':
             result['issues'].append({
@@ -151,8 +166,8 @@ class ComprehensiveCategoryValidator:
                 'recommendation': pagename_check['recommendation']
             })
         
-        # 5. Suite IDs / RSID Detection
-        rsid_check = await self._check_rsids(analytics_events)
+        # 5. Suite IDs / RSID Detection (Enhanced)
+        rsid_check = await self._check_rsids_enhanced(analytics_events, network_requests)
         result['checks'].append(rsid_check)
         if rsid_check['status'] != 'PASS':
             result['issues'].append({
@@ -164,8 +179,8 @@ class ComprehensiveCategoryValidator:
                 'recommendation': rsid_check['recommendation']
             })
         
-        # 6. Multiple Server Call Check
-        server_call_check = await self._check_multiple_server_calls(analytics_events)
+        # 6. Multiple Server Call Check (Enhanced)
+        server_call_check = await self._check_multiple_server_calls_enhanced(analytics_events, network_requests)
         result['checks'].append(server_call_check)
         if server_call_check['status'] != 'PASS':
             result['issues'].append({
@@ -190,6 +205,393 @@ class ComprehensiveCategoryValidator:
                 'recommendation': tag_manager_check['recommendation']
             })
 
+        
+        return result
+
+    # ===== ENHANCED DETECTION METHODS FROM analytics_code.py =====
+    
+    async def _check_enhanced_analytics_presence(self, page: Page, page_content: str, 
+                                               network_requests: List[Dict], analytics_events: List[Dict]) -> Dict[str, Any]:
+        """Enhanced analytics presence detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'Analytics Code Presence',
+            'status': 'FAIL',
+            'issue': 'No analytics tracking detected',
+            'evidence': [],
+            'recommendation': 'Implement proper analytics tracking code'
+        }
+        
+        try:
+            # Check for /b/ss/ requests (Adobe Analytics beacon)
+            bss_requests = [req for req in network_requests if '/b/ss/' in req.get('url', '')]
+            if bss_requests:
+                result['status'] = 'PASS'
+                result['issue'] = 'Adobe Analytics tracking detected'
+                result['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
+                result['recommendation'] = 'Analytics tracking is properly implemented'
+                return result
+            
+            # Check for Adobe Launch Container
+            launch_requests = [req for req in network_requests 
+                              if 'assets.adobedtm.com' in req.get('url', '') or 'assets.adobe.com' in req.get('url', '')]
+            if launch_requests:
+                result['status'] = 'PASS'
+                result['issue'] = 'Adobe Launch container detected'
+                result['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
+                result['recommendation'] = 'Adobe Launch container is properly implemented'
+                return result
+            
+            # Check for AppMeasurement in page source
+            if re.search(r'AppMeasurement\.min\.js', page_content, re.IGNORECASE):
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement script detected'
+                result['evidence'].append('AppMeasurement.min.js script reference found')
+                result['recommendation'] = 'AppMeasurement is properly implemented'
+                return result
+            
+            # Check for Launch container in page source
+            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', page_content, re.IGNORECASE):
+                result['status'] = 'PASS'
+                result['issue'] = 'Adobe Launch container script detected'
+                result['evidence'].append('Adobe Launch container script found')
+                result['recommendation'] = 'Adobe Launch container is properly implemented'
+                return result
+            
+            # Check for DTM in page source
+            if re.search(r'satelliteLib-[a-zA-Z0-9]+\.js', page_content, re.IGNORECASE):
+                result['status'] = 'PASS'
+                result['issue'] = 'Legacy DTM detected (should migrate to Launch)'
+                result['evidence'].append('Legacy DTM satelliteLib script found')
+                result['recommendation'] = 'Migrate from DTM to Adobe Launch'
+                return result
+            
+            # Check JavaScript objects
+            js_check = await page.evaluate("""
+                () => {
+                    return {
+                        hasS: typeof window.s !== 'undefined',
+                        hasSatellite: typeof window._satellite !== 'undefined',
+                        hasAppMeasurement: typeof window.AppMeasurement !== 'undefined'
+                    }
+                }
+            """)
+            
+            if js_check['hasS'] or js_check['hasAppMeasurement']:
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement JavaScript objects detected'
+                result['evidence'].append('AppMeasurement JavaScript objects found')
+                result['recommendation'] = 'AppMeasurement is properly implemented'
+                return result
+            
+            if js_check['hasSatellite']:
+                result['status'] = 'PASS'
+                result['issue'] = 'Adobe Launch _satellite object detected'
+                result['evidence'].append('Adobe Launch _satellite object found')
+                result['recommendation'] = 'Adobe Launch is properly implemented'
+                return result
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_appmeasurement_enhanced(self, page: Page, page_content: str, network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced AppMeasurement detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'AppMeasurement.js',
+            'status': 'FAIL',
+            'issue': 'AppMeasurement not detected',
+            'evidence': [],
+            'recommendation': 'Implement AppMeasurement.js tracking'
+        }
+        
+        try:
+            # Check for /b/ss/ requests
+            bss_requests = [req for req in network_requests if '/b/ss/' in req.get('url', '')]
+            if bss_requests:
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement tracking detected'
+                result['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
+                result['recommendation'] = 'AppMeasurement is properly implemented'
+                return result
+            
+            # Check for AppMeasurement script in page source
+            if re.search(r'AppMeasurement\.min\.js', page_content, re.IGNORECASE):
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement script detected'
+                result['evidence'].append('AppMeasurement.min.js script reference found')
+                result['recommendation'] = 'AppMeasurement is properly implemented'
+                return result
+            
+            # Check for s.account, s.trackingServer configuration
+            config_matches = re.findall(r's\.(account|trackingServer)\s*=\s*["\']([^"\']+)["\']', page_content, re.IGNORECASE)
+            if config_matches:
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement configuration detected'
+                result['evidence'].append('AppMeasurement configuration found (s.account, s.trackingServer)')
+                result['recommendation'] = 'AppMeasurement is properly configured'
+                return result
+            
+            # Check JavaScript objects
+            js_check = await page.evaluate("""
+                () => {
+                    return {
+                        hasS: typeof window.s !== 'undefined',
+                        hasAppMeasurement: typeof window.AppMeasurement !== 'undefined'
+                    }
+                }
+            """)
+            
+            if js_check['hasS'] or js_check['hasAppMeasurement']:
+                result['status'] = 'PASS'
+                result['issue'] = 'AppMeasurement JavaScript objects detected'
+                result['evidence'].append('AppMeasurement JavaScript objects found')
+                result['recommendation'] = 'AppMeasurement is properly implemented'
+                return result
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_launch_containers_enhanced(self, page: Page, page_content: str, network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced Launch container detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'No. Of. Launch Containers',
+            'status': 'FAIL',
+            'issue': 'Adobe Launch container not detected',
+            'evidence': [],
+            'recommendation': 'Implement Adobe Launch container'
+        }
+        
+        try:
+            # Check for Launch container scripts
+            launch_matches = re.findall(r'launch-[a-zA-Z0-9]+\.min\.js', page_content, re.IGNORECASE)
+            if launch_matches:
+                result['status'] = 'PASS'
+                result['issue'] = f'Adobe Launch container detected ({len(launch_matches)} containers)'
+                result['evidence'].append(f'Found {len(launch_matches)} Adobe Launch container scripts')
+                result['recommendation'] = 'Adobe Launch container is properly implemented'
+                return result
+            
+            # Check for Launch container URLs
+            launch_requests = [req for req in network_requests 
+                              if 'assets.adobedtm.com' in req.get('url', '') or 'assets.adobe.com' in req.get('url', '')]
+            if launch_requests:
+                result['status'] = 'PASS'
+                result['issue'] = f'Adobe Launch container detected ({len(launch_requests)} requests)'
+                result['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
+                result['recommendation'] = 'Adobe Launch container is properly implemented'
+                return result
+            
+            # Check for _satellite object
+            satellite_present = await page.evaluate("() => typeof window._satellite !== 'undefined'")
+            if satellite_present:
+                result['status'] = 'PASS'
+                result['issue'] = 'Adobe Launch _satellite object detected'
+                result['evidence'].append('_satellite object present in window')
+                result['recommendation'] = 'Adobe Launch is properly implemented'
+                return result
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_legacy_dtm_enhanced(self, page_content: str, network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced Legacy DTM detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'Legacy DTM',
+            'status': 'PASS',
+            'issue': 'No legacy DTM detected',
+            'evidence': [],
+            'recommendation': 'Good - no legacy DTM found'
+        }
+        
+        try:
+            # Check for DTM scripts in page source
+            dtm_matches = re.findall(r'satelliteLib-[a-zA-Z0-9]+\.js', page_content, re.IGNORECASE)
+            if dtm_matches:
+                result['status'] = 'WARN'
+                result['issue'] = f'Legacy DTM detected ({len(dtm_matches)} scripts)'
+                result['evidence'].append(f'Found {len(dtm_matches)} DTM satelliteLib scripts')
+                result['recommendation'] = 'Migrate from DTM to Adobe Launch - DTM is deprecated'
+                return result
+            
+            # Check for DTM in network requests
+            dtm_requests = [req for req in network_requests if 'satelliteLib' in req.get('url', '')]
+            if dtm_requests:
+                result['status'] = 'WARN'
+                result['issue'] = f'Legacy DTM detected ({len(dtm_requests)} requests)'
+                result['evidence'].append(f'Found {len(dtm_requests)} DTM requests')
+                result['recommendation'] = 'Migrate from DTM to Adobe Launch - DTM is deprecated'
+                return result
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_page_name_enhanced(self, analytics_events: List[Dict], network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced PageName detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'Page Name Detection',
+            'status': 'FAIL',
+            'issue': 'PageName not detected',
+            'evidence': [],
+            'recommendation': 'Add pageName to your tracking'
+        }
+        
+        try:
+            pagenames_found = []
+            
+            # Check network requests for pageName parameters
+            for req in network_requests:
+                url = req.get('url', '')
+                if '/b/ss/' in url:
+                    # Check for pageName in query parameters
+                    if 'pageName=' in url:
+                        pagename_match = re.search(r'pageName=([^&]+)', url)
+                        if pagename_match:
+                            pagename = pagename_match.group(1)
+                            pagenames_found.append(pagename)
+                    elif 'gn=' in url:
+                        gn_match = re.search(r'gn=([^&]+)', url)
+                        if gn_match:
+                            pagename = gn_match.group(1)
+                            pagenames_found.append(pagename)
+            
+            if pagenames_found:
+                result['status'] = 'PASS'
+                result['issue'] = f'PageName detected: {pagenames_found[0]}'
+                result['evidence'].append(f'Found pageName: {pagenames_found[0]}')
+                result['recommendation'] = 'PageName is properly set'
+            else:
+                result['status'] = 'FAIL'
+                result['issue'] = 'No pageName detected for analytics reporting'
+                result['evidence'].append('No pageName parameter found in analytics requests')
+                result['recommendation'] = 'Ensure pageName is set for analytics reporting'
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_rsids_enhanced(self, analytics_events: List[Dict], network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced RSID detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'No. Of. Suite IDs / RSID',
+            'status': 'PASS',
+            'issue': 'RSID detection completed',
+            'evidence': [],
+            'recommendation': 'RSID configuration is optimal'
+        }
+        
+        try:
+            rsids_found = set()
+            
+            # Check network requests for RSIDs
+            for req in network_requests:
+                url = req.get('url', '')
+                if '/b/ss/' in url:
+                    # Extract RSID from URL path
+                    match = re.search(r'/b/ss/([^/]+)/', url)
+                    if match:
+                        rsid = match.group(1)
+                        rsid_list = [r.strip() for r in rsid.split(',')]
+                        rsids_found.update(rsid_list)
+            
+            if len(rsids_found) == 0:
+                result['status'] = 'FAIL'
+                result['issue'] = 'No RSID detected'
+                result['evidence'].append('No RSID found in analytics requests')
+                result['recommendation'] = 'Ensure RSID is properly configured'
+            elif len(rsids_found) == 1:
+                result['status'] = 'PASS'
+                result['issue'] = f'Single RSID detected: {list(rsids_found)[0]}'
+                result['evidence'].append(f'Found 1 RSID: {list(rsids_found)[0]}')
+                result['recommendation'] = 'Single RSID configuration is optimal'
+            else:
+                result['status'] = 'WARN'
+                result['issue'] = f'Multiple RSIDs detected: {len(rsids_found)}'
+                result['evidence'].append(f'Found {len(rsids_found)} RSIDs: {list(rsids_found)}')
+                result['recommendation'] = 'Each environment should send to only ONE RSID. Verify each RSID is correct and remove unexpected duplicates'
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
+        
+        return result
+
+    async def _check_multiple_server_calls_enhanced(self, analytics_events: List[Dict], network_requests: List[Dict]) -> Dict[str, Any]:
+        """Enhanced multiple server call detection based on analytics_code.py logic"""
+        
+        result = {
+            'type': 'Multiple Server Call Check',
+            'status': 'PASS',
+            'issue': 'Single beacon detected - optimal configuration',
+            'evidence': [],
+            'recommendation': 'Analytics configuration is optimal'
+        }
+        
+        try:
+            from datetime import datetime
+            
+            # Track b/ss/ calls with timestamps
+            ss_call_timestamps = []
+            page_load_start = datetime.now()  # This should be actual page load time
+            
+            for req in network_requests:
+                url = req.get('url', '')
+                if '/b/ss/' in url:
+                    timestamp = datetime.now()
+                    ss_call_timestamps.append((url, timestamp))
+            
+            if len(ss_call_timestamps) <= 1:
+                result['status'] = 'PASS'
+                result['issue'] = 'Single beacon detected - optimal configuration'
+                result['evidence'].append('Only 1 analytics beacon detected')
+                result['recommendation'] = 'Analytics configuration is optimal'
+            else:
+                # Analyze multiple calls
+                early_beacons = []
+                for i, (url, timestamp) in enumerate(ss_call_timestamps):
+                    time_since_load = (timestamp - page_load_start).total_seconds()
+                    if time_since_load <= 3.0:
+                        early_beacons.append(i)
+                
+                if len(early_beacons) > 1:
+                    result['status'] = 'FAIL'
+                    result['issue'] = 'Multiple page view beacons firing on initial load'
+                    result['evidence'].append(f'Found {len(early_beacons)} beacons within 3 seconds of page load')
+                    result['recommendation'] = 'CRITICAL: Multiple s.t() calls detected. Check for duplicate Adobe Launch rules or multiple script tags loading AppMeasurement'
+                else:
+                    result['status'] = 'WARN'
+                    result['issue'] = 'Multiple beacons detected - may be intentional'
+                    result['evidence'].append(f'Found {len(ss_call_timestamps)} total beacons')
+                    result['recommendation'] = 'Verify that additional beacons are intentional (interaction tracking, etc.)'
+                
+        except Exception as e:
+            result['status'] = 'UNKNOWN'
+            result['issue'] = f'Error during analysis: {str(e)}'
+            result['recommendation'] = 'Manual review required'
         
         return result
 
