@@ -12,7 +12,7 @@ playwright>=1.35.0
 aiofiles>=23.0.0
 httpx>=0.24.0
 pydantic>=2.0.0
-mail]==2.7.4
+pydantic[email]==2.7.4
 pydantic-settings>=2.0.0
 python-dotenv>=1.0.0
 
