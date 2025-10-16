@@ -45,28 +45,14 @@ interface AuditResultsProps {
   projectId?: number
 }
 
-// Issue categories mapping (updated per requested list)
+// Issue categories mapping (reduced to requested six cards)
 const issueCategories = [
-  { name: "Default analytics code presence in all pages", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "404 Error Page Tagging", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
-  { name: "Multiple Report Suites Check", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
-  { name: "Multiple Report Suites", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
-  { name: "Multiple Server Call Check", count: 0, icon: Activity, color: "bg-yellow-100 text-yellow-700" },
+  { name: "Analytical code presence", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
+  { name: "404 Error Tagging", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
+  { name: "Multiple Report Suite", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
   { name: "Button Click Tracking", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
   { name: "Scroll Depth", count: 0, icon: ScrollText, color: "bg-purple-100 text-purple-600" },
-  { name: "Video Play", count: 0, icon: Activity, color: "bg-blue-100 text-blue-700" },
-  { name: "Form Load", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
-  { name: "FormInteractions", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
-  { name: "Form Error", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
-  { name: "Form Drop / Abandonment Tracking", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-700" },
-  { name: "Form Complete", count: 0, icon: CheckCircle, color: "bg-green-100 text-green-700" },
-  { name: "Keyword with results captured", count: 0, icon: Activity, color: "bg-teal-100 text-teal-700" },
-  { name: "Keyword without results captured", count: 0, icon: Activity, color: "bg-teal-50 text-teal-700" },
-  { name: "File Downloads", count: 0, icon: FileDown, color: "bg-sky-100 text-sky-700" },
-  { name: "Exit Link navigation", count: 0, icon: Link2, color: "bg-gray-100 text-gray-700" },
-  { name: "Link Clicks", count: 0, icon: Link2, color: "bg-gray-100 text-gray-700" },
-  { name: "Custom Link Click Event Fires", count: 0, icon: Tag, color: "bg-gray-100 text-gray-700" },
-  { name: "File Download Event Fires", count: 0, icon: FileDown, color: "bg-sky-50 text-sky-700" },
+  { name: "Form Tracking", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
@@ -75,8 +61,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [viewMode, setViewMode] = useState<"overall">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
-  const [dialogLogs, setDialogLogs] = useState<string[]>([])
-  const [showLogDialog, setShowLogDialog] = useState(false)
   
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
@@ -93,44 +77,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }, [auditId, auditSessionId])
 
-  // Load logs for dialog when opened - with limited polling
-  useEffect(() => {
-    if (!showLogDialog || !auditSessionId) return
-    
-    let active = true
-    let pollCount = 0
-    const maxPolls = 10 // Limit to 10 polls (20 seconds max)
-    
-    const fetchLogs = async () => {
-      try {
-        const res = await AuditApiService.getAuditLogs(auditSessionId)
-        if (!active) return
-        if (res && Array.isArray(res.logs)) {
-          const formatted = res.logs.map((l: any) => `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.message}`)
-          setDialogLogs(formatted)
-          }
-        } catch (e) {
-        // ignore individual failures
-      }
-    }
-    
-    const interval = setInterval(() => {
-      pollCount++
-      if (pollCount >= maxPolls) {
-        clearInterval(interval)
-        return
-      }
-      fetchLogs()
-    }, 2000)
-    
-    // Initial fetch
-    fetchLogs()
-
-    return () => {
-      active = false
-      clearInterval(interval) 
-    }
-  }, [showLogDialog, auditSessionId])
 
   const fetchAuditData = async (id: number) => {
     try {
@@ -485,24 +431,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const title = scenarioTitle.toLowerCase();
     const id = (scenarioId || '').toLowerCase();
     
-    // Default analytics code presence in all pages
-    if (title.includes('analytics code') || title.includes('appmeasurement') || title.includes('launch') || title.includes('dtm') || title.includes('tag manager') || id.includes('analytics') || title.includes('default analytics')) {
-      return 'Default analytics code presence in all pages';
+    // Analytical code presence (formerly: Default analytics code presence in all pages)
+    if (
+      title.includes('analytics code') ||
+      title.includes('appmeasurement') ||
+      title.includes('launch') ||
+      title.includes('dtm') ||
+      title.includes('tag manager') ||
+      id.includes('analytics') ||
+      title.includes('default analytics') ||
+      title.includes('page name') || title.includes('pagename') || title.includes('page reporting') ||
+      title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')
+    ) {
+      return 'Analytical code presence';
     }
-    
-    // 404 Error Page Tagging
+
+    // 404 Error Tagging
     if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
-      return '404 Error Page Tagging';
+      return '404 Error Tagging';
     }
 
-    // Multiple Report Suites / Checks
+    // Multiple Report Suite (aggregate any RSID/report suite checks)
     if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite') || title.includes('multiple report')) {
-      return title.includes('check') ? 'Multiple Report Suites Check' : 'Multiple Report Suites';
-    }
-
-    // Multiple Server Call Check
-    if (title.includes('duplicate') || title.includes('multiple') || id.includes('server_call') || id.includes('duplicate') || title.includes('multiple server call')) {
-      return 'Multiple Server Call Check';
+      return 'Multiple Report Suite';
     }
     
     // Button Click Tracking
@@ -515,46 +466,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return 'Scroll Depth';
     }
     
-    // Video Play
-    if (title.includes('video') || id.includes('video') || title.includes('video play')) {
-      return 'Video Play';
+    // Form Tracking (aggregate all form-related)
+    if (
+      title.includes('form') || id.includes('form') ||
+      title.includes('form load') || id.includes('form_load') ||
+      title.includes('form error') || id.includes('form_error') ||
+      title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') ||
+      title.includes('form complete') || id.includes('form_complete') ||
+      title.includes('form interaction') || id.includes('form_interaction')
+    ) {
+      return 'Form Tracking';
     }
-    
-    // Form categories - check specific form types first
-    if (title.includes('form load') || id.includes('form_load')) return 'Form Load';
-    if (title.includes('form error') || id.includes('form_error')) return 'Form Error';
-    if (title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') || title.includes('form drop / abandonment')) return 'Form Drop / Abandonment Tracking';
-    if (title.includes('form complete') || id.includes('form_complete')) return 'Form Complete';
-    if (title.includes('form interaction') || id.includes('form_interaction')) return 'FormInteractions';
-    if (title.includes('form') || id.includes('form')) return 'FormInteractions';
 
-    // Search/Keyword
-    if (title.includes('keyword') && title.includes('with results')) return 'Keyword with results captured';
-    if (title.includes('keyword') && title.includes('without results')) return 'Keyword without results captured';
-    if (title.includes('search') && title.includes('no result')) return 'Keyword without results captured';
-    if (title.includes('search') && (title.includes('result') || title.includes('results'))) return 'Keyword with results captured';
-    if (title.includes('keyword') || title.includes('search')) return 'Keyword with results captured';
-    
-    // File/Links
-    if (title.includes('file download') && title.includes('event')) return 'File Download Event Fires';
-    if (title.includes('file download')) return 'File Downloads';
-    if (title.includes('custom link') && (title.includes('event') || title.includes('click'))) return 'Custom Link Click Event Fires';
-    if (title.includes('link click')) return 'Link Clicks';
-    if (title.includes('exit link') || title.includes('external link') || title.includes('exit link navigation')) return 'Exit Link navigation';
-    if (title.includes('link') || title.includes('trackable link')) return 'Link Clicks';
-    
-    // Page name and SPA related
-    if (title.includes('page name') || title.includes('pagename') || title.includes('page reporting')) {
-      return 'Default analytics code presence in all pages';
-    }
-    
-    // SPA related
-    if (title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')) {
-      return 'Default analytics code presence in all pages';
-    }
-    
-    // Default to Default analytics code presence for unrecognized scenarios
-    return 'Default analytics code presence in all pages';
+    // Default bucket
+    return 'Analytical code presence';
   };
 
   // Extract real issues from audit data
@@ -774,10 +699,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <p className="text-gray-600">Complete analysis of your website's analytics implementation</p>
             </div>
           <div className="flex gap-3">
-            <Button variant="outline" onClick={() => setShowLogDialog(true)}>
-              <ScrollText className="mr-2 h-4 w-4" />
-              View Log
-            </Button>
             <Button onClick={handleDownloadReport} className="bg-green-600 hover:bg-green-700">
               <FileDown className="mr-2 h-4 w-4" />
               Download Report
@@ -1251,22 +1172,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </div>
       </div>
 
-      <Dialog open={showLogDialog} onOpenChange={setShowLogDialog}>
-        <DialogContent className="max-h-[80vh] max-w-3xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Audit Log</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2 font-mono text-sm">
-            {dialogLogs.length === 0 ? (
-              <div className="rounded bg-gray-50 p-3 text-gray-500">No logs yet. Please wait...</div>
-            ) : (
-              dialogLogs.map((line, idx) => (
-                <div key={idx} className="rounded bg-gray-50 p-3 text-gray-800">{line}</div>
-              ))
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

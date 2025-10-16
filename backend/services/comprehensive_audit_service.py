@@ -21,13 +21,14 @@ class ComprehensiveAuditService:
     def __init__(self, db: Session):
         self.db = db
     
-    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single") -> Dict[str, Any]:
+    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single", audit_session_id: str = None, audit_id: int = None) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring
         """
         try:
-            # Generate unique audit session ID
-            audit_session_id = str(uuid.uuid4())
+            # Use provided session ID or generate new one
+            if not audit_session_id:
+                audit_session_id = str(uuid.uuid4())
             audit_logger = AuditLogger(audit_session_id, project_id)
             
             # Initialize real-time monitoring
@@ -130,23 +131,51 @@ class ComprehensiveAuditService:
                 technical_details["all_issues"] = all_issues
                 logger.info(f"Added {len(all_issues)} issues to technical_details")
             
-            # Create audit record
-            audit = AnalyticsPresenceAuditDB(
-                project_id=project_id,
-                audit_session_id=audit_session_id,
-                url=url,
-                overall_status=audit_data.get("overall_status", "UNKNOWN"),
-                health_score=audit_data.get("health_score", 0),
-                total_scenarios=audit_data.get("total_scenarios", 0),
-                passed_scenarios=audit_data.get("passed_scenarios", 0),
-                failed_scenarios=audit_data.get("failed_scenarios", 0),
-                warning_scenarios=audit_data.get("warning_scenarios", 0),
-                evidence_summary=evidence_summary,
-                recommendations=audit_data.get("recommendations", []),
-                technical_details=technical_details
-            )
+            # Find existing audit record by audit_id (preferred) or audit_session_id
+            from sqlmodel import select
+            audit = None
             
-            self.db.add(audit)
+            if audit_id:
+                statement = select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.id == audit_id
+                )
+                audit = self.db.exec(statement).first()
+            
+            if not audit and audit_session_id:
+                statement = select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+                audit = self.db.exec(statement).first()
+            
+            if audit:
+                # Update existing record
+                audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
+                audit.health_score = audit_data.get("health_score", 0)
+                audit.total_scenarios = audit_data.get("total_scenarios", 0)
+                audit.passed_scenarios = audit_data.get("passed_scenarios", 0)
+                audit.failed_scenarios = audit_data.get("failed_scenarios", 0)
+                audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
+                audit.evidence_summary = evidence_summary
+                audit.recommendations = audit_data.get("recommendations", [])
+                audit.technical_details = technical_details
+            else:
+                # Create new record if not found
+                audit = AnalyticsPresenceAuditDB(
+                    project_id=project_id,
+                    audit_session_id=audit_session_id,
+                    url=url,
+                    overall_status=audit_data.get("overall_status", "UNKNOWN"),
+                    health_score=audit_data.get("health_score", 0),
+                    total_scenarios=audit_data.get("total_scenarios", 0),
+                    passed_scenarios=audit_data.get("passed_scenarios", 0),
+                    failed_scenarios=audit_data.get("failed_scenarios", 0),
+                    warning_scenarios=audit_data.get("warning_scenarios", 0),
+                    evidence_summary=evidence_summary,
+                    recommendations=audit_data.get("recommendations", []),
+                    technical_details=technical_details
+                )
+                self.db.add(audit)
+            
             self.db.flush()  # Get the audit ID
             
             # Delete existing scenarios for this audit to replace data instead of creating new entries
@@ -196,6 +225,10 @@ class ComprehensiveAuditService:
                 )
                 self.db.add(scenario)
             
+            self.db.commit()
+            
+            # Set audit status to COMPLETED
+            audit.overall_status = "COMPLETED"
             self.db.commit()
             
             audit_logger.audit_complete(

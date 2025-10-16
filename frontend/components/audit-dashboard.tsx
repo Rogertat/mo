@@ -318,9 +318,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="action-needed">Action Needed</SelectItem>
                 </SelectContent>
               </Select>
-              <Button onClick={() => onStartAudit()}>
-                New Audit
-              </Button>
             </div>
           </div>
         </CardHeader>
@@ -346,13 +343,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     <TableCell>{project.project_platform || 'Web'}</TableCell>
                     <TableCell>{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
                     <TableCell>
-                      <span className={`font-semibold ${getHealthColor(project.xdr_status || 0)}`}>
-                        {getHealthBadge(project.xdr_status || 0)} ({project.xdr_status || 0}%)
-                      </span>
+                      {(() => {
+                        const score = Number(project.latest_health_score ?? project.xdr_status ?? 0)
+                        return (
+                          <span className={`font-semibold ${getHealthColor(score)}`}>
+                            {getHealthBadge(score)} ({score}%)
+                          </span>
+                        )
+                      })()}
                     </TableCell>
                     <TableCell>
-                      <Badge className={getStatusColor(project.project_type || 'Unknown')} variant="secondary">
-                        {project.project_type || 'Unknown'}
+                      <Badge className={getStatusColor((project.latest_status || 'completed').toString())} variant="secondary">
+                        {(project.latest_status || 'Completed').toString()}
                       </Badge>
                     </TableCell>
                     <TableCell>
@@ -360,10 +362,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         <Button size="sm" variant="outline" onClick={() => onStartAudit(project.title || project.project_name)}>
                           <RefreshCw className="h-4 w-4 mr-1" />
                           Re-Audit
-                        </Button>
-                        <Button size="sm" variant="outline">
-                          <ScrollText className="h-4 w-4 mr-1" />
-                          View Log
                         </Button>
                         <Button 
                           size="sm" 

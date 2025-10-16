@@ -27,26 +27,66 @@ export default function AuditPage() {
     try {
       const projectData = await AuditApiService.getProjects()
       console.log("Loaded projects:", projectData)
-      // Ensure projectData is an array
-      if (Array.isArray(projectData)) {
-        setProjects(projectData)
-      } else {
-        console.error("Projects data is not an array:", projectData)
-        setProjects([])
-      }
+      const list = Array.isArray(projectData) ? projectData : []
+
+      // Enrich with latest audit health score for Tag Health display
+      const enriched = await Promise.all(list.map(async (p) => {
+        try {
+          if (!p?.id) return p
+          const projAudits = await AuditApiService.getProjectAudits(p.id)
+          const latest = Array.isArray(projAudits?.audits) && projAudits.audits.length > 0 ? projAudits.audits[0] : null
+          return { 
+            ...p, 
+            latest_health_score: latest?.health_score ?? p.xdr_status,
+            latest_status: latest ? 'Completed' : p.latest_status
+          }
+        } catch {
+          return { ...p }
+        }
+      }))
+
+      setProjects(enriched)
     } catch (err) {
       console.error("Error loading projects:", err)
       setProjects([])
     }
   }
 
-  const handleStartAudit = (projectName?: string) => {
-    // If a specific project name is provided, find and select it directly
+  const handleStartAudit = async (projectName?: string) => {
+    // If a specific project name is provided, find and start audit directly
     if (projectName && Array.isArray(projects) && projects.length > 0) {
       const project = projects.find(p => p.title === projectName || p.project_name === projectName)
       if (project) {
         setSelectedProject(project)
-        setShowDepthDialog(true)
+        setAuditDepth("single") // Default depth for Re-Audit
+        
+        // Set loading view IMMEDIATELY
+        setView("loading")
+        
+        try {
+          // Run the actual audit directly
+          const result = await AuditApiService.runAnalyticsPresenceAudit({
+            project_id: project.id,
+            url: project.project_domain_url || project.project_url || "https://example.com",
+            enable_proxy_rotation: true,
+            max_concurrent: 3,
+            audit_depth: "single"
+          })
+
+          if (result.audit_id) {
+            console.log("Setting currentAuditId:", result.audit_id)
+            setCurrentAuditId(result.audit_id)
+          }
+          if (result.audit_session_id) {
+            console.log("Setting currentAuditSessionId:", result.audit_session_id)
+            setCurrentAuditSessionId(result.audit_session_id)
+          }
+          
+          // View is already set to loading
+        } catch (err) {
+          console.error("Error running audit:", err)
+          setView("results")
+        }
         return
       }
     }
@@ -70,7 +110,6 @@ export default function AuditPage() {
     if (!selectedProject) return
     
     setAuditDepth(depth)
-    setView("loading")
 
     try {
       // Run the actual audit
@@ -88,7 +127,9 @@ export default function AuditPage() {
       if (result.audit_session_id) {
         setCurrentAuditSessionId(result.audit_session_id)
       }
-      // view transition now handled by status polling useEffect below
+      
+      // Only switch to loading view AFTER we have the session ID
+      setView("loading")
     } catch (err) {
       console.error("Error running audit:", err)
       // If starting the audit failed, go to results to show error/no data state
@@ -101,10 +142,15 @@ export default function AuditPage() {
     setSelectedProject(null)
     setCurrentAuditId(null)
     setCurrentAuditSessionId(null)
+    // Refresh projects so Tag Health shows the latest overall score
+    try { loadProjects() } catch {}
   }
 
   // Transition to results view when status polling detects completion
-  useAuditStatusPolling(view, currentAuditSessionId, () => setView("results"))
+  useAuditStatusPolling(view, currentAuditSessionId, () => {
+    console.log("Audit completed! Switching to results view. currentAuditId:", currentAuditId)
+    setView("results")
+  })
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -119,12 +165,15 @@ export default function AuditPage() {
                )}
         {view === "loading" && <AuditLoading depth={auditDepth} auditSessionId={currentAuditSessionId || undefined} />}
         {view === "results" && (
-          <AuditResults 
-            onBack={handleBackToDashboard} 
-            auditId={currentAuditId || undefined}
-            auditSessionId={currentAuditSessionId || undefined}
-            projectId={selectedProject?.id}
-          />
+          <>
+            {console.log("Rendering AuditResults with auditId:", currentAuditId, "auditSessionId:", currentAuditSessionId)}
+            <AuditResults 
+              onBack={handleBackToDashboard} 
+              auditId={currentAuditId || undefined}
+              auditSessionId={currentAuditSessionId || undefined}
+              projectId={selectedProject?.id}
+            />
+          </>
         )}
       </main>
 
@@ -165,9 +214,8 @@ function useAuditStatusPolling(
         if (!disableStatusEndpoint) {
           const status = await AuditApiService.getAuditStatus(auditSessionId)
           if (!active) return
-          // Check for completion - status can be COMPLETED or any final status (CRITICAL, POOR, FAIR, GOOD, EXCELLENT)
-          if (status?.status === 'COMPLETED' || 
-              (status?.status && ['CRITICAL', 'POOR', 'FAIR', 'GOOD', 'EXCELLENT'].includes(status.status))) {
+          // Check for completion - only when status is actually COMPLETED
+          if (status?.status === 'COMPLETED') {
             onCompleted()
             return
           }
@@ -175,7 +223,7 @@ function useAuditStatusPolling(
           // Status endpoint disabled; use audit-by-session polling to detect completion
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (!active) return
-          if (audit?.overall_status && ["PASS","WARN","FAIL","CRITICAL","POOR","FAIR","GOOD","EXCELLENT"].includes(audit.overall_status)) {
+          if (audit?.overall_status === "COMPLETED") {
             onCompleted()
             return
           }
@@ -194,8 +242,9 @@ function useAuditStatusPolling(
             }
             // Disable status endpoint for subsequent polls
             disableStatusEndpoint = true
-          } catch (_) {
-            // ignore and continue polling
+          } catch (auditError) {
+            // If audit not found, continue polling - it might still be running
+            console.log('Audit not found yet, continuing to poll...')
           }
         }
         // Keep polling even if a status call fails
@@ -206,7 +255,8 @@ function useAuditStatusPolling(
       backoffMs = Math.min(backoffMs * 2, 10000)
     }
 
-    poll()
+    // Wait 8 seconds before starting to poll to give audit time to create record
+    timer = setTimeout(poll, 8000)
 
     return () => {
       active = false

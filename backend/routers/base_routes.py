@@ -1845,60 +1845,88 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
 
 @router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
 async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
-    """Run advanced analytics presence audit. Uses Celery when available; otherwise runs inline (no Redis)."""
+    """Run advanced analytics presence audit with real-time logs."""
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
-    # Try Celery path only if enabled via env
-    import os as _os
-    celery_enabled = _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True")
-    if celery_enabled:
-        try:
-            from services.celery_tasks import run_analytics_audit  # type: ignore
-            import uuid
-
-            audit_session_id = f"audit_{uuid.uuid4()}"
-            task = run_analytics_audit.delay(
-                project_id=request.project_id,
-                url=request.url,
-                audit_depth=request.audit_depth,
-                user_id=None,
-                audit_session_id=audit_session_id,
-            )
-            logger.info(f"Started Celery audit task {task.id} for URL: {request.url}")
-
-            return AnalyticsPresenceAuditResponse(
-                audit_session_id=audit_session_id,
-                status="RUNNING",
-                message="Audit started successfully",
-                audit_id=None,
-                task_id=task.id,
-            )
-        except Exception as celery_error:
-            logger.warning(f"Celery path failed ({celery_error}); running inline.")
-    else:
-        logger.info("Celery disabled; running audit inline.")
-
     try:
-        # Fallback: run inline without Celery/Redis
-        service = ComprehensiveAuditService(db)
+        # Generate session ID immediately
+        import uuid
+        audit_session_id = f"audit_{uuid.uuid4()}"
+        
+        # Create audit record immediately in database
+        from models import AnalyticsPresenceAuditDB
+        audit_record = AnalyticsPresenceAuditDB(
+            audit_session_id=audit_session_id,
+            project_id=request.project_id,
+            url=request.url,
+            overall_status="RUNNING",
+            health_score=0,
+            total_scenarios=0,
+            passed_scenarios=0,
+            failed_scenarios=0,
+            warning_scenarios=0,
+            recommendations=["Audit in progress..."]
+        )
+        db.add(audit_record)
+        db.commit()
+        db.refresh(audit_record)  # Refresh to get the generated ID
+        
+        # Return session ID and audit ID immediately
+        response = AnalyticsPresenceAuditResponse(
+            audit_session_id=audit_session_id,
+            status="RUNNING",
+            message="Audit started successfully",
+            audit_id=audit_record.id,  # Return the actual audit ID
+            task_id=None,
+        )
+        
+        # Start audit in background (don't await)
+        import asyncio
+        asyncio.create_task(run_audit_background(db, request, audit_session_id, audit_record.id))
+        
+        return response
+    except Exception as e:
+        logger.error(f"Audit failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+async def run_audit_background(db: Session, request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+    """Run the actual audit in the background"""
+    try:
+        # Create a new database session for background task
+        from database import get_db
+        background_db = next(get_db())
+        
+        service = ComprehensiveAuditService(background_db)
         result = await service.create_comprehensive_audit(
             project_id=request.project_id,
             url=request.url,
             audit_depth=request.audit_depth,
+            audit_session_id=audit_session_id,
+            audit_id=audit_id
         )
-        return AnalyticsPresenceAuditResponse(
-            audit_session_id=result["audit_session_id"],
-            status=result["status"],
-            message=result["message"],
-            audit_id=result.get("audit_id"),
-            task_id=None,
-        )
+        
+        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+        return result
     except Exception as e:
-        logger.error(f"Inline audit failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+        logger.error(f"Background audit failed: {e}")
+        # Update existing audit record to failed status
+        try:
+            from models import AnalyticsPresenceAuditDB
+            from sqlmodel import select
+            statement = select(AnalyticsPresenceAuditDB).where(
+                AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+            )
+            audit_record = background_db.exec(statement).first()
+            if audit_record:
+                audit_record.overall_status = "FAILED"
+                audit_record.recommendations = ["Audit failed to complete"]
+                background_db.commit()
+                logger.info(f"Updated audit record to failed for session: {audit_session_id}")
+        except Exception as db_error:
+            logger.error(f"Failed to update audit record: {db_error}")
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])
 async def get_analytics_audit_status(task_id: str):
