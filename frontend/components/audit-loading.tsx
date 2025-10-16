@@ -16,7 +16,8 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
   const logsPollingRef = useRef<NodeJS.Timeout | null>(null)
-  const lastLogIndexRef = useRef(0)
+  const lastCountRef = useRef(0)
+  const logsContainerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setLogs([
@@ -43,17 +44,26 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     const fetchLogs = async () => {
       try {
         const logData = await AuditApiService.getAuditLogs(auditSessionId)
-        const serverLogs: any[] = Array.isArray(logData?.logs) ? logData.logs : []
-        if (serverLogs.length > lastLogIndexRef.current) {
-          const delta = serverLogs.slice(lastLogIndexRef.current)
-          const formatted = delta.map((log: any) => `[${new Date(log.timestamp).toLocaleTimeString()}] ${log.message}`)
+        const rawLogs = Array.isArray(logData) ? logData : Array.isArray((logData as any)?.logs) ? (logData as any).logs : []
+        const serverLogs: any[] = rawLogs
+        const serverCount: number = typeof (logData as any)?.count === 'number' ? (logData as any).count : serverLogs.length
+        if (serverCount > lastCountRef.current) {
+          const newCount = serverCount - lastCountRef.current
+          const take = Math.min(newCount, serverLogs.length)
+          const delta = take > 0 ? serverLogs.slice(serverLogs.length - take) : []
+          const formatted = delta.map((log: any) => {
+            const ts = log.timestamp ?? log.time ?? log.ts ?? log.created_at ?? log.date
+            const msg = log.message ?? log.msg ?? log.text ?? log.log ?? String(log)
+            const d = ts ? new Date(ts) : new Date()
+            return `[${d.toLocaleTimeString()}] ${msg}`
+          })
           addLogsWithDelay(formatted)
-          lastLogIndexRef.current = serverLogs.length
+          lastCountRef.current = serverCount
         }
       } catch {}
     }
 
-    lastLogIndexRef.current = 0
+    lastCountRef.current = 0
     fetchLogs()
     logsPollingRef.current = setInterval(fetchLogs, 2000)
 
@@ -75,6 +85,14 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
         if (!active) return
         if (typeof status.progress_percentage === 'number') setProgress(status.progress_percentage)
         if (status.current_activity) setActivity(status.current_activity)
+        const s = (status as any)?.status
+        if (s && ['COMPLETED','CRITICAL','POOR','FAIR','GOOD','EXCELLENT','FAIL','PASS','WARN'].includes(String(s).toUpperCase())) {
+          if (logsPollingRef.current) {
+            clearInterval(logsPollingRef.current)
+            logsPollingRef.current = null
+          }
+          setProgress(p => p < 100 ? 100 : p)
+        }
       } catch (e) {
         // ignore
       }
@@ -83,6 +101,24 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     poll()
     return () => { active = false; clearInterval(interval) }
   }, [auditSessionId])
+
+  useEffect(() => {
+    if (progress >= 100) {
+      if (logsPollingRef.current) {
+        clearInterval(logsPollingRef.current)
+        logsPollingRef.current = null
+      }
+      if (activity !== 'Audit completed') {
+        setActivity('Audit completed')
+      }
+    }
+  }, [progress, activity])
+
+  useEffect(() => {
+    if (logsContainerRef.current) {
+      logsContainerRef.current.scrollTop = logsContainerRef.current.scrollHeight
+    }
+  }, [logs])
 
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
@@ -107,7 +143,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
         <div className="mt-6 border-t pt-6">
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>
           <ScrollArea className="h-48 rounded-lg border bg-gray-50 p-4">
-            <div className="space-y-1 font-mono text-xs">
+            <div ref={logsContainerRef} className="space-y-1 font-mono text-xs max-h-48 overflow-y-auto">
               {logs.map((log, index) => (
                 <div key={index} className="text-gray-700">
                   {log}

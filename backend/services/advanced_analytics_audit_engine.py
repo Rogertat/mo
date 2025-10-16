@@ -22,6 +22,8 @@ from sqlmodel import Session
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 from services.audit_logger import AuditLogger
 from services.comprehensive_category_validator import ComprehensiveCategoryValidator
+from services.form_validation_service import FormValidationService
+from utils.database_formatters import DatabaseFormatter
 
 # Proxy configuration
 def _find_proxies_file() -> Optional[str]:
@@ -111,6 +113,9 @@ class AdvancedAnalyticsAuditEngine:
         # Initialize comprehensive category validator
         self.category_validator = ComprehensiveCategoryValidator()
         
+        # Initialize form validation service
+        self.form_validator = FormValidationService()
+        
         # Detection patterns for different analytics implementations
         self.detection_patterns = {
             'appmeasurement_direct': {
@@ -140,7 +145,7 @@ class AdvancedAnalyticsAuditEngine:
             }
         }
     
-    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
+    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single", enable_proxy_rotation: bool = True) -> Dict[str, Any]:
         """Run comprehensive audit using the 10 core analytics audit logics"""
         
         # Normalize URL to include protocol
@@ -210,7 +215,16 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         return None
 
-                proxy_config = _load_random_proxy_from_file() or get_random_proxy()
+                # Only load proxy if proxy rotation is enabled
+                proxy_config = None
+                if enable_proxy_rotation:
+                    proxy_config = _load_random_proxy_from_file() or get_random_proxy()
+                    if proxy_config:
+                        audit_logger.info(f"Proxy rotation enabled, using proxy: {proxy_config.get('server', 'unknown')}")
+                    else:
+                        audit_logger.warning("Proxy rotation enabled but no proxies available")
+                else:
+                    audit_logger.info("Proxy rotation disabled, running without proxy")
 
                 # Common chromium args for SSL bypass and relaxed security (phase3 parity)
                 chromium_args = [
@@ -951,7 +965,7 @@ class AdvancedAnalyticsAuditEngine:
             })
 
     def _capture_analytics_request(self, request, analytics_events: List[Dict]):
-        """Capture analytics-related network requests, including POST payloads."""
+        """Capture analytics-related network requests, including POST payloads with enhanced form event detection."""
         try:
             url_lc = request.url.lower()
             analytics_endpoints = ['/b/ss/', 'omtrdc.net', '2o7.net', 'sc.omtrdc.net',
@@ -965,18 +979,66 @@ class AdvancedAnalyticsAuditEngine:
                     'timestamp': asyncio.get_event_loop().time(),
                     'headers': dict(request.headers)
                 }
+                
+                # Parse payload for enhanced form event detection
+                payload = {}
                 try:
                     body = request.post_data
                     if body:
                         entry['post_data_raw'] = body[:2000]
                         from urllib.parse import parse_qs
                         parsed = parse_qs(body)
-                        entry['post_data'] = {k: (v[0] if isinstance(v, list) and v else v) for k, v in parsed.items()}
+                        payload = {k: (v[0] if isinstance(v, list) and v else v) for k, v in parsed.items()}
+                        entry['post_data'] = payload
                 except Exception:
                     pass
+                
+                # Enhanced form event detection using FormValidationService
+                if payload:
+                    payload_text = json.dumps(payload)
+                    event_type = self.form_validator._classify_event(payload_text)
+                    
+                    # Check for form-related events
+                    if event_type in ['formStart', 'formSubmit', 'fieldError']:
+                        entry['type'] = 'form_event'
+                        entry['subtype'] = event_type
+                        entry['form_payload'] = payload
+                    
+                    # Check for form-related events in events parameter
+                    events_param = payload.get('events', '')
+                    if any(form_event in events_param.lower() for form_event in ['formstart', 'formsubmit', 'fielderror', 'formcomplete', 'formdrop']):
+                        entry['type'] = 'form_event'
+                        entry['subtype'] = self._extract_form_event_type(events_param)
+                        entry['form_payload'] = payload
+                    
+                    # Check for form-related eVars or props
+                    form_data = {}
+                    for key, value in payload.items():
+                        if 'form' in key.lower() and value:
+                            form_data[key] = value
+                    
+                    if form_data:
+                        entry['form_data'] = form_data
+                
                 analytics_events.append(entry)
-        except Exception:
-            pass
+        except Exception as e:
+            self.logger.error(f"Error capturing analytics request: {e}")
+    
+    def _extract_form_event_type(self, events_param: str) -> str:
+        """Extract form event type from events parameter"""
+        events_lower = events_param.lower()
+        if 'formstart' in events_lower or 'form_start' in events_lower:
+            return 'formStart'
+        elif 'formsubmit' in events_lower or 'form_submit' in events_lower:
+            return 'formSubmit'
+        elif 'fielderror' in events_lower or 'field_error' in events_lower:
+            return 'fieldError'
+        elif 'formcomplete' in events_lower or 'form_complete' in events_lower:
+            return 'formComplete'
+        elif 'formdrop' in events_lower or 'form_drop' in events_lower:
+            return 'formDrop'
+        else:
+            return 'unknown'
     
     async def _safe_get_page_content(self, page: Page, audit_logger: AuditLogger) -> str:
         """Safely retrieve page content with proper wait conditions and error handling"""
@@ -1858,70 +1920,72 @@ class AdvancedAnalyticsAuditEngine:
         return results
     
     async def _check_form_analytics(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 10: Comprehensive form analytics check including load, interaction, error, drop, and complete events."""
-        
-        results = {
-            'forms_detected': [],
-            'form_load_events': {'detected': False, 'events': [], 'issues': []},
-            'form_interaction_events': {'detected': False, 'events': [], 'issues': []},
-            'form_error_events': {'detected': False, 'events': [], 'issues': []},
-            'form_drop_events': {'detected': False, 'events': [], 'issues': []},
-            'form_complete_events': {'detected': False, 'events': [], 'issues': []},
-            'evidence': [],
-            'status': 'INFO',
-            'details': '',
-            'recommendation': ''
-        }
+        """Logic 10: Comprehensive form analytics check using 20-point validation suite."""
         
         try:
-            # Step 1: Detect forms on the page
-            forms_info = await self._detect_forms_on_page(page)
-            results['forms_detected'] = forms_info
+            audit_logger.info("Starting comprehensive form analytics validation")
             
-            if not forms_info:
-                results['evidence'].append('No forms detected on page - form analytics checks not applicable')
-                results['status'] = 'INFO'
-                results['details'] = 'No forms detected on page'
-                results['recommendation'] = 'Consider adding forms if form analytics tracking is required'
-                return results
+            # Use the enhanced form validation service
+            validation_result = await self.form_validator.run_comprehensive_form_validation(page, analytics_events)
             
-            results['evidence'].append(f'Detected {len(forms_info)} form(s) on page')
+            # Format result for audit engine
+            results = {
+                'scenario_id': 'form_analytics',
+                'scenario_title': 'Form Analytics Comprehensive Validation',
+                'status': validation_result.get('status', 'UNKNOWN'),
+                'evidence': [
+                    f"Forms detected: {validation_result.get('forms_detected', 0)}",
+                    f"Scenarios tested: {validation_result.get('scenarios_tested', 0)}",
+                    f"Scenarios passed: {validation_result.get('scenarios_passed', 0)}",
+                    f"Scenarios failed: {validation_result.get('scenarios_failed', 0)}"
+                ],
+                'details': validation_result.get('message', ''),
+                'recommendation': DatabaseFormatter.format_recommendations(
+                    self.form_validator._generate_form_recommendations(
+                        validation_result.get('validation_results', [])
+                    )
+                ),
+                'validation_results': validation_result.get('validation_results', []),
+                'forms': validation_result.get('forms', []),
+                'adobe_status': validation_result.get('adobe_status', {}),
+                'analytics_implementation': validation_result.get('analytics_implementation', {}),
+                'alternative_tracking': validation_result.get('alternative_tracking', {}),
+                'tracking_requests': validation_result.get('tracking_requests', {}),
+                'har_file': validation_result.get('har_file'),
+                'console_logs': validation_result.get('console_logs', []),
+                'network_requests': validation_result.get('network_requests', []),
+                'excel_reports': validation_result.get('excel_reports', {})
+            }
             
-            # Step 2: Analyze form analytics events
-            await self._analyze_form_load_events(page, analytics_events, results)
-            await self._analyze_form_interaction_events(page, analytics_events, results)
-            await self._analyze_form_error_events(page, analytics_events, results)
-            await self._analyze_form_drop_events(page, analytics_events, results)
-            await self._analyze_form_complete_events(page, analytics_events, results)
+            # Add detailed evidence from validation results
+            for result in validation_result.get('validation_results', []):
+                if result.get('status') == 'FAIL':
+                    results['evidence'].append(f"Scenario {result.get('scenario', 'Unknown')}: {result.get('details', '')}")
             
-            # Generate overall recommendations
-            self._generate_form_recommendations(results)
+            audit_logger.info(f"Form analytics validation completed: {validation_result.get('status', 'UNKNOWN')}")
             
-            # Set overall status
-            event_types_detected = sum([
-                results['form_load_events']['detected'],
-                results['form_interaction_events']['detected'],
-                results['form_error_events']['detected'],
-                results['form_drop_events']['detected'],
-                results['form_complete_events']['detected']
-            ])
+            return results
             
-            if event_types_detected >= 3:
-                results['status'] = 'PASS'
-                results['details'] = f'Form analytics implementation detected ({event_types_detected}/5 event types)'
-            elif event_types_detected >= 1:
-                results['status'] = 'WARN'
-                results['details'] = f'Partial form analytics implementation ({event_types_detected}/5 event types)'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No form analytics events detected despite forms being present'
-                
         except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during form analytics check: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
+            audit_logger.error(f"Error in form analytics validation: {e}")
+            return {
+                'scenario_id': 'form_analytics',
+                'scenario_title': 'Form Analytics Comprehensive Validation',
+                'status': 'ERROR',
+                'evidence': [f"Error during validation: {str(e)}"],
+                'details': f'Form analytics validation failed: {str(e)}',
+                'recommendation': 'Manual review required',
+                'validation_results': [],
+                'forms': [],
+                'adobe_status': {},
+                'analytics_implementation': {},
+                'alternative_tracking': {},
+                'tracking_requests': {},
+                'har_file': None,
+                'console_logs': [],
+                'network_requests': [],
+                'excel_reports': {}
+            }
     
     async def _detect_forms_on_page(self, page: Page) -> List[Dict]:
         """Detect all forms on the page and extract their information."""
@@ -2606,14 +2670,17 @@ class AdvancedAnalyticsAuditEngine:
         return None
 
     def _is_scroll_beacon(self, payload: Dict[str, Any]) -> bool:
-        """Enhanced scroll beacon detection for various Adobe Analytics implementations"""
+        """Enhanced scroll beacon detection using standalone analyzer logic"""
         # Standard scroll indicators
         indicators = [
             'scroll', 'scrolldepth', 'scroll_depth', 'scrollpercent', 'scroll_percent',
             'event21', 'event22', 'event23', 'event24',  # Standard Adobe events
-            'pev2', 'pe=', 'lnk_o',  # Citibank-style patterns
-            'v27', 'v28', 'v29', 'v30',  # Custom variables for scroll depth
-            'getpercentpageviewed', 'scrolltracking', 'scroll_tracking'
+            'pev2', 'pe=', 'lnk_o',  # Adobe link tracking
+            'v27', 'v28', 'v29', 'v30',  # Custom variables
+            'getpercentpageviewed', 'scrolltracking', 'scroll_tracking',
+            'en=scroll',  # GA4 event name
+            'percent_scrolled',  # GA4 parameter
+            't=scroll'  # GA4 hit type (CRITICAL)
         ]
         
         try:
@@ -2624,13 +2691,28 @@ class AdvancedAnalyticsAuditEngine:
         # Check for scroll indicators
         if any(ind in s for ind in indicators):
             return True
+        
+        # CRITICAL: Check for GA4 Hit Type: scroll (from standalone)
+        if isinstance(payload, dict):
+            hit_type = payload.get('t', '')
+            if hit_type == 'scroll':
+                return True
             
-        # Check for percentage patterns (25%, 50%, 75%, 90%, 100%)
+            # Check GA4 event name
+            event_name = payload.get('en', payload.get('event_name', ''))
+            if 'scroll' in str(event_name).lower():
+                return True
+            
+            # Check for percent_scrolled parameter (GA4)
+            for key in payload.keys():
+                if 'percent_scrolled' in str(key).lower() or 'scroll_depth' in str(key).lower():
+                    return True
+        
+        # Check for percentage patterns with scroll context
         percent_patterns = [r'\b25%?\b', r'\b50%?\b', r'\b75%?\b', r'\b90%?\b', r'\b100%?\b']
         for pattern in percent_patterns:
             if re.search(pattern, s):
-                # Additional validation: ensure it's likely a scroll beacon
-                scroll_context = ['scroll', 'depth', 'percent', 'pageview', 'event', 'pev', 'v27', 'v28', 'v29', 'v30']
+                scroll_context = ['scroll', 'depth', 'percent', 'pageview', 'event', 'pev', 'v27', 'v28', 'v29', 'v30', 'en', 'ep']
                 if any(ctx in s for ctx in scroll_context):
                     return True
         
@@ -2693,15 +2775,12 @@ class AdvancedAnalyticsAuditEngine:
         
         return False
 
-    def _is_gtm_scroll_event(self, params: Dict[str, Any]) -> bool:
-        """
-        EXACT COPY from scroll_depth_analyzer.py - GTM/GA4 scroll event detection
-        Enhanced with Hit Type: scroll detection
-        """
+    async def _is_gtm_scroll_event(self, params: Dict[str, Any]) -> bool:
+        """Enhanced GTM/GA4 scroll event detection - EXACT COPY from standalone"""
         if not params:
             return False
         
-        # Method 0: GA4 Hit Type: scroll (CRITICAL for GA4 scroll events)
+        # Method 0: GA4 Hit Type: scroll (CRITICAL - from standalone)
         hit_type = params.get('t', '')
         if hit_type == 'scroll':
             return True
@@ -2714,7 +2793,6 @@ class AdvancedAnalyticsAuditEngine:
                 return True
         
         # Method 2: GA4 - Check for percent_scrolled parameter
-        # GA4 sends parameters as ep.parameter_name
         for key in params.keys():
             if 'percent_scrolled' in key.lower() or 'scroll_depth' in key.lower():
                 return True
@@ -2731,10 +2809,9 @@ class AdvancedAnalyticsAuditEngine:
                 indicator in str(event_label).lower()):
                 return True
         
-        # Method 4: Check event type (t parameter)
+        # Method 4: Check event type
         event_type = params.get('t', '')
         if event_type == 'event':
-            # It's an event, check if scroll-related
             if any(ind in str(event_action).lower() for ind in scroll_indicators):
                 return True
         
@@ -2747,7 +2824,7 @@ class AdvancedAnalyticsAuditEngine:
             if param in params:
                 return True
         
-        # Method 6: Check custom dimensions/metrics for scroll data
+        # Method 6: Check custom dimensions/metrics
         for key, value in params.items():
             if key.startswith(('cd', 'cm', 'dimension', 'metric')):
                 if self._contains_scroll_data(str(value)):
@@ -3752,6 +3829,539 @@ class AdvancedAnalyticsAuditEngine:
         
         return navigation_occurred
     
+    # async def _check_scroll_depth_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
+    #     """Enhanced scroll depth tracking validation with comprehensive platform-specific detection."""
+
+    #     results: Dict[str, Any] = {
+    #         'scroll_events_detected': False,
+    #         'thresholds_detected': [],
+    #         'thresholds_missing': [],
+    #         'platform': 'Unknown',
+    #         'duplicate_listeners': False,
+    #         'scroll_plugin_detected': False,
+    #         'total_scroll_beacons': 0,
+    #         'evar_prop_mapping': {},
+    #         'adobe_scroll_events': [],
+    #         'gtm_scroll_events': [],
+    #         'websdk_scroll_events': [],
+    #         'scroll_detection_methods': [],
+    #         'evidence': [],
+    #         'status': 'UNKNOWN',
+    #         'details': '',
+    #         'recommendation': ''
+    #     }
+
+    #     try:
+    #         # Step 1: Check if we need to run scroll depth detection without proxy
+    #         current_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+    #         print(f"DEBUG: Current page height before scroll depth detection: {current_height}px")
+            
+    #         # If page height is suspiciously short, run scroll depth detection without proxy
+    #         if current_height < 3000:
+    #             print(f"DEBUG: Page height ({current_height}px) seems incomplete, running scroll depth detection without proxy...")
+    #             try:
+    #                 # Get the current URL
+    #                 current_url = page.url
+                    
+    #                 # Create a new browser context without proxy for scroll depth detection
+    #                 browser = page.context.browser
+    #                 no_proxy_context = await browser.new_context()
+    #                 no_proxy_page = await no_proxy_context.new_page()
+                    
+    #                 # Navigate to the same URL without proxy
+    #                 await no_proxy_page.goto(current_url, wait_until="domcontentloaded")
+    #                 await no_proxy_page.wait_for_load_state('networkidle', timeout=30000)
+    #                 await no_proxy_page.wait_for_timeout(3000)
+                    
+    #                 # Force scroll to trigger lazy loading
+    #                 await no_proxy_page.evaluate("window.scrollTo(0, 100)")
+    #                 await no_proxy_page.wait_for_timeout(1000)
+    #                 await no_proxy_page.evaluate("window.scrollTo(0, 0)")
+    #                 await no_proxy_page.wait_for_timeout(1000)
+                    
+    #                 # Use the no-proxy page for scroll depth detection
+    #                 page = no_proxy_page
+    #                 refreshed_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+    #                 print(f"DEBUG: Page height without proxy: {refreshed_height}px")
+                    
+    #             except Exception as no_proxy_error:
+    #                 print(f"DEBUG: No-proxy scroll depth detection failed: {no_proxy_error}")
+            
+    #         # Step 2: Determine scrollability - ensure page is fully loaded
+    #         await page.wait_for_load_state('networkidle')
+    #         await page.wait_for_timeout(2000)  # Additional wait for dynamic content
+            
+    #         # Force a scroll to trigger any lazy loading
+    #         await page.evaluate("window.scrollTo(0, 100)")
+    #         await page.wait_for_timeout(1000)
+    #         await page.evaluate("window.scrollTo(0, 0)")
+    #         await page.wait_for_timeout(1000)
+            
+    #         page_height = await page.evaluate("document.body.scrollHeight")
+    #         viewport_height = await page.evaluate("window.innerHeight")
+            
+    #         # Also check document height as fallback
+    #         doc_height = await page.evaluate("document.documentElement.scrollHeight")
+    #         max_height = max(page_height, doc_height)
+            
+    #         # Debug logging for scroll depth detection
+    #         print(f"DEBUG: Scroll depth detection - page_height: {page_height}, doc_height: {doc_height}, max_height: {max_height}, viewport_height: {viewport_height}")
+            
+    #         if isinstance(max_height, (int, float)) and isinstance(viewport_height, (int, float)):
+    #             if max_height <= viewport_height:
+    #                 results['status'] = 'INFO'
+    #                 results['evidence'].append(f"Page not scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
+    #                 results['details'] = 'Non-scrollable page'
+    #                 results['recommendation'] = 'N/A - Page too short to require scroll tracking'
+    #                 results['thresholds_missing'] = [25, 50, 75, 90, 100]
+    #                 return results
+                
+    #             results['evidence'].append(f"Page is scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
+
+    #         # Step 2: Analyze existing analytics events AND actively capture new beacons during simulated scroll
+    #         # Use smaller thresholds if page height is truncated
+    #         if max_height < 3000:
+    #             thresholds = [25, 50, 75, 90, 100]  # Keep standard thresholds but expect fewer detections
+    #             print(f"DEBUG: Using standard thresholds for truncated page (height: {max_height}px)")
+    #         else:
+    #             thresholds = [25, 50, 75, 90, 100]
+    #             print(f"DEBUG: Using standard thresholds for full page (height: {max_height}px)")
+            
+    #         threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
+
+    #         # Enhanced scroll detection using comprehensive platform-specific methods
+    #         for ev in analytics_events:
+    #             url = ev.get('url', '') or ''
+    #             post_data = ev.get('post_data') or {}
+    #             payload = post_data if isinstance(post_data, dict) else {}
+    #             if not payload:
+    #                 payload = self._extract_params(url)
+                
+    #             # Adobe Analytics scroll detection
+    #             if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
+    #                 if self._is_adobe_scroll_event(payload):
+    #                     results['scroll_events_detected'] = True
+    #                     results['adobe_scroll_events'].append({
+    #                         'url': url,
+    #                         'payload': payload,
+    #                         'detection_method': self._get_adobe_scroll_detection_method(payload)
+    #                     })
+    #                     percent = self._extract_scroll_percent(payload)
+    #                     if percent in thresholds:
+    #                         threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
+                
+    #             # GTM/GA4 scroll detection
+    #             elif any(pattern in url for pattern in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
+    #                                                    'google-analytics.com/j/collect', 'analytics.google.com']):
+    #                 if await self._is_gtm_scroll_event(payload):
+    #                     results['scroll_events_detected'] = True
+    #                     results['gtm_scroll_events'].append({
+    #                         'url': url,
+    #                         'payload': payload,
+    #                         'detection_method': self._get_gtm_scroll_detection_method(payload)
+    #                     })
+    #                     percent = self._extract_scroll_percent(payload)
+    #                     if percent in thresholds:
+    #                         threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'GTM/GA4'})
+                
+    #             # WebSDK scroll detection
+    #             elif any(pattern in url for pattern in ['interact', 'collect', 'edge']) and \
+    #                  any(pattern in url for pattern in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
+    #                 if self._is_websdk_scroll_event(payload):
+    #                     results['scroll_events_detected'] = True
+    #                     results['websdk_scroll_events'].append({
+    #                         'url': url,
+    #                         'payload': payload,
+    #                         'detection_method': 'WebSDK scroll interaction'
+    #                     })
+    #                     percent = self._extract_scroll_percent(payload)
+    #                     if percent in thresholds:
+    #                         threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'WebSDK'})
+
+    #         # Enhanced beacon capture using route interception (EXACT copy from standalone engine)
+    #         live_beacons: List[Dict[str, Any]] = []
+            
+    #         async def capture_network(route, request):
+    #             """Enhanced network capture - matches standalone analyzer"""
+    #             url = request.url
+    #             current_time = asyncio.get_event_loop().time()
+                
+    #             print(f"DEBUG: Route intercepted - {request.method} {url[:100]}...")
+                
+    #             # Adobe Analytics
+    #             if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net', '2o7.net']):
+    #                 params = self._extract_params(url)
+    #                 # CRITICAL: Also extract POST data for Adobe
+    #                 try:
+    #                     post_data = await request.post_data()
+    #                     if post_data:
+    #                         parsed_post = parse_qs(post_data)
+    #                         params.update({k: (v[0] if isinstance(v, list) and v else v) for k, v in parsed_post.items()})
+    #                 except:
+    #                     pass
+                    
+    #                 call_data = {
+    #                     'url': url,
+    #                     'payload': params,
+    #                     'platform': 'Adobe Analytics',
+    #                     'timestamp': current_time
+    #                 }
+    #                 live_beacons.append(call_data)
+    #                 print(f"DEBUG: Adobe Analytics captured: {url[:80]}")
+    #                 print(f"DEBUG: Adobe params: {params}")
+                
+    #             # GTM/GA4 - Enhanced patterns
+    #             elif any(x in url for x in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
+    #                              'google-analytics.com/j/collect', 'analytics.google.com', 'googletagmanager.com']):
+    #                 params = self._extract_params(url)
+    #                 call_data = {
+    #                     'url': url,
+    #                     'payload': params,
+    #                     'platform': 'GTM/GA4',
+    #                     'timestamp': current_time
+    #                 }
+    #                 live_beacons.append(call_data)
+    #                 print(f"DEBUG: GTM/GA4 captured: {url[:80]}")
+    #                 print(f"DEBUG: GTM params: {params}")
+                    
+    #                 # CRITICAL: Check for scroll immediately
+    #                 if params.get('en') == 'scroll' or params.get('t') == 'scroll':
+    #                     print(f"DEBUG: *** SCROLL EVENT DETECTED *** {params}")
+                
+    #             # WebSDK
+    #             elif any(x in url for x in ['interact', 'collect', 'edge']) and \
+    #                  any(x in url for x in ['adobe.com', 'adobedc.net', 'adobedtm.com']):
+    #                 try:
+    #                     post_data = await request.post_data()
+    #                     payload = json.loads(post_data) if post_data else {}
+    #                 except:
+    #                     payload = {}
+                    
+    #                 call_data = {
+    #                     'url': url,
+    #                     'payload': payload,
+    #                     'platform': 'WebSDK',
+    #                     'timestamp': current_time
+    #                 }
+    #                 live_beacons.append(call_data)
+    #                 print(f"DEBUG: WebSDK captured: {url[:80]}")
+                
+    #             await route.continue_()
+            
+    #         # Set up route interception EXACTLY like standalone engine
+    #         await page.route('**/*', capture_network)
+    #         print(f"DEBUG: Route interception set up (standalone engine method), starting scroll simulation...")
+    #         try:
+    #             # Enhanced scroll simulation: Scroll progressively through all thresholds
+    #             print(f"DEBUG: Starting scroll simulation for {len(thresholds)} thresholds: {thresholds}")
+    #             for th in thresholds:
+    #                 start_idx = len(live_beacons)
+    #                 print(f"DEBUG: Scrolling to {th}% threshold")
+                    
+    #                 scroll_position = f"Math.floor(document.body.scrollHeight * {th}/100)"
+    #                 actual_scroll_position = await page.evaluate(f"Math.floor(document.body.scrollHeight * {th}/100)")
+                    
+    #                 # Method 1: Smooth scroll
+    #                 await page.evaluate(f"""
+    #                     window.scrollTo({{
+    #                         top: {actual_scroll_position},
+    #                         behavior: 'smooth'
+    #                     }});
+    #                 """)
+    #                 await page.wait_for_timeout(2000)
+                    
+    #                 # Method 2: Instant scroll
+    #                 await page.evaluate(f"window.scrollTo(0, {actual_scroll_position})")
+    #                 await page.wait_for_timeout(1000)
+                    
+    #                 # Method 3: Trigger events
+    #                 await page.evaluate(f"""
+    #                     window.dispatchEvent(new Event('scroll'));
+    #                     document.dispatchEvent(new Event('scroll'));
+    #                     window.dispatchEvent(new Event('resize'));
+    #                     window.dispatchEvent(new Event('scrollend'));
+    #                     window.dispatchEvent(new CustomEvent('scrollDepth', {{ 
+    #                         detail: {{ percent: {th}, position: {actual_scroll_position} }} 
+    #                     }}));
+    #                 """)
+                    
+    #                 # Method 4: Mouse wheel
+    #                 await page.mouse.wheel(0, actual_scroll_position)
+    #                 await page.wait_for_timeout(500)
+                    
+    #                 # CRITICAL: Wait longer for GA4 events (from standalone - increased from 3s to 5s)
+    #                 await page.wait_for_timeout(5000)
+                    
+    #                 # Additional wait for network idle
+    #                 try:
+    #                     await page.wait_for_load_state('networkidle', timeout=3000)
+    #                 except Exception:
+    #                     pass
+                
+    #             # Analyze new beacons captured for this threshold
+    #             new_beacons = live_beacons[start_idx:]
+    #             print(f"DEBUG: Captured {len(new_beacons)} new beacons for {th}% threshold")
+                
+    #             # Enhanced scroll detection: Check for ANY scroll event, not just current threshold
+    #             per_threshold: List[Dict[str, Any]] = []
+    #             for b in new_beacons:
+    #                 # Handle the correct data structure from route interception
+    #                 payload = b.get('payload', {})
+    #                 url = b.get('url', '')
+    #                 platform = b.get('platform', 'Unknown')
+                    
+    #                 print(f"DEBUG: Analyzing beacon - {platform} - URL: {url[:80]}...")
+                    
+    #                 if not payload:
+    #                     print(f"DEBUG: No payload found, skipping")
+    #                     continue
+                    
+    #                 # Check if this is any scroll-related beacon
+    #                 if self._is_scroll_beacon(payload):
+    #                     print(f"DEBUG: Scroll beacon detected!")
+    #                     percent = self._extract_scroll_percent(payload)
+    #                     print(f"DEBUG: Extracted scroll percent: {percent}")
+    #                     if percent is not None:
+    #                         # Check if this percent matches our current threshold
+    #                         if percent == th:
+    #                             print(f"DEBUG: Exact threshold match ({percent}% == {th}%)")
+    #                             per_threshold.append(b)
+    #                             # Also check if this is a cumulative scroll event (GA4 sends all thresholds at once)
+    #                         elif percent <= th and percent in [25, 50, 75, 90, 100]:
+    #                             print(f"DEBUG: Cumulative scroll event ({percent}% <= {th}%)")
+    #                             per_threshold.append(b)
+    #                             # For GA4-style implementations, if we find any scroll depth event, 
+    #                             # it indicates scroll depth tracking is working
+    #                         elif percent in [25, 50, 75, 90, 100]:
+    #                             print(f"DEBUG: Valid scroll threshold ({percent}%)")
+    #                             per_threshold.append(b)
+                        
+    #                     # Additional check: Look for GA4 scroll events even if _is_scroll_beacon fails
+    #                     elif platform == 'GTM/GA4' and any(pattern in url for pattern in ['google-analytics.com', 'analytics.google.com']):
+    #                         print(f"DEBUG: GA4 request detected, checking for scroll events")
+    #                         # Check if this is a GA4 scroll event
+    #                         if await self._is_gtm_scroll_event(payload):
+    #                             print(f"DEBUG: GA4 scroll event confirmed!")
+    #                             percent = self._extract_scroll_percent(payload)
+    #                             print(f"DEBUG: GA4 scroll percent: {percent}")
+    #                             if percent is not None and percent in [25, 50, 75, 90, 100]:
+    #                                 per_threshold.append(b)
+                    
+    #                 print(f"DEBUG: Found {len(per_threshold)} scroll events for {th}% threshold")
+                
+    #             # Additional check: If we captured ANY analytics requests during scroll, 
+    #             # it might indicate scroll tracking even if not explicitly detected
+    #             if len(new_beacons) > 0 and len(per_threshold) == 0:
+    #                 print(f"DEBUG: No explicit scroll events found, but {len(new_beacons)} analytics requests captured during scroll")
+    #                 # Check if any of these requests might be scroll-related
+    #                 for beacon in new_beacons:
+    #                     payload = beacon.get('payload', {})
+    #                     url = beacon.get('url', '')
+    #                     platform = beacon.get('platform', 'Unknown')
+                        
+    #                     # If it's an Adobe Analytics request, it might be scroll tracking
+    #                     if platform == 'Adobe Analytics' and '/b/ss/' in url:
+    #                         print(f"DEBUG: Adobe Analytics request during scroll - might be scroll tracking: {url[:100]}...")
+    #                         # Add as potential scroll event
+    #                         per_threshold.append(beacon)
+    #                         results['scroll_events_detected'] = True
+    #                         break
+                
+    #             if per_threshold:
+    #                 results['scroll_events_detected'] = True
+    #                 threshold_hits[th].extend(per_threshold)
+    #                 print(f"DEBUG: Scroll events detected! Total threshold hits: {len(threshold_hits[th])}")
+                    
+    #                 # Add scroll events to platform-specific arrays for final result calculation
+    #                 for beacon in per_threshold:
+    #                         payload = beacon.get('payload', {})
+    #                         url = beacon.get('url', '')
+    #                         platform = beacon.get('platform', 'Unknown')
+                            
+    #                         # Determine platform and add to appropriate array
+    #                         if platform == 'Adobe Analytics' or self._is_adobe_scroll_event(payload):
+    #                             results['adobe_scroll_events'].append({
+    #                                 'url': url,
+    #                                 'payload': payload,
+    #                                 'threshold': th,
+    #                                 'detection_method': 'Live scroll simulation'
+    #                             })
+    #                         elif platform == 'GTM/GA4' or await self._is_gtm_scroll_event(payload):
+    #                             results['gtm_scroll_events'].append({
+    #                                 'url': url,
+    #                                 'payload': payload,
+    #                                 'threshold': th,
+    #                                 'detection_method': 'Live scroll simulation'
+    #                             })
+    #                         elif platform == 'WebSDK' or self._is_websdk_scroll_event(payload):
+    #                             results['websdk_scroll_events'].append({
+    #                                 'url': url,
+    #                                 'payload': payload,
+    #                                 'threshold': th,
+    #                                 'detection_method': 'Live scroll simulation'
+    #                             })
+    #         finally:
+    #             try:
+    #                 await page.unroute('**/*', capture_network)
+    #             except Exception:
+    #                 pass
+
+    #         # Collate thresholds
+    #         for t in thresholds:
+    #             beacons = threshold_hits.get(t, [])
+    #             if beacons:
+    #                 results['thresholds_detected'].append(t)
+    #                 if len(beacons) > 1:
+    #                     results['duplicate_listeners'] = True
+    #                 # set platform from first match if unknown
+    #                 if results['platform'] == 'Unknown':
+    #                     results['platform'] = beacons[0]['platform']
+    #             else:
+    #                 results['thresholds_missing'].append(t)
+
+    #         # Total beacons count
+    #         results['total_scroll_beacons'] = sum(len(v) for v in threshold_hits.values())
+
+    #         # Step 3: If no scroll events detected during simulation, check existing analytics events
+    #         if not results['scroll_events_detected']:
+    #             print(f"DEBUG: No scroll events detected during simulation, checking existing analytics events...")
+                
+    #             # Check if there are any scroll events in the existing analytics_events
+    #             for ev in analytics_events:
+    #                 url = ev.get('url', '') or ''
+    #                 post_data = ev.get('post_data') or {}
+    #                 payload = post_data if isinstance(post_data, dict) else {}
+    #                 if not payload:
+    #                     payload = self._extract_params(url)
+                    
+    #                 # Check if this is a scroll event
+    #                 if self._is_scroll_beacon(payload):
+    #                     print(f"DEBUG: Found scroll event in existing analytics events!")
+    #                     results['scroll_events_detected'] = True
+    #                     percent = self._extract_scroll_percent(payload)
+    #                     if percent and percent in thresholds:
+    #                         threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
+                        
+    #                     # Add to platform-specific arrays
+    #                     if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
+    #                         results['adobe_scroll_events'].append({
+    #                             'url': url,
+    #                             'payload': payload,
+    #                             'detection_method': self._get_adobe_scroll_detection_method(payload)
+    #                         })
+    #                     break
+
+    #         # Step 4: Detect scroll plugin cues in page source
+    #         try:
+    #             page_content = await self._safe_get_page_content(page, audit_logger)
+    #         except Exception:
+    #             page_content = ''
+    #         for indicator in ['getpercentpageviewed', 'scrolldepth', 'scroll-depth', 's.getPercentPageViewed', 'scrollTracking']:
+    #             if indicator.lower() in page_content.lower():
+    #                 results['scroll_plugin_detected'] = True
+    #                 results['evidence'].append(f"Scroll plugin indicator found: {indicator}")
+    #                 break
+
+    #         # Step 4: eVar/prop mapping from any detected beacon
+    #         for t, beacons in threshold_hits.items():
+    #             if not beacons:
+    #                 continue
+    #             payload = beacons[0]['payload']
+    #             for k, v in list(payload.items())[:50]:
+    #                 kl = str(k).lower()
+    #                 if ('evar' in kl) or ('prop' in kl) or str(k).startswith(('c', 'v')):
+    #                     if str(t) in str(v) or 'scroll' in str(v).lower():
+    #                         results['evar_prop_mapping'][k] = v
+
+    #         if results['evar_prop_mapping']:
+    #             results['evidence'].append(f"eVar/prop mapping detected: {results['evar_prop_mapping']}")
+
+    #         # Step 5: Enhanced results analysis with platform-specific detection
+    #         total_scroll_events = len(results['adobe_scroll_events']) + len(results['gtm_scroll_events']) + len(results['websdk_scroll_events'])
+    #         detected_count = len(results['thresholds_detected'])
+    #         total_count = len(thresholds)
+            
+    #         # Collect detection methods for evidence
+    #         detection_methods = []
+    #         if results['adobe_scroll_events']:
+    #             for event in results['adobe_scroll_events']:
+    #                 method = event.get('detection_method', 'Unknown')
+    #                 if method not in detection_methods:
+    #                     detection_methods.append(f"Adobe Analytics: {method}")
+            
+    #         if results['gtm_scroll_events']:
+    #             for event in results['gtm_scroll_events']:
+    #                 method = event.get('detection_method', 'Unknown')
+    #                 if method not in detection_methods:
+    #                     detection_methods.append(f"GTM/GA4: {method}")
+            
+    #         if results['websdk_scroll_events']:
+    #             for event in results['websdk_scroll_events']:
+    #                 method = event.get('detection_method', 'Unknown')
+    #                 if method not in detection_methods:
+    #                     detection_methods.append(f"WebSDK: {method}")
+            
+    #         results['scroll_detection_methods'] = detection_methods
+    #         results['total_scroll_beacons'] = total_scroll_events
+            
+    #         # Enhanced evidence collection
+    #         if results['adobe_scroll_events']:
+    #             results['evidence'].append(f"Adobe Analytics scroll events: {len(results['adobe_scroll_events'])}")
+    #             results['platform'] = 'Adobe Analytics'
+    #         if results['gtm_scroll_events']:
+    #             results['evidence'].append(f"GTM/GA4 scroll events: {len(results['gtm_scroll_events'])}")
+    #             if results['platform'] == 'Unknown':
+    #                 results['platform'] = 'GTM/GA4'
+    #         if results['websdk_scroll_events']:
+    #             results['evidence'].append(f"WebSDK scroll events: {len(results['websdk_scroll_events'])}")
+    #             if results['platform'] == 'Unknown':
+    #                 results['platform'] = 'WebSDK'
+            
+    #         # Determine status with comprehensive platform detection
+    #         if total_scroll_events > 0:
+    #             if detected_count == total_count:
+    #                 results['status'] = 'PASS'
+    #                 results['details'] = f'Scroll depth tracking detected at all thresholds ({detected_count}/{total_count}) via {results["platform"]}'
+    #                 results['recommendation'] = f'Scroll depth tracking is properly implemented using {results["platform"]}'
+    #             elif detected_count >= 2:
+    #                 results['status'] = 'WARN'
+    #                 results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count}) via {results['platform']}"
+    #                 results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
+    #             elif detected_count >= 1:
+    #                 # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
+    #                 if max_height < 3000:
+    #                     results['status'] = 'PASS'
+    #                     results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']} - truncated page"
+    #                     results['recommendation'] = f"Scroll tracking is working via {results['platform']} (page may be truncated in audit environment)"
+    #                 else:
+    #                     results['status'] = 'WARN'
+    #                     results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']}"
+    #                     results['recommendation'] = f"Scroll tracking is working via {results['platform']} but may need additional thresholds: {results['thresholds_missing']}"
+    #             else:
+    #                 results['status'] = 'WARN'
+    #                 results['details'] = f"Scroll events detected via {results['platform']} but no threshold-specific calls found"
+    #                 results['recommendation'] = f"Scroll tracking is implemented via {results['platform']} but may need threshold-specific configuration"
+    #         else:
+    #             results['status'] = 'FAIL'
+    #             results['details'] = 'No scroll depth tracking detected across any platform'
+    #             results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, 90%, and 100% thresholds using Adobe Analytics, GTM/GA4, or WebSDK'
+
+    #         if results['duplicate_listeners']:
+    #             if results['status'] == 'PASS':
+    #                 results['status'] = 'WARN'
+    #             results['evidence'].append('Multiple beacons for same threshold detected (possible duplicate listeners)')
+    #             results['recommendation'] += ' WARNING: Duplicate listeners may inflate metrics.'
+
+    #         if not results['scroll_plugin_detected']:
+    #             results['evidence'].append('No explicit scroll plugin detected in page source')
+
+    #     except Exception as e:
+    #         results['status'] = 'UNKNOWN'
+    #         results['details'] = f'Error during analysis: {str(e)}'
+    #         results['recommendation'] = 'Manual review required'
+
+    #     return results
+    
     async def _check_scroll_depth_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
         """Enhanced scroll depth tracking validation with comprehensive platform-specific detection."""
 
@@ -3775,46 +4385,11 @@ class AdvancedAnalyticsAuditEngine:
         }
 
         try:
-            # Step 1: Check if we need to run scroll depth detection without proxy
-            current_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-            print(f"DEBUG: Current page height before scroll depth detection: {current_height}px")
+            # Step 1: Determine scrollability
+            await page.wait_for_load_state('networkidle', timeout=10000)
+            await page.wait_for_timeout(2000)
             
-            # If page height is suspiciously short, run scroll depth detection without proxy
-            if current_height < 3000:
-                print(f"DEBUG: Page height ({current_height}px) seems incomplete, running scroll depth detection without proxy...")
-                try:
-                    # Get the current URL
-                    current_url = page.url
-                    
-                    # Create a new browser context without proxy for scroll depth detection
-                    browser = page.context.browser
-                    no_proxy_context = await browser.new_context()
-                    no_proxy_page = await no_proxy_context.new_page()
-                    
-                    # Navigate to the same URL without proxy
-                    await no_proxy_page.goto(current_url, wait_until="domcontentloaded")
-                    await no_proxy_page.wait_for_load_state('networkidle', timeout=30000)
-                    await no_proxy_page.wait_for_timeout(3000)
-                    
-                    # Force scroll to trigger lazy loading
-                    await no_proxy_page.evaluate("window.scrollTo(0, 100)")
-                    await no_proxy_page.wait_for_timeout(1000)
-                    await no_proxy_page.evaluate("window.scrollTo(0, 0)")
-                    await no_proxy_page.wait_for_timeout(1000)
-                    
-                    # Use the no-proxy page for scroll depth detection
-                    page = no_proxy_page
-                    refreshed_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-                    print(f"DEBUG: Page height without proxy: {refreshed_height}px")
-                    
-                except Exception as no_proxy_error:
-                    print(f"DEBUG: No-proxy scroll depth detection failed: {no_proxy_error}")
-            
-            # Step 2: Determine scrollability - ensure page is fully loaded
-            await page.wait_for_load_state('networkidle')
-            await page.wait_for_timeout(2000)  # Additional wait for dynamic content
-            
-            # Force a scroll to trigger any lazy loading
+            # Force scroll to trigger lazy loading
             await page.evaluate("window.scrollTo(0, 100)")
             await page.wait_for_timeout(1000)
             await page.evaluate("window.scrollTo(0, 0)")
@@ -3822,13 +4397,10 @@ class AdvancedAnalyticsAuditEngine:
             
             page_height = await page.evaluate("document.body.scrollHeight")
             viewport_height = await page.evaluate("window.innerHeight")
-            
-            # Also check document height as fallback
             doc_height = await page.evaluate("document.documentElement.scrollHeight")
             max_height = max(page_height, doc_height)
             
-            # Debug logging for scroll depth detection
-            print(f"DEBUG: Scroll depth detection - page_height: {page_height}, doc_height: {doc_height}, max_height: {max_height}, viewport_height: {viewport_height}")
+            print(f"DEBUG: page_height={page_height}, doc_height={doc_height}, viewport={viewport_height}")
             
             if isinstance(max_height, (int, float)) and isinstance(viewport_height, (int, float)):
                 if max_height <= viewport_height:
@@ -3841,18 +4413,11 @@ class AdvancedAnalyticsAuditEngine:
                 
                 results['evidence'].append(f"Page is scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
 
-            # Step 2: Analyze existing analytics events AND actively capture new beacons during simulated scroll
-            # Use smaller thresholds if page height is truncated
-            if max_height < 3000:
-                thresholds = [25, 50, 75, 90, 100]  # Keep standard thresholds but expect fewer detections
-                print(f"DEBUG: Using standard thresholds for truncated page (height: {max_height}px)")
-            else:
-                thresholds = [25, 50, 75, 90, 100]
-                print(f"DEBUG: Using standard thresholds for full page (height: {max_height}px)")
-            
+            # Step 2: Set up thresholds
+            thresholds = [25, 50, 75, 90, 100]
             threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
 
-            # Enhanced scroll detection using comprehensive platform-specific methods
+            # Step 3: Analyze existing analytics events
             for ev in analytics_events:
                 url = ev.get('url', '') or ''
                 post_data = ev.get('post_data') or {}
@@ -3860,7 +4425,7 @@ class AdvancedAnalyticsAuditEngine:
                 if not payload:
                     payload = self._extract_params(url)
                 
-                # Adobe Analytics scroll detection
+                # Adobe Analytics
                 if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
                     if self._is_adobe_scroll_event(payload):
                         results['scroll_events_detected'] = True
@@ -3873,10 +4438,10 @@ class AdvancedAnalyticsAuditEngine:
                         if percent in thresholds:
                             threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
                 
-                # GTM/GA4 scroll detection
+                # GTM/GA4
                 elif any(pattern in url for pattern in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
                                                        'google-analytics.com/j/collect', 'analytics.google.com']):
-                    if self._is_gtm_scroll_event(payload):
+                    if await self._is_gtm_scroll_event(payload):
                         results['scroll_events_detected'] = True
                         results['gtm_scroll_events'].append({
                             'url': url,
@@ -3887,7 +4452,7 @@ class AdvancedAnalyticsAuditEngine:
                         if percent in thresholds:
                             threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'GTM/GA4'})
                 
-                # WebSDK scroll detection
+                # WebSDK
                 elif any(pattern in url for pattern in ['interact', 'collect', 'edge']) and \
                      any(pattern in url for pattern in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
                     if self._is_websdk_scroll_event(payload):
@@ -3901,19 +4466,28 @@ class AdvancedAnalyticsAuditEngine:
                         if percent in thresholds:
                             threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'WebSDK'})
 
-            # Enhanced beacon capture using route interception (EXACT copy from standalone engine)
+            # Step 4: Enhanced beacon capture with route interception
             live_beacons: List[Dict[str, Any]] = []
             
             async def capture_network(route, request):
-                """Enhanced network capture with better debugging"""
+                """Enhanced network capture - matches standalone analyzer"""
                 url = request.url
                 current_time = asyncio.get_event_loop().time()
                 
                 print(f"DEBUG: Route intercepted - {request.method} {url[:100]}...")
                 
-                # Adobe Analytics detection - Enhanced patterns
+                # Adobe Analytics
                 if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net', '2o7.net']):
                     params = self._extract_params(url)
+                    # CRITICAL: Extract POST data
+                    try:
+                        post_data_raw = request.post_data
+                        if post_data_raw:
+                            parsed_post = parse_qs(post_data_raw)
+                            params.update({k: (v[0] if isinstance(v, list) and v else v) for k, v in parsed_post.items()})
+                    except:
+                        pass
+                    
                     call_data = {
                         'url': url,
                         'payload': params,
@@ -3921,12 +4495,11 @@ class AdvancedAnalyticsAuditEngine:
                         'timestamp': current_time
                     }
                     live_beacons.append(call_data)
-                    print(f"DEBUG: Adobe Analytics request captured: {url[:80]}...")
-                    print(f"DEBUG: Adobe Analytics params: {params}")
-                    
-                # GTM detection - Enhanced to catch GA4 and Universal Analytics
+                    print(f"DEBUG: Adobe Analytics captured")
+                
+                # GTM/GA4
                 elif any(x in url for x in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
-                                         'google-analytics.com/j/collect', 'analytics.google.com', 'googletagmanager.com']):
+                                             'google-analytics.com/j/collect', 'analytics.google.com', 'googletagmanager.com']):
                     params = self._extract_params(url)
                     call_data = {
                         'url': url,
@@ -3935,19 +4508,18 @@ class AdvancedAnalyticsAuditEngine:
                         'timestamp': current_time
                     }
                     live_beacons.append(call_data)
-                    print(f"DEBUG: GTM/GA4 request captured: {url[:80]}...")
-                    print(f"DEBUG: GTM/GA4 params: {params}")
+                    print(f"DEBUG: GTM/GA4 captured")
                     
-                    # Check for scroll events immediately
-                    if 'en' in params and params['en'] == 'scroll':
+                    # Check for scroll immediately
+                    if params.get('en') == 'scroll' or params.get('t') == 'scroll':
                         print(f"DEBUG: *** SCROLL EVENT DETECTED *** {params}")
                 
-                # WebSDK detection
+                # WebSDK
                 elif any(x in url for x in ['interact', 'collect', 'edge']) and \
-                     any(x in url for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
+                     any(x in url for x in ['adobe.com', 'adobedc.net', 'adobedtm.com']):
                     try:
-                        post_data = await request.post_data()
-                        payload = json.loads(post_data) if post_data else {}
+                        post_data_raw = request.post_data
+                        payload = json.loads(post_data_raw) if post_data_raw else {}
                     except:
                         payload = {}
                     
@@ -3958,166 +4530,94 @@ class AdvancedAnalyticsAuditEngine:
                         'timestamp': current_time
                     }
                     live_beacons.append(call_data)
-                    print(f"DEBUG: WebSDK request captured: {url[:80]}...")
-                
-                # Log all requests for debugging
-                else:
-                    print(f"DEBUG: Other request captured: {url[:80]}...")
+                    print(f"DEBUG: WebSDK captured")
                 
                 await route.continue_()
             
-            # Set up route interception EXACTLY like standalone engine
+            # Set up route interception
             await page.route('**/*', capture_network)
-            print(f"DEBUG: Route interception set up (standalone engine method), starting scroll simulation...")
+            print(f"DEBUG: Route interception set up, starting scroll simulation...")
+            
             try:
-                # Enhanced scroll simulation: Scroll progressively through all thresholds
-                print(f"DEBUG: Starting scroll simulation for {len(thresholds)} thresholds: {thresholds}")
+                # CRITICAL FIX: Proper loop through all thresholds
                 for th in thresholds:
                     start_idx = len(live_beacons)
-                    print(f"DEBUG: Starting scroll to {th}% threshold (beacon count before: {start_idx})")
+                    print(f"DEBUG: Scrolling to {th}% threshold")
                     
-                    # Enhanced scroll simulation with user-like behavior
-                    scroll_position = f"Math.floor(document.body.scrollHeight * {th}/100)"
-                    print(f"DEBUG: Scrolling to position: {scroll_position}px")
-                    
-                    # Calculate actual scroll position for mouse wheel
+                    # Calculate scroll position
                     actual_scroll_position = await page.evaluate(f"Math.floor(document.body.scrollHeight * {th}/100)")
                     
                     # Method 1: Smooth scroll
                     await page.evaluate(f"""
-                        // Smooth scroll to position
                         window.scrollTo({{
                             top: {actual_scroll_position},
                             behavior: 'smooth'
                         }});
                     """)
-                    
-                    # Wait for smooth scroll to complete
                     await page.wait_for_timeout(2000)
                     
-                    # Method 2: Instant scroll (some implementations prefer this)
+                    # Method 2: Instant scroll
                     await page.evaluate(f"window.scrollTo(0, {actual_scroll_position})")
                     await page.wait_for_timeout(1000)
                     
-                    # Method 3: Trigger scroll events manually
+                    # Method 3: Trigger events
                     await page.evaluate(f"""
-                        // Trigger scroll event manually
                         window.dispatchEvent(new Event('scroll'));
-                        
-                        // Also trigger on document
                         document.dispatchEvent(new Event('scroll'));
-                        
-                        // Trigger resize event (some implementations listen to this)
                         window.dispatchEvent(new Event('resize'));
-                        
-                        // Trigger scrollend event (modern browsers)
                         window.dispatchEvent(new Event('scrollend'));
-                        
-                        // Trigger custom scroll events that analytics might listen to
                         window.dispatchEvent(new CustomEvent('scrollDepth', {{ 
-                            detail: {{ 
-                                percent: {th}, 
-                                position: {actual_scroll_position} 
-                            }} 
+                            detail: {{ percent: {th}, position: {actual_scroll_position} }} 
                         }}));
                     """)
                     
-                    # Method 4: Simulate mouse wheel events
+                    # Method 4: Mouse wheel
                     await page.mouse.wheel(0, actual_scroll_position)
                     await page.wait_for_timeout(500)
                     
-                    print(f"DEBUG: Programmatic scroll completed")
+                    # CRITICAL: Wait 5 seconds for GA4/analytics processing
+                    await page.wait_for_timeout(5000)
                     
-                    # Wait longer for analytics processing with better timeout handling
-                    await page.wait_for_timeout(5000)  # 5 seconds to ensure GA4 events are captured
+                    # Wait for network idle
+                    try:
+                        await page.wait_for_load_state('networkidle', timeout=3000)
+                    except Exception:
+                        pass
                     
-                    # Additional wait for network idle to catch delayed requests
-                try:
-                    await page.wait_for_load_state('networkidle', timeout=2000)
-                except Exception:
-                    pass
-                
-                # Analyze new beacons captured for this threshold
-                new_beacons = live_beacons[start_idx:]
-                print(f"DEBUG: Captured {len(new_beacons)} new beacons for {th}% threshold")
-                
-                # Enhanced scroll detection: Check for ANY scroll event, not just current threshold
-                per_threshold: List[Dict[str, Any]] = []
-                for b in new_beacons:
-                    # Handle the correct data structure from route interception
-                    payload = b.get('payload', {})
-                    url = b.get('url', '')
-                    platform = b.get('platform', 'Unknown')
+                    # Analyze new beacons
+                    new_beacons = live_beacons[start_idx:]
+                    print(f"DEBUG: Captured {len(new_beacons)} beacons for {th}%")
                     
-                    print(f"DEBUG: Analyzing beacon - {platform} - URL: {url[:80]}...")
-                    
-                    if not payload:
-                        print(f"DEBUG: No payload found, skipping")
-                        continue
-                    
-                    # Check if this is any scroll-related beacon
-                    if self._is_scroll_beacon(payload):
-                        print(f"DEBUG: Scroll beacon detected!")
-                        percent = self._extract_scroll_percent(payload)
-                        print(f"DEBUG: Extracted scroll percent: {percent}")
-                        if percent is not None:
-                            # Check if this percent matches our current threshold
-                            if percent == th:
-                                print(f"DEBUG: Exact threshold match ({percent}% == {th}%)")
-                                per_threshold.append(b)
-                                # Also check if this is a cumulative scroll event (GA4 sends all thresholds at once)
-                            elif percent <= th and percent in [25, 50, 75, 90, 100]:
-                                print(f"DEBUG: Cumulative scroll event ({percent}% <= {th}%)")
-                                per_threshold.append(b)
-                                # For GA4-style implementations, if we find any scroll depth event, 
-                                # it indicates scroll depth tracking is working
-                            elif percent in [25, 50, 75, 90, 100]:
-                                print(f"DEBUG: Valid scroll threshold ({percent}%)")
-                                per_threshold.append(b)
+                    per_threshold: List[Dict[str, Any]] = []
+                    for b in new_beacons:
+                        payload = b.get('payload', {})
+                        url = b.get('url', '')
+                        platform = b.get('platform', 'Unknown')
                         
-                        # Additional check: Look for GA4 scroll events even if _is_scroll_beacon fails
-                        elif platform == 'GTM/GA4' and any(pattern in url for pattern in ['google-analytics.com', 'analytics.google.com']):
-                            print(f"DEBUG: GA4 request detected, checking for scroll events")
-                            # Check if this is a GA4 scroll event
-                            if self._is_gtm_scroll_event(payload):
-                                print(f"DEBUG: GA4 scroll event confirmed!")
-                                percent = self._extract_scroll_percent(payload)
-                                print(f"DEBUG: GA4 scroll percent: {percent}")
-                                if percent is not None and percent in [25, 50, 75, 90, 100]:
-                                    per_threshold.append(b)
-                    
-                    print(f"DEBUG: Found {len(per_threshold)} scroll events for {th}% threshold")
-                
-                # Additional check: If we captured ANY analytics requests during scroll, 
-                # it might indicate scroll tracking even if not explicitly detected
-                if len(new_beacons) > 0 and len(per_threshold) == 0:
-                    print(f"DEBUG: No explicit scroll events found, but {len(new_beacons)} analytics requests captured during scroll")
-                    # Check if any of these requests might be scroll-related
-                    for beacon in new_beacons:
-                        payload = beacon.get('payload', {})
-                        url = beacon.get('url', '')
-                        platform = beacon.get('platform', 'Unknown')
+                        if not payload:
+                            continue
                         
-                        # If it's an Adobe Analytics request, it might be scroll tracking
-                        if platform == 'Adobe Analytics' and '/b/ss/' in url:
-                            print(f"DEBUG: Adobe Analytics request during scroll - might be scroll tracking: {url[:100]}...")
-                            # Add as potential scroll event
-                            per_threshold.append(beacon)
-                            results['scroll_events_detected'] = True
-                            break
-                
-                if per_threshold:
-                    results['scroll_events_detected'] = True
-                    threshold_hits[th].extend(per_threshold)
-                    print(f"DEBUG: Scroll events detected! Total threshold hits: {len(threshold_hits[th])}")
+                        # Check if this is a scroll beacon
+                        if self._is_scroll_beacon(payload):
+                            print(f"DEBUG: Scroll beacon detected!")
+                            percent = self._extract_scroll_percent(payload)
+                            print(f"DEBUG: Extracted percent: {percent}")
+                            
+                            if percent is not None and percent in thresholds:
+                                per_threshold.append(b)
+                                print(f"DEBUG: Valid threshold: {percent}%")
                     
-                    # Add scroll events to platform-specific arrays for final result calculation
-                    for beacon in per_threshold:
+                    if per_threshold:
+                        results['scroll_events_detected'] = True
+                        threshold_hits[th].extend(per_threshold)
+                        print(f"DEBUG: Added {len(per_threshold)} events for {th}%")
+                        
+                        # Add to platform-specific arrays
+                        for beacon in per_threshold:
                             payload = beacon.get('payload', {})
                             url = beacon.get('url', '')
                             platform = beacon.get('platform', 'Unknown')
                             
-                            # Determine platform and add to appropriate array
                             if platform == 'Adobe Analytics' or self._is_adobe_scroll_event(payload):
                                 results['adobe_scroll_events'].append({
                                     'url': url,
@@ -4125,7 +4625,7 @@ class AdvancedAnalyticsAuditEngine:
                                     'threshold': th,
                                     'detection_method': 'Live scroll simulation'
                                 })
-                            elif platform == 'GTM/GA4' or self._is_gtm_scroll_event(payload):
+                            elif platform == 'GTM/GA4' or await self._is_gtm_scroll_event(payload):
                                 results['gtm_scroll_events'].append({
                                     'url': url,
                                     'payload': payload,
@@ -4139,124 +4639,81 @@ class AdvancedAnalyticsAuditEngine:
                                     'threshold': th,
                                     'detection_method': 'Live scroll simulation'
                                 })
+            
             finally:
                 try:
                     await page.unroute('**/*', capture_network)
                 except Exception:
                     pass
 
-            # Collate thresholds
+            # Step 5: Collate thresholds
             for t in thresholds:
                 beacons = threshold_hits.get(t, [])
                 if beacons:
                     results['thresholds_detected'].append(t)
                     if len(beacons) > 1:
                         results['duplicate_listeners'] = True
-                    # set platform from first match if unknown
                     if results['platform'] == 'Unknown':
                         results['platform'] = beacons[0]['platform']
                 else:
                     results['thresholds_missing'].append(t)
 
-            # Total beacons count
             results['total_scroll_beacons'] = sum(len(v) for v in threshold_hits.values())
 
-            # Step 3: If no scroll events detected during simulation, check existing analytics events
-            if not results['scroll_events_detected']:
-                print(f"DEBUG: No scroll events detected during simulation, checking existing analytics events...")
-                
-                # Check if there are any scroll events in the existing analytics_events
-                for ev in analytics_events:
-                    url = ev.get('url', '') or ''
-                    post_data = ev.get('post_data') or {}
-                    payload = post_data if isinstance(post_data, dict) else {}
-                    if not payload:
-                        payload = self._extract_params(url)
-                    
-                    # Check if this is a scroll event
-                    if self._is_scroll_beacon(payload):
-                        print(f"DEBUG: Found scroll event in existing analytics events!")
-                        results['scroll_events_detected'] = True
-                        percent = self._extract_scroll_percent(payload)
-                        if percent and percent in thresholds:
-                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
-                        
-                        # Add to platform-specific arrays
-                        if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
-                            results['adobe_scroll_events'].append({
-                                'url': url,
-                                'payload': payload,
-                                'detection_method': self._get_adobe_scroll_detection_method(payload)
-                            })
-                        break
-
-            # Step 4: Detect scroll plugin cues in page source
+            # Step 6: Check page source for plugins
             try:
                 page_content = await self._safe_get_page_content(page, audit_logger)
+                for indicator in ['getpercentpageviewed', 'scrolldepth', 'scroll-depth', 's.getPercentPageViewed', 'scrollTracking']:
+                    if indicator.lower() in page_content.lower():
+                        results['scroll_plugin_detected'] = True
+                        results['evidence'].append(f"Scroll plugin indicator found: {indicator}")
+                        break
             except Exception:
-                page_content = ''
-            for indicator in ['getpercentpageviewed', 'scrolldepth', 'scroll-depth', 's.getPercentPageViewed', 'scrollTracking']:
-                if indicator.lower() in page_content.lower():
-                    results['scroll_plugin_detected'] = True
-                    results['evidence'].append(f"Scroll plugin indicator found: {indicator}")
-                    break
+                pass
 
-            # Step 4: eVar/prop mapping from any detected beacon
+            # Step 7: Extract eVar/prop mapping
             for t, beacons in threshold_hits.items():
-                if not beacons:
-                    continue
-                payload = beacons[0]['payload']
-                for k, v in list(payload.items())[:50]:
-                    kl = str(k).lower()
-                    if ('evar' in kl) or ('prop' in kl) or str(k).startswith(('c', 'v')):
-                        if str(t) in str(v) or 'scroll' in str(v).lower():
-                            results['evar_prop_mapping'][k] = v
+                if beacons:
+                    payload = beacons[0]['payload']
+                    for k, v in list(payload.items())[:50]:
+                        kl = str(k).lower()
+                        if ('evar' in kl) or ('prop' in kl) or str(k).startswith(('c', 'v')):
+                            if str(t) in str(v) or 'scroll' in str(v).lower():
+                                results['evar_prop_mapping'][k] = v
 
             if results['evar_prop_mapping']:
-                results['evidence'].append(f"eVar/prop mapping detected: {results['evar_prop_mapping']}")
+                results['evidence'].append(f"eVar/prop mapping: {results['evar_prop_mapping']}")
 
-            # Step 5: Enhanced results analysis with platform-specific detection
+            # Step 8: Final results analysis
             total_scroll_events = len(results['adobe_scroll_events']) + len(results['gtm_scroll_events']) + len(results['websdk_scroll_events'])
             detected_count = len(results['thresholds_detected'])
             total_count = len(thresholds)
             
-            # Collect detection methods for evidence
+            # Collect detection methods
             detection_methods = []
             if results['adobe_scroll_events']:
-                for event in results['adobe_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"Adobe Analytics: {method}")
-            
-            if results['gtm_scroll_events']:
-                for event in results['gtm_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"GTM/GA4: {method}")
-            
-            if results['websdk_scroll_events']:
-                for event in results['websdk_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"WebSDK: {method}")
-            
-            results['scroll_detection_methods'] = detection_methods
-            results['total_scroll_beacons'] = total_scroll_events
-            
-            # Enhanced evidence collection
-            if results['adobe_scroll_events']:
-                results['evidence'].append(f"Adobe Analytics scroll events: {len(results['adobe_scroll_events'])}")
+                methods = set(e.get('detection_method', 'Unknown') for e in results['adobe_scroll_events'])
+                detection_methods.extend([f"Adobe Analytics: {m}" for m in methods])
+                results['evidence'].append(f"Adobe Analytics: {len(results['adobe_scroll_events'])} events")
                 results['platform'] = 'Adobe Analytics'
+            
             if results['gtm_scroll_events']:
-                results['evidence'].append(f"GTM/GA4 scroll events: {len(results['gtm_scroll_events'])}")
+                methods = set(e.get('detection_method', 'Unknown') for e in results['gtm_scroll_events'])
+                detection_methods.extend([f"GTM/GA4: {m}" for m in methods])
+                results['evidence'].append(f"GTM/GA4: {len(results['gtm_scroll_events'])} events")
                 if results['platform'] == 'Unknown':
                     results['platform'] = 'GTM/GA4'
+            
             if results['websdk_scroll_events']:
-                results['evidence'].append(f"WebSDK scroll events: {len(results['websdk_scroll_events'])}")
+                methods = set(e.get('detection_method', 'Unknown') for e in results['websdk_scroll_events'])
+                detection_methods.extend([f"WebSDK: {m}" for m in methods])
+                results['evidence'].append(f"WebSDK: {len(results['websdk_scroll_events'])} events")
                 if results['platform'] == 'Unknown':
                     results['platform'] = 'WebSDK'
             
-            # Determine status with comprehensive platform detection
+            results['scroll_detection_methods'] = detection_methods
+            
+            # Determine final status
             if total_scroll_events > 0:
                 if detected_count == total_count:
                     results['status'] = 'PASS'
@@ -4264,43 +4721,40 @@ class AdvancedAnalyticsAuditEngine:
                     results['recommendation'] = f'Scroll depth tracking is properly implemented using {results["platform"]}'
                 elif detected_count >= 2:
                     results['status'] = 'WARN'
-                    results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count}) via {results['platform']}"
-                    results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
+                    results['details'] = f"Partial scroll tracking ({detected_count}/{total_count}) via {results['platform']}"
+                    results['recommendation'] = f"Missing thresholds: {results['thresholds_missing']}"
                 elif detected_count >= 1:
-                    # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
                     if max_height < 3000:
                         results['status'] = 'PASS'
-                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']} - truncated page"
-                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} (page may be truncated in audit environment)"
+                        results['details'] = f"Scroll tracking detected ({detected_count}/{total_count}) via {results['platform']} - truncated page"
+                        results['recommendation'] = f"Scroll tracking working via {results['platform']}"
                     else:
                         results['status'] = 'WARN'
-                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']}"
-                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} but may need additional thresholds: {results['thresholds_missing']}"
+                        results['details'] = f"Scroll tracking detected ({detected_count}/{total_count}) via {results['platform']}"
+                        results['recommendation'] = f"Working via {results['platform']} but needs more thresholds"
                 else:
                     results['status'] = 'WARN'
-                    results['details'] = f"Scroll events detected via {results['platform']} but no threshold-specific calls found"
-                    results['recommendation'] = f"Scroll tracking is implemented via {results['platform']} but may need threshold-specific configuration"
+                    results['details'] = f"Scroll events detected via {results['platform']} but no threshold-specific calls"
+                    results['recommendation'] = f"Tracking via {results['platform']} needs threshold configuration"
             else:
                 results['status'] = 'FAIL'
                 results['details'] = 'No scroll depth tracking detected across any platform'
-                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, 90%, and 100% thresholds using Adobe Analytics, GTM/GA4, or WebSDK'
+                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, 90%, 100% thresholds'
 
             if results['duplicate_listeners']:
                 if results['status'] == 'PASS':
                     results['status'] = 'WARN'
-                results['evidence'].append('Multiple beacons for same threshold detected (possible duplicate listeners)')
-                results['recommendation'] += ' WARNING: Duplicate listeners may inflate metrics.'
-
-            if not results['scroll_plugin_detected']:
-                results['evidence'].append('No explicit scroll plugin detected in page source')
+                results['evidence'].append('Duplicate listeners detected (may inflate metrics)')
+                results['recommendation'] += ' WARNING: Duplicate listeners detected.'
 
         except Exception as e:
             results['status'] = 'UNKNOWN'
             results['details'] = f'Error during analysis: {str(e)}'
             results['recommendation'] = 'Manual review required'
+            print(f"DEBUG: Exception in scroll depth tracking: {str(e)}")
 
         return results
-    
+
     
     async def _check_file_downloads(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
         """Check for file download tracking implementation."""
