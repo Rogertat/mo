@@ -21,6 +21,7 @@ from sqlmodel import Session
 
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 from services.audit_logger import AuditLogger
+from services.cta_tracking_engine import capture_analytics_request, capture_analytics_response
 from services.comprehensive_category_validator import ComprehensiveCategoryValidator
 from services.form_validation_service import FormValidationService
 from utils.database_formatters import DatabaseFormatter
@@ -312,6 +313,7 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception as e:
                         audit_logger.error(f"Error capturing console log: {e}")
                 
+                # Only set up console logging initially - network monitoring will be set up after cookie consent
                 page.on("console", capture_console)
 
                 # Try to silently accept common cookie banners (phase3 parity)
@@ -488,6 +490,39 @@ class AdvancedAnalyticsAuditEngine:
                                     continue
                         except:
                             pass
+                        
+                        # NOW set up network monitoring after cookie consent is handled
+                        # This ensures we only capture analytics calls that are allowed to fire
+                        audit_logger.info("Setting up network monitoring after cookie consent", {
+                            "progress_percentage": 18,
+                            "current_activity": "Configuring analytics monitoring"
+                        })
+                        
+                        # Capture network requests with error handling
+                        def capture_request(request):
+                            try:
+                                network_requests.append({
+                                    'url': request.url,
+                                    'method': request.method,
+                                    'headers': dict(request.headers),
+                                    'timestamp': asyncio.get_event_loop().time(),
+                                    'post_data': (request.post_data or None)
+                                })
+                                # Also capture analytics-specific requests
+                                self._capture_analytics_request(request, analytics_events)
+                            except Exception as e:
+                                audit_logger.error(f"Error capturing request: {e}")
+                        
+                        page.on("request", capture_request)
+                        
+                        # Capture responses with error handling
+                        def capture_response(response):
+                            try:
+                                self._capture_analytics_response(response, analytics_events)
+                            except Exception as e:
+                                audit_logger.error(f"Error capturing response: {e}")
+                        
+                        page.on("response", capture_response)
                         
                         # Enhanced user interaction simulation (like analytics_code.py)
                         await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
@@ -771,6 +806,61 @@ class AdvancedAnalyticsAuditEngine:
                                 
                                 await page.wait_for_load_state('networkidle')
                                 await page.wait_for_timeout(1000)
+                                
+                                # Handle cookie consent for this page
+                                try:
+                                    cookie_selectors = [
+                                        'button:has-text("Accept")',
+                                        'button:has-text("accept")',
+                                        'button:has-text("Agree")',
+                                        'button:has-text("I agree")',
+                                        'button:has-text("Allow")',
+                                        '[id*="accept"]',
+                                        '[class*="accept"]',
+                                        '.cookie-accept',
+                                        '#cookie-accept'
+                                    ]
+                                    
+                                    for selector in cookie_selectors:
+                                        try:
+                                            button = page.locator(selector).first
+                                            if await button.is_visible(timeout=1000):
+                                                await button.click()
+                                                await asyncio.sleep(1)
+                                                break
+                                        except:
+                                            continue
+                                except:
+                                    pass
+                                
+                                # Set up network monitoring for this page after cookie consent
+                                audit_logger.info(f"Setting up network monitoring for page: {page_url}")
+                                
+                                # Capture network requests for this page
+                                def capture_request_page(request):
+                                    try:
+                                        network_requests.append({
+                                            'url': request.url,
+                                            'method': request.method,
+                                            'headers': dict(request.headers),
+                                            'timestamp': asyncio.get_event_loop().time(),
+                                            'post_data': (request.post_data or None)
+                                        })
+                                        # Also capture analytics-specific requests
+                                        self._capture_analytics_request(request, analytics_events)
+                                    except Exception as e:
+                                        audit_logger.error(f"Error capturing request for page: {e}")
+                                
+                                page.on("request", capture_request_page)
+                                
+                                # Capture responses for this page
+                                def capture_response_page(response):
+                                    try:
+                                        self._capture_analytics_response(response, analytics_events)
+                                    except Exception as e:
+                                        audit_logger.error(f"Error capturing response for page: {e}")
+                                
+                                page.on("response", capture_response_page)
                                 
                                 # Determine analytics on this page using timestamp threshold
                                 any_page_analytics = any([
@@ -2859,17 +2949,14 @@ class AdvancedAnalyticsAuditEngine:
         return None
 
     def _is_scroll_beacon(self, payload: Dict[str, Any]) -> bool:
-        """Enhanced scroll beacon detection using standalone analyzer logic"""
+        """Enhanced scroll beacon detection for various Adobe Analytics implementations"""
         # Standard scroll indicators
         indicators = [
             'scroll', 'scrolldepth', 'scroll_depth', 'scrollpercent', 'scroll_percent',
             'event21', 'event22', 'event23', 'event24',  # Standard Adobe events
-            'pev2', 'pe=', 'lnk_o',  # Adobe link tracking
-            'v27', 'v28', 'v29', 'v30',  # Custom variables
-            'getpercentpageviewed', 'scrolltracking', 'scroll_tracking',
-            'en=scroll',  # GA4 event name
-            'percent_scrolled',  # GA4 parameter
-            't=scroll'  # GA4 hit type (CRITICAL)
+            'pev2', 'pe=', 'lnk_o',  # Citibank-style patterns
+            'v27', 'v28', 'v29', 'v30',  # Custom variables for scroll depth
+            'getpercentpageviewed', 'scrolltracking', 'scroll_tracking'
         ]
         
         try:
@@ -2982,6 +3069,7 @@ class AdvancedAnalyticsAuditEngine:
                 return True
         
         # Method 2: GA4 - Check for percent_scrolled parameter
+        # GA4 sends parameters as ep.parameter_name
         for key in params.keys():
             if 'percent_scrolled' in key.lower() or 'scroll_depth' in key.lower():
                 return True
@@ -3001,6 +3089,7 @@ class AdvancedAnalyticsAuditEngine:
         # Method 4: Check event type
         event_type = params.get('t', '')
         if event_type == 'event':
+            # It's an event, check if scroll-related
             if any(ind in str(event_action).lower() for ind in scroll_indicators):
                 return True
         
@@ -4410,11 +4499,46 @@ class AdvancedAnalyticsAuditEngine:
         }
 
         try:
-            # Step 1: Determine scrollability
-            await page.wait_for_load_state('networkidle', timeout=10000)
-            await page.wait_for_timeout(2000)
+            # Step 1: Check if we need to run scroll depth detection without proxy
+            current_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+            print(f"DEBUG: Current page height before scroll depth detection: {current_height}px")
             
-            # Force scroll to trigger lazy loading
+            # If page height is suspiciously short, run scroll depth detection without proxy
+            if current_height < 3000:
+                print(f"DEBUG: Page height ({current_height}px) seems incomplete, running scroll depth detection without proxy...")
+                try:
+                    # Get the current URL
+                    current_url = page.url
+                    
+                    # Create a new browser context without proxy for scroll depth detection
+                    browser = page.context.browser
+                    no_proxy_context = await browser.new_context()
+                    no_proxy_page = await no_proxy_context.new_page()
+                    
+                    # Navigate to the same URL without proxy
+                    await no_proxy_page.goto(current_url, wait_until="domcontentloaded")
+                    await no_proxy_page.wait_for_load_state('networkidle', timeout=30000)
+                    await no_proxy_page.wait_for_timeout(3000)
+                    
+                    # Force scroll to trigger lazy loading
+                    await no_proxy_page.evaluate("window.scrollTo(0, 100)")
+                    await no_proxy_page.wait_for_timeout(1000)
+                    await no_proxy_page.evaluate("window.scrollTo(0, 0)")
+                    await no_proxy_page.wait_for_timeout(1000)
+                    
+                    # Use the no-proxy page for scroll depth detection
+                    page = no_proxy_page
+                    refreshed_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
+                    print(f"DEBUG: Page height without proxy: {refreshed_height}px")
+                    
+                except Exception as no_proxy_error:
+                    print(f"DEBUG: No-proxy scroll depth detection failed: {no_proxy_error}")
+            
+            # Step 2: Determine scrollability - ensure page is fully loaded
+            await page.wait_for_load_state('networkidle')
+            await page.wait_for_timeout(2000)  # Additional wait for dynamic content
+            
+            # Force a scroll to trigger any lazy loading
             await page.evaluate("window.scrollTo(0, 100)")
             await page.wait_for_timeout(1000)
             await page.evaluate("window.scrollTo(0, 0)")
@@ -4422,10 +4546,13 @@ class AdvancedAnalyticsAuditEngine:
             
             page_height = await page.evaluate("document.body.scrollHeight")
             viewport_height = await page.evaluate("window.innerHeight")
+            
+            # Also check document height as fallback
             doc_height = await page.evaluate("document.documentElement.scrollHeight")
             max_height = max(page_height, doc_height)
             
-            print(f"DEBUG: page_height={page_height}, doc_height={doc_height}, viewport={viewport_height}")
+            # Debug logging for scroll depth detection
+            print(f"DEBUG: Scroll depth detection - page_height: {page_height}, doc_height: {doc_height}, max_height: {max_height}, viewport_height: {viewport_height}")
             
             if isinstance(max_height, (int, float)) and isinstance(viewport_height, (int, float)):
                 if max_height <= viewport_height:
@@ -4438,11 +4565,18 @@ class AdvancedAnalyticsAuditEngine:
                 
                 results['evidence'].append(f"Page is scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
 
-            # Step 2: Set up thresholds
-            thresholds = [25, 50, 75, 90, 100]
+            # Step 2: Analyze existing analytics events AND actively capture new beacons during simulated scroll
+            # Use smaller thresholds if page height is truncated
+            if max_height < 3000:
+                thresholds = [25, 50, 75, 90, 100]  # Keep standard thresholds but expect fewer detections
+                print(f"DEBUG: Using standard thresholds for truncated page (height: {max_height}px)")
+            else:
+                thresholds = [25, 50, 75, 90, 100]
+                print(f"DEBUG: Using standard thresholds for full page (height: {max_height}px)")
+            
             threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
 
-            # Step 3: Analyze existing analytics events
+            # Enhanced scroll detection using comprehensive platform-specific methods
             for ev in analytics_events:
                 url = ev.get('url', '') or ''
                 post_data = ev.get('post_data') or {}
@@ -4450,7 +4584,7 @@ class AdvancedAnalyticsAuditEngine:
                 if not payload:
                     payload = self._extract_params(url)
                 
-                # Adobe Analytics
+                # Adobe Analytics scroll detection
                 if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
                     if self._is_adobe_scroll_event(payload):
                         results['scroll_events_detected'] = True
@@ -4463,10 +4597,10 @@ class AdvancedAnalyticsAuditEngine:
                         if percent in thresholds:
                             threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
                 
-                # GTM/GA4
+                # GTM/GA4 scroll detection
                 elif any(pattern in url for pattern in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
                                                        'google-analytics.com/j/collect', 'analytics.google.com']):
-                    if await self._is_gtm_scroll_event(payload):
+                    if self._is_gtm_scroll_event(payload):
                         results['scroll_events_detected'] = True
                         results['gtm_scroll_events'].append({
                             'url': url,
@@ -4491,17 +4625,17 @@ class AdvancedAnalyticsAuditEngine:
                         if percent in thresholds:
                             threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'WebSDK'})
 
-            # Step 4: Enhanced beacon capture with route interception
+            # Enhanced beacon capture using route interception (EXACT copy from standalone engine)
             live_beacons: List[Dict[str, Any]] = []
             
             async def capture_network(route, request):
-                """Enhanced network capture - matches standalone analyzer"""
+                """Enhanced network capture with better debugging"""
                 url = request.url
                 current_time = asyncio.get_event_loop().time()
                 
                 print(f"DEBUG: Route intercepted - {request.method} {url[:100]}...")
                 
-                # Adobe Analytics
+                # Adobe Analytics detection - Enhanced patterns
                 if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net', '2o7.net']):
                     params = self._extract_params(url)
                     # CRITICAL: Extract POST data
@@ -4574,11 +4708,14 @@ class AdvancedAnalyticsAuditEngine:
                     
                     # Method 1: Smooth scroll
                     await page.evaluate(f"""
+                        // Smooth scroll to position
                         window.scrollTo({{
                             top: {actual_scroll_position},
                             behavior: 'smooth'
                         }});
                     """)
+                    
+                    # Wait for smooth scroll to complete
                     await page.wait_for_timeout(2000)
                     
                     # Method 2: Instant scroll
@@ -4587,10 +4724,19 @@ class AdvancedAnalyticsAuditEngine:
                     
                     # Method 3: Trigger events
                     await page.evaluate(f"""
+                        // Trigger scroll event manually
                         window.dispatchEvent(new Event('scroll'));
+                        
+                        // Also trigger on document
                         document.dispatchEvent(new Event('scroll'));
+                        
+                        // Trigger resize event (some implementations listen to this)
                         window.dispatchEvent(new Event('resize'));
+                        
+                        // Trigger scrollend event (modern browsers)
                         window.dispatchEvent(new Event('scrollend'));
+                        
+                        // Trigger custom scroll events that analytics might listen to
                         window.dispatchEvent(new CustomEvent('scrollDepth', {{ 
                             detail: {{ percent: {th}, position: {actual_scroll_position} }} 
                         }}));
@@ -4643,6 +4789,7 @@ class AdvancedAnalyticsAuditEngine:
                             url = beacon.get('url', '')
                             platform = beacon.get('platform', 'Unknown')
                             
+                            # Determine platform and add to appropriate array
                             if platform == 'Adobe Analytics' or self._is_adobe_scroll_event(payload):
                                 results['adobe_scroll_events'].append({
                                     'url': url,
@@ -4678,11 +4825,13 @@ class AdvancedAnalyticsAuditEngine:
                     results['thresholds_detected'].append(t)
                     if len(beacons) > 1:
                         results['duplicate_listeners'] = True
+                    # set platform from first match if unknown
                     if results['platform'] == 'Unknown':
                         results['platform'] = beacons[0]['platform']
                 else:
                     results['thresholds_missing'].append(t)
 
+            # Total beacons count
             results['total_scroll_beacons'] = sum(len(v) for v in threshold_hits.values())
 
             # Step 6: Check page source for plugins
@@ -4749,6 +4898,7 @@ class AdvancedAnalyticsAuditEngine:
                     results['details'] = f"Partial scroll tracking ({detected_count}/{total_count}) via {results['platform']}"
                     results['recommendation'] = f"Missing thresholds: {results['thresholds_missing']}"
                 elif detected_count >= 1:
+                    # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
                     if max_height < 3000:
                         results['status'] = 'PASS'
                         results['details'] = f"Scroll tracking detected ({detected_count}/{total_count}) via {results['platform']} - truncated page"
@@ -4779,7 +4929,7 @@ class AdvancedAnalyticsAuditEngine:
             print(f"DEBUG: Exception in scroll depth tracking: {str(e)}")
 
         return results
-
+    
     
     
     async def _check_duplicate_analytics_libraries(self, page: Page, console_logs: List[str], network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:

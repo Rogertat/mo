@@ -843,3 +843,4 @@ async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict]
         results['details'] = f'Error during analysis: {str(e)}'
         results['recommendation'] = 'Manual review required'
         return results
+ 
