@@ -26,6 +26,7 @@ from services.comprehensive_category_validator import ComprehensiveCategoryValid
 from services.form_validation_service import FormValidationService
 from utils.database_formatters import DatabaseFormatter
 
+
 # Proxy configuration
 def _find_proxies_file() -> Optional[str]:
     """Best-effort search for phase3/proxies.txt from various likely locations.
