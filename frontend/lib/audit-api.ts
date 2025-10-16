@@ -1,4 +1,4 @@
-import { ApiClient, API_CONFIG, ApiError } from './api-config'
+import { ApiClient, API_CONFIG } from './api-config'
 
 // Types for audit data
 export interface AuditRequest {
@@ -112,28 +112,12 @@ export interface ProjectAudits {
 export class AuditApiService {
   // Run analytics presence audit
   static async runAnalyticsPresenceAudit(request: AuditRequest): Promise<AuditResponse> {
-    const url = `${API_CONFIG.PYTHON_API_URL}/api/analytics-presence-audit/run`
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
-    })
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}))
-      throw new ApiError(data.detail || data.message || `HTTP error! status: ${res.status}`, res.status, data)
-    }
-    return res.json()
+    return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', request)
   }
 
   // Get audit by session ID
   static async getAuditBySessionId(sessionId: string): Promise<AnalyticsPresenceAudit> {
-    const url = `${API_CONFIG.PYTHON_API_URL}/api/analytics-presence-audit/${sessionId}`
-    const res = await fetch(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } })
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}))
-      throw new ApiError(data.detail || data.message || `HTTP error! status: ${res.status}`, res.status, data)
-    }
-    return res.json()
+    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/${sessionId}`)
   }
 
   // Get all audits with filtering
@@ -198,13 +182,7 @@ export class AuditApiService {
     logs: any[]; 
     count: number 
   }> {
-    const url = `${API_CONFIG.PYTHON_API_URL}/api/analytics-presence-audit/${auditSessionId}/logs`
-    const res = await fetch(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } })
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}))
-      throw new ApiError(data.detail || data.message || `HTTP error! status: ${res.status}`, res.status, data)
-    }
-    return res.json()
+    return ApiClient.get<any>(`/analytics-presence-audit/${auditSessionId}/logs`)
   }
 
   // Get real-time audit status
@@ -219,13 +197,7 @@ export class AuditApiService {
     warning_scenarios?: number;
   }> {
     try {
-      const url = `${API_CONFIG.PYTHON_API_URL}/api/analytics-presence-audit/${auditSessionId}/status`
-      const res = await fetch(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new ApiError(data.detail || data.message || `HTTP error! status: ${res.status}`, res.status, data)
-      }
-      return await res.json()
+      return await ApiClient.get<any>(`/analytics-presence-audit/${auditSessionId}/status`)
     } catch (e: any) {
       // If the backend instance does not expose /status, return a soft stub
       const isApiError = e && typeof e === 'object' && 'status' in e

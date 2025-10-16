@@ -2670,3 +2670,451 @@ Retry limit exceeded while trying to reconnect to the Celery redis result store 
 2025-10-15 11:18:40 - root - ERROR - Error in extract_links: Timeout 30000ms exceeded.
 2025-10-15 11:20:42 - audit_569b110d-0cb3-47d1-9adc-2bb3bd30509e - ERROR - Error during advanced audit: invalid state
 2025-10-15 16:51:09 - audit_ebd80558-369b-4234-b08c-162c97512271 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
+2025-10-15 23:18:37 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Preflight: connectivity failed even without proxy: net::ERR_PROXY_CONNECTION_FAILED at https://httpbin.org/ip
+2025-10-15 23:18:42 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Failed to load page after 3 attempts: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-15 23:18:42 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Error during advanced audit: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now
+2025-10-15 23:36:33 - audit_e84faf73-57c2-4d17-a70b-e0f9875792a5 - ERROR - Error during advanced audit: unhashable type: 'list'
+2025-10-15 23:36:33 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 221, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 15, 18, 6, 33, 961640, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-15 23:36:33 - routers.base_routes - ERROR - Inline audit failed: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 221, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 15, 18, 6, 33, 961640, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-15 23:36:33 - database - ERROR - ❌ Unexpected database error: 
+2025-10-15 23:36:33 - database - ERROR - 📋 Full stack trace:
+2025-10-15 23:36:34 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1241, 'Operand should contain 1 column(s)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1887, in run_analytics_presence_audit
+    result = await service.create_comprehensive_audit(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 199, in create_comprehensive_audit
+    self.db.commit()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1969, in commit
+    trans.commit(_to_root=True)
+  File "<string>", line 2, in commit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1256, in commit
+    self._prepare_impl()
+  File "<string>", line 2, in _prepare_impl
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1231, in _prepare_impl
+    self.session.flush()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4312, in flush
+    self._flush(objects)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4447, in _flush
+    with util.safe_reraise():
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\util\langhelpers.py", line 146, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4408, in _flush
+    flush_context.execute()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 466, in execute
+    rec.execute(self)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 642, in execute
+    util.preloaded.orm_persistence.save_obj(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 93, in save_obj
+    _emit_insert_statements(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 1226, in _emit_insert_statements
+    result = connection.execute(
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 221, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 15, 18, 6, 33, 961640, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1901, in run_analytics_presence_audit
+    logger.error(f"Inline audit failed: {e}")
+fastapi.exceptions.HTTPException
+
+2025-10-16 08:31:52 - audit_63e92bc6-304d-4625-9d02-fb8d0b3cf6c8 - ERROR - Error during advanced audit: unhashable type: 'list'
+2025-10-16 08:31:52 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 222, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 1, 52, 144565, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 08:31:52 - routers.base_routes - ERROR - Inline audit failed: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 222, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 1, 52, 144565, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 08:31:52 - database - ERROR - ❌ Unexpected database error: 
+2025-10-16 08:31:52 - database - ERROR - 📋 Full stack trace:
+2025-10-16 08:31:52 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1241, 'Operand should contain 1 column(s)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1887, in run_analytics_presence_audit
+    result = await service.create_comprehensive_audit(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 199, in create_comprehensive_audit
+    self.db.commit()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1969, in commit
+    trans.commit(_to_root=True)
+  File "<string>", line 2, in commit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1256, in commit
+    self._prepare_impl()
+  File "<string>", line 2, in _prepare_impl
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1231, in _prepare_impl
+    self.session.flush()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4312, in flush
+    self._flush(objects)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4447, in _flush
+    with util.safe_reraise():
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\util\langhelpers.py", line 146, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4408, in _flush
+    flush_context.execute()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 466, in execute
+    rec.execute(self)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 642, in execute
+    util.preloaded.orm_persistence.save_obj(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 93, in save_obj
+    _emit_insert_statements(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 1226, in _emit_insert_statements
+    result = connection.execute(
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 222, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 1, 52, 144565, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1902, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+fastapi.exceptions.HTTPException
+
+2025-10-16 09:10:13 - audit_8fc04cb0-cccd-471d-b90d-0f0309b6c06e - ERROR - Error during advanced audit: unhashable type: 'list'
+2025-10-16 09:10:13 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 223, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 40, 13, 687473, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 09:10:13 - routers.base_routes - ERROR - Inline audit failed: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 223, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 40, 13, 687473, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 09:10:13 - database - ERROR - ❌ Unexpected database error: 
+2025-10-16 09:10:13 - database - ERROR - 📋 Full stack trace:
+2025-10-16 09:10:13 - database - ERROR - Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1241, 'Operand should contain 1 column(s)')
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1887, in run_analytics_presence_audit
+    result = await service.create_comprehensive_audit(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\services\comprehensive_audit_service.py", line 199, in create_comprehensive_audit
+    logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+    ^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1969, in commit
+    trans.commit(_to_root=True)
+  File "<string>", line 2, in commit
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1256, in commit
+    self._prepare_impl()
+  File "<string>", line 2, in _prepare_impl
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\state_changes.py", line 139, in _go
+    ret_value = fn(self, *arg, **kw)
+                ^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 1231, in _prepare_impl
+    self.session.flush()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4312, in flush
+    self._flush(objects)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4447, in _flush
+    with util.safe_reraise():
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\util\langhelpers.py", line 146, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\session.py", line 4408, in _flush
+    flush_context.execute()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 466, in execute
+    rec.execute(self)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\unitofwork.py", line 642, in execute
+    util.preloaded.orm_persistence.save_obj(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 93, in save_obj
+    _emit_insert_statements(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\orm\persistence.py", line 1226, in _emit_insert_statements
+    result = connection.execute(
+             ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1416, in execute
+    return meth(
+           ^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\sql\elements.py", line 516, in _execute_on_connection
+    return connection._execute_clauseelement(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1639, in _execute_clauseelement
+    ret = self._execute_context(
+          ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1848, in _execute_context
+    return self._exec_single_context(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1988, in _exec_single_context
+    self._handle_dbapi_exception(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2343, in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1969, in _exec_single_context
+    self.dialect.do_execute(
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlalchemy\engine\default.py", line 922, in do_execute
+    cursor.execute(statement, parameters)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 153, in execute
+    result = self._query(query)
+             ^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\cursors.py", line 322, in _query
+    conn.query(q)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 575, in query
+    self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 826, in _read_query_result
+    result.read()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 1203, in read
+    first_packet = self.connection._read_packet()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1241, 'Operand should contain 1 column(s)')
+[SQL: INSERT INTO analytics_presence_scenarios (audit_id, scenario_id, scenario_title, status, evidence, details, recommendation, created_date) VALUES (%(audit_id)s, %(scenario_id)s, %(scenario_title)s, %(status)s, %(evidence)s, %(details)s, %(recommendation)s, %(created_date)s)]
+[parameters: {'audit_id': 223, 'scenario_id': 'form_analytics', 'scenario_title': 'Form Analytics', 'status': 'FAIL', 'evidence': '["[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Forms detected: 3", "[https://www.citibank.ae/wealth-management/citig ... (2425 characters truncated) ... on events detected", "[https://www.citibank.ae/wealth-management/citigold-private-client/apply-now] Scenario 20: No error-free submissions detected"]', 'details': 'Form validation completed: 5/24 scenarios passed', 'recommendation': ['Implement form start event tracking when users first interact with forms', 'Set up field validation error tracking for better user experience insigh ... (138 characters truncated) ... s', 'Add partial completion tracking for better form optimization insights', 'Implement form completion event tracking to measure conversion success'], 'created_date': datetime.datetime(2025, 10, 16, 3, 40, 13, 687473, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\concurrency.py", line 28, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 20, in __call__
+    raise e
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 17, in __call__
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 718, in __call__
+    await route.handle(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 276, in handle
+    await self.app(scope, receive, send)
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\starlette\routing.py", line 66, in app
+    response = await func(request)
+               ^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 274, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\routing.py", line 191, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Quantix-V2\git\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1902, in run_analytics_presence_audit
+    raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+fastapi.exceptions.HTTPException
+

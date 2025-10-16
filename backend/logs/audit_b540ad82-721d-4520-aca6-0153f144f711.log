@@ -1,0 +1,43 @@
+2025-10-15 23:18:31,066 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/wealth-management/citigold-private-client/apply-now", "project_id": 594, "audit_session_id": "b540ad82-721d-4520-aca6-0153f144f711"}
+2025-10-15 23:18:32,350 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Starting advanced analytics audit engine...
+2025-10-15 23:18:32,359 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Using audit session ID: b540ad82-721d-4520-aca6-0153f144f711
+2025-10-15 23:18:32,368 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Audit depth: single
+2025-10-15 23:18:32,384 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Starting advanced analytics audit for URL: https://www.citibank.ae/wealth-management/citigold-private-client/apply-now
+2025-10-15 23:18:32,419 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Audit depth selected: single
+2025-10-15 23:18:32,455 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-15 23:18:32,472 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Target pages to scan: 1
+2025-10-15 23:18:32,499 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-15 23:18:34,959 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Attempting to use proxy: http://64.137.96.74:6641 | Data: {"progress_percentage": 6, "current_activity": "Configuring proxy (attempt 1)"}
+2025-10-15 23:18:35,789 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Browser launched successfully with proxy | Data: {"progress_percentage": 6, "current_activity": "Proxy configured"}
+2025-10-15 23:18:35,796 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-15 23:18:35,995 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-15 23:18:36,270 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-15 23:18:36,276 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: checking proxy connectivity to https://httpbin.org/ip | Data: {"progress_percentage": 8, "current_activity": "Preflight connectivity (attempt 1)"}
+2025-10-15 23:18:36,318 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Preflight proxy connectivity failed: net::ERR_PROXY_CONNECTION_FAILED at https://httpbin.org/ip
+2025-10-15 23:18:36,563 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: switched proxy to http://64.137.96.74:6641
+2025-10-15 23:18:36,568 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: checking proxy connectivity to https://httpbin.org/ip | Data: {"progress_percentage": 8, "current_activity": "Preflight connectivity (attempt 2)"}
+2025-10-15 23:18:36,594 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Preflight proxy connectivity failed: net::ERR_PROXY_CONNECTION_FAILED at https://httpbin.org/ip
+2025-10-15 23:18:36,844 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: switched proxy to http://216.10.27.159:6837
+2025-10-15 23:18:36,849 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: checking proxy connectivity to https://httpbin.org/ip | Data: {"progress_percentage": 8, "current_activity": "Preflight connectivity (attempt 3)"}
+2025-10-15 23:18:36,890 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Preflight proxy connectivity failed: net::ERR_PROXY_CONNECTION_FAILED at https://httpbin.org/ip
+2025-10-15 23:18:37,191 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Preflight: switched proxy to http://38.170.176.177:5572
+2025-10-15 23:18:37,205 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Preflight: all proxies failed, trying without proxy
+2025-10-15 23:18:37,685 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Preflight: connectivity failed even without proxy: net::ERR_PROXY_CONNECTION_FAILED at https://httpbin.org/ip
+2025-10-15 23:18:37,701 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Navigating to https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-15 23:18:37,718 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-15 23:18:37,762 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Navigation attempt 1 failed: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 1)"}
+2025-10-15 23:18:37,967 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Switched to new proxy: http://142.111.67.146:5611 | Data: {"progress_percentage": 13, "current_activity": "Switching proxy"}
+2025-10-15 23:18:40,011 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - About to call page.goto with timeout=60000 (attempt 2)
+2025-10-15 23:18:40,086 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Navigation attempt 2 failed: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 2)"}
+2025-10-15 23:18:40,333 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Switched to new proxy: http://142.111.48.253:7030 | Data: {"progress_percentage": 13, "current_activity": "Switching proxy"}
+2025-10-15 23:18:42,438 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - About to call page.goto with timeout=60000 (attempt 3)
+2025-10-15 23:18:42,504 - audit_b540ad82-721d-4520-aca6-0153f144f711 - WARNING - Navigation attempt 3 failed: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 3)"}
+2025-10-15 23:18:42,511 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Failed to load page after 3 attempts: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-15 23:18:42,637 - audit_b540ad82-721d-4520-aca6-0153f144f711 - ERROR - Error during advanced audit: net::ERR_PROXY_CONNECTION_FAILED at https://www.citibank.ae/wealth-management/citigold-private-client/apply-now
+2025-10-15 23:18:42,653 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Browser closed after error | Data: {"progress_percentage": 98, "current_activity": "Finalizing after error"}
+2025-10-15 23:18:42,658 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-15 23:18:42,664 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Advanced analytics audit engine completed successfully
+2025-10-15 23:18:42,671 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Audit data session ID: b540ad82-721d-4520-aca6-0153f144f711
+2025-10-15 23:18:42,677 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Scenario results count: 0
+2025-10-15 23:18:42,688 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - Extracted 0 issues from audit_data
+2025-10-15 23:18:42,721 - audit_b540ad82-721d-4520-aca6-0153f144f711 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 10, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 11.659201}

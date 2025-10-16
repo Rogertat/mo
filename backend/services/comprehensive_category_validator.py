@@ -16,8 +16,6 @@ import json
 from typing import Dict, List, Any, Optional
 from urllib.parse import urlparse, parse_qs
 from playwright.async_api import Page
-from services.form_validation_service import FormValidationService
-from utils.database_formatters import DatabaseFormatter
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +24,6 @@ class ComprehensiveCategoryValidator:
     
     def __init__(self):
         self.logger = logging.getLogger(__name__)
-        self.form_validator = FormValidationService()
         
     async def validate_all_categories(self, page: Page, page_content: str, 
                                      console_logs: List[Dict], network_requests: List[Dict],
@@ -227,7 +224,13 @@ class ComprehensiveCategoryValidator:
     
     async def _validate_form_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
         """
-        Validate Form Tracking category using comprehensive 20-point validation suite
+        Validate Form Tracking category:
+        - Form Discovery
+        - Form Load
+        - Form Start
+        - Form Errors
+        - Form Abandonment
+        - Form Completion
         """
         
         result = {
@@ -236,91 +239,85 @@ class ComprehensiveCategoryValidator:
             'issues': []
         }
         
-        try:
-            # Use the enhanced form validation service
-            validation_result = await self.form_validator.run_comprehensive_form_validation(page, analytics_events)
-            
-            # Process validation results
-            result['validation_summary'] = {
-                'status': validation_result.get('status', 'UNKNOWN'),
-                'forms_detected': validation_result.get('forms_detected', 0),
-                'scenarios_tested': validation_result.get('scenarios_tested', 0),
-                'scenarios_passed': validation_result.get('scenarios_passed', 0),
-                'scenarios_failed': validation_result.get('scenarios_failed', 0)
-            }
-            
-            # Add individual scenario results as checks
-            for scenario_result in validation_result.get('validation_results', []):
-                check = {
-                    'type': f"Scenario {scenario_result.get('scenario', 'Unknown')}",
-                    'status': scenario_result.get('status', 'UNKNOWN'),
-                    'issue': scenario_result.get('details', ''),
-                    'evidence': [scenario_result.get('details', '')],
-                    'recommendation': self._get_scenario_recommendation(scenario_result.get('scenario', 0))
-                }
-                result['checks'].append(check)
-                
-                if scenario_result.get('status') == 'FAIL':
-                    result['issues'].append({
-                        'category': 'Form Tracking',
-                        'type': f"Scenario {scenario_result.get('scenario', 'Unknown')}",
-                        'severity': 'FAIL',
-                        'issue': scenario_result.get('details', ''),
-                        'evidence': [scenario_result.get('details', '')],
-                        'recommendation': self._get_scenario_recommendation(scenario_result.get('scenario', 0))
-                    })
-            
-            # Add overall recommendations
-            recommendations = self.form_validator._generate_form_recommendations(
-                validation_result.get('validation_results', [])
-            )
-            result['recommendations'] = DatabaseFormatter.format_recommendations(recommendations)
-            
-        except Exception as e:
-            self.logger.error(f"Error in form tracking validation: {e}")
-            result['checks'].append({
-                'type': 'Form Validation Error',
-                'status': 'ERROR',
-                'issue': f'Form validation failed: {str(e)}',
-                'evidence': [f'Error: {str(e)}'],
-                'recommendation': 'Manual review required'
-            })
+        # 1. Form Discovery
+        form_discovery_check = await self._check_form_discovery(page)
+        result['checks'].append(form_discovery_check)
+        if form_discovery_check['status'] != 'PASS':
             result['issues'].append({
                 'category': 'Form Tracking',
-                'type': 'Validation Error',
-                'severity': 'ERROR',
-                'issue': f'Form validation failed: {str(e)}',
-                'evidence': [f'Error: {str(e)}'],
-                'recommendation': 'Manual review required'
+                'type': 'Form Discovery',
+                'severity': form_discovery_check['status'],
+                'issue': form_discovery_check['issue'],
+                'evidence': form_discovery_check['evidence'],
+                'recommendation': form_discovery_check['recommendation']
+            })
+        
+        # 2. Form Load Event
+        form_load_check = await self._check_form_load_events(analytics_events)
+        result['checks'].append(form_load_check)
+        if form_load_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Form Tracking',
+                'type': 'Form Load',
+                'severity': form_load_check['status'],
+                'issue': form_load_check['issue'],
+                'evidence': form_load_check['evidence'],
+                'recommendation': form_load_check['recommendation']
+            })
+        
+        # 3. Form Start Event
+        form_start_check = await self._check_form_start_events(analytics_events)
+        result['checks'].append(form_start_check)
+        if form_start_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Form Tracking',
+                'type': 'Form Start',
+                'severity': form_start_check['status'],
+                'issue': form_start_check['issue'],
+                'evidence': form_start_check['evidence'],
+                'recommendation': form_start_check['recommendation']
+            })
+        
+        # 4. Form Error Event
+        form_error_check = await self._check_form_error_events(analytics_events)
+        result['checks'].append(form_error_check)
+        if form_error_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Form Tracking',
+                'type': 'Form Errors',
+                'severity': form_error_check['status'],
+                'issue': form_error_check['issue'],
+                'evidence': form_error_check['evidence'],
+                'recommendation': form_error_check['recommendation']
+            })
+        
+        # 5. Form Abandonment Event
+        form_abandon_check = await self._check_form_abandonment_events(analytics_events)
+        result['checks'].append(form_abandon_check)
+        if form_abandon_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Form Tracking',
+                'type': 'Form Abandonment',
+                'severity': form_abandon_check['status'],
+                'issue': form_abandon_check['issue'],
+                'evidence': form_abandon_check['evidence'],
+                'recommendation': form_abandon_check['recommendation']
+            })
+        
+        # 6. Form Completion Event
+        form_complete_check = await self._check_form_completion_events(analytics_events)
+        result['checks'].append(form_complete_check)
+        if form_complete_check['status'] != 'PASS':
+            result['issues'].append({
+                'category': 'Form Tracking',
+                'type': 'Form Completion',
+                'severity': form_complete_check['status'],
+                'issue': form_complete_check['issue'],
+                'evidence': form_complete_check['evidence'],
+                'recommendation': form_complete_check['recommendation']
             })
         
         return result
-    
-    def _get_scenario_recommendation(self, scenario_id: int) -> str:
-        """Get recommendation for specific scenario"""
-        recommendations = {
-            1: "Implement form load event tracking using Adobe Launch or AppMeasurement",
-            2: "Ensure all forms have unique IDs for proper tracking",
-            3: "Verify forms are ready for user interaction before tracking",
-            4: "Ensure hidden forms don't trigger analytics events",
-            5: "Implement form start event tracking when users first interact with forms",
-            6: "Ensure each form interaction has a unique identifier",
-            7: "Implement debounce logic to prevent duplicate events",
-            8: "Set up field validation error tracking for better user experience insights",
-            9: "Implement required field validation tracking",
-            10: "Set up multi-step form validation tracking",
-            11: "Implement autofill error tracking",
-            12: "Implement form submission event tracking to measure conversion rates",
-            13: "Set up form abandonment tracking",
-            14: "Ensure multiple forms are handled correctly",
-            15: "Implement partial completion tracking",
-            16: "Set up multi-step form abandonment tracking",
-            17: "Implement form completion event tracking",
-            18: "Ensure multiple forms on same page are handled correctly",
-            19: "Implement individual step completion tracking for multi-step forms",
-            20: "Verify error-free submission tracking"
-        }
-        return recommendations.get(scenario_id, "Review form analytics implementation")
     
     async def _validate_interaction_tracking(self, page: Page, analytics_events: List[Dict]) -> Dict[str, Any]:
         """

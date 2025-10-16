@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Enhanced Form Validation Test with Excel Reporting and Manual Mode
-Implements all missing features from original Harfile (1).py
+Test script for form validation integration
+Tests the integration of FormValidationService with the audit engine
 """
 
 import asyncio
@@ -14,14 +14,14 @@ from services.audit_logger import AuditLogger
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-async def enhanced_form_validation_test():
-    """Enhanced form validation test with all Harfile features"""
+async def test_form_validation_integration():
+    """Test the form validation integration"""
     
-    print("🧪 Enhanced Form Validation Test with Excel Reporting...")
+    print("🧪 Testing Form Validation Integration...")
     
     # Initialize services
     form_validator = FormValidationService()
-    audit_logger = AuditLogger("enhanced_test_session")
+    audit_logger = AuditLogger("test_session")
     
     # Test URL with forms
     test_url = "https://www.citibank.ae/wealth-management/citigold-private-client/apply-now"
@@ -49,8 +49,8 @@ async def enhanced_form_validation_test():
             
             page.on("request", capture_request)
             
-            # Run enhanced form validation with all features
-            print("🔍 Running enhanced form validation with Excel reporting...")
+            # Run form validation
+            print("🔍 Running comprehensive form validation...")
             validation_result = await form_validator.run_comprehensive_form_validation(page, analytics_events)
             
             # Display results
@@ -70,23 +70,6 @@ async def enhanced_form_validation_test():
                 print(f"   Adobe Target: {adobe_status.get('adobeTarget', False)}")
                 print(f"   Adobe Alloy: {adobe_status.get('adobeAlloy', False)}")
             
-            # Display alternative tracking detection
-            alternative_tracking = validation_result.get('alternative_tracking', {})
-            if alternative_tracking:
-                print(f"\n🔍 ALTERNATIVE TRACKING DETECTION:")
-                print(f"   Google Analytics: {alternative_tracking.get('googleAnalytics', {})}")
-                print(f"   Google Tag Manager: {alternative_tracking.get('googleTagManager', {})}")
-                print(f"   Facebook Pixel: {alternative_tracking.get('facebookPixel', {})}")
-                print(f"   Other Tracking: {alternative_tracking.get('otherTracking', {})}")
-            
-            # Display tracking requests analysis
-            tracking_requests = validation_result.get('tracking_requests', {})
-            if tracking_requests:
-                print(f"\n🌐 TRACKING REQUESTS ANALYSIS:")
-                for platform, requests in tracking_requests.items():
-                    if requests:
-                        print(f"   {platform.replace('_', ' ').title()}: {len(requests)} requests")
-            
             # Display analytics implementation
             analytics_impl = validation_result.get('analytics_implementation', {})
             if analytics_impl:
@@ -96,11 +79,44 @@ async def enhanced_form_validation_test():
                 print(f"   Google Analytics: {analytics_impl.get('googleAnalytics', False)}")
                 print(f"   Google Tag Manager: {analytics_impl.get('googleTagManager', False)}")
             
-            # Display HAR file info
-            har_file = validation_result.get('har_file')
-            if har_file:
-                print(f"\n📁 HAR FILE:")
-                print(f"   Saved to: {har_file}")
+            # Display alternative tracking detection
+            alternative_tracking = validation_result.get('alternative_tracking', {})
+            if alternative_tracking:
+                print(f"\n🔍 ALTERNATIVE TRACKING DETECTION:")
+                ga_info = alternative_tracking.get('googleAnalytics', {})
+                if ga_info:
+                    print(f"   Google Analytics:")
+                    print(f"      gtag: {ga_info.get('gtag', False)}")
+                    print(f"      ga: {ga_info.get('ga', False)}")
+                    print(f"      GA4: {ga_info.get('ga4', False)}")
+                    print(f"      Universal: {ga_info.get('universal', False)}")
+                    print(f"      Classic: {ga_info.get('classic', False)}")
+                
+                gtm_info = alternative_tracking.get('googleTagManager', {})
+                if gtm_info:
+                    print(f"   Google Tag Manager:")
+                    print(f"      dataLayer: {gtm_info.get('dataLayer', False)}")
+                    print(f"      gtm: {gtm_info.get('gtm', False)}")
+                
+                fb_info = alternative_tracking.get('facebookPixel', {})
+                if fb_info:
+                    print(f"   Facebook Pixel:")
+                    print(f"      fbq: {fb_info.get('fbq', False)}")
+                
+                other_info = alternative_tracking.get('otherTracking', {})
+                if other_info:
+                    print(f"   Other Tracking:")
+                    for platform, status in other_info.items():
+                        if status:
+                            print(f"      {platform}: {status}")
+            
+            # Display tracking requests analysis
+            tracking_requests = validation_result.get('tracking_requests', {})
+            if tracking_requests:
+                print(f"\n🌐 TRACKING REQUESTS ANALYSIS:")
+                for platform, requests in tracking_requests.items():
+                    if requests:
+                        print(f"   {platform.replace('_', ' ').title()}: {len(requests)} requests")
             
             # Display Excel reports
             excel_reports = validation_result.get('excel_reports', {})
@@ -110,6 +126,12 @@ async def enhanced_form_validation_test():
                 print(f"   Validation Report: {excel_reports.get('validation_report', 'N/A')}")
             elif excel_reports.get('error'):
                 print(f"\n❌ EXCEL REPORT ERROR: {excel_reports['error']}")
+            
+            # Display HAR file info
+            har_file = validation_result.get('har_file')
+            if har_file:
+                print(f"\n📁 HAR FILE:")
+                print(f"   Saved to: {har_file}")
             
             # Display console logs count
             console_logs = validation_result.get('console_logs', [])
@@ -162,8 +184,7 @@ async def enhanced_form_validation_test():
                 for i, rec in enumerate(recommendations, 1):
                     print(f"   {i}. {rec}")
             
-            print(f"\n✅ Enhanced form validation test completed successfully!")
-            print(f"📊 All Harfile (1).py features have been implemented and tested!")
+            print(f"\n✅ Enhanced form validation integration test completed successfully!")
             
         except Exception as e:
             print(f"❌ Error during test: {e}")
@@ -172,74 +193,5 @@ async def enhanced_form_validation_test():
         finally:
             await browser.close()
 
-async def manual_mode_test():
-    """Test manual mode functionality"""
-    
-    print("🧪 Testing Manual Mode Functionality...")
-    
-    # Initialize services
-    form_validator = FormValidationService()
-    audit_logger = AuditLogger("manual_mode_test")
-    
-    # Test URL with forms
-    test_url = "https://www.citibank.ae/wealth-management/citigold-private-client/apply-now"
-    
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=False)
-        context = await browser.new_context()
-        page = await context.new_page()
-        
-        try:
-            print(f"🌐 Navigating to: {test_url}")
-            await page.goto(test_url, wait_until="load")
-            await page.wait_for_timeout(3000)
-            
-            # Capture analytics events
-            analytics_events = []
-            
-            def capture_request(request):
-                analytics_events.append({
-                    'type': 'network_request',
-                    'url': request.url,
-                    'method': request.method,
-                    'timestamp': asyncio.get_event_loop().time()
-                })
-            
-            page.on("request", capture_request)
-            
-            # Run manual mode validation
-            print("🔍 Running manual mode validation...")
-            print("⏸️  This will pause for manual form testing...")
-            
-            validation_result = await form_validator.run_manual_mode_validation(
-                page, analytics_events, manual_mode=True
-            )
-            
-            print(f"\n📊 MANUAL MODE RESULTS:")
-            print(f"   Status: {validation_result.get('status', 'UNKNOWN')}")
-            print(f"   Forms detected: {validation_result.get('forms_detected', 0)}")
-            print(f"   Scenarios tested: {validation_result.get('scenarios_tested', 0)}")
-            
-            print(f"\n✅ Manual mode test completed!")
-            
-        except Exception as e:
-            print(f"❌ Error during manual mode test: {e}")
-            logger.error(f"Manual mode test error: {e}")
-        
-        finally:
-            await browser.close()
-
 if __name__ == "__main__":
-    print("🚀 Starting Enhanced Form Validation Tests...")
-    print("=" * 60)
-    
-    # Run enhanced test
-    asyncio.run(enhanced_form_validation_test())
-    
-    print("\n" + "=" * 60)
-    print("🎯 All Harfile (1).py features have been successfully implemented!")
-    print("✅ Excel Report Generation: IMPLEMENTED")
-    print("✅ Manual Mode Pausing: IMPLEMENTED") 
-    print("✅ Alternative Tracking Detection: IMPLEMENTED")
-    print("✅ Enhanced HAR Recording: IMPLEMENTED")
-    print("=" * 60)
+    asyncio.run(test_form_validation_integration())

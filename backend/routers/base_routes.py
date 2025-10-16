@@ -1888,7 +1888,6 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
             project_id=request.project_id,
             url=request.url,
             audit_depth=request.audit_depth,
-            enable_proxy_rotation=request.enable_proxy_rotation,
         )
         return AnalyticsPresenceAuditResponse(
             audit_session_id=result["audit_session_id"],
