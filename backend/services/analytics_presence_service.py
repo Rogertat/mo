@@ -75,6 +75,7 @@ class AnalyticsPresenceService:
                     "warning_scenarios": engine_result.get("warning_scenarios", 0)
                 }
 
+                # Include ALL scenarios (PASS/FAIL/WARN) in report generation
                 scenario_details = {}
                 scenario_results = engine_result.get("scenario_results", []) or []
                 for idx, s in enumerate(scenario_results, 1):
@@ -208,20 +209,26 @@ class AnalyticsPresenceService:
             if audit_logger:
                 audit_logger.success(f"Created audit record with ID: {audit.id}")
             
-            # Create scenario records
+            # Create scenario records - Only save FAIL and WARN scenarios to DB
+            # Note: All scenarios (PASS/FAIL/WARN) are included in report generation above
+            # but only FAIL/WARN scenarios are stored in database for UI display
             scenario_count = 0
             for scenario_id, scenario_data in scenarios.items():
-                scenario = AnalyticsPresenceScenarioDB(
-                    audit_id=audit.id,
-                    scenario_id=scenario_data.get("scenario_id", scenario_id),
-                    scenario_title=scenario_data.get("title", ""),
-                    status=scenario_data.get("status", "UNKNOWN"),
-                    evidence=scenario_data.get("evidence", []),
-                    details=scenario_data.get("details", ""),
-                    recommendation=scenario_data.get("recommendation", "")
-                )
-                self.db.add(scenario)
-                scenario_count += 1
+                status = scenario_data.get("status", "UNKNOWN")
+                
+                # Only save FAIL and WARN scenarios to database for UI display
+                if status in ['FAIL', 'WARN']:
+                    scenario = AnalyticsPresenceScenarioDB(
+                        audit_id=audit.id,
+                        scenario_id=scenario_data.get("scenario_id", scenario_id),
+                        scenario_title=scenario_data.get("title", ""),
+                        status=status,
+                        evidence=scenario_data.get("evidence", []),
+                        details=scenario_data.get("details", ""),
+                        recommendation=scenario_data.get("recommendation", "")
+                    )
+                    self.db.add(scenario)
+                    scenario_count += 1
             
             self.db.commit()
             
