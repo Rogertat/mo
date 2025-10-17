@@ -15,8 +15,8 @@ const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
     name: 'Local Development'
   },
   development: {
-    apiUrl: 'https://devxelera-api.xerago.com/api',
-    pythonApiUrl: 'https://devxelera-api.xerago.com',
+    apiUrl: 'https://tagkpidev.xerago.com/api',
+    pythonApiUrl: 'https://tagkpidev.xerago.com',
     name: 'Development'
   },
   test: {
@@ -48,7 +48,7 @@ const detectEnvironment = (): Environment => {
     
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
       return 'local';
-    } else if (hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
+    } else if (hostname.includes('tagkpidev') || hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
       return 'development';
     } else if (hostname.includes('testxelera') || hostname.includes('test-xelera')) {
       return 'test';

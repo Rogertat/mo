@@ -87,6 +87,15 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
                setActivity("Running audit logic...")
              } else if (newProgress === 100) {
                setActivity("Completed")
+               // Trigger completion callback if available
+               if (typeof window !== 'undefined') {
+                 // Send message to parent window
+                 if (window.parent) {
+                   window.parent.postMessage({ type: 'audit_completed', progress: 100 }, '*')
+                 }
+                 // Also dispatch a custom event
+                 window.dispatchEvent(new CustomEvent('auditCompleted', { detail: { progress: 100 } }))
+               }
              }
            }
         }
@@ -122,9 +131,11 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
       // Phase 5: Completion (80-100%)
       else if ((logLower.includes('audit run completed') || 
                 logLower.includes('analytics presence audit completed') ||
+                logLower.includes('advanced analytics audit engine completed') ||
                 logLower.includes('calculated results') ||
                 logLower.includes('final audit report') ||
-                logLower.includes('browser closed successfully')) && progress < 100) {
+                logLower.includes('browser closed successfully') ||
+                logLower.includes('extracted') && logLower.includes('issues from audit_data')) && progress < 100) {
         progress = 100
       }
     }

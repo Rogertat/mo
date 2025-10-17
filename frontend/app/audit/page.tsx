@@ -121,6 +121,31 @@ export default function AuditPage() {
 
   // Transition to results view when status polling detects completion
   useAuditStatusPolling(view, currentAuditSessionId, () => setView("results"))
+  
+  // Listen for completion messages from audit loading component
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'audit_completed' && event.data?.progress === 100) {
+        console.log('Received audit completion message, transitioning to results')
+        setView("results")
+      }
+    }
+    
+    const handleCustomEvent = (event: CustomEvent) => {
+      if (event.detail?.progress === 100) {
+        console.log('Received audit completion custom event, transitioning to results')
+        setView("results")
+      }
+    }
+    
+    window.addEventListener('message', handleMessage)
+    window.addEventListener('auditCompleted', handleCustomEvent as EventListener)
+    
+    return () => {
+      window.removeEventListener('message', handleMessage)
+      window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
+    }
+  }, [])
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -192,6 +217,13 @@ function useAuditStatusPolling(
           // Check if status indicates completion in other ways
           if (status?.progress_percentage >= 100 && status?.current_activity?.includes('completed')) {
             console.log('Audit completed via progress check:', status)
+            onCompleted()
+            return
+          }
+          
+          // Additional completion check for 100% progress
+          if (status?.progress_percentage >= 100 && status?.status === 'COMPLETED') {
+            console.log('Audit completed via 100% progress and COMPLETED status:', status)
             onCompleted()
             return
           }
