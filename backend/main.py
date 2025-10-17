@@ -1119,6 +1119,40 @@ def health_check():
         } if validation_status == "active" or analytics_status == "active" else None
     }
 
+@app.get("/health/db", tags=["Health"])
+async def database_health_check():
+    """
+    Check database connection health and pool status.
+    Returns connection pool metrics and status.
+    """
+    try:
+        from database import health_check
+        return health_check()
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "error": str(e)
+            }
+        )
+
+@app.get("/health/pool", tags=["Health"])
+async def pool_status_check():
+    """
+    Get detailed connection pool status.
+    Useful for monitoring and debugging.
+    """
+    try:
+        from database import get_connection_pool_status
+        return get_connection_pool_status()
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": str(e)}
+        )
+
 if __name__ == "__main__":
     import uvicorn
     

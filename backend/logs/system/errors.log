@@ -5209,3 +5209,52 @@ passlib.exc.UnknownHashError: hash could not be identified
 2025-10-17 18:44:40 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
 2025-10-17 18:44:40 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-17 18:44:40 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 18:59:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:00:54 - database - ERROR - ❌ Error during session cleanup: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:00:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:01:54 - database - ERROR - ❌ Error during session cleanup: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:02:54 - database - ERROR - ❌ Error during session cleanup: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:03:54 - database - ERROR - ❌ Error during session cleanup: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - routers.base_routes - ERROR - Database error fetching audit audit_477007d4-2549-4375-adcf-5ae5d2656a96: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 19:04:54 - database - ERROR - ❌ Error during session cleanup: QueuePool limit of size 20 overflow 50 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 22:32:59 - database - ERROR - Error getting pool status: 'QueuePool' object has no attribute 'invalid'
+2025-10-17 22:33:24 - database - ERROR - Error getting pool status: 'QueuePool' object has no attribute 'invalid'
+2025-10-17 22:38:36 - database - ERROR - Error getting pool status: 'QueuePool' object has no attribute 'invalid'
+2025-10-17 23:10:36 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:10:36 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:10:36 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:11 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:15:11 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:11 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:12 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:15:12 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:12 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:50 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:15:50 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:15:50 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:20:24 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:20:24 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:20:24 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:20:25 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:20:25 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:20:25 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:21:09 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:21:09 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:21:09 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:27:15 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:27:15 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:27:15 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:27:16 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-17 23:27:16 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-17 23:27:16 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

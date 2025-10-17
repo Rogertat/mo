@@ -582,72 +582,82 @@ def get_projects(
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def get_project(project_id: int, db: Session = Depends(get_db)):
     """Get a specific project by ID"""
-    project = db.get(ProjectDB, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
-    return {
-        'id': project.id,
-        'title': project.title,
-        'owner': project.owner,
-        'created_date': project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': project.xdr_status,
-        'tagxpert_status': project.tagxpert_status,
-        'project_type': project.project_type,
-        'project_name': project.project_name,
-        'project_description': project.project_description,
-        'project_industry': project.project_industry,
-        'project_platform': project.project_platform,
-        'project_domain_url': project.project_domain_url,
-        'project_environment': project.project_environment,
-        'project_analytics_tool': project.project_analytics_tool,
-        'tag_management_type': project.tag_management_type
-    }
+    try:
+        project = db.get(ProjectDB, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+        
+        return {
+            'id': project.id,
+            'title': project.title,
+            'owner': project.owner,
+            'created_date': project.created_date.strftime(DATE_FORMAT),
+            'xdr_status': project.xdr_status,
+            'tagxpert_status': project.tagxpert_status,
+            'project_type': project.project_type,
+            'project_name': project.project_name,
+            'project_description': project.project_description,
+            'project_industry': project.project_industry,
+            'project_platform': project.project_platform,
+            'project_domain_url': project.project_domain_url,
+            'project_environment': project.project_environment,
+            'project_analytics_tool': project.project_analytics_tool,
+            'tag_management_type': project.tag_management_type
+        }
+    except Exception as e:
+        logger.error(f"Error fetching project {project_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
-    db_project = ProjectDB(
-        title=project.title,
-        owner=project.owner,
-        xdr_status=project.xdr_status,
-        tagxpert_status=project.tagxpert_status,
-        project_type=project.project_type,
-        project_name=project.project_name,
-        project_description=project.project_description,
-        project_industry=project.project_industry,
-        project_platform=project.project_platform,
-        project_domain_url=project.project_domain_url,
-        project_environment=project.project_environment,
-        project_analytics_tool=project.project_analytics_tool,
-        tag_management_type=project.tag_management_type,
-        project_industry_id=project.project_industry_id,
-        is_active=project.is_active
-    )
-    
-    db.add(db_project)
-    db.commit()
-    db.refresh(db_project)
-    
-    return {
-        'id': db_project.id,
-        'title': db_project.title,
-        'owner': db_project.owner,
-        'created_date': db_project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': db_project.xdr_status,
-        'tagxpert_status': db_project.tagxpert_status,
-        'project_type': db_project.project_type,
-        'project_name': db_project.project_name,
-        'project_description': db_project.project_description,
-        'project_industry': db_project.project_industry,
-        'project_platform': db_project.project_platform,
-        'project_domain_url': db_project.project_domain_url,
-        'project_environment': db_project.project_environment,
-        'project_analytics_tool': db_project.project_analytics_tool,
-        'tag_management_type': db_project.tag_management_type,
-        "industry_id": db_project.project_industry_id,
-        "industry_name": db_project.industry.name if db_project.industry else None
-    }
+    try:
+        db_project = ProjectDB(
+            title=project.title,
+            owner=project.owner,
+            xdr_status=project.xdr_status,
+            tagxpert_status=project.tagxpert_status,
+            project_type=project.project_type,
+            project_name=project.project_name,
+            project_description=project.project_description,
+            project_industry=project.project_industry,
+            project_platform=project.project_platform,
+            project_domain_url=project.project_domain_url,
+            project_environment=project.project_environment,
+            project_analytics_tool=project.project_analytics_tool,
+            tag_management_type=project.tag_management_type,
+            project_industry_id=project.project_industry_id,
+            is_active=project.is_active
+        )
+        
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
+        
+        return {
+            'id': db_project.id,
+            'title': db_project.title,
+            'owner': db_project.owner,
+            'created_date': db_project.created_date.strftime(DATE_FORMAT),
+            'xdr_status': db_project.xdr_status,
+            'tagxpert_status': db_project.tagxpert_status,
+            'project_type': db_project.project_type,
+            'project_name': db_project.project_name,
+            'project_description': db_project.project_description,
+            'project_industry': db_project.project_industry,
+            'project_platform': db_project.project_platform,
+            'project_domain_url': db_project.project_domain_url,
+            'project_environment': db_project.project_environment,
+            'project_analytics_tool': db_project.project_analytics_tool,
+            'tag_management_type': db_project.tag_management_type,
+            "industry_id": db_project.project_industry_id,
+            "industry_name": db_project.industry.name if db_project.industry else None
+        }
+    except Exception as e:
+        logger.error(f"Error creating project: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
     """Update project fields based on provided data"""
@@ -676,34 +686,39 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
     """Update an existing project"""
-    db_project = db.get(ProjectDB, project_id)
-    if db_project is None:
-        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
-    # Update fields using helper function
-    update_project_fields(db_project, project_update)
-    
-    db.add(db_project)
-    db.commit()
-    db.refresh(db_project)
-    
-    return {
-        'id': db_project.id,
-        'title': db_project.title,
-        'owner': db_project.owner,
-        'created_date': db_project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': db_project.xdr_status,
-        'tagxpert_status': db_project.tagxpert_status,
-        'project_type': db_project.project_type,
-        'project_name': db_project.project_name,
-        'project_description': db_project.project_description,
-        'project_industry': db_project.project_industry,
-        'project_platform': db_project.project_platform,
-        'project_domain_url': db_project.project_domain_url,
-        'project_environment': db_project.project_environment,
-        'project_analytics_tool': db_project.project_analytics_tool,
-        'tag_management_type': db_project.tag_management_type
-    }
+    try:
+        db_project = db.get(ProjectDB, project_id)
+        if db_project is None:
+            raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+        
+        # Update fields using helper function
+        update_project_fields(db_project, project_update)
+        
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
+        
+        return {
+            'id': db_project.id,
+            'title': db_project.title,
+            'owner': db_project.owner,
+            'created_date': db_project.created_date.strftime(DATE_FORMAT),
+            'xdr_status': db_project.xdr_status,
+            'tagxpert_status': db_project.tagxpert_status,
+            'project_type': db_project.project_type,
+            'project_name': db_project.project_name,
+            'project_description': db_project.project_description,
+            'project_industry': db_project.project_industry,
+            'project_platform': db_project.project_platform,
+            'project_domain_url': db_project.project_domain_url,
+            'project_environment': db_project.project_environment,
+            'project_analytics_tool': db_project.project_analytics_tool,
+            'tag_management_type': db_project.tag_management_type
+        }
+    except Exception as e:
+        logger.error(f"Error updating project {project_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(project_id: int, db: Session = Depends(get_db)):
@@ -736,11 +751,11 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
 @router.put("/api/projects/{project_id}/status", response_model=Dict, tags=["Projects"])
 def update_project_status(project_id: int, status_update: Dict[str, Any], db: Session = Depends(get_db)):
     """Update project status and stage based on completion milestones"""
-    db_project = db.get(ProjectDB, project_id)
-    if db_project is None:
-        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
     try:
+        db_project = db.get(ProjectDB, project_id)
+        if db_project is None:
+            raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+        
         # Update XDR status when goals are saved
         if "xdr_status" in status_update:
             db_project.xdr_status = status_update["xdr_status"]
@@ -773,23 +788,33 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
 @router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(user: UserCreate, db: Session = Depends(get_db)):
     """Register a new user"""
-    # Check if user with email already exists
-    statement = select(UserDB).where(UserDB.email == user.email)
-    db_user = db.exec(statement).first()
-    if db_user:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
-    # Create new user
-    return create_user(db, user)
+    try:
+        # Check if user with email already exists
+        statement = select(UserDB).where(UserDB.email == user.email)
+        db_user = db.exec(statement).first()
+        if db_user:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        
+        # Create new user
+        return create_user(db, user)
+    except Exception as e:
+        logger.error(f"Error registering user: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/login", response_model=User, tags=["Users"])
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
     """Login user"""
-    user = authenticate_user(db, user_login.email, user_login.password)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    
-    return user
+    try:
+        user = authenticate_user(db, user_login.email, user_login.password)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        
+        return user
+    except Exception as e:
+        logger.error(f"Error during login: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/users", response_model=List[User], tags=["Users"])
 def list_users(
@@ -799,7 +824,12 @@ def list_users(
     db: Session = Depends(get_db)
 ):
     """List all registered users with optional filtering by role."""
-    return get_users(db, skip, limit, role)
+    try:
+        return get_users(db, skip, limit, role)
+    except Exception as e:
+        logger.error(f"Error listing users: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # Helper function to format event data
 def format_event_data(event: EventDB) -> Dict:
@@ -901,268 +931,368 @@ def get_events(
     db: Session = Depends(get_db)
 ):
     """Get all events with optional filtering"""
-    statement = select(EventDB)
-    
-    if is_active is not None:
-        statement = statement.where(EventDB.is_active == is_active)
-    
-    # Get total count first
-    total_events = db.exec(statement).all()
-    total_count = len(total_events)
-    
-    # Apply pagination
-    statement = statement.offset(skip).limit(limit)
-    events = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [format_event_data(event) for event in events]
-    }
+    try:
+        statement = select(EventDB)
+        
+        if is_active is not None:
+            statement = statement.where(EventDB.is_active == is_active)
+        
+        # Get total count first
+        total_events = db.exec(statement).all()
+        total_count = len(total_events)
+        
+        # Apply pagination
+        statement = statement.offset(skip).limit(limit)
+        events = db.exec(statement).all()
+        
+        return {
+            "count": total_count,
+            "data": [format_event_data(event) for event in events]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching events: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def get_event(event_id: int, db: Session = Depends(get_db)):
     """Get a specific event by ID"""
-    event = db.get(EventDB, event_id)
-    if event is None:
-        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
-    
-    return format_event_data(event)
+    try:
+        event = db.get(EventDB, event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+        
+        return format_event_data(event)
+    except Exception as e:
+        logger.error(f"Error fetching event {event_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/events", response_model=Dict, status_code=201, tags=["Events"])
 def create_event(event: EventCreate, db: Session = Depends(get_db)):
     """Create a new event"""
-    if event.name:
-        statement = select(EventDB).where(EventDB.name == event.name)
-        existing_event = db.exec(statement).first()
-        if existing_event:
-            raise HTTPException(status_code=400, detail="Event with this name already exists")
-    
-    db_event = create_event_from_data(event)
-    db.add(db_event)
-    db.commit()
-    db.refresh(db_event)
-    
-    return format_event_data(db_event)
+    try:
+        if event.name:
+            statement = select(EventDB).where(EventDB.name == event.name)
+            existing_event = db.exec(statement).first()
+            if existing_event:
+                raise HTTPException(status_code=400, detail="Event with this name already exists")
+        
+        db_event = create_event_from_data(event)
+        db.add(db_event)
+        db.commit()
+        db.refresh(db_event)
+        
+        return format_event_data(db_event)
+    except Exception as e:
+        logger.error(f"Error creating event: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.put("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def update_event(event_id: int, event_update: EventUpdate, db: Session = Depends(get_db)):
     """Update an existing event"""
-    db_event = db.get(EventDB, event_id)
-    if db_event is None:
-        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
-    
-    # Check for name duplication if name is being updated
-    if event_update.name is not None and event_update.name != db_event.name:
-        statement = select(EventDB).where(EventDB.name == event_update.name)
-        existing_event = db.exec(statement).first()
-        if existing_event:
-            raise HTTPException(status_code=400, detail="Event with this name already exists")
-    
-    # Update fields using helper function
-    update_event_fields(db_event, event_update)
-    
-    db.add(db_event)
-    db.commit()
-    db.refresh(db_event)
-    
-    return format_event_data(db_event)
+    try:
+        db_event = db.get(EventDB, event_id)
+        if db_event is None:
+            raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+        
+        # Check for name duplication if name is being updated
+        if event_update.name is not None and event_update.name != db_event.name:
+            statement = select(EventDB).where(EventDB.name == event_update.name)
+            existing_event = db.exec(statement).first()
+            if existing_event:
+                raise HTTPException(status_code=400, detail="Event with this name already exists")
+        
+        # Update fields using helper function
+        update_event_fields(db_event, event_update)
+        
+        db.add(db_event)
+        db.commit()
+        db.refresh(db_event)
+        
+        return format_event_data(db_event)
+    except Exception as e:
+        logger.error(f"Error updating event {event_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.delete("/api/events/{event_id}", response_model=Dict, tags=["Events"])
 def delete_event(event_id: int, db: Session = Depends(get_db)):
     """Delete an event"""
-    db_event = db.get(EventDB, event_id)
-    if db_event is None:
-        raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
-    
-    db.delete(db_event)
-    db.commit()
-    
-    return {"message": "Event deleted successfully"}
+    try:
+        db_event = db.get(EventDB, event_id)
+        if db_event is None:
+            raise HTTPException(status_code=404, detail=EVENT_NOT_FOUND)
+        
+        db.delete(db_event)
+        db.commit()
+        
+        return {"message": "Event deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting event {event_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # Goals Management endpoints
 @router.get("/api/goals", response_model=Dict, tags=["Goals"])
 def get_goals(db: Session = Depends(get_db)):
     """Get all goals"""
-    statement = select(GoalDB)
-    goals = db.exec(statement).all()
-    return {
-        "count": len(goals),
-        "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
-    }
+    try:
+        statement = select(GoalDB)
+        goals = db.exec(statement).all()
+        return {
+            "count": len(goals),
+            "data": [{"id": goal.id, "name": goal.name, "is_active": goal.is_active} for goal in goals]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching goals: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def get_goal(goal_id: int, db: Session = Depends(get_db)):
     """Get a specific goal by ID"""
-    goal = db.get(GoalDB, goal_id)
-    if goal is None:
-        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
-    
-    return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
+    try:
+        goal = db.get(GoalDB, goal_id)
+        if goal is None:
+            raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
+        
+        return {"id": goal.id, "name": goal.name, "is_active": goal.is_active}
+    except Exception as e:
+        logger.error(f"Error fetching goal {goal_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/goals", response_model=Dict, status_code=201, tags=["Goals"])
 def create_goal(goal: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new goal"""
-    db_goal = GoalDB(name=goal.name, is_active=goal.is_active)
-    
-    db.add(db_goal)
-    db.commit()
-    db.refresh(db_goal)
-    
-    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+    try:
+        db_goal = GoalDB(name=goal.name, is_active=goal.is_active)
+        
+        db.add(db_goal)
+        db.commit()
+        db.refresh(db_goal)
+        
+        return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+    except Exception as e:
+        logger.error(f"Error creating goal: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.put("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def update_goal(goal_id: int, goal_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing goal"""
-    db_goal = db.get(GoalDB, goal_id)
-    if db_goal is None:
-        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
-    
-    # Update fields if provided
-    if goal_update.name is not None:
-        db_goal.name = goal_update.name
-    if goal_update.is_active is not None:
-        db_goal.is_active = goal_update.is_active
-    
-    db.add(db_goal)
-    db.commit()
-    db.refresh(db_goal)
-    
-    return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+    try:
+        db_goal = db.get(GoalDB, goal_id)
+        if db_goal is None:
+            raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
+        
+        # Update fields if provided
+        if goal_update.name is not None:
+            db_goal.name = goal_update.name
+        if goal_update.is_active is not None:
+            db_goal.is_active = goal_update.is_active
+        
+        db.add(db_goal)
+        db.commit()
+        db.refresh(db_goal)
+        
+        return {"id": db_goal.id, "name": db_goal.name, "is_active": db_goal.is_active}
+    except Exception as e:
+        logger.error(f"Error updating goal {goal_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.delete("/api/goals/{goal_id}", response_model=Dict, tags=["Goals"])
 def delete_goal(goal_id: int, db: Session = Depends(get_db)):
     """Delete a goal"""
-    db_goal = db.get(GoalDB, goal_id)
-    if db_goal is None:
-        raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
-    
-    db.delete(db_goal)
-    db.commit()
-    
-    return {"message": "Goal deleted successfully"}
+    try:
+        db_goal = db.get(GoalDB, goal_id)
+        if db_goal is None:
+            raise HTTPException(status_code=404, detail=GOAL_NOT_FOUND)
+        
+        db.delete(db_goal)
+        db.commit()
+        
+        return {"message": "Goal deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting goal {goal_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # KPI Management endpoints
 @router.get("/api/kpi-categories", response_model=Dict, tags=["KPIs"])
 def get_kpi_categories(db: Session = Depends(get_db)):
     """Get all KPI categories"""
-    statement = select(KpiCategoryDB)
-    categories = db.exec(statement).all()
-    return {
-        "count": len(categories),
-        "data": [{"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in categories]
-    }
+    try:
+        statement = select(KpiCategoryDB)
+        categories = db.exec(statement).all()
+        return {
+            "count": len(categories),
+            "data": [{"id": cat.id, "name": cat.name, "is_active": cat.is_active} for cat in categories]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching KPI categories: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def get_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI category by ID"""
-    category = db.get(KpiCategoryDB, category_id)
-    if category is None:
-        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
-    
-    return {"id": category.id, "name": category.name, "is_active": category.is_active}
+    try:
+        category = db.get(KpiCategoryDB, category_id)
+        if category is None:
+            raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
+        
+        return {"id": category.id, "name": category.name, "is_active": category.is_active}
+    except Exception as e:
+        logger.error(f"Error fetching KPI category {category_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/kpi-categories", response_model=Dict, status_code=201, tags=["KPIs"])
 def create_kpi_category(category: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new KPI category"""
-    db_category = KpiCategoryDB(name=category.name, is_active=category.is_active)
-    
-    db.add(db_category)
-    db.commit()
-    db.refresh(db_category)
-    
-    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+    try:
+        db_category = KpiCategoryDB(name=category.name, is_active=category.is_active)
+        
+        db.add(db_category)
+        db.commit()
+        db.refresh(db_category)
+        
+        return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+    except Exception as e:
+        logger.error(f"Error creating KPI category: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.put("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def update_kpi_category(category_id: int, category_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing KPI category"""
-    db_category = db.get(KpiCategoryDB, category_id)
-    if db_category is None:
-        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
-    
-    # Update fields if provided
-    if category_update.name is not None:
-        db_category.name = category_update.name
-    if category_update.is_active is not None:
-        db_category.is_active = category_update.is_active
-    
-    db.add(db_category)
-    db.commit()
-    db.refresh(db_category)
-    
-    return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+    try:
+        db_category = db.get(KpiCategoryDB, category_id)
+        if db_category is None:
+            raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
+        
+        # Update fields if provided
+        if category_update.name is not None:
+            db_category.name = category_update.name
+        if category_update.is_active is not None:
+            db_category.is_active = category_update.is_active
+        
+        db.add(db_category)
+        db.commit()
+        db.refresh(db_category)
+        
+        return {"id": db_category.id, "name": db_category.name, "is_active": db_category.is_active}
+    except Exception as e:
+        logger.error(f"Error updating KPI category {category_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.delete("/api/kpi-categories/{category_id}", response_model=Dict, tags=["KPIs"])
 def delete_kpi_category(category_id: int, db: Session = Depends(get_db)):
     """Delete a KPI category"""
-    db_category = db.get(KpiCategoryDB, category_id)
-    if db_category is None:
-        raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
-    
-    db.delete(db_category)
-    db.commit()
-    
-    return {"message": "KPI category deleted successfully"}
+    try:
+        db_category = db.get(KpiCategoryDB, category_id)
+        if db_category is None:
+            raise HTTPException(status_code=404, detail=KPI_CATEGORY_NOT_FOUND)
+        
+        db.delete(db_category)
+        db.commit()
+        
+        return {"message": "KPI category deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting KPI category {category_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/kpis", response_model=Dict, tags=["KPIs"])
 def get_kpis(db: Session = Depends(get_db)):
     """Get all KPIs"""
-    statement = select(KpiDB)
-    kpis = db.exec(statement).all()
-    return {
-        "count": len(kpis),
-        "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
-    }
+    try:
+        statement = select(KpiDB)
+        kpis = db.exec(statement).all()
+        return {
+            "count": len(kpis),
+            "data": [{"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active} for kpi in kpis]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching KPIs: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def get_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Get a specific KPI by ID"""
-    kpi = db.get(KpiDB, kpi_id)
-    if kpi is None:
-        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
-    
-    return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
+    try:
+        kpi = db.get(KpiDB, kpi_id)
+        if kpi is None:
+            raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
+        
+        return {"id": kpi.id, "name": kpi.name, "is_active": kpi.is_active}
+    except Exception as e:
+        logger.error(f"Error fetching KPI {kpi_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.post("/api/kpis", response_model=Dict, status_code=201, tags=["KPIs"])
 def create_kpi(kpi: CategoryCreate, db: Session = Depends(get_db)):
     """Create a new KPI"""
-    db_kpi = KpiDB(name=kpi.name, is_active=kpi.is_active)
-    
-    db.add(db_kpi)
-    db.commit()
-    db.refresh(db_kpi)
-    
-    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+    try:
+        db_kpi = KpiDB(name=kpi.name, is_active=kpi.is_active)
+        
+        db.add(db_kpi)
+        db.commit()
+        db.refresh(db_kpi)
+        
+        return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+    except Exception as e:
+        logger.error(f"Error creating KPI: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.put("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def update_kpi(kpi_id: int, kpi_update: CategoryUpdate, db: Session = Depends(get_db)):
     """Update an existing KPI"""
-    db_kpi = db.get(KpiDB, kpi_id)
-    if db_kpi is None:
-        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
-    
-    # Update fields if provided
-    if kpi_update.name is not None:
-        db_kpi.name = kpi_update.name
-    if kpi_update.is_active is not None:
-        db_kpi.is_active = kpi_update.is_active
-    
-    db.add(db_kpi)
-    db.commit()
-    db.refresh(db_kpi)
-    
-    return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+    try:
+        db_kpi = db.get(KpiDB, kpi_id)
+        if db_kpi is None:
+            raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
+        
+        # Update fields if provided
+        if kpi_update.name is not None:
+            db_kpi.name = kpi_update.name
+        if kpi_update.is_active is not None:
+            db_kpi.is_active = kpi_update.is_active
+        
+        db.add(db_kpi)
+        db.commit()
+        db.refresh(db_kpi)
+        
+        return {"id": db_kpi.id, "name": db_kpi.name, "is_active": db_kpi.is_active}
+    except Exception as e:
+        logger.error(f"Error updating KPI {kpi_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.delete("/api/kpis/{kpi_id}", response_model=Dict, tags=["KPIs"])
 def delete_kpi(kpi_id: int, db: Session = Depends(get_db)):
     """Delete a KPI"""
-    db_kpi = db.get(KpiDB, kpi_id)
-    if db_kpi is None:
-        raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
-    
-    db.delete(db_kpi)
-    db.commit()
-    
-    return {"message": "KPI deleted successfully"}
+    try:
+        db_kpi = db.get(KpiDB, kpi_id)
+        if db_kpi is None:
+            raise HTTPException(status_code=404, detail=KPI_NOT_FOUND)
+        
+        db.delete(db_kpi)
+        db.commit()
+        
+        return {"message": "KPI deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting KPI {kpi_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # Analytics Configuration endpoints
 @router.get("/api/evars", response_model=Dict, tags=["Analytics Configuration"])
@@ -1173,27 +1303,32 @@ def get_evars(
     db: Session = Depends(get_db)
 ):
     """Get all evars with optional filtering"""
-    statement = select(EvarDB)
-    
-    if is_active is not None:
-        statement = statement.where(EvarDB.is_active == is_active)
-    
-    # Get total count first
-    total_evars = db.exec(statement).all()
-    total_count = len(total_evars)
-    
-    # Apply pagination
-    statement = statement.offset(skip).limit(limit)
-    evars = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [{
-            "id": evar.id,
-            "name": evar.name,
-            "is_active": evar.is_active           
-        } for evar in evars]
-    }
+    try:
+        statement = select(EvarDB)
+        
+        if is_active is not None:
+            statement = statement.where(EvarDB.is_active == is_active)
+        
+        # Get total count first
+        total_evars = db.exec(statement).all()
+        total_count = len(total_evars)
+        
+        # Apply pagination
+        statement = statement.offset(skip).limit(limit)
+        evars = db.exec(statement).all()
+        
+        return {
+            "count": total_count,
+            "data": [{
+                "id": evar.id,
+                "name": evar.name,
+                "is_active": evar.is_active           
+            } for evar in evars]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching evars: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/props", response_model=Dict, tags=["Analytics Configuration"])
 def get_properties(
@@ -1203,47 +1338,57 @@ def get_properties(
     db: Session = Depends(get_db)
 ):
     """Get all properties with optional filtering"""
-    statement = select(PropertyDB)
-    
-    if is_active is not None:
-        statement = statement.where(PropertyDB.is_active == is_active)
-    
-    # Get total count first
-    total_properties = db.exec(statement).all()
-    total_count = len(total_properties)
-    
-    # Apply pagination
-    statement = statement.offset(skip).limit(limit)
-    properties = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [{
-            "id": prop.id,
-            "name": prop.name,
-            "is_active": prop.is_active
-        } for prop in properties]
-    }
+    try:
+        statement = select(PropertyDB)
+        
+        if is_active is not None:
+            statement = statement.where(PropertyDB.is_active == is_active)
+        
+        # Get total count first
+        total_properties = db.exec(statement).all()
+        total_count = len(total_properties)
+        
+        # Apply pagination
+        statement = statement.offset(skip).limit(limit)
+        properties = db.exec(statement).all()
+        
+        return {
+            "count": total_count,
+            "data": [{
+                "id": prop.id,
+                "name": prop.name,
+                "is_active": prop.is_active
+            } for prop in properties]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching properties: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
     
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
 def get_dashboard_counts(db: Session = Depends(get_db)):
-    # Total Active Projects
-    active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
-    total_projects = len(db.exec(active_projects_statement).all())
-    # Total Goals
-    total_goals = len(db.exec(select(GoalDB)).all())
-    # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
-    websites_statement = select(ProjectDB).where(
-        ProjectDB.project_domain_url.isnot(None),
-        ProjectDB.project_domain_url != "",
-        ProjectDB.is_active == True
-    )
-    total_websites = len(db.exec(websites_statement).all())
-    return {
-        "total_websites": total_websites,
-        "total_projects": total_projects,
-        "total_goals": total_goals
-    }
+    try:
+        # Total Active Projects
+        active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+        total_projects = len(db.exec(active_projects_statement).all())
+        # Total Goals
+        total_goals = len(db.exec(select(GoalDB)).all())
+        # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
+        websites_statement = select(ProjectDB).where(
+            ProjectDB.project_domain_url.isnot(None),
+            ProjectDB.project_domain_url != "",
+            ProjectDB.is_active == True
+        )
+        total_websites = len(db.exec(websites_statement).all())
+        return {
+            "total_websites": total_websites,
+            "total_projects": total_projects,
+            "total_goals": total_goals
+        }
+    except Exception as e:
+        logger.error(f"Error fetching dashboard counts: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/dashboard/deploy-status/configurations", response_model=Dict, tags=["Dashboard"])
 def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
@@ -1280,6 +1425,7 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
         
     except Exception as e:
         logger.error(f"Error getting deploy status configurations count: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error: {str(e)}"
@@ -1349,6 +1495,7 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         
     except Exception as e:
         logger.error(f"Error getting autotag statistics: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error: {str(e)}"
@@ -1378,6 +1525,7 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
         return {"validated_projects_count": validated_projects_count}
     except Exception as e:
         logger.error(f"Error getting xrapper validated projects count: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
         raise HTTPException(
             status_code=500,
             detail=f"Internal server error: {str(e)}"
@@ -1476,172 +1624,52 @@ def get_audits(
     db: Session = Depends(get_db)
 ):
     """Get all audits with optional filtering"""
-    statement = select(AuditDB)
-    
-    # Apply filters
-    if project_id:
-        statement = statement.where(AuditDB.project_id == project_id)
-    if status:
-        statement = statement.where(AuditDB.status == status)
-    
-    # Get total count first
-    total_audits = db.exec(statement).all()
-    total_count = len(total_audits)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [{
-            "id": audit.id,
-            "project_id": audit.project_id,
-            "project_name": audit.project_name,
-            "analytics_tool": audit.analytics_tool,
-            "platform": audit.platform,
-            "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
-            "tag_health": audit.tag_health,
-            "status": audit.status,
-            "created_date": audit.created_date.isoformat(),
-            "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
-        } for audit in audits]
-    }
+    try:
+        statement = select(AuditDB)
+        
+        # Apply filters
+        if project_id:
+            statement = statement.where(AuditDB.project_id == project_id)
+        if status:
+            statement = statement.where(AuditDB.status == status)
+        
+        # Get total count first
+        total_audits = db.exec(statement).all()
+        total_count = len(total_audits)
+        
+        # Apply pagination and ordering
+        statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
+        audits = db.exec(statement).all()
+        
+        return {
+            "count": total_count,
+            "data": [{
+                "id": audit.id,
+                "project_id": audit.project_id,
+                "project_name": audit.project_name,
+                "analytics_tool": audit.analytics_tool,
+                "platform": audit.platform,
+                "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
+                "tag_health": audit.tag_health,
+                "status": audit.status,
+                "created_date": audit.created_date.isoformat(),
+                "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
+            } for audit in audits]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching audits: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
 def get_audit(audit_id: int, db: Session = Depends(get_db)):
     """Get a specific audit by ID"""
-    audit = db.get(AuditDB, audit_id)
-    if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    
-    return {
-        "id": audit.id,
-        "project_id": audit.project_id,
-        "project_name": audit.project_name,
-        "analytics_tool": audit.analytics_tool,
-        "platform": audit.platform,
-        "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
-        "tag_health": audit.tag_health,
-        "status": audit.status,
-        "created_date": audit.created_date.isoformat(),
-        "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
-    }
-
-@router.post("/api/audits", response_model=Dict, status_code=201, tags=["Audits"])
-def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
-    """Create a new audit"""
-    # Verify project exists
-    project = db.get(ProjectDB, audit.project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    # Set project_name from project if not provided
-    project_name = audit.project_name or project.title
-    
-    db_audit = AuditDB(
-        project_id=audit.project_id,
-        project_name=project_name,
-        analytics_tool=audit.analytics_tool,
-        platform=audit.platform,
-        audit_date=audit.audit_date,
-        tag_health=audit.tag_health,
-        status=audit.status
-    )
-    
-    db.add(db_audit)
-    db.commit()
-    db.refresh(db_audit)
-    
-    return {
-        "id": db_audit.id,
-        "project_id": db_audit.project_id,
-        "project_name": db_audit.project_name,
-        "analytics_tool": db_audit.analytics_tool,
-        "platform": db_audit.platform,
-        "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
-        "tag_health": db_audit.tag_health,
-        "status": db_audit.status,
-        "created_date": db_audit.created_date.isoformat(),
-        "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
-    }
-
-@router.put("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends(get_db)):
-    """Update an existing audit"""
-    db_audit = db.get(AuditDB, audit_id)
-    if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    
-    # Update fields if provided
-    if audit_update.project_id is not None:
-        # Verify new project exists
-        project = db.get(ProjectDB, audit_update.project_id)
-        if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
-        db_audit.project_id = audit_update.project_id
-    
-    if audit_update.project_name is not None:
-        db_audit.project_name = audit_update.project_name
-    if audit_update.analytics_tool is not None:
-        db_audit.analytics_tool = audit_update.analytics_tool
-    if audit_update.platform is not None:
-        db_audit.platform = audit_update.platform
-    if audit_update.audit_date is not None:
-        db_audit.audit_date = audit_update.audit_date
-    if audit_update.tag_health is not None:
-        db_audit.tag_health = audit_update.tag_health
-    if audit_update.status is not None:
-        db_audit.status = audit_update.status
-    
-    # Update the updated_date
-    db_audit.updated_date = datetime.now()
-    
-    db.add(db_audit)
-    db.commit()
-    db.refresh(db_audit)
-    
-    return {
-        "id": db_audit.id,
-        "project_id": db_audit.project_id,
-        "project_name": db_audit.project_name,
-        "analytics_tool": db_audit.analytics_tool,
-        "platform": db_audit.platform,
-        "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
-        "tag_health": db_audit.tag_health,
-        "status": db_audit.status,
-        "created_date": db_audit.created_date.isoformat(),
-        "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
-    }
-
-@router.delete("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def delete_audit(audit_id: int, db: Session = Depends(get_db)):
-    """Delete an audit"""
-    db_audit = db.get(AuditDB, audit_id)
-    if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
-    
-    db.delete(db_audit)
-    db.commit()
-    
-    return {"message": "Audit deleted successfully"}
-
-@router.get("/api/projects/{project_id}/audits", response_model=Dict, tags=["Audits"])
-def get_project_audits(project_id: int, db: Session = Depends(get_db)):
-    """Get all audits for a specific project"""
-    # Verify project exists
-    project = db.get(ProjectDB, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
-    
-    return {
-        "project_id": project_id,
-        "project_name": project.title,
-        "count": len(audits),
-        "audits": [{
+    try:
+        audit = db.get(AuditDB, audit_id)
+        if audit is None:
+            raise HTTPException(status_code=404, detail="Audit not found")
+        
+        return {
             "id": audit.id,
             "project_id": audit.project_id,
             "project_name": audit.project_name,
@@ -1652,8 +1680,158 @@ def get_project_audits(project_id: int, db: Session = Depends(get_db)):
             "status": audit.status,
             "created_date": audit.created_date.isoformat(),
             "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
-        } for audit in audits]
-    }
+        }
+    except Exception as e:
+        logger.error(f"Error fetching audit {audit_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.post("/api/audits", response_model=Dict, status_code=201, tags=["Audits"])
+def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
+    """Create a new audit"""
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, audit.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Set project_name from project if not provided
+        project_name = audit.project_name or project.title
+        
+        db_audit = AuditDB(
+            project_id=audit.project_id,
+            project_name=project_name,
+            analytics_tool=audit.analytics_tool,
+            platform=audit.platform,
+            audit_date=audit.audit_date,
+            tag_health=audit.tag_health,
+            status=audit.status
+        )
+        
+        db.add(db_audit)
+        db.commit()
+        db.refresh(db_audit)
+        
+        return {
+            "id": db_audit.id,
+            "project_id": db_audit.project_id,
+            "project_name": db_audit.project_name,
+            "analytics_tool": db_audit.analytics_tool,
+            "platform": db_audit.platform,
+            "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
+            "tag_health": db_audit.tag_health,
+            "status": db_audit.status,
+            "created_date": db_audit.created_date.isoformat(),
+            "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
+        }
+    except Exception as e:
+        logger.error(f"Error creating audit: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.put("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
+def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends(get_db)):
+    """Update an existing audit"""
+    try:
+        db_audit = db.get(AuditDB, audit_id)
+        if db_audit is None:
+            raise HTTPException(status_code=404, detail="Audit not found")
+        
+        # Update fields if provided
+        if audit_update.project_id is not None:
+            # Verify new project exists
+            project = db.get(ProjectDB, audit_update.project_id)
+            if project is None:
+                raise HTTPException(status_code=404, detail="Project not found")
+            db_audit.project_id = audit_update.project_id
+        
+        if audit_update.project_name is not None:
+            db_audit.project_name = audit_update.project_name
+        if audit_update.analytics_tool is not None:
+            db_audit.analytics_tool = audit_update.analytics_tool
+        if audit_update.platform is not None:
+            db_audit.platform = audit_update.platform
+        if audit_update.audit_date is not None:
+            db_audit.audit_date = audit_update.audit_date
+        if audit_update.tag_health is not None:
+            db_audit.tag_health = audit_update.tag_health
+        if audit_update.status is not None:
+            db_audit.status = audit_update.status
+        
+        # Update the updated_date
+        db_audit.updated_date = datetime.now()
+        
+        db.add(db_audit)
+        db.commit()
+        db.refresh(db_audit)
+        
+        return {
+            "id": db_audit.id,
+            "project_id": db_audit.project_id,
+            "project_name": db_audit.project_name,
+            "analytics_tool": db_audit.analytics_tool,
+            "platform": db_audit.platform,
+            "audit_date": db_audit.audit_date.isoformat() if db_audit.audit_date else None,
+            "tag_health": db_audit.tag_health,
+            "status": db_audit.status,
+            "created_date": db_audit.created_date.isoformat(),
+            "updated_date": db_audit.updated_date.isoformat() if db_audit.updated_date else None
+        }
+    except Exception as e:
+        logger.error(f"Error updating audit {audit_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.delete("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
+def delete_audit(audit_id: int, db: Session = Depends(get_db)):
+    """Delete an audit"""
+    try:
+        db_audit = db.get(AuditDB, audit_id)
+        if db_audit is None:
+            raise HTTPException(status_code=404, detail="Audit not found")
+        
+        db.delete(db_audit)
+        db.commit()
+        
+        return {"message": "Audit deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting audit {audit_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.get("/api/projects/{project_id}/audits", response_model=Dict, tags=["Audits"])
+def get_project_audits(project_id: int, db: Session = Depends(get_db)):
+    """Get all audits for a specific project"""
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
+        audits = db.exec(statement).all()
+        
+        return {
+            "project_id": project_id,
+            "project_name": project.title,
+            "count": len(audits),
+            "audits": [{
+                "id": audit.id,
+                "project_id": audit.project_id,
+                "project_name": audit.project_name,
+                "analytics_tool": audit.analytics_tool,
+                "platform": audit.platform,
+                "audit_date": audit.audit_date.isoformat() if audit.audit_date else None,
+                "tag_health": audit.tag_health,
+                "status": audit.status,
+                "created_date": audit.created_date.isoformat(),
+                "updated_date": audit.updated_date.isoformat() if audit.updated_date else None
+            } for audit in audits]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching project audits for project {project_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # AuditLog Management endpoints
 @router.get("/api/audit-logs", response_model=Dict, tags=["AuditLogs"])
@@ -1666,167 +1844,53 @@ def get_audit_logs(
     db: Session = Depends(get_db)
 ):
     """Get all audit logs with optional filtering"""
-    statement = select(AuditLogDB)
-    
-    # Apply filters
-    if project_id:
-        statement = statement.where(AuditLogDB.project_id == project_id)
-    if min_score is not None:
-        statement = statement.where(AuditLogDB.score >= min_score)
-    if max_score is not None:
-        statement = statement.where(AuditLogDB.score <= max_score)
-    
-    # Get total count first
-    total_audit_logs = db.exec(statement).all()
-    total_count = len(total_audit_logs)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(desc(AuditLogDB.created_date))
-    audit_logs = db.exec(statement).all()
-    
-    return {
-        "count": total_count,
-        "data": [{
-            "id": audit_log.id,
-            "project_id": audit_log.project_id,
-            "project_name": audit_log.project_name,
-            "tag_detected": audit_log.tag_detected,
-            "issues_found": audit_log.issues_found,
-            "score": audit_log.score,
-            "full_analysis": audit_log.full_analysis,
-            "created_date": audit_log.created_date.isoformat(),
-            "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
-        } for audit_log in audit_logs]
-    }
+    try:
+        statement = select(AuditLogDB)
+        
+        # Apply filters
+        if project_id:
+            statement = statement.where(AuditLogDB.project_id == project_id)
+        if min_score is not None:
+            statement = statement.where(AuditLogDB.score >= min_score)
+        if max_score is not None:
+            statement = statement.where(AuditLogDB.score <= max_score)
+        
+        # Get total count first
+        total_audit_logs = db.exec(statement).all()
+        total_count = len(total_audit_logs)
+        
+        # Apply pagination and ordering
+        statement = statement.offset(skip).limit(limit).order_by(desc(AuditLogDB.created_date))
+        audit_logs = db.exec(statement).all()
+        
+        return {
+            "count": total_count,
+            "data": [{
+                "id": audit_log.id,
+                "project_id": audit_log.project_id,
+                "project_name": audit_log.project_name,
+                "tag_detected": audit_log.tag_detected,
+                "issues_found": audit_log.issues_found,
+                "score": audit_log.score,
+                "full_analysis": audit_log.full_analysis,
+                "created_date": audit_log.created_date.isoformat(),
+                "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
+            } for audit_log in audit_logs]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching audit logs: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 @router.get("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
 def get_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     """Get a specific audit log by ID"""
-    audit_log = db.get(AuditLogDB, audit_log_id)
-    if audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
-    
-    return {
-        "id": audit_log.id,
-        "project_id": audit_log.project_id,
-        "project_name": audit_log.project_name,
-        "tag_detected": audit_log.tag_detected,
-        "issues_found": audit_log.issues_found,
-        "score": audit_log.score,
-        "full_analysis": audit_log.full_analysis,
-        "created_date": audit_log.created_date.isoformat(),
-        "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
-    }
-
-@router.post("/api/audit-logs", response_model=Dict, status_code=201, tags=["AuditLogs"])
-def create_audit_log(audit_log: AuditLogCreate, db: Session = Depends(get_db)):
-    """Create a new audit log"""
-    # Verify project exists
-    project = db.get(ProjectDB, audit_log.project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    # Set project_name from project if not provided
-    project_name = audit_log.project_name or project.title
-    
-    db_audit_log = AuditLogDB(
-        project_id=audit_log.project_id,
-        project_name=project_name,
-        tag_detected=audit_log.tag_detected,
-        issues_found=audit_log.issues_found,
-        score=audit_log.score,
-        full_analysis=audit_log.full_analysis
-    )
-    
-    db.add(db_audit_log)
-    db.commit()
-    db.refresh(db_audit_log)
-    
-    return {
-        "id": db_audit_log.id,
-        "project_id": db_audit_log.project_id,
-        "project_name": db_audit_log.project_name,
-        "tag_detected": db_audit_log.tag_detected,
-        "issues_found": db_audit_log.issues_found,
-        "score": db_audit_log.score,
-        "full_analysis": db_audit_log.full_analysis,
-        "created_date": db_audit_log.created_date.isoformat(),
-        "updated_date": db_audit_log.updated_date.isoformat() if db_audit_log.updated_date else None
-    }
-
-@router.put("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
-def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Session = Depends(get_db)):
-    """Update an existing audit log"""
-    db_audit_log = db.get(AuditLogDB, audit_log_id)
-    if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
-    
-    # Update fields if provided
-    if audit_log_update.project_id is not None:
-        # Verify new project exists
-        project = db.get(ProjectDB, audit_log_update.project_id)
-        if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
-        db_audit_log.project_id = audit_log_update.project_id
-    
-    if audit_log_update.project_name is not None:
-        db_audit_log.project_name = audit_log_update.project_name
-    if audit_log_update.tag_detected is not None:
-        db_audit_log.tag_detected = audit_log_update.tag_detected
-    if audit_log_update.issues_found is not None:
-        db_audit_log.issues_found = audit_log_update.issues_found
-    if audit_log_update.score is not None:
-        db_audit_log.score = audit_log_update.score
-    if audit_log_update.full_analysis is not None:
-        db_audit_log.full_analysis = audit_log_update.full_analysis
-    
-    # Update the updated_date
-    db_audit_log.updated_date = datetime.now()
-    
-    db.add(db_audit_log)
-    db.commit()
-    db.refresh(db_audit_log)
-    
-    return {
-        "id": db_audit_log.id,
-        "project_id": db_audit_log.project_id,
-        "project_name": db_audit_log.project_name,
-        "tag_detected": db_audit_log.tag_detected,
-        "issues_found": db_audit_log.issues_found,
-        "score": db_audit_log.score,
-        "full_analysis": db_audit_log.full_analysis,
-        "created_date": db_audit_log.created_date.isoformat(),
-        "updated_date": db_audit_log.updated_date.isoformat() if db_audit_log.updated_date else None
-    }
-
-@router.delete("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
-def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
-    """Delete an audit log"""
-    db_audit_log = db.get(AuditLogDB, audit_log_id)
-    if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
-    
-    db.delete(db_audit_log)
-    db.commit()
-    
-    return {"message": "Audit log deleted successfully"}
-
-@router.get("/api/projects/{project_id}/audit-logs", response_model=Dict, tags=["AuditLogs"])
-def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
-    """Get all audit logs for a specific project"""
-    # Verify project exists
-    project = db.get(ProjectDB, project_id)
-    if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
-    audit_logs = db.exec(statement).all()
-    
-    return {
-        "project_id": project_id,
-        "project_name": project.title,
-        "count": len(audit_logs),
-        "audit_logs": [{
+    try:
+        audit_log = db.get(AuditLogDB, audit_log_id)
+        if audit_log is None:
+            raise HTTPException(status_code=404, detail="Audit log not found")
+        
+        return {
             "id": audit_log.id,
             "project_id": audit_log.project_id,
             "project_name": audit_log.project_name,
@@ -1836,8 +1900,152 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
             "full_analysis": audit_log.full_analysis,
             "created_date": audit_log.created_date.isoformat(),
             "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
-        } for audit_log in audit_logs]
-    }
+        }
+    except Exception as e:
+        logger.error(f"Error fetching audit log {audit_log_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.post("/api/audit-logs", response_model=Dict, status_code=201, tags=["AuditLogs"])
+def create_audit_log(audit_log: AuditLogCreate, db: Session = Depends(get_db)):
+    """Create a new audit log"""
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, audit_log.project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Set project_name from project if not provided
+        project_name = audit_log.project_name or project.title
+        
+        db_audit_log = AuditLogDB(
+            project_id=audit_log.project_id,
+            project_name=project_name,
+            tag_detected=audit_log.tag_detected,
+            issues_found=audit_log.issues_found,
+            score=audit_log.score,
+            full_analysis=audit_log.full_analysis
+        )
+        
+        db.add(db_audit_log)
+        db.commit()
+        db.refresh(db_audit_log)
+        
+        return {
+            "id": db_audit_log.id,
+            "project_id": db_audit_log.project_id,
+            "project_name": db_audit_log.project_name,
+            "tag_detected": db_audit_log.tag_detected,
+            "issues_found": db_audit_log.issues_found,
+            "score": db_audit_log.score,
+            "full_analysis": db_audit_log.full_analysis,
+            "created_date": db_audit_log.created_date.isoformat(),
+            "updated_date": db_audit_log.updated_date.isoformat() if db_audit_log.updated_date else None
+        }
+    except Exception as e:
+        logger.error(f"Error creating audit log: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.put("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
+def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Session = Depends(get_db)):
+    """Update an existing audit log"""
+    try:
+        db_audit_log = db.get(AuditLogDB, audit_log_id)
+        if db_audit_log is None:
+            raise HTTPException(status_code=404, detail="Audit log not found")
+        
+        # Update fields if provided
+        if audit_log_update.project_id is not None:
+            # Verify new project exists
+            project = db.get(ProjectDB, audit_log_update.project_id)
+            if project is None:
+                raise HTTPException(status_code=404, detail="Project not found")
+            db_audit_log.project_id = audit_log_update.project_id
+        
+        if audit_log_update.project_name is not None:
+            db_audit_log.project_name = audit_log_update.project_name
+        if audit_log_update.tag_detected is not None:
+            db_audit_log.tag_detected = audit_log_update.tag_detected
+        if audit_log_update.issues_found is not None:
+            db_audit_log.issues_found = audit_log_update.issues_found
+        if audit_log_update.score is not None:
+            db_audit_log.score = audit_log_update.score
+        if audit_log_update.full_analysis is not None:
+            db_audit_log.full_analysis = audit_log_update.full_analysis
+        
+        # Update the updated_date
+        db_audit_log.updated_date = datetime.now()
+        
+        db.add(db_audit_log)
+        db.commit()
+        db.refresh(db_audit_log)
+        
+        return {
+            "id": db_audit_log.id,
+            "project_id": db_audit_log.project_id,
+            "project_name": db_audit_log.project_name,
+            "tag_detected": db_audit_log.tag_detected,
+            "issues_found": db_audit_log.issues_found,
+            "score": db_audit_log.score,
+            "full_analysis": db_audit_log.full_analysis,
+            "created_date": db_audit_log.created_date.isoformat(),
+            "updated_date": db_audit_log.updated_date.isoformat() if db_audit_log.updated_date else None
+        }
+    except Exception as e:
+        logger.error(f"Error updating audit log {audit_log_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.delete("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
+def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
+    """Delete an audit log"""
+    try:
+        db_audit_log = db.get(AuditLogDB, audit_log_id)
+        if db_audit_log is None:
+            raise HTTPException(status_code=404, detail="Audit log not found")
+        
+        db.delete(db_audit_log)
+        db.commit()
+        
+        return {"message": "Audit log deleted successfully"}
+    except Exception as e:
+        logger.error(f"Error deleting audit log {audit_log_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
+
+@router.get("/api/projects/{project_id}/audit-logs", response_model=Dict, tags=["AuditLogs"])
+def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
+    """Get all audit logs for a specific project"""
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
+        audit_logs = db.exec(statement).all()
+        
+        return {
+            "project_id": project_id,
+            "project_name": project.title,
+            "count": len(audit_logs),
+            "audit_logs": [{
+                "id": audit_log.id,
+                "project_id": audit_log.project_id,
+                "project_name": audit_log.project_name,
+                "tag_detected": audit_log.tag_detected,
+                "issues_found": audit_log.issues_found,
+                "score": audit_log.score,
+                "full_analysis": audit_log.full_analysis,
+                "created_date": audit_log.created_date.isoformat(),
+                "updated_date": audit_log.updated_date.isoformat() if audit_log.updated_date else None
+            } for audit_log in audit_logs]
+        }
+    except Exception as e:
+        logger.error(f"Error fetching project audit logs for project {project_id}: {str(e)}")
+        db.rollback()  # Explicitly rollback on error
+        raise
 
 # ============================================================================
 # Analytics Presence Audit Endpoints
@@ -1846,12 +2054,23 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
 @router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
 async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
     """Run advanced analytics presence audit with real-time logs."""
-    # Verify project exists
-    project = db.get(ProjectDB, request.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
-
     try:
+        # Check pool health before starting
+        from database import get_connection_pool_status
+        pool_status = get_connection_pool_status()
+        
+        if pool_status['utilization_percentage'] > 80:
+            logger.warning(f"⚠️ Connection pool at {pool_status['utilization_percentage']}% capacity")
+            raise HTTPException(
+                status_code=503, 
+                detail="Server busy, please try again"
+            )
+        
+        # Verify project exists
+        project = db.get(ProjectDB, request.project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+
         # Generate session ID immediately
         import uuid
         audit_session_id = f"audit_{uuid.uuid4()}"
@@ -1888,9 +2107,14 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         asyncio.create_task(run_audit_background(db, request, audit_session_id, audit_record.id))
         
         return response
+        
     except Exception as e:
-        logger.error(f"Audit failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+        db.rollback()
+        logger.error(f"Audit failed: {str(e)}")
+        raise
+    finally:
+        # Force session closure for long operations
+        db.close()
 
 async def run_audit_background(db: Session, request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""

@@ -54,21 +54,21 @@ try:
     is_production = os.getenv('ENVIRONMENT', 'development').lower() == 'production'
     
     if is_production:
-        # Production settings - optimized for high load
-        pool_size = int(os.getenv('DB_POOL_SIZE', '20'))
-        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '50'))
-        pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '60'))
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '3600'))
-        pool_pre_ping = True
-        pool_reset_on_return = 'commit'
+        # Production settings - optimized for high load and connection safety
+        pool_size = int(os.getenv('DB_POOL_SIZE', '50'))           # Increased from 20
+        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '100'))    # Increased from 50
+        pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '60'))     # Keep at 60s
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))   # 30 minutes
+        pool_pre_ping = True                                        # Must be True
+        pool_reset_on_return = 'rollback'                          # Changed to rollback
     else:
-        # Development settings - more conservative
-        pool_size = int(os.getenv('DB_POOL_SIZE', '5'))
-        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '10'))
+        # Development settings - still robust
+        pool_size = int(os.getenv('DB_POOL_SIZE', '20'))           # Increased from 5
+        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '40'))     # Increased from 10
         pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '30'))
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '900'))    # 15 minutes
         pool_pre_ping = True
-        pool_reset_on_return = 'commit'
+        pool_reset_on_return = 'rollback'
     
     engine = create_engine(
         SQLALCHEMY_DATABASE_URL,
@@ -80,12 +80,12 @@ try:
         max_overflow=max_overflow,  # Additional connections during spikes
         pool_reset_on_return=pool_reset_on_return,  # Reset connections on return
         connect_args={
-            "connect_timeout": 10,  # Connection establishment timeout
-            "charset": "utf8mb4",   # Support full UTF-8
-            "read_timeout": 30,     # Read operation timeout
-            "write_timeout": 30,    # Write operation timeout
-            "autocommit": True,     # Enable autocommit for better connection management
-            "sql_mode": "TRADITIONAL",  # Strict SQL mode
+            "connect_timeout": 10,             # Connection establishment timeout
+            "charset": "utf8mb4",
+            "read_timeout": 60,                # Increased from 30
+            "write_timeout": 60,               # Increased from 30
+            # REMOVE autocommit - this can cause issues
+            "sql_mode": "TRADITIONAL",
         } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
     )
     
@@ -206,10 +206,28 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
             logger.error(traceback.format_exc())
             raise
 
-# Create a proper dependency function that doesn't expose parameters
-def get_db():
-    """Get database session with retry mechanism for FastAPI dependency."""
-    yield from get_db_with_retry()
+def get_db() -> Generator[Session, None, None]:
+    """
+    FastAPI dependency for database sessions.
+    Ensures proper cleanup even on exceptions.
+    """
+    session = None
+    try:
+        session = Session(engine)
+        logger.debug("🔗 Database session created")
+        yield session
+        # Only commit if no exception occurred
+        session.commit()
+        logger.debug("✅ Database session committed")
+    except Exception as e:
+        if session:
+            session.rollback()
+            logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
+        raise
+    finally:
+        if session:
+            session.close()
+            logger.debug("🔒 Database session closed")
 
 def get_db_session():
     """Get a new database session context manager for background tasks."""
@@ -316,10 +334,9 @@ def test_connection():
         pool = engine.pool
         logger.info(f"📊 Connection Pool Status:")
         logger.info(f"   Pool Size: {pool.size()}")
-        logger.info(f"   Checked In: {pool.checkedin()}")
         logger.info(f"   Checked Out: {pool.checkedout()}")
-        logger.info(f"   Overflow: {pool.overflow()}")
-        logger.info(f"   Invalid: {pool.invalid()}")
+        logger.info(f"   Max Overflow: {pool.overflow()}")
+        logger.info(f"   Total Available: {pool.size() + pool.overflow()}")
             
         return True
         
@@ -329,12 +346,48 @@ def test_connection():
         logger.error(traceback.format_exc())
         return False
 
+def monitor_pool_overflow():
+    """
+    Monitor connection pool for warning signs.
+    Call this periodically or in health checks.
+    """
+    try:
+        pool = engine.pool
+        total = pool.size() + pool.overflow()
+        checked_out = pool.checkedout()
+        utilization = (checked_out / total * 100) if total > 0 else 0
+        
+        if utilization > 90:
+            logger.critical(f"🚨 CRITICAL: Pool at {utilization:.1f}% capacity!")
+        elif utilization > 75:
+            logger.warning(f"⚠️ WARNING: Pool at {utilization:.1f}% capacity")
+        
+        return {
+            "total_connections": total,
+            "in_use": checked_out,
+            "available": total - checked_out,
+            "utilization_pct": round(utilization, 2)
+        }
+    except Exception as e:
+        logger.error(f"Pool monitoring error: {e}")
+        return None
+
 def get_connection_pool_status():
     """Get current connection pool status for monitoring"""
     try:
         pool = engine.pool
-        total_connections = pool.size() + pool.overflow()
+        
+        # SQLAlchemy 2.0 compatible pool metrics
+        pool_size = pool.size()
+        max_overflow = pool.overflow()
+        total_connections = pool_size + max_overflow
         checked_out = pool.checkedout()
+        
+        # Calculate available connections (approximate)
+        # In SQLAlchemy 2.0, we don't have direct access to checked_in count
+        # So we estimate: available = total - checked_out
+        available_connections = total_connections - checked_out
+        
         utilization_percentage = (checked_out / total_connections * 100) if total_connections > 0 else 0
         
         # Determine health status
@@ -346,12 +399,12 @@ def get_connection_pool_status():
             status = "healthy"
         
         return {
-            "pool_size": pool.size(),
-            "max_overflow": pool.overflow(),
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
             "total_connections": total_connections,
-            "checked_in": pool.checkedin(),
             "checked_out": checked_out,
-            "invalid_connections": pool.invalid(),
+            "in_use": checked_out,  # alias for compatibility with load test script
+            "available": available_connections,
             "utilization_percentage": round(utilization_percentage, 2),
             "status": status,
             "environment": os.getenv('ENVIRONMENT', 'development'),
