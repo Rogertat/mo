@@ -174,9 +174,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     })
 
     auditWebSocket.onError((error) => {
-      // WebSocket errors are expected when authentication fails
-      // Polling fallback handles updates, so we don't need to show these errors
-      console.debug('WebSocket error (expected when auth fails):', error)
+      console.error('WebSocket error:', error)
+      // Don't show WebSocket errors to user as polling fallback handles updates
+      // Only log for debugging purposes
     })
 
     // Connect to WebSocket using auditSessionId
