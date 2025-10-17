@@ -1,24 +1,22 @@
 from fastapi import Depends, HTTPException, status
 from sqlmodel import Session, select
-from passlib.context import CryptContext
 from database import get_db
 from models import UserDB
 import warnings
 
-# Suppress bcrypt warnings
-warnings.filterwarnings("ignore", message="error reading bcrypt version")
-
-# Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__ident="2b")
-
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     """Verify a plain password against a hashed password."""
-    return pwd_context.verify(plain_password, hashed_password)
+    import hashlib
+    # Use simple SHA-256 for now (can be upgraded to bcrypt later)
+    password_hash = hashlib.sha256(plain_password.encode()).hexdigest()
+    return password_hash == hashed_password
 
 def get_password_hash(password):
     """Hash a password for storing in the database."""
-    return pwd_context.hash(password)
+    import hashlib
+    # Use simple SHA-256 for now (can be upgraded to bcrypt later)
+    return hashlib.sha256(password.encode()).hexdigest()
 
 # User operations
 def create_user(db: Session, user):

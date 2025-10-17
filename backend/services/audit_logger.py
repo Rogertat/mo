@@ -110,18 +110,19 @@ class AuditLogger:
         """Log to database for real-time access"""
         try:
             from models import AuditSessionLogDB
-            from database import get_db
+            from database import get_db_session
             
-            db = next(get_db())
-            audit_log = AuditSessionLogDB(
-                audit_session_id=self.audit_session_id,
-                project_id=self.project_id,
-                level=level.upper(),
-                message=message,
-                url=self.current_url
-            )
-            db.add(audit_log)
-            db.commit()
+            # Use proper session management to prevent connection leaks
+            with get_db_session() as db:
+                audit_log = AuditSessionLogDB(
+                    audit_session_id=self.audit_session_id,
+                    project_id=self.project_id,
+                    level=level.upper(),
+                    message=message,
+                    url=self.current_url
+                )
+                db.add(audit_log)
+                # Session will be committed and closed automatically by context manager
             
             # Send WebSocket update for real-time progress
             self.send_websocket_update(level, message, data)

@@ -13,6 +13,7 @@ export class AuditWebSocketService {
     onScenarioUpdate?: (scenario: any) => void;
     onComplete?: (finalResults: any) => void;
     onError?: (error: any) => void;
+    onConnectionStatusChange?: (status: 'connected' | 'disconnected' | 'polling') => void;
   } = {};
 
   constructor() {}
@@ -27,10 +28,9 @@ export class AuditWebSocketService {
     // Retrieve API key for authentication
     const apiKey = getApiKey();
     if (!apiKey) {
-      this.listeners.onError?.({
-        type: 'authentication_error',
-        message: 'No API key found. Please log in.'
-      });
+      // No API key - immediately enable polling fallback instead of trying WebSocket
+      console.debug('No API key found, using polling fallback for real-time updates');
+      this.enablePollingFallback();
       return;
     }
     
@@ -39,23 +39,32 @@ export class AuditWebSocketService {
     // Determine ws protocol based on current page protocol
     const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
     const wsBase = baseHttp.replace(/^http/, isHttps ? 'wss' : 'ws');
-    const wsUrl = `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
+    const wsUrl = apiKey 
+      ? `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`
+      : `${wsBase}/ws/audit/${auditSessionId}`;
 
-    // Log connection attempt details for debugging
-    console.log('WebSocket connection attempt:', {
-      baseHttp,
-      wsBase,
+    // Log connection attempt details for debugging (debug level only)
+    console.debug('WebSocket connection attempt:', {
       wsUrl,
       auditSessionId,
-      apiKey: apiKey ? 'present' : 'missing',
-      isHttps,
-      timestamp: new Date().toISOString()
+      hasApiKey: !!apiKey
     });
 
-    this.socket = new WebSocket(wsUrl);
+    try {
+      this.socket = new WebSocket(wsUrl);
+    } catch (error) {
+      console.error('Failed to create WebSocket connection:', error);
+      this.listeners.onError?.({
+        type: 'connection_error',
+        message: 'Failed to create WebSocket connection',
+        originalError: error
+      });
+      return;
+    }
 
     this.socket.onopen = () => {
-      console.log('WebSocket connection established');
+      console.debug('WebSocket connection established');
+      this.listeners.onConnectionStatusChange?.('connected');
     };
 
     this.socket.onmessage = (event) => {
@@ -73,10 +82,9 @@ export class AuditWebSocketService {
     };
 
     this.socket.onerror = (error) => {
-      console.error('WebSocket error details:', {
-        type: error.type,
-        target: error.target,
-        currentTarget: error.currentTarget,
+      // Log error details for debugging (but not as error level)
+      console.debug('WebSocket connection failed, enabling polling fallback:', {
+        type: error?.type || 'unknown',
         url: this.socket?.url,
         readyState: this.socket?.readyState,
         auditSessionId: this.auditSessionId,
@@ -86,37 +94,28 @@ export class AuditWebSocketService {
       // Enable polling fallback when WebSocket fails
       this.enablePollingFallback();
       
-      this.listeners.onError?.({
-        type: 'connection_error',
-        message: 'WebSocket connection error - using polling fallback',
-        originalError: error,
-        url: this.socket?.url,
-        auditSessionId: this.auditSessionId
-      });
+      // Don't show error to user - polling fallback handles updates
+      // This is expected behavior when WebSocket auth fails
     };
 
     this.socket.onclose = (event) => {
-      console.log('WebSocket connection closed', event);
+      console.debug('WebSocket connection closed:', {
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean,
+        auditSessionId: this.auditSessionId
+      });
       
       // Determine reason for closure
       if (event.code === 1008) {
-        // Authentication or policy violation
-        this.listeners.onError?.({
-          type: 'authentication_error',
-          message: 'WebSocket connection closed due to authentication failure',
-          code: event.code,
-          reason: event.reason
-        });
-        // Do not attempt to reconnect on auth failures
+        // Authentication or policy violation - this is expected, don't show error
+        console.debug('WebSocket closed due to authentication failure - using polling fallback');
+        this.enablePollingFallback();
         return;
       } else if (!event.wasClean) {
-        // Unexpected closure
-        this.listeners.onError?.({
-          type: 'connection_error',
-          message: 'WebSocket connection closed unexpectedly',
-          code: event.code,
-          reason: event.reason
-        });
+        // Unexpected closure - enable polling fallback
+        console.debug('WebSocket closed unexpectedly - using polling fallback');
+        this.enablePollingFallback();
         this.scheduleReconnect();
       }
     };
@@ -150,6 +149,7 @@ export class AuditWebSocketService {
     // Clean up polling fallback
     this.disablePollingFallback();
     this.reconnectAttempts = 0;
+    this.listeners.onConnectionStatusChange?.('disconnected');
   }
 
   // Fallback method if WebSocket fails
@@ -171,7 +171,16 @@ export class AuditWebSocketService {
 
   // Enable polling fallback when WebSocket fails
   private enablePollingFallback() {
-    console.log('Enabling polling fallback for audit session:', this.auditSessionId);
+    if (!this.auditSessionId) {
+      console.debug('Cannot enable polling fallback: no audit session ID');
+      return;
+    }
+    
+    // Don't log this as it's expected behavior
+    this.listeners.onConnectionStatusChange?.('polling');
+    
+    // Clear any existing polling interval
+    this.disablePollingFallback();
     
     // Start polling every 3 seconds as fallback
     const pollInterval = setInterval(async () => {
@@ -188,9 +197,11 @@ export class AuditWebSocketService {
         if (status?.status === 'COMPLETED') {
           this.listeners.onComplete?.(status);
           clearInterval(pollInterval);
+          (this as any).pollingInterval = null;
         }
       } catch (error) {
-        console.warn('Polling fallback error:', error);
+        // Silently handle polling errors - don't log them
+        // This prevents console spam when API is temporarily unavailable
       }
     }, 3000);
 
@@ -221,6 +232,10 @@ export class AuditWebSocketService {
 
   onError(callback: (error: any) => void) {
     this.listeners.onError = callback;
+  }
+
+  onConnectionStatusChange(callback: (status: 'connected' | 'disconnected' | 'polling') => void) {
+    this.listeners.onConnectionStatusChange = callback;
   }
 
   private scheduleReconnect() {

@@ -20,8 +20,7 @@ from services.audit_logger import AuditLogger
 
 # Database connection - use environment variable or default
 import os
-DATABASE_URL = os.getenv('DATABASE_URL', 'mysql+pymysql://root:password@localhost:3306/acc_xdr')
-engine = create_engine(DATABASE_URL)
+from database import engine  # Use the shared engine from database.py for consistency
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +63,10 @@ def run_analytics_audit(
             }
         )
         
-        # Create database session
-        with Session(engine) as db:
+        # Create database session with proper connection management
+        from database import get_db_session
+        
+        with get_db_session() as db:
             # Create or reuse provided audit session id
             audit_session_id = audit_session_id or f"celery_{task_id}_{int(time.time())}"
             
@@ -79,8 +80,7 @@ def run_analytics_audit(
                 created_date=datetime.utcnow()
             )
             db.add(audit_record)
-            db.commit()
-            db.refresh(audit_record)
+            # Session will be committed and closed automatically by context manager
             
             # Initialize audit engine
             audit_engine = AdvancedAnalyticsAuditEngine(db)

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { Eye, EyeOff, User, Lock, Check } from 'lucide-react';
 import { useReplaceHistory } from '@/hooks/usePreventBackNavigation';
+import { API_CONFIG } from '@/lib/api-config';
 
 const NewLogin = () => {
   const router = useRouter();
@@ -61,44 +62,65 @@ const NewLogin = () => {
     setShowPassword(!showPassword);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
     
-    // Simple authentication check (you can replace this with real API calls)
-    if (formData.username === 'admin' && formData.password === 'password') {
-      // Store auth in sessionStorage for security
-      const sessionToken = `demo-token-${Date.now()}`;
-      sessionStorage.setItem('authToken', sessionToken);
-      sessionStorage.setItem('user', JSON.stringify({
-        name: 'Admin',
-        username: formData.username,
-        role: 'admin'
-      }));
-      sessionStorage.setItem('loginTime', new Date().toISOString());
-      
-      // Set session expiry (8 hours)
-      const expiryTime = new Date();
-      expiryTime.setHours(expiryTime.getHours() + 8);
-      sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
-      
-      // Only use localStorage if "remember me" is checked
-      if (formData.rememberMe) {
-        localStorage.setItem('authToken', sessionToken);
-        localStorage.setItem('user', JSON.stringify({
-          name: 'Admin',
-          username: formData.username,
-          role: 'admin'
+    try {
+      // Call the backend login API
+      const response = await fetch(`${API_CONFIG.BASE_URL}/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: formData.username, // Using username field as email
+          password: formData.password
+        })
+      });
+
+      if (response.ok) {
+        const userData = await response.json();
+        
+        // Store auth in sessionStorage for security
+        const sessionToken = `auth-token-${Date.now()}`;
+        sessionStorage.setItem('authToken', sessionToken);
+        sessionStorage.setItem('user', JSON.stringify({
+          id: userData.id,
+          name: userData.name,
+          email: userData.email,
+          role: userData.role
         }));
+        sessionStorage.setItem('loginTime', new Date().toISOString());
+        
+        // Set session expiry (8 hours)
+        const expiryTime = new Date();
+        expiryTime.setHours(expiryTime.getHours() + 8);
+        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+        
+        // Only use localStorage if "remember me" is checked
+        if (formData.rememberMe) {
+          localStorage.setItem('authToken', sessionToken);
+          localStorage.setItem('user', JSON.stringify({
+            id: userData.id,
+            name: userData.name,
+            email: userData.email,
+            role: userData.role
+          }));
+        }
+        
+        // Prevent back navigation by replacing history entry
+        replaceHistory('/');
+        
+        // Redirect to dashboard
+        router.push('/');
+      } else {
+        const errorData = await response.json().catch(() => ({}));
+        setLoginError(errorData.detail || 'Invalid email or password');
       }
-      
-      // Prevent back navigation by replacing history entry
-      replaceHistory('/');
-      
-      // Redirect to dashboard
-      router.push('/');
-    } else {
-      setLoginError('Invalid username or password');
+    } catch (error) {
+      console.error('Login error:', error);
+      setLoginError('Network error. Please try again.');
     }
   };
 
@@ -142,20 +164,20 @@ const NewLogin = () => {
           )}
           
           <form onSubmit={handleSubmit} className="space-y-4 text-left">
-            {/* Username Field */}
+            {/* Email Field */}
             <div>
               <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
-                Username
+                Email
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <User className="h-5 w-5 text-gray-400" />
                 </div>
                 <input
-                  type="text"
+                  type="email"
                   id="username"
                   name="username"
-                  placeholder="Enter your username"
+                  placeholder="Enter your email"
                   className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
                   value={formData.username}
                   onChange={handleChange}

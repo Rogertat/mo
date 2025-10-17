@@ -8,6 +8,13 @@ DB_PORT=3306
 # Development option - set to 'true' to use SQLite instead of MySQL
 USE_SQLITE=false
 
+# Database Connection Pool Configuration (Production)
+# These settings are automatically configured based on ENVIRONMENT
+DB_POOL_SIZE=20          # Base pool size for production
+DB_MAX_OVERFLOW=50       # Additional connections during spikes
+DB_POOL_TIMEOUT=60       # Wait time for available connection (seconds)
+DB_POOL_RECYCLE=3600     # Connection recycle time (seconds)
+
 # Adobe API Configuration
 ADOBE_API_KEY=your_adobe_api_key_here
 ADOBE_CLIENT_SECRET=your_adobe_client_secret_here

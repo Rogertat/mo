@@ -2224,9 +2224,8 @@ async def execute_autotag_implementation_with_db_update(
     config_id: int
 ):
     """Execute auto-tag implementation and update database with results"""
-    # Create a new database session for the background task
-    from database import get_db
-    db = next(get_db())
+    # Use proper database session management to prevent connection leaks
+    from database import get_db_session
     
     try:
         from autotag_main import autotag_service, execute_implementation
@@ -2235,32 +2234,28 @@ async def execute_autotag_implementation_with_db_update(
         # The execute_implementation function now handles all progress tracking via database
         # No need for in-memory progress initialization
         
-        # Execute the implementation
-        await execute_implementation(implementation_id, implementation_request, db, config_id)
-
-        # Progress and results are now managed entirely by the database
-        # The execute_implementation function updates the database directly
-        logger.info(f"✅ Implementation {implementation_id} completed successfully for config {config_id}")
+        # Execute the implementation with proper session management
+        with get_db_session() as db:
+            await execute_implementation(implementation_id, implementation_request, db, config_id)
+            logger.info(f"✅ Implementation {implementation_id} completed successfully for config {config_id}")
         
     except Exception as e:
-        # Update the database record with the error
+        # Update the database record with the error using safe session management
         try:
-            config_to_update = db.get(AutotagConfigureDB, config_id)
-            if config_to_update:
-                config_to_update.auto_tag_status = "failed"
-                config_to_update.error_details = json.dumps({
-                    "error": "Critical execution failure",
-                    "details": str(e)
-                })
-                config_to_update.updated_at = datetime.now(timezone.utc)
-                db.add(config_to_update)
-                db.commit()
-                logger.error(f"Updated config {config_id} with critical failure state.", exc_info=True)
+            with get_db_session() as db:
+                config_to_update = db.get(AutotagConfigureDB, config_id)
+                if config_to_update:
+                    config_to_update.auto_tag_status = "failed"
+                    config_to_update.error_details = json.dumps({
+                        "error": "Critical execution failure",
+                        "details": str(e)
+                    })
+                    config_to_update.updated_at = datetime.now(timezone.utc)
+                    db.add(config_to_update)
+                    # Session will be committed and closed automatically by context manager
+                    logger.error(f"Updated config {config_id} with critical failure state.", exc_info=True)
         except Exception as db_error:
             logger.error(f"Failed to update database with critical failure for config {config_id}: {db_error}", exc_info=True)
-    finally:
-        # Close the database session
-        db.close()
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(

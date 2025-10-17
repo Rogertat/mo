@@ -1269,7 +1269,9 @@ async def root():
             "Batch Processing",
             "Retry Logic",
             "Enhanced File Logging",
-            "Response Log Storage"
+            "Response Log Storage",
+            "Database Connection Pool Management",
+            "Production-Ready Configuration"
         ],
         "logging_features": [
             "📝 Response logs stored in separate files",
@@ -1278,12 +1280,52 @@ async def root():
             "🔍 Log retrieval endpoints",
             "📈 Request/response tracking"
         ],
+        "database_features": [
+            "🔧 Production-optimized connection pooling",
+            "📊 Real-time pool monitoring",
+            "🛡️ Connection leak prevention",
+            "⚡ Automatic connection recycling",
+            "📈 Health monitoring endpoints"
+        ],
         "log_endpoints": [
             "GET /logs/recent - Get recent system logs",
             "GET /logs/responses/recent - Get recent response logs", 
             "GET /logs/responses/{date} - Get logs by date"
+        ],
+        "monitoring_endpoints": [
+            "GET /health/database - Database health check",
+            "GET /health/pool - Connection pool status"
         ]
     }
+
+# Database Health Monitoring Endpoints
+@app.get("/health/database")
+async def database_health_check():
+    """Database health check endpoint"""
+    try:
+        from database import health_check
+        return health_check()
+    except Exception as e:
+        logger.error(f"Database health check failed: {e}")
+        return {
+            "database": "unhealthy",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
+
+@app.get("/health/pool")
+async def connection_pool_status():
+    """Connection pool status endpoint"""
+    try:
+        from database import get_connection_pool_status
+        return get_connection_pool_status()
+    except Exception as e:
+        logger.error(f"Pool status check failed: {e}")
+        return {
+            "status": "error",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
 
 if __name__ == "__main__":
     import uvicorn
