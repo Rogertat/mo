@@ -11,40 +11,42 @@ interface AuditLoadingProps {
 }
 
 export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingProps) {
-  console.log('AuditLoading rendered with sessionId:', auditSessionId)
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
+  const currentProgressRef = useRef(0)
 
   useEffect(() => {
-    console.log('Setting initial logs for depth:', depth)
     setLogs([
       `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth} pages`,
-      `[${new Date().toLocaleTimeString()}] Session ID: ${auditSessionId || 'Not provided'}`
+      `[${new Date().toLocaleTimeString()}] Initializing audit engine...`
     ])
+    // Set initial progress to 0% and let logs determine progress
+    setProgress(0)
+    setActivity("Starting...")
   }, [depth, auditSessionId])
 
   // Helper function to create delayed log update
-  const createDelayedLogUpdate = (logLine: string, delay: number) => {
-    setTimeout(() => {
+    const createDelayedLogUpdate = (logLine: string, delay: number) => {
+      setTimeout(() => {
       setLogs(prevLogs => [...prevLogs, logLine])
-    }, delay)
-  }
+      }, delay)
+    }
 
   // Helper function to add logs with streaming effect
-  const addLogsWithDelay = (newLogs: string[]) => {
-    if (newLogs.length === 0) return
+    const addLogsWithDelay = (newLogs: string[]) => {
+      if (newLogs.length === 0) return
     
-    newLogs.forEach((logLine, index) => {
-      createDelayedLogUpdate(logLine, index * 300)
-    })
-  }
+      newLogs.forEach((logLine, index) => {
+        createDelayedLogUpdate(logLine, index * 300)
+      })
+    }
 
-  const fetchLogs = async () => {
-    try {
-      const logResponse = await fetch(`http://localhost:8000/api/analytics-presence-audit/${auditSessionId}/logs`)
+    const fetchLogs = async () => {
+      try {
+      const logResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/logs`)
       if (logResponse.ok) {
         const logData = await logResponse.json()
         const serverLogs = logData.logs || []
@@ -57,6 +59,36 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           })
           addLogsWithDelay(formatted)
           lastLogIndexRef.current = serverLogs.length
+          
+              // Update progress based on new logs
+              const allFormattedLogs = serverLogs.map((log: any) => {
+                const timestamp = log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString()
+                return `[${timestamp}] ${log.message}`
+              })
+              const newProgress = calculateProgressFromLogs(allFormattedLogs)
+              
+              // Only update if progress actually increased
+              if (newProgress > currentProgressRef.current) {
+                currentProgressRef.current = newProgress
+                setProgress(newProgress)
+              }
+          
+           // Update activity based on new progress
+           if (newProgress > currentProgressRef.current) {
+             if (newProgress === 0) {
+               setActivity("Starting...")
+             } else if (newProgress === 20) {
+               setActivity("Initializing audit engine...")
+             } else if (newProgress === 40) {
+               setActivity("Launching browser...")
+             } else if (newProgress === 60) {
+               setActivity("Loading page...")
+             } else if (newProgress === 80) {
+               setActivity("Running audit logic...")
+             } else if (newProgress === 100) {
+               setActivity("Completed")
+             }
+           }
         }
       }
     } catch (error) {
@@ -64,15 +96,70 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     }
   }
 
+  const calculateProgressFromLogs = (logs: string[]) => {
+    let progress = 0
+    
+    // Check for each phase in order, keeping the highest progress achieved
+    for (const log of logs) {
+      const logLower = log.toLowerCase()
+      
+      // Phase 1: Initialization (0-20%)
+      if ((logLower.includes('starting audit with depth') || logLower.includes('initializing audit engine')) && progress < 20) {
+        progress = 20
+      }
+      // Phase 2: Browser Launch (20-40%)
+      else if (logLower.includes('browser launched successfully') && progress < 40) {
+        progress = 40
+      }
+      // Phase 3: Page Loading (40-60%)
+      else if ((logLower.includes('page.goto completed successfully') || logLower.includes('page reached networkidle state')) && progress < 60) {
+        progress = 60
+      }
+      // Phase 4: Running Audit Logic (60-80%)
+      else if ((logLower.includes('running comprehensive analytics audit logics') || logLower.includes('running logic 1:')) && progress < 80) {
+        progress = 80
+      }
+      // Phase 5: Completion (80-100%)
+      else if ((logLower.includes('audit run completed') || logLower.includes('analytics presence audit completed')) && progress < 100) {
+        progress = 100
+      }
+    }
+    
+    return progress
+  }
+
   const fetchStatus = async () => {
     try {
-      const statusResponse = await fetch(`http://localhost:8000/api/analytics-presence-audit/${auditSessionId}/status`)
+      const statusResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/status`)
       if (statusResponse.ok) {
         const statusData = await statusResponse.json()
-        if (statusData.progress_percentage !== undefined) {
-          setProgress(statusData.progress_percentage)
+        
+        // Calculate progress from logs instead of relying on backend percentage
+        const logProgress = calculateProgressFromLogs(logs)
+        
+        // Only update if progress actually increased
+        if (logProgress > currentProgressRef.current) {
+          currentProgressRef.current = logProgress
+          setProgress(logProgress)
+          
+          // Update activity based on current progress
+          if (logProgress === 0) {
+            setActivity("Starting...")
+          } else if (logProgress === 20) {
+            setActivity("Initializing audit engine...")
+          } else if (logProgress === 40) {
+            setActivity("Launching browser...")
+          } else if (logProgress === 60) {
+            setActivity("Loading page...")
+          } else if (logProgress === 80) {
+            setActivity("Running audit logic...")
+          } else if (logProgress === 100) {
+            setActivity("Completed")
+          }
         }
-        if (statusData.current_activity) {
+        
+        // Also use backend activity if available
+        if (statusData.current_activity && logProgress < 100) {
           setActivity(statusData.current_activity)
         }
       }
@@ -86,7 +173,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     const startPolling = () => {
       pollingRef.current = setInterval(() => {
         if (auditSessionId) {
-          fetchLogs()
+    fetchLogs()
           fetchStatus()
         } else {
           // Update waiting message
@@ -118,6 +205,9 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
     }
   }, [auditSessionId, depth])
 
+  // Debug log before return
+  console.log('Rendering AuditLoading. Current progress state:', progress, 'Activity:', activity)
+
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
@@ -125,7 +215,6 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
           <p className="text-gray-600">Please wait while we analyze your website...</p>
           <p className="text-sm text-gray-500 mt-1">Audit Depth: {depth} pages</p>
-          <p className="text-xs text-red-500 mt-2">Session ID: {auditSessionId}</p>
         </div>
 
         <div className="space-y-2 mb-6">
@@ -134,9 +223,9 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
             <span>{activity}</span>
           </div>
           <div className="w-full h-3 bg-gray-100 rounded">
-            <div className="h-3 rounded bg-blue-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
+              <div className="h-3 rounded bg-blue-500 transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
           </div>
-          <div className="text-right text-xs text-gray-500">{Math.round(progress)}%</div>
+            <div className="text-right text-xs text-gray-500 font-medium">{Math.round(progress)}%</div>
         </div>
 
         <div className="mt-6 border-t pt-6">
@@ -154,13 +243,13 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
 
             {/* Completion chip shown when audit is actually completed */}
             {activity === "Completed" && (
-              <div className="mt-8 text-center">
-                <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
-                  <CheckCircle className="h-4 w-4" />
-                  Audit Complete
-                </div>
-              </div>
-            )}
+          <div className="mt-8 text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
+              <CheckCircle className="h-4 w-4" />
+              Audit Complete
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   )

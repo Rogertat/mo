@@ -53,40 +53,12 @@ export default function AuditPage() {
   }
 
   const handleStartAudit = async (projectName?: string) => {
-    // If a specific project name is provided, find and start audit directly
+    // If a specific project name is provided, find project and show depth dialog
     if (projectName && Array.isArray(projects) && projects.length > 0) {
       const project = projects.find(p => p.title === projectName || p.project_name === projectName)
       if (project) {
         setSelectedProject(project)
-        setAuditDepth("single") // Default depth for Re-Audit
-        
-        // Set loading view IMMEDIATELY
-        setView("loading")
-        
-        try {
-          // Run the actual audit directly
-          const result = await AuditApiService.runAnalyticsPresenceAudit({
-            project_id: project.id,
-            url: project.project_domain_url || project.project_url || "https://example.com",
-            enable_proxy_rotation: true,
-            max_concurrent: 3,
-            audit_depth: "single"
-          })
-
-          if (result.audit_id) {
-            console.log("Setting currentAuditId:", result.audit_id)
-            setCurrentAuditId(result.audit_id)
-          }
-          if (result.audit_session_id) {
-            console.log("Setting currentAuditSessionId:", result.audit_session_id)
-            setCurrentAuditSessionId(result.audit_session_id)
-          }
-          
-          // View is already set to loading
-        } catch (err) {
-          console.error("Error running audit:", err)
-          setView("results")
-        }
+        setShowDepthDialog(true) // Show depth dialog instead of running directly
         return
       }
     }
@@ -110,6 +82,7 @@ export default function AuditPage() {
     if (!selectedProject) return
     
     setAuditDepth(depth)
+    setShowDepthDialog(false) // Close the depth dialog
 
     try {
       // Run the actual audit
@@ -128,7 +101,7 @@ export default function AuditPage() {
         setCurrentAuditSessionId(result.audit_session_id)
       }
       
-      // Only switch to loading view AFTER we have the session ID
+      // Switch to loading view after starting the audit
       setView("loading")
     } catch (err) {
       console.error("Error running audit:", err)
@@ -147,10 +120,7 @@ export default function AuditPage() {
   }
 
   // Transition to results view when status polling detects completion
-  useAuditStatusPolling(view, currentAuditSessionId, () => {
-    console.log("Audit completed! Switching to results view. currentAuditId:", currentAuditId)
-    setView("results")
-  })
+  useAuditStatusPolling(view, currentAuditSessionId, () => setView("results"))
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -165,15 +135,12 @@ export default function AuditPage() {
                )}
         {view === "loading" && <AuditLoading depth={auditDepth} auditSessionId={currentAuditSessionId || undefined} />}
         {view === "results" && (
-          <>
-            {console.log("Rendering AuditResults with auditId:", currentAuditId, "auditSessionId:", currentAuditSessionId)}
-            <AuditResults 
-              onBack={handleBackToDashboard} 
-              auditId={currentAuditId || undefined}
-              auditSessionId={currentAuditSessionId || undefined}
-              projectId={selectedProject?.id}
-            />
-          </>
+          <AuditResults 
+            onBack={handleBackToDashboard} 
+            auditId={currentAuditId || undefined}
+            auditSessionId={currentAuditSessionId || undefined}
+            projectId={selectedProject?.id}
+          />
         )}
       </main>
 

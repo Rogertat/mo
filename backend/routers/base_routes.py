@@ -1876,9 +1876,9 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         
         # Return session ID and audit ID immediately
         response = AnalyticsPresenceAuditResponse(
-            audit_session_id=audit_session_id,
-            status="RUNNING",
-            message="Audit started successfully",
+                audit_session_id=audit_session_id,
+                status="RUNNING",
+                message="Audit started successfully",
             audit_id=audit_record.id,  # Return the actual audit ID
             task_id=None,
         )

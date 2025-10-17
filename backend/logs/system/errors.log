@@ -3118,3 +3118,1514 @@ Traceback (most recent call last):
     raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
 fastapi.exceptions.HTTPException
 
+2025-10-16 20:32:49 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - ❌ Unexpected database error: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - ❌ Unexpected database error: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:32:49 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:32:49 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 557, in get_projects
+    projects = db.exec(statement).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 580, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:32:49 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1274, in get_deploy_status_configurations_count
+    configurations = db.exec(query).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1283, in get_deploy_status_configurations_count
+    raise HTTPException(
+fastapi.exceptions.HTTPException: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:32:49 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - ❌ Unexpected database error: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - ❌ Unexpected database error: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:32:49 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:32:49 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:32:49 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 557, in get_projects
+    projects = db.exec(statement).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 580, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:32:49 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1274, in get_deploy_status_configurations_count
+    configurations = db.exec(query).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1283, in get_deploy_status_configurations_count
+    raise HTTPException(
+fastapi.exceptions.HTTPException: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:36:06 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - ❌ Unexpected database error: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - ❌ Unexpected database error: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:36:06 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:36:06 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1274, in get_deploy_status_configurations_count
+    configurations = db.exec(query).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1283, in get_deploy_status_configurations_count
+    raise HTTPException(
+fastapi.exceptions.HTTPException: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:36:06 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 557, in get_projects
+    projects = db.exec(statement).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 580, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:36:06 - routers.base_routes - ERROR - Error getting deploy status configurations count: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - routers.base_routes - ERROR - Error in get_projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - ❌ Unexpected database error: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - ❌ Unexpected database error: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-10-16 20:36:06 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:36:06 - database - ERROR - 📋 Full stack trace:
+2025-10-16 20:36:06 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1274, in get_deploy_status_configurations_count
+    configurations = db.exec(query).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1283, in get_deploy_status_configurations_count
+    raise HTTPException(
+fastapi.exceptions.HTTPException: 500: Internal server error: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 20:36:06 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+pymysql.err.OperationalError: (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 557, in get_projects
+    projects = db.exec(statement).all()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 145, in __init__
+    Connection._handle_dbapi_exception_noconnection(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 2440, in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 177, in _do_get
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 175, in _do_get
+    return self._create_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 388, in _create_connection
+    return _ConnectionRecord(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 673, in __init__
+    self.__connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 899, in __connect
+    with util.safe_reraise():
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\util\langhelpers.py", line 224, in __exit__
+    raise exc_value.with_traceback(exc_tb)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 895, in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\create.py", line 661, in connect
+    return dialect.connect(*cargs, **cparams)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\default.py", line 629, in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 365, in __init__
+    self.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 681, in connect
+    self._request_authentication()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 958, in _request_authentication
+    auth_packet = self._read_packet()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\connections.py", line 782, in _read_packet
+    packet.raise_for_error()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error
+    err.raise_mysql_exception(self._data)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception
+    raise errorclass(errno, errval)
+sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 580, in get_projects
+    raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+fastapi.exceptions.HTTPException: 500: Error fetching projects: (pymysql.err.OperationalError) (1045, "Access denied for user 'root'@'localhost' (using password: YES)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+
+2025-10-16 21:37:22 - root - ERROR - Error in extract_links: Frame.goto() missing 1 required positional argument: 'url'
+2025-10-16 21:37:38 - root - ERROR - Error in data layer extraction: 'NoneType' object has no attribute 'lower'
+2025-10-16 21:37:38 - validation_endpoints - ERROR - Data layer extraction failed: 'NoneType' object has no attribute 'lower'
+2025-10-16 21:37:38 - root - ERROR - Validation failed: 500: Data extraction failed: 'NoneType' object has no attribute 'lower'
+2025-10-16 21:56:38 - audit_20c205d6-9d53-4e1d-bb1c-6d7c8bec32d5 - ERROR - Failed to retrieve page content after retry: Page.content: Target crashed 
+2025-10-16 22:10:07 - audit_0c1607c7-ab06-4f85-91f6-b0baccc9581c - ERROR - Failed to retrieve page content after retry: Page.content: Target crashed 
+2025-10-16 22:12:39 - root - ERROR - Error in extract_links: Frame.goto() missing 1 required positional argument: 'url'
+2025-10-16 22:12:58 - root - ERROR - Error in data layer extraction: 'NoneType' object has no attribute 'lower'
+2025-10-16 22:12:58 - validation_endpoints - ERROR - Data layer extraction failed: 'NoneType' object has no attribute 'lower'
+2025-10-16 22:12:58 - root - ERROR - Validation failed: 500: Data extraction failed: 'NoneType' object has no attribute 'lower'
+2025-10-16 22:42:34 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:42:34 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:42:34 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:42:34 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:42:34 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:42:35 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:44:00 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:44:00 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:44:00 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:44:00 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:44:00 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:44:00 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:44:41 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:44:41 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:44:41 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:44:42 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:44:42 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:44:42 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 1997, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:48:54 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:48:54 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:48:54 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2024, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:48:54 - database - ERROR - ❌ Unexpected database error: 404: Audit not found
+2025-10-16 22:48:54 - database - ERROR - 📋 Full stack trace:
+2025-10-16 22:48:54 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2024, in get_analytics_presence_audit
+    raise HTTPException(status_code=404, detail="Audit not found")
+fastapi.exceptions.HTTPException: 404: Audit not found
+
+2025-10-16 22:55:01 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.IntegrityError) (1062, "Duplicate entry 'audit_0876e466-6c76-451c-892b-2be62a959581' for key 'audit_session_id'")
+[SQL: INSERT INTO analytics_presence_audits (project_id, audit_session_id, url, overall_status, health_score, total_scenarios, passed_scenarios, failed_scenarios, warning_scenarios, evidence_summary, recommendations, technical_details, created_date) VALUES (%(project_id)s, %(audit_session_id)s, %(url)s, %(overall_status)s, %(health_score)s, %(total_scenarios)s, %(passed_scenarios)s, %(failed_scenarios)s, %(warning_scenarios)s, %(evidence_summary)s, %(recommendations)s, %(technical_details)s, %(created_date)s)]
+[parameters: {'project_id': 593, 'audit_session_id': 'audit_0876e466-6c76-451c-892b-2be62a959581', 'url': 'https://www.citibank.com.sg/', 'overall_status': 'POOR', 'health_score': 13, 'total_scenarios': 12, 'passed_scenarios': 3, 'failed_scenarios': 6, 'warning_scenarios': 2, 'evidence_summary': '{"total_issues_found": 8, "coverage_rate": 13, "prd_score": 44, "prd_band": "Poor", "prd_items_implemented": 4, "prd_items_total": 9, "prd_binary_det ... (13550 characters truncated) ... "failed_checks": 10, "warning_checks": 1}}, "validation_summary": {"total_checks": 15, "passed_checks": 4, "failed_checks": 10, "warning_checks": 1}}', 'recommendations': '[]', 'technical_details': '{"all_issues": [{"category": "Analytics Code", "type": "Page Name Detection", "severity": "FAIL", "issue": "No pageName detected in analytics calls", ... (2771 characters truncated) ... analytics calls"], "recommendation": "Implement scroll depth tracking to measure content engagement (recommended thresholds: 25%, 50%, 75%, 100%)"}]}', 'created_date': datetime.datetime(2025, 10, 16, 17, 25, 1, 950869, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
+2025-10-16 22:55:01 - routers.base_routes - ERROR - Background audit failed: (pymysql.err.IntegrityError) (1062, "Duplicate entry 'audit_0876e466-6c76-451c-892b-2be62a959581' for key 'audit_session_id'")
+[SQL: INSERT INTO analytics_presence_audits (project_id, audit_session_id, url, overall_status, health_score, total_scenarios, passed_scenarios, failed_scenarios, warning_scenarios, evidence_summary, recommendations, technical_details, created_date) VALUES (%(project_id)s, %(audit_session_id)s, %(url)s, %(overall_status)s, %(health_score)s, %(total_scenarios)s, %(passed_scenarios)s, %(failed_scenarios)s, %(warning_scenarios)s, %(evidence_summary)s, %(recommendations)s, %(technical_details)s, %(created_date)s)]
+[parameters: {'project_id': 593, 'audit_session_id': 'audit_0876e466-6c76-451c-892b-2be62a959581', 'url': 'https://www.citibank.com.sg/', 'overall_status': 'POOR', 'health_score': 13, 'total_scenarios': 12, 'passed_scenarios': 3, 'failed_scenarios': 6, 'warning_scenarios': 2, 'evidence_summary': '{"total_issues_found": 8, "coverage_rate": 13, "prd_score": 44, "prd_band": "Poor", "prd_items_implemented": 4, "prd_items_total": 9, "prd_binary_det ... (13550 characters truncated) ... "failed_checks": 10, "warning_checks": 1}}, "validation_summary": {"total_checks": 15, "passed_checks": 4, "failed_checks": 10, "warning_checks": 1}}', 'recommendations': '[]', 'technical_details': '{"all_issues": [{"category": "Analytics Code", "type": "Page Name Detection", "severity": "FAIL", "issue": "No pageName detected in analytics calls", ... (2771 characters truncated) ... analytics calls"], "recommendation": "Implement scroll depth tracking to measure content engagement (recommended thresholds: 25%, 50%, 75%, 100%)"}]}', 'created_date': datetime.datetime(2025, 10, 16, 17, 25, 1, 950869, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
+2025-10-16 23:03:11 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: (pymysql.err.IntegrityError) (1062, "Duplicate entry 'audit_82fb3f5c-11ad-4627-9ebf-5a3a33a94825' for key 'audit_session_id'")
+[SQL: INSERT INTO analytics_presence_audits (project_id, audit_session_id, url, overall_status, health_score, total_scenarios, passed_scenarios, failed_scenarios, warning_scenarios, evidence_summary, recommendations, technical_details, created_date) VALUES (%(project_id)s, %(audit_session_id)s, %(url)s, %(overall_status)s, %(health_score)s, %(total_scenarios)s, %(passed_scenarios)s, %(failed_scenarios)s, %(warning_scenarios)s, %(evidence_summary)s, %(recommendations)s, %(technical_details)s, %(created_date)s)]
+[parameters: {'project_id': 593, 'audit_session_id': 'audit_82fb3f5c-11ad-4627-9ebf-5a3a33a94825', 'url': 'https://www.citibank.com.sg/', 'overall_status': 'POOR', 'health_score': 13, 'total_scenarios': 12, 'passed_scenarios': 3, 'failed_scenarios': 6, 'warning_scenarios': 2, 'evidence_summary': '{"total_issues_found": 8, "coverage_rate": 13, "prd_score": 44, "prd_band": "Poor", "prd_items_implemented": 4, "prd_items_total": 9, "prd_binary_det ... (13550 characters truncated) ... "failed_checks": 10, "warning_checks": 1}}, "validation_summary": {"total_checks": 15, "passed_checks": 4, "failed_checks": 10, "warning_checks": 1}}', 'recommendations': '[]', 'technical_details': '{"all_issues": [{"category": "Analytics Code", "type": "Page Name Detection", "severity": "FAIL", "issue": "No pageName detected in analytics calls", ... (2771 characters truncated) ... analytics calls"], "recommendation": "Implement scroll depth tracking to measure content engagement (recommended thresholds: 25%, 50%, 75%, 100%)"}]}', 'created_date': datetime.datetime(2025, 10, 16, 17, 33, 11, 701089, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
+2025-10-16 23:03:11 - routers.base_routes - ERROR - Background audit failed: (pymysql.err.IntegrityError) (1062, "Duplicate entry 'audit_82fb3f5c-11ad-4627-9ebf-5a3a33a94825' for key 'audit_session_id'")
+[SQL: INSERT INTO analytics_presence_audits (project_id, audit_session_id, url, overall_status, health_score, total_scenarios, passed_scenarios, failed_scenarios, warning_scenarios, evidence_summary, recommendations, technical_details, created_date) VALUES (%(project_id)s, %(audit_session_id)s, %(url)s, %(overall_status)s, %(health_score)s, %(total_scenarios)s, %(passed_scenarios)s, %(failed_scenarios)s, %(warning_scenarios)s, %(evidence_summary)s, %(recommendations)s, %(technical_details)s, %(created_date)s)]
+[parameters: {'project_id': 593, 'audit_session_id': 'audit_82fb3f5c-11ad-4627-9ebf-5a3a33a94825', 'url': 'https://www.citibank.com.sg/', 'overall_status': 'POOR', 'health_score': 13, 'total_scenarios': 12, 'passed_scenarios': 3, 'failed_scenarios': 6, 'warning_scenarios': 2, 'evidence_summary': '{"total_issues_found": 8, "coverage_rate": 13, "prd_score": 44, "prd_band": "Poor", "prd_items_implemented": 4, "prd_items_total": 9, "prd_binary_det ... (13550 characters truncated) ... "failed_checks": 10, "warning_checks": 1}}, "validation_summary": {"total_checks": 15, "passed_checks": 4, "failed_checks": 10, "warning_checks": 1}}', 'recommendations': '[]', 'technical_details': '{"all_issues": [{"category": "Analytics Code", "type": "Page Name Detection", "severity": "FAIL", "issue": "No pageName detected in analytics calls", ... (2771 characters truncated) ... analytics calls"], "recommendation": "Implement scroll depth tracking to measure content engagement (recommended thresholds: 25%, 50%, 75%, 100%)"}]}', 'created_date': datetime.datetime(2025, 10, 16, 17, 33, 11, 701089, tzinfo=datetime.timezone.utc)}]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
+2025-10-16 23:06:58 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:06:58 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-16 23:06:58 - database - ERROR - 📋 Full stack trace:
+2025-10-16 23:06:58 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2144, in get_audit_status
+    )
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2215, in get_audit_status
+    logger.error(f"Error retrieving audit status: {e}")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-16 23:07:28 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:07:33 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:07:53 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:08:28 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:08:28 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-16 23:08:28 - database - ERROR - 📋 Full stack trace:
+2025-10-16 23:08:28 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2144, in get_audit_status
+    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2215, in get_audit_status
+    except Exception as e:
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-16 23:08:33 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-16 23:08:34 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
