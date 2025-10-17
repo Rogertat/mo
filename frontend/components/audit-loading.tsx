@@ -120,7 +120,11 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
         progress = 80
       }
       // Phase 5: Completion (80-100%)
-      else if ((logLower.includes('audit run completed') || logLower.includes('analytics presence audit completed')) && progress < 100) {
+      else if ((logLower.includes('audit run completed') || 
+                logLower.includes('analytics presence audit completed') ||
+                logLower.includes('calculated results') ||
+                logLower.includes('final audit report') ||
+                logLower.includes('browser closed successfully')) && progress < 100) {
         progress = 100
       }
     }

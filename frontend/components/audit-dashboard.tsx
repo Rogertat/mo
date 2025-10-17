@@ -58,6 +58,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const getStatusColor = (status: string) => {
     if (status === "Completed") return "bg-green-100 text-green-700"
     if (status === "In Progress") return "bg-blue-100 text-blue-700"
+    if (status === "Yet to start") return "bg-gray-100 text-gray-700"
     return "bg-red-100 text-red-700"
   }
 
@@ -315,6 +316,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="all-status">All Status</SelectItem>
                   <SelectItem value="completed">Completed</SelectItem>
                   <SelectItem value="in-progress">In Progress</SelectItem>
+                  <SelectItem value="yet-to-start">Yet to start</SelectItem>
                   <SelectItem value="action-needed">Action Needed</SelectItem>
                 </SelectContent>
               </Select>
@@ -353,15 +355,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       })()}
                     </TableCell>
                     <TableCell>
-                      <Badge className={getStatusColor((project.latest_status || 'completed').toString())} variant="secondary">
-                        {(project.latest_status || 'Completed').toString()}
+                      <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
+                        {(project.latest_status || 'Yet to start').toString()}
                       </Badge>
                     </TableCell>
                     <TableCell>
                       <div className="flex gap-2">
                         <Button size="sm" variant="outline" onClick={() => onStartAudit(project.title || project.project_name)}>
                           <RefreshCw className="h-4 w-4 mr-1" />
-                          Re-Audit
+                          {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                         </Button>
                         <Button 
                           size="sm" 

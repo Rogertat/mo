@@ -2136,14 +2136,30 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
     from sqlmodel import select
     
     try:
-        # Get audit logs for real-time status
-        logs = AuditLogManager.get_audit_logs(audit_session_id)
+        # Get audit logs for real-time status (non-blocking)
+        logs = []
+        try:
+            logs = AuditLogManager.get_audit_logs(audit_session_id)
+        except Exception as log_error:
+            logger.warning(f"Could not fetch audit logs for {audit_session_id}: {log_error}")
         
-        # Get audit record from database
-        statement = select(AnalyticsPresenceAuditDB).where(
-            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-        )
-        audit = db.exec(statement).first()
+        # Get audit record from database with timeout protection
+        audit = None
+        try:
+            statement = select(AnalyticsPresenceAuditDB).where(
+                AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+            )
+            audit = db.exec(statement).first()
+        except Exception as db_error:
+            logger.error(f"Database error fetching audit {audit_session_id}: {db_error}")
+            # Return a minimal status to prevent frontend polling failures
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "RUNNING",
+                "progress_percentage": 0,
+                "current_activity": "Processing...",
+                "error": "Database temporarily unavailable"
+            }
         
         # Calculate real-time status from logs
         real_time_status = {
@@ -2205,10 +2221,12 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
             real_time_status["failed_scenarios"] = audit.failed_scenarios
             real_time_status["warning_scenarios"] = audit.warning_scenarios
             
-            if audit.overall_status in ["PASS", "WARN", "FAIL"]:
+            # Check for completion - be more inclusive of completion statuses
+            if audit.overall_status in ["PASS", "WARN", "FAIL", "COMPLETED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]:
                 real_time_status["status"] = "COMPLETED"
                 real_time_status["progress_percentage"] = 100
                 real_time_status["current_activity"] = "Audit completed"
+                logger.info(f"Audit {audit_session_id} marked as completed with status: {audit.overall_status}")
         
         return real_time_status
         

@@ -38,7 +38,7 @@ export default function AuditPage() {
           return { 
             ...p, 
             latest_health_score: latest?.health_score ?? p.xdr_status,
-            latest_status: latest ? 'Completed' : p.latest_status
+            latest_status: latest ? 'Completed' : 'Yet to start'
           }
         } catch {
           return { ...p }
@@ -181,8 +181,17 @@ function useAuditStatusPolling(
         if (!disableStatusEndpoint) {
           const status = await AuditApiService.getAuditStatus(auditSessionId)
           if (!active) return
-          // Check for completion - only when status is actually COMPLETED
+          
+          // Check for completion - handle various completion statuses
           if (status?.status === 'COMPLETED') {
+            console.log('Audit completed via status endpoint:', status)
+            onCompleted()
+            return
+          }
+          
+          // Check if status indicates completion in other ways
+          if (status?.progress_percentage >= 100 && status?.current_activity?.includes('completed')) {
+            console.log('Audit completed via progress check:', status)
             onCompleted()
             return
           }
@@ -190,7 +199,10 @@ function useAuditStatusPolling(
           // Status endpoint disabled; use audit-by-session polling to detect completion
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (!active) return
-          if (audit?.overall_status === "COMPLETED") {
+          
+          // Check for completion with broader status matching
+          if (audit?.overall_status && ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(audit.overall_status)) {
+            console.log('Audit completed via session ID check:', audit)
             onCompleted()
             return
           }
@@ -199,27 +211,35 @@ function useAuditStatusPolling(
         // Handle 404: status endpoint not found or not wired in current backend
         const isApiError = e && typeof e === 'object' && 'status' in e
         const statusCode = isApiError ? (e as any).status : 0
-        if (statusCode === 404) {
+        
+        if (statusCode === 404 || statusCode === 500) {
           try {
             // Attempt to load audit by session ID; if present, we can show results
             const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
             if (audit && active) {
-              onCompleted()
-              return
+              // Check if audit is completed
+              if (audit.overall_status && ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(audit.overall_status)) {
+                console.log('Audit completed via fallback check:', audit)
+                onCompleted()
+                return
+              }
             }
-            // Disable status endpoint for subsequent polls
-            disableStatusEndpoint = true
+            // Disable status endpoint for subsequent polls if we get consistent errors
+            if (statusCode === 500) {
+              disableStatusEndpoint = true
+            }
           } catch (auditError) {
             // If audit not found, continue polling - it might still be running
-            console.log('Audit not found yet, continuing to poll...')
+            console.log('Audit not found yet, continuing to poll...', auditError)
           }
         }
-        // Keep polling even if a status call fails
+        // Keep polling even if a status call fails, but with longer intervals for errors
         console.error('Error polling audit status:', e)
+        backoffMs = Math.min(backoffMs * 1.5, 15000) // Slower backoff for errors
       }
-      // Exponential backoff up to 10s
+      // Exponential backoff up to 15s (increased from 10s)
       timer = setTimeout(poll, backoffMs)
-      backoffMs = Math.min(backoffMs * 2, 10000)
+      backoffMs = Math.min(backoffMs * 2, 15000)
     }
 
     // Wait 8 seconds before starting to poll to give audit time to create record

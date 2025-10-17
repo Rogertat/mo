@@ -4629,3 +4629,337 @@ fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
 
 2025-10-16 23:08:33 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
 2025-10-16 23:08:34 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:28 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:30 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:30 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:42 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:44 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:45 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:43:46 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:02 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:28 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:30 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:42 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:44 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:44:45 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:45:02 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:46:02 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:47:02 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:48:02 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:48:03 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-17 11:48:03 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-17 11:48:03 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-17 11:48:03 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-17 11:48:03 - database - ERROR - ❌ Unexpected database error: 500: Failed to retrieve audit status
+2025-10-17 11:48:03 - database - ERROR - 📋 Full stack trace:
+2025-10-17 11:48:03 - database - ERROR - 📋 Full stack trace:
+2025-10-17 11:48:03 - database - ERROR - 📋 Full stack trace:
+2025-10-17 11:48:03 - database - ERROR - 📋 Full stack trace:
+2025-10-17 11:48:03 - database - ERROR - 📋 Full stack trace:
+2025-10-17 11:48:03 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2146, in get_audit_status
+    audit = db.exec(statement).first()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2217, in get_audit_status
+    raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-17 11:48:03 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2146, in get_audit_status
+    audit = db.exec(statement).first()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2217, in get_audit_status
+    raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-17 11:48:03 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2146, in get_audit_status
+    audit = db.exec(statement).first()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2217, in get_audit_status
+    raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-17 11:48:03 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2146, in get_audit_status
+    audit = db.exec(statement).first()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2217, in get_audit_status
+    raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-17 11:48:03 - database - ERROR - Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2146, in get_audit_status
+    audit = db.exec(statement).first()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlmodel\orm\session.py", line 83, in exec
+    results = super().execute(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2351, in execute
+    return self._execute_internal(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2239, in _execute_internal
+    conn = self._connection_for_bind(bind)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 2108, in _connection_for_bind
+    return trans._connection_for_bind(engine, execution_options)
+  File "<string>", line 2, in _connection_for_bind
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\state_changes.py", line 137, in _go
+    ret_value = fn(self, *arg, **kw)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\orm\session.py", line 1187, in _connection_for_bind
+    conn = bind.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3277, in connect
+    return self._connection_cls(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 143, in __init__
+    self._dbapi_connection = engine.raw_connection()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\engine\base.py", line 3301, in raw_connection
+    return self.pool.connect()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 447, in connect
+    return _ConnectionFairy._checkout(self)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 1264, in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\base.py", line 711, in checkout
+    rec = pool._do_get()
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\sqlalchemy\pool\impl.py", line 166, in _do_get
+    raise exc.TimeoutError(
+sqlalchemy.exc.TimeoutError: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\database.py", line 81, in get_db_with_retry
+    yield session
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\concurrency.py", line 27, in contextmanager_in_threadpool
+    yield await run_in_threadpool(cm.__enter__)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 109, in app
+    response = await f(request)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 389, in app
+    raw_response = await run_endpoint_function(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\fastapi\routing.py", line 290, in run_endpoint_function
+    return await run_in_threadpool(dependant.call, **values)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\starlette\concurrency.py", line 38, in run_in_threadpool
+    return await anyio.to_thread.run_sync(func)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\to_thread.py", line 56, in run_sync
+    return await get_async_backend().run_sync_in_worker_thread(
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 2485, in run_sync_in_worker_thread
+    return await future
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\venv\lib\site-packages\anyio\_backends\_asyncio.py", line 976, in run
+    result = context.run(func, *args)
+  File "C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\routers\base_routes.py", line 2217, in get_audit_status
+    raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+fastapi.exceptions.HTTPException: 500: Failed to retrieve audit status
+
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Error reading audit logs from database: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:49:03 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - routers.base_routes - ERROR - Error retrieving audit status: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:50:03 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:51:03 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)
+2025-10-17 11:52:04 - root - ERROR - Database logging failed: QueuePool limit of size 20 overflow 20 reached, connection timed out, timeout 60.00 (Background on this error at: https://sqlalche.me/e/20/3o7r)

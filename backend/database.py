@@ -53,15 +53,17 @@ try:
         SQLALCHEMY_DATABASE_URL,
         echo=False,  # Set to True for SQL debugging
         pool_pre_ping=True,  # Verify connections before use
-        pool_recycle=1800,  # Recycle connections every 30 minutes (increased from 5)
-        pool_timeout=60,  # Wait up to 60 seconds for connection (increased from 30)
-        pool_size=20,  # Set a fixed pool size
-        max_overflow=20,  # Allow up to 20 overflow connections (increased from 10)
+        pool_recycle=3600,  # Recycle connections every hour (increased from 30 minutes)
+        pool_timeout=30,  # Wait up to 30 seconds for connection (reduced from 60)
+        pool_size=10,  # Reduced pool size to prevent exhaustion
+        max_overflow=30,  # Increased overflow to handle spikes
+        pool_reset_on_return='commit',  # Reset connections on return
         connect_args={
-            "connect_timeout": 30,  # Connection timeout increased
+            "connect_timeout": 10,  # Reduced connection timeout
             "charset": "utf8mb4",   # Support full UTF-8
-            "read_timeout": 60,     # Read timeout in seconds
-            "write_timeout": 60,    # Write timeout in seconds,
+            "read_timeout": 30,     # Reduced read timeout
+            "write_timeout": 30,    # Reduced write timeout
+            "autocommit": True,     # Enable autocommit for better connection management
         } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
     )
     logger.info("✅ Database engine created successfully")
@@ -188,6 +190,15 @@ def test_connection():
             db = result.fetchone()
             logger.info(f"   Current Database: {db[0]}")
             
+        # Log connection pool status
+        pool = engine.pool
+        logger.info(f"📊 Connection Pool Status:")
+        logger.info(f"   Pool Size: {pool.size()}")
+        logger.info(f"   Checked In: {pool.checkedin()}")
+        logger.info(f"   Checked Out: {pool.checkedout()}")
+        logger.info(f"   Overflow: {pool.overflow()}")
+        logger.info(f"   Invalid: {pool.invalid()}")
+            
         return True
         
     except Exception as e:
@@ -195,5 +206,21 @@ def test_connection():
         logger.error("📋 Full stack trace:")
         logger.error(traceback.format_exc())
         return False
+
+def get_connection_pool_status():
+    """Get current connection pool status for monitoring"""
+    try:
+        pool = engine.pool
+        return {
+            "size": pool.size(),
+            "checkedin": pool.checkedin(),
+            "checkedout": pool.checkedout(),
+            "overflow": pool.overflow(),
+            "invalid": pool.invalid(),
+            "status": "healthy" if pool.checkedout() < pool.size() * 0.8 else "warning"
+        }
+    except Exception as e:
+        logger.error(f"Error getting pool status: {e}")
+        return {"status": "error", "error": str(e)}
     
     
