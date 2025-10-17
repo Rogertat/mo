@@ -6,6 +6,7 @@ import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
 import { AuditDepthDialog } from "@/components/audit-depth-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
+import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService } from "@/lib/audit-api"
 
 export default function AuditPage() {
@@ -122,11 +123,36 @@ export default function AuditPage() {
   // Transition to results view when status polling detects completion
   useAuditStatusPolling(view, currentAuditSessionId, () => setView("results"))
   
+  // WebSocket completion handling for loading view
+  useEffect(() => {
+    if (view !== 'loading' || !currentAuditSessionId) return
+
+    const handleWebSocketComplete = (finalResults: any) => {
+      console.log('WebSocket audit completed in AuditPage:', finalResults)
+      // Update auditId if provided in WebSocket message
+      if (finalResults?.audit_id && finalResults.audit_id !== currentAuditId) {
+        setCurrentAuditId(finalResults.audit_id)
+      }
+      setView("results")
+    }
+
+    auditWebSocket.onComplete(handleWebSocketComplete)
+    auditWebSocket.connect(currentAuditSessionId)
+
+    return () => {
+      auditWebSocket.disconnect()
+    }
+  }, [view, currentAuditSessionId, currentAuditId])
+  
   // Listen for completion messages from audit loading component
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data?.type === 'audit_completed' && event.data?.progress === 100) {
         console.log('Received audit completion message, transitioning to results')
+        // Update auditId if provided in the message
+        if (event.data?.auditId && event.data.auditId !== currentAuditId) {
+          setCurrentAuditId(event.data.auditId)
+        }
         setView("results")
       }
     }
@@ -134,6 +160,10 @@ export default function AuditPage() {
     const handleCustomEvent = (event: CustomEvent) => {
       if (event.detail?.progress === 100) {
         console.log('Received audit completion custom event, transitioning to results')
+        // Update auditId if provided in the event
+        if (event.detail?.auditId && event.detail.auditId !== currentAuditId) {
+          setCurrentAuditId(event.detail.auditId)
+        }
         setView("results")
       }
     }
@@ -145,7 +175,7 @@ export default function AuditPage() {
       window.removeEventListener('message', handleMessage)
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
     }
-  }, [])
+  }, [currentAuditId])
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -158,7 +188,7 @@ export default function AuditPage() {
                    projects={projects}
                  />
                )}
-        {view === "loading" && <AuditLoading depth={auditDepth} auditSessionId={currentAuditSessionId || undefined} />}
+        {view === "loading" && <AuditLoading depth={auditDepth} auditSessionId={currentAuditSessionId || undefined} auditId={currentAuditId || undefined} />}
         {view === "results" && (
           <AuditResults 
             onBack={handleBackToDashboard} 
@@ -203,75 +233,46 @@ function useAuditStatusPolling(
 
     const poll = async () => {
       try {
-        if (!disableStatusEndpoint) {
-          const status = await AuditApiService.getAuditStatus(auditSessionId)
-          if (!active) return
-          
-          // Check for completion - handle various completion statuses
-          if (status?.status === 'COMPLETED') {
-            console.log('Audit completed via status endpoint:', status)
-            onCompleted()
-            return
-          }
-          
-          // Check if status indicates completion in other ways
-          if (status?.progress_percentage >= 100 && status?.current_activity?.includes('completed')) {
-            console.log('Audit completed via progress check:', status)
-            onCompleted()
-            return
-          }
-          
-          // Additional completion check for 100% progress
-          if (status?.progress_percentage >= 100 && status?.status === 'COMPLETED') {
-            console.log('Audit completed via 100% progress and COMPLETED status:', status)
-            onCompleted()
-            return
-          }
-        } else {
-          // Status endpoint disabled; use audit-by-session polling to detect completion
-          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
-          if (!active) return
-          
-          // Check for completion with broader status matching
-          if (audit?.overall_status && ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(audit.overall_status)) {
-            console.log('Audit completed via session ID check:', audit)
-            onCompleted()
-            return
-          }
-        }
-      } catch (e: any) {
-        // Handle 404: status endpoint not found or not wired in current backend
-        const isApiError = e && typeof e === 'object' && 'status' in e
-        const statusCode = isApiError ? (e as any).status : 0
+        const status = await AuditApiService.getAuditStatus(auditSessionId)
+        if (!active) return
         
-        if (statusCode === 404 || statusCode === 500) {
-          try {
-            // Attempt to load audit by session ID; if present, we can show results
-            const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
-            if (audit && active) {
-              // Check if audit is completed
-              if (audit.overall_status && ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(audit.overall_status)) {
-                console.log('Audit completed via fallback check:', audit)
-                onCompleted()
-                return
-              }
-            }
-            // Disable status endpoint for subsequent polls if we get consistent errors
-            if (statusCode === 500) {
-              disableStatusEndpoint = true
-            }
-          } catch (auditError) {
-            // If audit not found, continue polling - it might still be running
-            console.log('Audit not found yet, continuing to poll...', auditError)
-          }
+        console.log('Polling audit status:', status)
+        
+        // Only check for completion if status is explicitly "COMPLETED"
+        if (status?.status === 'COMPLETED') {
+          console.log('Audit completed via status endpoint:', status)
+          onCompleted()
+          return
         }
-        // Keep polling even if a status call fails, but with longer intervals for errors
+        
+        // Don't use progress percentage alone - wait for explicit completion status
+        console.log('Audit still running:', status)
+        
+      } catch (e: any) {
         console.error('Error polling audit status:', e)
-        backoffMs = Math.min(backoffMs * 1.5, 15000) // Slower backoff for errors
+        
+        // Fallback: try to get audit by session ID
+        try {
+          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
+          if (audit && active) {
+            // Check if audit is completed using the same logic as backend
+            if (audit.overall_status && ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"].includes(audit.overall_status)) {
+              console.log('Audit completed via fallback check:', audit)
+              onCompleted()
+              return
+            }
+          }
+        } catch (auditError) {
+          console.log('Audit not found yet, continuing to poll...', auditError)
+        }
+        
+        // Slower backoff for errors
+        backoffMs = Math.min(backoffMs * 1.5, 15000)
       }
-      // Exponential backoff up to 15s (increased from 10s)
+      
+      // Continue polling with exponential backoff
       timer = setTimeout(poll, backoffMs)
-      backoffMs = Math.min(backoffMs * 2, 15000)
+      backoffMs = Math.min(backoffMs * 1.2, 5000) // Slower growth, max 5s
     }
 
     // Wait 8 seconds before starting to poll to give audit time to create record

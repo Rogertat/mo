@@ -2234,38 +2234,4 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
         logger.error(f"Error retrieving audit status: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
 
-@router.websocket("/ws/audit/{audit_session_id}")
-async def websocket_audit_endpoint(
-    websocket: WebSocket, 
-    audit_session_id: str
-):
-    """
-    WebSocket endpoint for real-time audit tracking with authentication
-    """
-    # Get database session
-    db = next(get_db())
-    
-    # Get WebSocket authentication middleware
-    auth_middleware = get_websocket_auth_middleware(db)
-    
-    try:
-        # Authenticate WebSocket connection
-        auth_details = await auth_middleware.validate_websocket_connection(
-            websocket, 
-            audit_session_id
-        )
-        
-        # Log authenticated connection
-        logger.info(
-            f"WebSocket authenticated: User {auth_details['username']} "
-            f"connected to audit session {audit_session_id}"
-        )
-        
-        # Handle WebSocket connection
-        await websocket_manager.handle_websocket(websocket, audit_session_id)
-    
-    except WebSocketDisconnect:
-        logger.info(f"WebSocket disconnected for audit session: {audit_session_id}")
-    except Exception as e:
-        logger.error(f"WebSocket error for audit session {audit_session_id}: {e}")
-        # WebSocket will be closed by authentication middleware
+# WebSocket endpoint moved to websocket_routes.py to avoid duplication
