@@ -8,9 +8,10 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 interface AuditLoadingProps {
   depth?: string
   auditSessionId?: string
+  auditId?: number
 }
 
-export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingProps) {
+export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditLoadingProps) {
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
@@ -86,16 +87,8 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
              } else if (newProgress === 80) {
                setActivity("Running audit logic...")
              } else if (newProgress === 100) {
-               setActivity("Completed")
-               // Trigger completion callback if available
-               if (typeof window !== 'undefined') {
-                 // Send message to parent window
-                 if (window.parent) {
-                   window.parent.postMessage({ type: 'audit_completed', progress: 100 }, '*')
-                 }
-                 // Also dispatch a custom event
-                 window.dispatchEvent(new CustomEvent('auditCompleted', { detail: { progress: 100 } }))
-               }
+               setActivity("Finalizing...")
+               // Don't trigger completion here - wait for explicit status from backend
              }
            }
         }
@@ -128,14 +121,11 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
       else if ((logLower.includes('running comprehensive analytics audit logics') || logLower.includes('running logic 1:')) && progress < 80) {
         progress = 80
       }
-      // Phase 5: Completion (80-100%)
-      else if ((logLower.includes('audit run completed') || 
-                logLower.includes('analytics presence audit completed') ||
-                logLower.includes('advanced analytics audit engine completed') ||
-                logLower.includes('calculated results') ||
-                logLower.includes('final audit report') ||
+      // Phase 5: Completion (80-100%) - Only when audit is truly completed
+      else if ((logLower.includes('comprehensive audit created successfully') || 
+                logLower.includes('audit completed successfully') ||
                 logLower.includes('browser closed successfully') ||
-                logLower.includes('extracted') && logLower.includes('issues from audit_data')) && progress < 100) {
+                (logLower.includes('extracted') && logLower.includes('issues from audit_data'))) && progress < 100) {
         progress = 100
       }
     }
@@ -149,7 +139,32 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
       if (statusResponse.ok) {
         const statusData = await statusResponse.json()
         
-        // Calculate progress from logs instead of relying on backend percentage
+        // Check for explicit completion status first
+        if (statusData.status === 'COMPLETED') {
+          setProgress(100)
+          setActivity("Completed")
+          currentProgressRef.current = 100
+          
+          // Trigger completion callback
+          if (typeof window !== 'undefined') {
+            if (window.parent) {
+              window.parent.postMessage({ 
+                type: 'audit_completed', 
+                progress: 100, 
+                auditId: auditId 
+              }, '*')
+            }
+            window.dispatchEvent(new CustomEvent('auditCompleted', { 
+              detail: { 
+                progress: 100, 
+                auditId: auditId 
+              } 
+            }))
+          }
+          return
+        }
+        
+        // Calculate progress from logs for running audits
         const logProgress = calculateProgressFromLogs(logs)
         
         // Only update if progress actually increased
@@ -169,7 +184,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId }: AuditLoadingPro
           } else if (logProgress === 80) {
             setActivity("Running audit logic...")
           } else if (logProgress === 100) {
-            setActivity("Completed")
+            setActivity("Finalizing...")
           }
         }
         

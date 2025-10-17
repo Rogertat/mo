@@ -41,6 +41,17 @@ export class AuditWebSocketService {
     const wsBase = baseHttp.replace(/^http/, isHttps ? 'wss' : 'ws');
     const wsUrl = `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
 
+    // Log connection attempt details for debugging
+    console.log('WebSocket connection attempt:', {
+      baseHttp,
+      wsBase,
+      wsUrl,
+      auditSessionId,
+      apiKey: apiKey ? 'present' : 'missing',
+      isHttps,
+      timestamp: new Date().toISOString()
+    });
+
     this.socket = new WebSocket(wsUrl);
 
     this.socket.onopen = () => {
@@ -62,11 +73,25 @@ export class AuditWebSocketService {
     };
 
     this.socket.onerror = (error) => {
-      console.error('WebSocket error:', error);
+      console.error('WebSocket error details:', {
+        type: error.type,
+        target: error.target,
+        currentTarget: error.currentTarget,
+        url: this.socket?.url,
+        readyState: this.socket?.readyState,
+        auditSessionId: this.auditSessionId,
+        timestamp: new Date().toISOString()
+      });
+      
+      // Enable polling fallback when WebSocket fails
+      this.enablePollingFallback();
+      
       this.listeners.onError?.({
         type: 'connection_error',
-        message: 'WebSocket connection error',
-        originalError: error
+        message: 'WebSocket connection error - using polling fallback',
+        originalError: error,
+        url: this.socket?.url,
+        auditSessionId: this.auditSessionId
       });
     };
 
@@ -122,6 +147,8 @@ export class AuditWebSocketService {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    // Clean up polling fallback
+    this.disablePollingFallback();
     this.reconnectAttempts = 0;
   }
 
@@ -139,6 +166,43 @@ export class AuditWebSocketService {
       console.error('Error polling audit status:', error);
       this.listeners.onError?.(error);
       throw error;
+    }
+  }
+
+  // Enable polling fallback when WebSocket fails
+  private enablePollingFallback() {
+    console.log('Enabling polling fallback for audit session:', this.auditSessionId);
+    
+    // Start polling every 3 seconds as fallback
+    const pollInterval = setInterval(async () => {
+      if (!this.auditSessionId) {
+        clearInterval(pollInterval);
+        return;
+      }
+
+      try {
+        const status = await AuditApiService.getAuditStatus(this.auditSessionId);
+        this.listeners.onStatusUpdate?.(status);
+        
+        // If audit is completed, trigger completion and stop polling
+        if (status?.status === 'COMPLETED') {
+          this.listeners.onComplete?.(status);
+          clearInterval(pollInterval);
+        }
+      } catch (error) {
+        console.warn('Polling fallback error:', error);
+      }
+    }, 3000);
+
+    // Store interval ID for cleanup
+    (this as any).pollingInterval = pollInterval;
+  }
+
+  // Disable polling fallback
+  private disablePollingFallback() {
+    if ((this as any).pollingInterval) {
+      clearInterval((this as any).pollingInterval);
+      (this as any).pollingInterval = null;
     }
   }
 

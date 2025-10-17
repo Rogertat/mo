@@ -158,3 +158,23 @@ async def test_websocket_endpoint():
         "message": "WebSocket routes are working",
         "timestamp": datetime.now().isoformat()
     }
+
+@router.websocket("/test")
+async def test_websocket_connection(websocket: WebSocket):
+    """
+    Simple WebSocket test endpoint for debugging connectivity
+    """
+    try:
+        await websocket.accept()
+        await websocket.send_text("WebSocket connection successful!")
+        
+        # Keep connection alive for 10 seconds
+        import asyncio
+        await asyncio.sleep(10)
+        
+    except WebSocketDisconnect:
+        logger.info("Test WebSocket disconnected")
+    except Exception as e:
+        logger.error(f"Test WebSocket error: {e}")
+    finally:
+        await websocket.close()

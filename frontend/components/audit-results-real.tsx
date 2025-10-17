@@ -37,6 +37,61 @@ import {
   getStatusColor
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
+// WebSocket test utility (inline for now)
+const testWebSocketConnection = async (baseUrl: string = 'http://localhost:8000') => {
+  return new Promise((resolve) => {
+    try {
+      const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';
+      console.log('Testing WebSocket connection to:', wsUrl);
+      
+      const socket = new WebSocket(wsUrl);
+      
+      const timeout = setTimeout(() => {
+        socket.close();
+        resolve({
+          success: false,
+          error: 'Connection timeout after 5 seconds',
+          details: { wsUrl, readyState: socket.readyState }
+        });
+      }, 5000);
+
+      socket.onopen = () => {
+        clearTimeout(timeout);
+        console.log('WebSocket test connection successful');
+        resolve({
+          success: true,
+          details: { wsUrl, readyState: socket.readyState }
+        });
+        socket.close();
+      };
+
+      socket.onerror = (error) => {
+        clearTimeout(timeout);
+        console.error('WebSocket test connection failed:', error);
+        resolve({
+          success: false,
+          error: 'WebSocket connection failed',
+          details: {
+            wsUrl,
+            error: {
+              type: error.type,
+              target: error.target,
+              currentTarget: error.currentTarget
+            },
+            readyState: socket.readyState
+          }
+        });
+      };
+
+    } catch (error) {
+      resolve({
+        success: false,
+        error: 'Failed to create WebSocket connection',
+        details: { error: error instanceof Error ? error.message : String(error) }
+      });
+    }
+  });
+};
 
 interface AuditResultsProps {
   onBack: () => void
@@ -74,8 +129,64 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       fetchAuditData(auditId)
     } else if (auditSessionId) {
       fetchAuditBySessionId(auditSessionId)
+    } else {
+      // Neither auditId nor auditSessionId available
+      setError("No audit data available. Please start a new audit.")
+      setLoading(false)
     }
   }, [auditId, auditSessionId])
+
+  // WebSocket connection for real-time updates
+  useEffect(() => {
+    if (!auditSessionId) return
+
+    // Add debug function to window for testing
+    (window as any).debugWebSocket = async () => {
+      console.log('🔧 Testing WebSocket connectivity...');
+      
+      // Test basic WebSocket connection
+      const basicTest = await testWebSocketConnection();
+      console.log('Basic WebSocket test:', basicTest);
+      
+      return { basicTest };
+    };
+
+    // Set up WebSocket event listeners
+    auditWebSocket.onStatusUpdate((status) => {
+      console.log('WebSocket status update:', status)
+    })
+
+    auditWebSocket.onScenarioUpdate((scenario) => {
+      console.log('WebSocket scenario update:', scenario)
+    })
+
+    auditWebSocket.onComplete((finalResults) => {
+      console.log('WebSocket audit completed:', finalResults)
+      // Use audit_id from WebSocket message if available, otherwise use existing auditId
+      const webSocketAuditId = finalResults?.audit_id
+      if (webSocketAuditId) {
+        fetchAuditData(webSocketAuditId)
+      } else if (auditId) {
+        fetchAuditData(auditId)
+      } else if (auditSessionId) {
+        fetchAuditBySessionId(auditSessionId)
+      }
+    })
+
+    auditWebSocket.onError((error) => {
+      console.error('WebSocket error:', error)
+    })
+
+    // Connect to WebSocket using auditSessionId
+    auditWebSocket.connect(auditSessionId)
+
+    // Cleanup on unmount
+    return () => {
+      auditWebSocket.disconnect()
+      // Remove debug function
+      delete (window as any).debugWebSocket;
+    }
+  }, [auditSessionId, auditId])
 
 
   const fetchAuditData = async (id: number) => {
