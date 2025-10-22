@@ -594,22 +594,8 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 audit_logger.info(f"Category validation completed. Total issues found: {len((validation_results or {}).get('all_issues', []))}", {
                     "progress_percentage": 30,
-                    "current_activity": "Running core audit logics"
+                    "current_activity": "Preparing multi-page audit"
                 })
-                
-                # Run comprehensive analytics audit logics
-                audit_logger.info("Running comprehensive analytics audit logics...", {
-                    "progress_percentage": 32,
-                    "current_activity": "Analyzing all audit categories"
-                })
-                scenario_results = await self._run_core_audit_logics(page, console_logs, network_requests, analytics_events, audit_logger)
-                audit_logger.info(f"Audit logics completed. Scenario results count: {len(scenario_results)}", {
-                    "progress_percentage": 75,
-                    "current_activity": "Crawling additional pages"
-                })
-                
-                # Assign scenario results to audit_results
-                audit_results['scenario_results'] = scenario_results
 
                 # Determine if analytics tags detected on this page for active_tags_pages
                 try:
@@ -664,18 +650,22 @@ class AdvancedAnalyticsAuditEngine:
                         crawl_list = normalized[:budget]
                         pages_to_audit.extend(crawl_list)
                     
-                    # Run audit on each page
-                    for page_idx, page_url in enumerate(pages_to_audit):
+                    # Run audit on each page (respecting the exact page count)
+                    audit_logger.info(f"Starting audit on {min(len(pages_to_audit), pages_to_scan)} pages (requested: {pages_to_scan})", {
+                        "progress_percentage": 32,
+                        "current_activity": f"Auditing {min(len(pages_to_audit), pages_to_scan)} pages"
+                    })
+                    for page_idx, page_url in enumerate(pages_to_audit[:pages_to_scan]):
                         try:
                             # Navigate to the page if it's not the current one
                             if page_url != url:
                                 start_ts = asyncio.get_event_loop().time()
-                                # Estimate crawl progress between 75 and 90%
+                                # Estimate crawl progress between 35 and 90%
                                 try:
                                     frac = (page_idx + 1) / max(1, len(pages_to_audit))
-                                    crawl_progress = min(90, max(76, int(75 + frac * 15)))
+                                    crawl_progress = min(90, max(35, int(35 + frac * 55)))
                                 except Exception:
-                                    crawl_progress = 80
+                                    crawl_progress = 60
                                 audit_logger.info(f"Auditing page {page_idx + 1}/{len(pages_to_audit)}: {page_url}", {
                                     "progress_percentage": crawl_progress,
                                     "current_activity": f"Auditing pages ({page_idx + 1}/{len(pages_to_audit)})"
@@ -730,7 +720,7 @@ class AdvancedAnalyticsAuditEngine:
                                     active_tags_pages += 1
                             else:
                                 # For the main URL, we already have analytics events
-                                actual_pages_visited += 1
+                                # Don't increment actual_pages_visited here since it was already counted during initial load
                                 if analytics_events:
                                     active_tags_pages += 1
                             
