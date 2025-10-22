@@ -48413,3 +48413,305 @@ passlib.exc.UnknownHashError: hash could not be identified
 2025-10-22 15:34:40 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-22 15:34:40 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
 2025-10-22 15:34:40 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:15:29 - logging_config - INFO - ================================================================================
+2025-10-22 16:15:29 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-22 16:15:29 - logging_config - INFO - ================================================================================
+2025-10-22 16:15:29 - logging_config - INFO - 📁 Log Directory: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs
+2025-10-22 16:15:29 - logging_config - INFO - 📊 System Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-22 16:15:29 - logging_config - INFO - 📋 Response Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-22 16:15:29 - logging_config - INFO - 📅 Today's Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-22
+2025-10-22 16:15:29 - logging_config - INFO - 🔧 Log Features:
+2025-10-22 16:15:30 - logging_config - INFO -    - Console logging with colors
+2025-10-22 16:15:30 - logging_config - INFO -    - System log files with rotation
+2025-10-22 16:15:30 - logging_config - INFO -    - JSON structured logging
+2025-10-22 16:15:30 - logging_config - INFO -    - Error-specific logging
+2025-10-22 16:15:30 - logging_config - INFO -    - Performance logging
+2025-10-22 16:15:30 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-22 16:15:30 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-22 16:15:30 - logging_config - INFO - ================================================================================
+2025-10-22 16:15:30 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-22 16:15:30 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-22 16:15:30 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-22 16:15:30 - __main__ - INFO - 🐍 Python: 3.10.11
+2025-10-22 16:15:30 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-22 16:15:30 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-22 16:15:30 - __main__ - INFO - ⚙️ Admin Panel: disabled
+2025-10-22 16:15:30 - __main__ - INFO - 🗄️ Database: active
+2025-10-22 16:15:30 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-22 16:15:30 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-22 16:15:30 - __main__ - INFO - 🖥️ Display: :99
+2025-10-22 16:15:30 - __main__ - INFO - 🌐 Server IP: None
+2025-10-22 16:15:30 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-22 16:15:30 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-22 16:15:30 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-22 16:15:30 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-22 16:15:30 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-22 16:15:30 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-22 16:15:30 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-22 16:15:30 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-22 16:15:30 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-22 16:15:30 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-22 16:15:30 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-22 16:15:30 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-22 16:15:31 - main - INFO - ✅ Base routers included successfully
+2025-10-22 16:15:31 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-22 16:15:31 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-22 16:15:31 - main - INFO - ⏭️ Skipping Celery Analytics Router (CELERY DISABLED)
+2025-10-22 16:15:31 - main - INFO - ✅ WebSocket Router included successfully
+2025-10-22 16:15:31 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-22 16:15:31 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-22 16:15:38 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/", "project_id": 594, "audit_session_id": "audit_823489b2-af12-44b5-898c-ba3dd9c57873"}
+2025-10-22 16:15:38 - services.comprehensive_audit_service - INFO - Creating real comprehensive audit for project 594, URL: https://www.citibank.ae/
+2025-10-22 16:15:38 - services.real_time_audit_monitor - INFO - Updated progress for audit_823489b2-af12-44b5-898c-ba3dd9c57873: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine...'}
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Starting advanced analytics audit engine...
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Using audit session ID: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Audit depth: single
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Starting advanced analytics audit for URL: https://www.citibank.ae/
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Audit depth selected: single
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Target pages to scan: 1
+2025-10-22 16:15:38 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-22 16:15:39 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:15:39 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:15:39 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:15:39 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:15:39 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:15:40 - services.advanced_analytics_audit_engine - WARNING - No proxies loaded from file; proxy rotation will be disabled.
+2025-10-22 16:15:40 - services.advanced_analytics_audit_engine - WARNING - No proxies loaded from file; proxy rotation will be disabled.
+2025-10-22 16:15:40 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - No proxy available, running without proxy | Data: {"progress_percentage": 6, "current_activity": "Launching browser without proxy"}
+2025-10-22 16:15:43 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-22 16:15:54 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-22 16:15:54 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-22 16:15:54 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Navigating to https://www.citibank.ae/ | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-22 16:15:54 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-22 16:15:58 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - page.goto completed successfully, page loaded | Data: {"progress_percentage": 15, "current_activity": "Processing initial page"}
+2025-10-22 16:15:59 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Page reached networkidle state | Data: {"progress_percentage": 16, "current_activity": "Waiting for complete page load"}
+2025-10-22 16:16:04 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Page height after loading: 8386px | Data: {"progress_percentage": 17, "current_activity": "Verifying page completeness"}
+2025-10-22 16:16:09 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running comprehensive category validation... | Data: {"progress_percentage": 20, "current_activity": "Validating categories"}
+2025-10-22 16:16:09 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Category validation completed. Total issues found: 9 | Data: {"progress_percentage": 30, "current_activity": "Preparing multi-page audit"}
+2025-10-22 16:16:09 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Starting audit on 1 pages (requested: 1) | Data: {"progress_percentage": 32, "current_activity": "Auditing 1 pages"}
+2025-10-22 16:16:09 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running core audit logics on: https://www.citibank.ae/
+2025-10-22 16:16:09 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 1: Default Analytics Code Presence Detection | Data: {"progress_percentage": 8, "current_scenario": 1, "total_scenarios": 12, "current_activity": "Analyzing default analytics code presence detection"}
+2025-10-22 16:16:11 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: default_analytics_code | Data: {"scenario_id": "default_analytics_code", "status": "UNKNOWN", "evidence_count": 2}
+2025-10-22 16:16:11 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 1: Default Analytics Code Presence Detection - Status: UNKNOWN | Data: {"scenario_id": "default_analytics_code", "scenario_status": "UNKNOWN", "evidence_count": 2, "progress_percentage": 8}
+2025-10-22 16:16:11 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 2: Implementation Type Detection | Data: {"progress_percentage": 16, "current_scenario": 2, "total_scenarios": 12, "current_activity": "Analyzing implementation type detection"}
+2025-10-22 16:16:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: implementation_type | Data: {"scenario_id": "implementation_type", "status": "PASS", "evidence_count": 1}
+2025-10-22 16:16:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 2: Implementation Type Detection - Status: PASS | Data: {"scenario_id": "implementation_type", "scenario_status": "PASS", "evidence_count": 1, "progress_percentage": 16}
+2025-10-22 16:16:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 3: PageName Reporting Validation | Data: {"progress_percentage": 25, "current_scenario": 3, "total_scenarios": 12, "current_activity": "Analyzing pagename reporting validation"}
+2025-10-22 16:16:15 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: page_name_reporting | Data: {"scenario_id": "page_name_reporting", "status": "FAIL", "evidence_count": 0}
+2025-10-22 16:16:15 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 3: PageName Reporting Validation - Status: FAIL | Data: {"scenario_id": "page_name_reporting", "scenario_status": "FAIL", "evidence_count": 0, "progress_percentage": 25}
+2025-10-22 16:16:15 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 4: SPA Implementation Detection | Data: {"progress_percentage": 33, "current_scenario": 4, "total_scenarios": 12, "current_activity": "Analyzing spa implementation detection"}
+2025-10-22 16:16:18 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: spa_detection | Data: {"scenario_id": "spa_detection", "status": "PASS", "evidence_count": 3}
+2025-10-22 16:16:18 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 4: SPA Implementation Detection - Status: PASS | Data: {"scenario_id": "spa_detection", "scenario_status": "PASS", "evidence_count": 3, "progress_percentage": 33}
+2025-10-22 16:16:18 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 5: Server-side Implementation Detection | Data: {"progress_percentage": 41, "current_scenario": 5, "total_scenarios": 12, "current_activity": "Analyzing server-side implementation detection"}
+2025-10-22 16:16:20 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: server_side_detection | Data: {"scenario_id": "server_side_detection", "status": "INFO", "evidence_count": 0}
+2025-10-22 16:16:20 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 5: Server-side Implementation Detection - Status: INFO | Data: {"scenario_id": "server_side_detection", "scenario_status": "INFO", "evidence_count": 0, "progress_percentage": 41}
+2025-10-22 16:16:20 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 6: Error Page Tagging | Data: {"progress_percentage": 50, "current_scenario": 6, "total_scenarios": 12, "current_activity": "Analyzing error page tagging"}
+2025-10-22 16:16:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: error_page_tagging | Data: {"scenario_id": "error_page_tagging", "status": "FAIL", "evidence_count": 1}
+2025-10-22 16:16:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 6: Error Page Tagging - Status: FAIL | Data: {"scenario_id": "error_page_tagging", "scenario_status": "FAIL", "evidence_count": 1, "progress_percentage": 50}
+2025-10-22 16:16:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 7: Multiple Report Suites | Data: {"progress_percentage": 58, "current_scenario": 7, "total_scenarios": 12, "current_activity": "Analyzing multiple report suites"}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: multiple_report_suites | Data: {"scenario_id": "multiple_report_suites", "status": "PASS", "evidence_count": 5}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 7: Multiple Report Suites - Status: PASS | Data: {"scenario_id": "multiple_report_suites", "scenario_status": "PASS", "evidence_count": 5, "progress_percentage": 58}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 8: Form Analytics | Data: {"progress_percentage": 66, "current_scenario": 8, "total_scenarios": 12, "current_activity": "Analyzing form analytics"}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: form_analytics | Data: {"scenario_id": "form_analytics", "status": "FAIL", "evidence_count": 1}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 8: Form Analytics - Status: FAIL | Data: {"scenario_id": "form_analytics", "scenario_status": "FAIL", "evidence_count": 1, "progress_percentage": 66}
+2025-10-22 16:16:24 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 9: Scroll Depth Tracking | Data: {"progress_percentage": 75, "current_scenario": 9, "total_scenarios": 12, "current_activity": "Analyzing scroll depth tracking"}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: scroll_depth_tracking | Data: {"scenario_id": "scroll_depth_tracking", "status": "FAIL", "evidence_count": 2}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 9: Scroll Depth Tracking - Status: FAIL | Data: {"scenario_id": "scroll_depth_tracking", "scenario_status": "FAIL", "evidence_count": 2, "progress_percentage": 75}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 10: Duplicate Analytics Libraries Detection | Data: {"progress_percentage": 83, "current_scenario": 10, "total_scenarios": 12, "current_activity": "Analyzing duplicate analytics libraries detection"}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: duplicate_analytics_libraries | Data: {"scenario_id": "duplicate_analytics_libraries", "status": "WARN", "evidence_count": 1}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 10: Duplicate Analytics Libraries Detection - Status: WARN | Data: {"scenario_id": "duplicate_analytics_libraries", "scenario_status": "WARN", "evidence_count": 1, "progress_percentage": 83}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 11: Multiple Server Calls Detection | Data: {"progress_percentage": 91, "current_scenario": 11, "total_scenarios": 12, "current_activity": "Analyzing multiple server calls detection"}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: multiple_server_calls | Data: {"scenario_id": "multiple_server_calls", "status": "WARN", "evidence_count": 2}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 11: Multiple Server Calls Detection - Status: WARN | Data: {"scenario_id": "multiple_server_calls", "scenario_status": "WARN", "evidence_count": 2, "progress_percentage": 91}
+2025-10-22 16:17:13 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Running Logic 12: Button Click Tracking | Data: {"progress_percentage": 100, "current_scenario": 12, "total_scenarios": 12, "current_activity": "Analyzing button click tracking"}
+2025-10-22 16:18:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Scenario completed: button_click_tracking | Data: {"scenario_id": "button_click_tracking", "status": "PASS", "evidence_count": 14}
+2025-10-22 16:18:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Completed Logic 12: Button Click Tracking - Status: PASS | Data: {"scenario_id": "button_click_tracking", "scenario_status": "PASS", "evidence_count": 14, "progress_percentage": 100}
+2025-10-22 16:18:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - All 10 core analytics audit logics completed | Data: {"total_scenarios": 17, "progress_percentage": 100, "current_activity": "Generating final audit report"}
+2025-10-22 16:18:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Calculating overall results... | Data: {"progress_percentage": 92, "current_activity": "Aggregating results"}
+2025-10-22 16:18:22 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Calculated results: status=POOR, health_score=41
+2025-10-22 16:18:22 - services.advanced_analytics_audit_engine - INFO - Final audit_results keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'health_score', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'all_issues', 'status_label', 'status_description', 'prd_score', 'prd_band', 'prd_items_implemented', 'prd_items_total', 'prd_binary_details', 'all_page_results', 'category_validation', 'validation_summary']
+2025-10-22 16:18:22 - services.advanced_analytics_audit_engine - INFO - Scenario results count in audit_results: 17
+2025-10-22 16:18:22 - services.advanced_analytics_audit_engine - INFO - Total scenarios: 17
+2025-10-22 16:18:22 - services.advanced_analytics_audit_engine - INFO - Health score: 41
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Browser closed successfully | Data: {"progress_percentage": 98, "current_activity": "Finalizing"}
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Advanced analytics audit engine completed successfully
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Audit data session ID: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Scenario results count: 17
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Audit data contains 9 issues from comprehensive validator
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - Extracted 9 issues from audit_data
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Added 9 issues to evidence_summary
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Added 9 issues to technical_details
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Audit data keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'health_score', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'all_issues', 'status_label', 'status_description', 'prd_score', 'prd_band', 'prd_items_implemented', 'prd_items_total', 'prd_binary_details', 'all_page_results', 'category_validation', 'validation_summary']
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Scenario results count: 17
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Scenario results type: <class 'list'>
+2025-10-22 16:18:25 - audit_audit_823489b2-af12-44b5-898c-ba3dd9c57873 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 41, "total_scenarios": 17, "passed_scenarios": 6, "failed_scenarios": 4, "warning_scenarios": 6, "duration_seconds": 167.49034}
+2025-10-22 16:18:25 - services.real_time_audit_monitor - INFO - Completed audit session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Comprehensive audit created successfully with ID: 307
+2025-10-22 16:18:25 - services.comprehensive_audit_service - INFO - Saved 17 scenario results
+2025-10-22 16:18:25 - routers.base_routes - INFO - Background audit completed successfully for session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:18:26 - routers.base_routes - INFO - Audit audit_823489b2-af12-44b5-898c-ba3dd9c57873 marked as completed with status: COMPLETED
+2025-10-22 16:18:27 - database - ERROR - 🔄 Database session rolled back due to error: 'AnalyticsPresenceAuditDB' object has no attribute 'info_scenarios'
+2025-10-22 16:18:27 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:18:27 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:18:27 - database - ERROR - 🔄 Database session rolled back due to error: 'AnalyticsPresenceAuditDB' object has no attribute 'info_scenarios'
+2025-10-22 16:18:27 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:18:27 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:18:27 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:18:28 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_823489b2-af12-44b5-898c-ba3dd9c57873
+2025-10-22 16:18:28 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:18:28 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:18:28 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:18:28 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:21:46 - logging_config - INFO - ================================================================================
+2025-10-22 16:21:46 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-22 16:21:46 - logging_config - INFO - ================================================================================
+2025-10-22 16:21:46 - logging_config - INFO - 📁 Log Directory: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs
+2025-10-22 16:21:46 - logging_config - INFO - 📊 System Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-22 16:21:46 - logging_config - INFO - 📋 Response Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-22 16:21:46 - logging_config - INFO - 📅 Today's Logs: C:\Users\lakshmi.narayanan\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-22
+2025-10-22 16:21:46 - logging_config - INFO - 🔧 Log Features:
+2025-10-22 16:21:46 - logging_config - INFO -    - Console logging with colors
+2025-10-22 16:21:46 - logging_config - INFO -    - System log files with rotation
+2025-10-22 16:21:46 - logging_config - INFO -    - JSON structured logging
+2025-10-22 16:21:46 - logging_config - INFO -    - Error-specific logging
+2025-10-22 16:21:46 - logging_config - INFO -    - Performance logging
+2025-10-22 16:21:46 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-22 16:21:46 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-22 16:21:46 - logging_config - INFO - ================================================================================
+2025-10-22 16:21:46 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-22 16:21:46 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-22 16:21:46 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-22 16:21:46 - __main__ - INFO - 🐍 Python: 3.10.11
+2025-10-22 16:21:46 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-22 16:21:46 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-22 16:21:46 - __main__ - INFO - ⚙️ Admin Panel: disabled
+2025-10-22 16:21:46 - __main__ - INFO - 🗄️ Database: active
+2025-10-22 16:21:46 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-22 16:21:46 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-22 16:21:46 - __main__ - INFO - 🖥️ Display: :99
+2025-10-22 16:21:46 - __main__ - INFO - 🌐 Server IP: None
+2025-10-22 16:21:46 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-22 16:21:46 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-22 16:21:46 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-22 16:21:46 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-22 16:21:46 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-22 16:21:46 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-22 16:21:46 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-22 16:21:46 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-22 16:21:46 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-22 16:21:46 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-22 16:21:46 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-22 16:21:46 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-22 16:21:47 - main - INFO - ✅ Base routers included successfully
+2025-10-22 16:21:47 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-22 16:21:47 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-22 16:21:47 - main - INFO - ⏭️ Skipping Celery Analytics Router (CELERY DISABLED)
+2025-10-22 16:21:47 - main - INFO - ✅ WebSocket Router included successfully
+2025-10-22 16:21:47 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-22 16:21:47 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-22 16:21:59 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/", "project_id": 594, "audit_session_id": "audit_77a473e8-be3d-4f23-9c86-4887a6814d41"}
+2025-10-22 16:21:59 - services.comprehensive_audit_service - INFO - Creating real comprehensive audit for project 594, URL: https://www.citibank.ae/
+2025-10-22 16:21:59 - services.real_time_audit_monitor - INFO - Updated progress for audit_77a473e8-be3d-4f23-9c86-4887a6814d41: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine...'}
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Starting advanced analytics audit engine...
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Using audit session ID: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Audit depth: single
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Starting advanced analytics audit for URL: https://www.citibank.ae/
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Audit depth selected: single
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Target pages to scan: 1
+2025-10-22 16:21:59 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-22 16:22:00 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:22:00 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:22:00 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:22:00 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:22:00 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:22:01 - services.advanced_analytics_audit_engine - WARNING - No proxies loaded from file; proxy rotation will be disabled.
+2025-10-22 16:22:01 - services.advanced_analytics_audit_engine - WARNING - No proxies loaded from file; proxy rotation will be disabled.
+2025-10-22 16:22:01 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - No proxy available, running without proxy | Data: {"progress_percentage": 6, "current_activity": "Launching browser without proxy"}
+2025-10-22 16:22:03 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-22 16:22:15 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-22 16:22:16 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-22 16:22:16 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Navigating to https://www.citibank.ae/ | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-22 16:22:16 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-22 16:22:18 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - page.goto completed successfully, page loaded | Data: {"progress_percentage": 15, "current_activity": "Processing initial page"}
+2025-10-22 16:22:18 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Page reached networkidle state | Data: {"progress_percentage": 16, "current_activity": "Waiting for complete page load"}
+2025-10-22 16:22:23 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Page height after loading: 8386px | Data: {"progress_percentage": 17, "current_activity": "Verifying page completeness"}
+2025-10-22 16:22:29 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running comprehensive category validation... | Data: {"progress_percentage": 20, "current_activity": "Validating categories"}
+2025-10-22 16:22:29 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Category validation completed. Total issues found: 9 | Data: {"progress_percentage": 30, "current_activity": "Preparing multi-page audit"}
+2025-10-22 16:22:29 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Starting audit on 1 pages (requested: 1) | Data: {"progress_percentage": 32, "current_activity": "Auditing 1 pages"}
+2025-10-22 16:22:29 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running core audit logics on: https://www.citibank.ae/
+2025-10-22 16:22:29 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 1: Default Analytics Code Presence Detection | Data: {"progress_percentage": 8, "current_scenario": 1, "total_scenarios": 12, "current_activity": "Analyzing default analytics code presence detection"}
+2025-10-22 16:22:31 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: default_analytics_code | Data: {"scenario_id": "default_analytics_code", "status": "UNKNOWN", "evidence_count": 2}
+2025-10-22 16:22:31 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 1: Default Analytics Code Presence Detection - Status: UNKNOWN | Data: {"scenario_id": "default_analytics_code", "scenario_status": "UNKNOWN", "evidence_count": 2, "progress_percentage": 8}
+2025-10-22 16:22:31 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 2: Implementation Type Detection | Data: {"progress_percentage": 16, "current_scenario": 2, "total_scenarios": 12, "current_activity": "Analyzing implementation type detection"}
+2025-10-22 16:22:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: implementation_type | Data: {"scenario_id": "implementation_type", "status": "PASS", "evidence_count": 1}
+2025-10-22 16:22:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 2: Implementation Type Detection - Status: PASS | Data: {"scenario_id": "implementation_type", "scenario_status": "PASS", "evidence_count": 1, "progress_percentage": 16}
+2025-10-22 16:22:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 3: PageName Reporting Validation | Data: {"progress_percentage": 25, "current_scenario": 3, "total_scenarios": 12, "current_activity": "Analyzing pagename reporting validation"}
+2025-10-22 16:22:35 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: page_name_reporting | Data: {"scenario_id": "page_name_reporting", "status": "FAIL", "evidence_count": 0}
+2025-10-22 16:22:35 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 3: PageName Reporting Validation - Status: FAIL | Data: {"scenario_id": "page_name_reporting", "scenario_status": "FAIL", "evidence_count": 0, "progress_percentage": 25}
+2025-10-22 16:22:35 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 4: SPA Implementation Detection | Data: {"progress_percentage": 33, "current_scenario": 4, "total_scenarios": 12, "current_activity": "Analyzing spa implementation detection"}
+2025-10-22 16:22:37 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: spa_detection | Data: {"scenario_id": "spa_detection", "status": "PASS", "evidence_count": 3}
+2025-10-22 16:22:37 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 4: SPA Implementation Detection - Status: PASS | Data: {"scenario_id": "spa_detection", "scenario_status": "PASS", "evidence_count": 3, "progress_percentage": 33}
+2025-10-22 16:22:37 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 5: Server-side Implementation Detection | Data: {"progress_percentage": 41, "current_scenario": 5, "total_scenarios": 12, "current_activity": "Analyzing server-side implementation detection"}
+2025-10-22 16:22:39 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: server_side_detection | Data: {"scenario_id": "server_side_detection", "status": "INFO", "evidence_count": 0}
+2025-10-22 16:22:39 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 5: Server-side Implementation Detection - Status: INFO | Data: {"scenario_id": "server_side_detection", "scenario_status": "INFO", "evidence_count": 0, "progress_percentage": 41}
+2025-10-22 16:22:39 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 6: Error Page Tagging | Data: {"progress_percentage": 50, "current_scenario": 6, "total_scenarios": 12, "current_activity": "Analyzing error page tagging"}
+2025-10-22 16:22:41 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: error_page_tagging | Data: {"scenario_id": "error_page_tagging", "status": "FAIL", "evidence_count": 1}
+2025-10-22 16:22:42 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 6: Error Page Tagging - Status: FAIL | Data: {"scenario_id": "error_page_tagging", "scenario_status": "FAIL", "evidence_count": 1, "progress_percentage": 50}
+2025-10-22 16:22:42 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 7: Multiple Report Suites | Data: {"progress_percentage": 58, "current_scenario": 7, "total_scenarios": 12, "current_activity": "Analyzing multiple report suites"}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: multiple_report_suites | Data: {"scenario_id": "multiple_report_suites", "status": "PASS", "evidence_count": 5}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 7: Multiple Report Suites - Status: PASS | Data: {"scenario_id": "multiple_report_suites", "scenario_status": "PASS", "evidence_count": 5, "progress_percentage": 58}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 8: Form Analytics | Data: {"progress_percentage": 66, "current_scenario": 8, "total_scenarios": 12, "current_activity": "Analyzing form analytics"}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: form_analytics | Data: {"scenario_id": "form_analytics", "status": "FAIL", "evidence_count": 1}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 8: Form Analytics - Status: FAIL | Data: {"scenario_id": "form_analytics", "scenario_status": "FAIL", "evidence_count": 1, "progress_percentage": 66}
+2025-10-22 16:22:44 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 9: Scroll Depth Tracking | Data: {"progress_percentage": 75, "current_scenario": 9, "total_scenarios": 12, "current_activity": "Analyzing scroll depth tracking"}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: scroll_depth_tracking | Data: {"scenario_id": "scroll_depth_tracking", "status": "FAIL", "evidence_count": 2}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 9: Scroll Depth Tracking - Status: FAIL | Data: {"scenario_id": "scroll_depth_tracking", "scenario_status": "FAIL", "evidence_count": 2, "progress_percentage": 75}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 10: Duplicate Analytics Libraries Detection | Data: {"progress_percentage": 83, "current_scenario": 10, "total_scenarios": 12, "current_activity": "Analyzing duplicate analytics libraries detection"}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: duplicate_analytics_libraries | Data: {"scenario_id": "duplicate_analytics_libraries", "status": "WARN", "evidence_count": 1}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 10: Duplicate Analytics Libraries Detection - Status: WARN | Data: {"scenario_id": "duplicate_analytics_libraries", "scenario_status": "WARN", "evidence_count": 1, "progress_percentage": 83}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 11: Multiple Server Calls Detection | Data: {"progress_percentage": 91, "current_scenario": 11, "total_scenarios": 12, "current_activity": "Analyzing multiple server calls detection"}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: multiple_server_calls | Data: {"scenario_id": "multiple_server_calls", "status": "WARN", "evidence_count": 2}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 11: Multiple Server Calls Detection - Status: WARN | Data: {"scenario_id": "multiple_server_calls", "scenario_status": "WARN", "evidence_count": 2, "progress_percentage": 91}
+2025-10-22 16:23:33 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Running Logic 12: Button Click Tracking | Data: {"progress_percentage": 100, "current_scenario": 12, "total_scenarios": 12, "current_activity": "Analyzing button click tracking"}
+2025-10-22 16:28:45 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Scenario completed: button_click_tracking | Data: {"scenario_id": "button_click_tracking", "status": "PASS", "evidence_count": 3}
+2025-10-22 16:28:45 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Completed Logic 12: Button Click Tracking - Status: PASS | Data: {"scenario_id": "button_click_tracking", "scenario_status": "PASS", "evidence_count": 3, "progress_percentage": 100}
+2025-10-22 16:28:45 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - All 10 core analytics audit logics completed | Data: {"total_scenarios": 17, "progress_percentage": 100, "current_activity": "Generating final audit report"}
+2025-10-22 16:28:45 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Calculating overall results... | Data: {"progress_percentage": 92, "current_activity": "Aggregating results"}
+2025-10-22 16:28:45 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Calculated results: status=POOR, health_score=31
+2025-10-22 16:28:45 - services.advanced_analytics_audit_engine - INFO - Final audit_results keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'health_score', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'all_issues', 'status_label', 'status_description', 'prd_score', 'prd_band', 'prd_items_implemented', 'prd_items_total', 'prd_binary_details', 'all_page_results', 'category_validation', 'validation_summary']
+2025-10-22 16:28:45 - services.advanced_analytics_audit_engine - INFO - Scenario results count in audit_results: 17
+2025-10-22 16:28:45 - services.advanced_analytics_audit_engine - INFO - Total scenarios: 17
+2025-10-22 16:28:45 - services.advanced_analytics_audit_engine - INFO - Health score: 31
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Browser closed successfully | Data: {"progress_percentage": 98, "current_activity": "Finalizing"}
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Advanced analytics audit engine completed successfully
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Audit data session ID: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Scenario results count: 17
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Audit data contains 9 issues from comprehensive validator
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - Extracted 9 issues from audit_data
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Added 9 issues to evidence_summary
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Added 9 issues to technical_details
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Audit data keys: ['audit_session_id', 'url', 'project_id', 'overall_status', 'total_scenarios', 'passed_scenarios', 'failed_scenarios', 'warning_scenarios', 'health_score', 'evidence_summary', 'recommendations', 'technical_details', 'scenario_results', 'all_issues', 'status_label', 'status_description', 'prd_score', 'prd_band', 'prd_items_implemented', 'prd_items_total', 'prd_binary_details', 'all_page_results', 'category_validation', 'validation_summary']
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Scenario results count: 17
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Scenario results type: <class 'list'>
+2025-10-22 16:28:46 - audit_audit_77a473e8-be3d-4f23-9c86-4887a6814d41 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 31, "total_scenarios": 17, "passed_scenarios": 5, "failed_scenarios": 8, "warning_scenarios": 3, "duration_seconds": 406.781416}
+2025-10-22 16:28:46 - services.real_time_audit_monitor - INFO - Completed audit session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Comprehensive audit created successfully with ID: 308
+2025-10-22 16:28:46 - services.comprehensive_audit_service - INFO - Saved 17 scenario results
+2025-10-22 16:28:46 - routers.base_routes - INFO - Background audit completed successfully for session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:28:46 - routers.base_routes - INFO - Audit audit_77a473e8-be3d-4f23-9c86-4887a6814d41 marked as completed with status: COMPLETED
+2025-10-22 16:28:47 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:28:47 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:28:47 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:28:47 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:28:47 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:28:49 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_77a473e8-be3d-4f23-9c86-4887a6814d41
+2025-10-22 16:28:49 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 16:28:49 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 16:28:49 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-22 16:28:49 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

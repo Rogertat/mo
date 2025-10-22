@@ -121,6 +121,11 @@ export class AuditApiService {
     return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/${sessionId}`)
   }
 
+  // Get audit by ID
+  static async getAuditById(auditId: number): Promise<AnalyticsPresenceAudit> {
+    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/by-id/${auditId}`)
+  }
+
   // Get all audits with filtering
   static async getAudits(params?: {
     project_id?: number

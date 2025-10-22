@@ -194,13 +194,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const fetchAuditData = async (id: number) => {
     try {
       setLoading(true)
-      // Fetch audit by ID - need to get it from the list first
-      const audits = await AuditApiService.getAudits({ limit: 100 })
-      const audit = audits.find((a: AnalyticsPresenceAudit) => a.id === id)
+      // Fetch audit by ID directly
+      const audit = await AuditApiService.getAuditById(id)
       
       if (audit) {
-      setAuditData(audit)
-      
+        setAuditData(audit)
+        
         if (audit.id) {
           const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
           setScenarios(scenariosData)

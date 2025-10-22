@@ -121,7 +121,22 @@ export default function AuditPage() {
   }
 
   // Transition to results view when status polling detects completion
-  useAuditStatusPolling(view, currentAuditSessionId, () => setView("results"))
+  const handleAuditCompleted = async () => {
+    // Try to get the audit ID from the session ID before switching to results
+    if (currentAuditSessionId && !currentAuditId) {
+      try {
+        const audit = await AuditApiService.getAuditBySessionId(currentAuditSessionId)
+        if (audit?.id) {
+          setCurrentAuditId(audit.id)
+        }
+      } catch (error) {
+        console.log('Could not fetch audit ID, proceeding to results anyway:', error)
+      }
+    }
+    setView("results")
+  }
+  
+  useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
   // WebSocket completion handling for loading view
   useEffect(() => {
