@@ -347,6 +347,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     <TableCell>
                       {(() => {
                         const score = Number(project.latest_health_score ?? project.xdr_status ?? 0)
+                        const hasAuditData = project.latest_status && project.latest_status !== 'Yet to start'
+                        
+                        if (!hasAuditData) {
+                          return (
+                            <span className="font-semibold text-gray-500">
+                              --
+                            </span>
+                          )
+                        }
+                        
                         return (
                           <span className={`font-semibold ${getHealthColor(score)}`}>
                             {getHealthBadge(score)} ({score}%)
@@ -361,13 +371,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     </TableCell>
                     <TableCell>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => onStartAudit(project.title || project.project_name)}>
+                        <Button 
+                          size="sm" 
+                          variant="outline" 
+                          className="w-[120px] justify-center"
+                          onClick={() => onStartAudit(project.title || project.project_name)}
+                        >
                           <RefreshCw className="h-4 w-4 mr-1" />
                           {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                         </Button>
                         <Button 
                           size="sm" 
                           variant="outline"
+                          className="w-[120px] justify-center"
                           onClick={() => handleDownloadProjectReport(project)}
                         >
                           <FileDown className="h-4 w-4 mr-1" />

@@ -112,7 +112,6 @@ class AuditLogger:
             from models import AuditSessionLogDB
             from database import get_db_session
             
-            # Use proper session management to prevent connection leaks
             with get_db_session() as db:
                 audit_log = AuditSessionLogDB(
                     audit_session_id=self.audit_session_id,
@@ -322,26 +321,26 @@ class AuditLogManager:
         """Get logs for a specific audit session from database"""
         try:
             from models import AuditSessionLogDB
-            from database import get_db
+            from database import get_db_session
             from sqlmodel import select
             
-            db = next(get_db())
-            statement = select(AuditSessionLogDB).where(
-                AuditSessionLogDB.audit_session_id == audit_session_id
-            ).order_by(AuditSessionLogDB.created_date)
-            
-            audit_logs = db.exec(statement).all()
-            
-            logs = []
-            for log in audit_logs:
-                logs.append({
-                    "timestamp": log.created_date.isoformat(),
-                    "level": log.level,
-                    "message": log.message,
-                    "url": log.url
-                })
-            
-            return logs
+            with get_db_session() as db:
+                statement = select(AuditSessionLogDB).where(
+                    AuditSessionLogDB.audit_session_id == audit_session_id
+                ).order_by(AuditSessionLogDB.created_date)
+                
+                audit_logs = db.exec(statement).all()
+                
+                logs = []
+                for log in audit_logs:
+                    logs.append({
+                        "timestamp": log.created_date.isoformat(),
+                        "level": log.level,
+                        "message": log.message,
+                        "url": log.url
+                    })
+                
+                return logs
             
         except Exception as e:
             logging.error(f"Error reading audit logs from database: {e}")

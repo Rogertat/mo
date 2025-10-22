@@ -5258,3 +5258,27 @@ passlib.exc.UnknownHashError: hash could not be identified
 2025-10-17 23:27:16 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
 2025-10-17 23:27:16 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-17 23:27:16 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:12:38 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:12:38 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:12:38 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:15:38 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:15:38 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:15:38 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:31 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:20:31 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:31 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:33 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:20:33 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:33 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:55 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:20:55 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:20:55 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:21:21 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:21:21 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:21:21 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:27:03 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:27:03 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:27:03 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:27:04 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
+2025-10-22 14:27:04 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-22 14:27:04 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

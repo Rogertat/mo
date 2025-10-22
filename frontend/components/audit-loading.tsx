@@ -18,6 +18,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditL
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setLogs([
@@ -238,6 +239,20 @@ export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditL
   // Debug log before return
   console.log('Rendering AuditLoading. Current progress state:', progress, 'Activity:', activity)
 
+  // Auto-scroll to bottom when logs update
+  useEffect(() => {
+    if (scrollAreaRef.current) {
+      // Try to find the Radix ScrollArea viewport first
+      const scrollContainer = scrollAreaRef.current.querySelector('[data-radix-scroll-area-viewport]')
+      if (scrollContainer) {
+        scrollContainer.scrollTop = scrollContainer.scrollHeight
+      } else {
+        // Fallback to direct scrolling on the ScrollArea element
+        scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
+      }
+    }
+  }, [logs])
+
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
@@ -260,7 +275,7 @@ export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditL
 
         <div className="mt-6 border-t pt-6">
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>
-          <ScrollArea className="h-64 rounded-lg border bg-gray-50 p-4">
+          <ScrollArea ref={scrollAreaRef} className="h-64 rounded-lg border bg-gray-50 p-4">
             <div className="space-y-1 font-mono text-xs">
               {logs.map((log, index) => (
                 <div key={index} className="text-gray-700">
