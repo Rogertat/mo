@@ -21,6 +21,7 @@ export interface AnalyticsPresenceAudit {
   audit_session_id: string
   url: string
   overall_status: string
+  status?: string  // Technical status (RUNNING, FAILED, etc.)
   health_score: number
   total_scenarios: number
   passed_scenarios: number

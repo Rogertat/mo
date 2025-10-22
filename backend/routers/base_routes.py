@@ -2218,19 +2218,29 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
         
         # If audit exists in database, update status
         if audit:
-            real_time_status["status"] = audit.overall_status
-            real_time_status["health_score"] = audit.health_score
-            real_time_status["total_scenarios"] = audit.total_scenarios
-            real_time_status["passed_scenarios"] = audit.passed_scenarios
-            real_time_status["failed_scenarios"] = audit.failed_scenarios
-            real_time_status["warning_scenarios"] = audit.warning_scenarios
-            
-            # Check for completion - be more inclusive of completion statuses
-            if audit.overall_status in ["PASS", "WARN", "FAIL", "COMPLETED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]:
-                real_time_status["status"] = "COMPLETED"
+            # Check if audit failed due to technical error (celery task error)
+            # Technical failures are indicated by overall_status = 'FAILED' and error info in technical_details
+            if audit.overall_status == 'FAILED' and audit.technical_details and 'error_message' in audit.technical_details:
+                real_time_status["status"] = "FAILED"
                 real_time_status["progress_percentage"] = 100
-                real_time_status["current_activity"] = "Audit completed"
-                logger.info(f"Audit {audit_session_id} marked as completed with status: {audit.overall_status}")
+                real_time_status["current_activity"] = "Audit failed due to technical error"
+                real_time_status["error_message"] = audit.technical_details.get('error_message', 'Unknown error')
+                logger.warning(f"Audit {audit_session_id} failed with technical error: {audit.technical_details.get('error_message')}")
+            else:
+                # Audit completed successfully, use overall_status for business logic
+                real_time_status["status"] = audit.overall_status
+                real_time_status["health_score"] = audit.health_score
+                real_time_status["total_scenarios"] = audit.total_scenarios
+                real_time_status["passed_scenarios"] = audit.passed_scenarios
+                real_time_status["failed_scenarios"] = audit.failed_scenarios
+                real_time_status["warning_scenarios"] = audit.warning_scenarios
+                
+                # Check for completion - be more inclusive of completion statuses
+                if audit.overall_status in ["PASS", "WARN", "FAIL", "COMPLETED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]:
+                    real_time_status["status"] = "COMPLETED"
+                    real_time_status["progress_percentage"] = 100
+                    real_time_status["current_activity"] = "Audit completed"
+                    logger.info(f"Audit {audit_session_id} marked as completed with status: {audit.overall_status}")
         
         return real_time_status
         

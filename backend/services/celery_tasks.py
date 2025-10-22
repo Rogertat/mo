@@ -249,9 +249,13 @@ def run_analytics_audit(
                 ).first()
                 
                 if audit_record:
-                    audit_record.status = 'FAILED'
-                    audit_record.error_message = str(e)
-                    audit_record.completed_date = datetime.utcnow()
+                    audit_record.overall_status = 'FAILED'
+                    # Note: error_message and completed_date fields don't exist in the model
+                    # We'll store error info in technical_details instead
+                    if not audit_record.technical_details:
+                        audit_record.technical_details = {}
+                    audit_record.technical_details['error_message'] = str(e)
+                    audit_record.technical_details['error_timestamp'] = datetime.utcnow().isoformat()
                     db.commit()
         except Exception as db_error:
             logger.error(f"Failed to update audit record with error: {db_error}")
