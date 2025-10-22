@@ -239,8 +239,9 @@ function useAuditStatusPolling(
         console.log('Polling audit status:', status)
         
         // Check for completion - handle both COMPLETED status and completed audit states
+        // FAILED with 100% progress is also considered completed (business result, not technical error)
         if (status?.status === 'COMPLETED' || 
-            (status?.progress_percentage === 100 && status?.status !== 'RUNNING' && status?.status !== 'FAILED')) {
+            (status?.progress_percentage === 100 && status?.status !== 'RUNNING')) {
           console.log('Audit completed via status endpoint:', status)
           onCompleted()
           return
@@ -257,7 +258,7 @@ function useAuditStatusPolling(
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (audit && active) {
             // Check if audit is completed using the same logic as backend
-            // Include all valid completion statuses, but exclude technical failures
+            // Include all valid completion statuses (including FAILED as it can be a business result)
             const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
             if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
               console.log('Audit completed via fallback check:', audit)
@@ -265,7 +266,8 @@ function useAuditStatusPolling(
               return
             }
             // Also check if audit has a status field indicating completion
-            if ((audit as any).status && (audit as any).status !== 'RUNNING' && (audit as any).status !== 'FAILED') {
+            // FAILED with 100% progress is considered completed (business result)
+            if ((audit as any).status && (audit as any).status !== 'RUNNING') {
               console.log('Audit completed via status field:', audit)
               onCompleted()
               return

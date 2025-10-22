@@ -145,8 +145,8 @@ def run_analytics_audit(
                     }
                 )
                 
-                # Update audit record with results
-                audit_record.status = audit_results.get('overall_status', 'COMPLETED')
+                # Update audit record with results - only use fields that exist in the model
+                audit_record.overall_status = audit_results.get('overall_status', 'COMPLETED')
                 audit_record.health_score = audit_results.get('health_score', 0)
                 audit_record.total_scenarios = audit_results.get('total_scenarios', 0)
                 audit_record.passed_scenarios = audit_results.get('passed_scenarios', 0)
@@ -154,14 +154,19 @@ def run_analytics_audit(
                 audit_record.warning_scenarios = audit_results.get('warning_scenarios', 0)
                 audit_record.evidence_summary = audit_results.get('evidence_summary', {})
                 audit_record.recommendations = audit_results.get('recommendations', [])
-                audit_record.technical_details = audit_results.get('technical_details', {})
-                audit_record.scenario_results = audit_results.get('scenario_results', [])
-                audit_record.all_issues = audit_results.get('all_issues', [])
-                audit_record.category_validation = audit_results.get('category_validation', {})
-                audit_record.validation_summary = audit_results.get('validation_summary', {})
-                audit_record.status_label = audit_results.get('status_label', 'Unknown')
-                audit_record.status_description = audit_results.get('status_description', '')
-                audit_record.completed_date = datetime.utcnow()
+                
+                # Store additional data in technical_details since these fields don't exist in the model
+                technical_details = audit_results.get('technical_details', {})
+                technical_details.update({
+                    'scenario_results': audit_results.get('scenario_results', []),
+                    'all_issues': audit_results.get('all_issues', []),
+                    'category_validation': audit_results.get('category_validation', {}),
+                    'validation_summary': audit_results.get('validation_summary', {}),
+                    'status_label': audit_results.get('status_label', 'Unknown'),
+                    'status_description': audit_results.get('status_description', ''),
+                    'completed_date': datetime.utcnow().isoformat()
+                })
+                audit_record.technical_details = technical_details
                 
                 db.commit()
                 
