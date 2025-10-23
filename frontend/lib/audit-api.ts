@@ -88,6 +88,7 @@ export interface AnalyticsPresenceScenario {
   evidence: string[]
   details: string
   recommendation: string
+  category?: string
 }
 
 export interface AuditSummary {

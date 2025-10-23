@@ -75,23 +75,23 @@ export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditL
                 setProgress(newProgress)
               }
           
-           // Update activity based on new progress
-           if (newProgress > currentProgressRef.current) {
-             if (newProgress === 0) {
-               setActivity("Starting...")
-             } else if (newProgress === 20) {
-               setActivity("Initializing audit engine...")
-             } else if (newProgress === 40) {
-               setActivity("Launching browser...")
-             } else if (newProgress === 60) {
-               setActivity("Loading page...")
-             } else if (newProgress === 80) {
-               setActivity("Running audit logic...")
-             } else if (newProgress === 100) {
-               setActivity("Finalizing...")
-               // Don't trigger completion here - wait for explicit status from backend
-             }
-           }
+          // Update activity based on new progress
+          if (newProgress > currentProgressRef.current) {
+            if (newProgress === 0) {
+              setActivity("Starting Adobe Analytics audit...")
+            } else if (newProgress === 20) {
+              setActivity("Initializing browser...")
+            } else if (newProgress === 40) {
+              setActivity("Browser ready...")
+            } else if (newProgress === 60) {
+              setActivity("Loading page...")
+            } else if (newProgress === 80) {
+              setActivity("Analyzing Adobe Analytics...")
+            } else if (newProgress === 100) {
+              setActivity("Finalizing results...")
+              // Don't trigger completion here - wait for explicit status from backend
+            }
+          }
         }
       }
     } catch (error) {
@@ -107,26 +107,25 @@ export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditL
       const logLower = log.toLowerCase()
       
       // Phase 1: Initialization (0-20%)
-      if ((logLower.includes('starting audit with depth') || logLower.includes('initializing audit engine')) && progress < 20) {
+      if ((logLower.includes('starting adobe analytics audit') || logLower.includes('initializing browser')) && progress < 20) {
         progress = 20
       }
       // Phase 2: Browser Launch (20-40%)
-      else if (logLower.includes('browser launched successfully') && progress < 40) {
+      else if (logLower.includes('browser initialized successfully') && progress < 40) {
         progress = 40
       }
       // Phase 3: Page Loading (40-60%)
-      else if ((logLower.includes('page.goto completed successfully') || logLower.includes('page reached networkidle state')) && progress < 60) {
+      else if (logLower.includes('navigating to page') && progress < 60) {
         progress = 60
       }
-      // Phase 4: Running Audit Logic (60-80%)
-      else if ((logLower.includes('running comprehensive analytics audit logics') || logLower.includes('running logic 1:')) && progress < 80) {
+      // Phase 4: Adobe Analytics Detection (60-80%)
+      else if ((logLower.includes('starting adobe analytics detection') || logLower.includes('checking javascript objects')) && progress < 80) {
         progress = 80
       }
       // Phase 5: Completion (80-100%) - Only when audit is truly completed
-      else if ((logLower.includes('comprehensive audit created successfully') || 
-                logLower.includes('audit completed successfully') ||
-                logLower.includes('browser closed successfully') ||
-                (logLower.includes('extracted') && logLower.includes('issues from audit_data'))) && progress < 100) {
+      else if ((logLower.includes('adobe analytics audit completed') || 
+                logLower.includes('adobe analytics detected') ||
+                logLower.includes('adobe launch detected')) && progress < 100) {
         progress = 100
       }
     }

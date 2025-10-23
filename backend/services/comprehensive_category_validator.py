@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Comprehensive Category Validator - Validates all audit categories as per user requirements
-Implements validation logic based on existing scroll_logic/ and Audit/ implementations
+DEPRECATED: Comprehensive Category Validator - This service is no longer used
+The audit system now only focuses on Adobe Analytics detection using advanced_analytics_audit_engine.py
 
-Categories Validated:
+This file is kept for reference but should not be imported or used in the new Adobe Analytics-only implementation.
+
+Categories Validated (DEPRECATED):
 1. Analytics Code (AppMeasurement.js, Launch Containers, Legacy DTM, Page Name, RSID, Multiple Server Calls, Tag Manager)
 2. Technical Recommendation (Error Page 404)
 3. Form Tracking (Discovery, Load, Start, Errors, Abandonment, Completion)
@@ -428,7 +430,7 @@ class ComprehensiveCategoryValidator:
         """Check for Legacy DTM (should migrate to Launch)"""
         
         # Check for satelliteLib (legacy DTM)
-        dtm_scripts = re.findall(r'satelliteLib-[a-zA-Z0-9-]+\.js', page_content, re.IGNORECASE)
+        dtm_scripts = re.findall(r'satelliteLib-[a-zA-Z0-9-]+(?:\.min)?\.js', page_content, re.IGNORECASE)
         
         if len(dtm_scripts) > 0:
             return {

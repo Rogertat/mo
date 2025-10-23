@@ -1030,7 +1030,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         </Badge>
                       </td>
                          <td className="py-3 text-sm text-gray-900">{issue.issue}</td>
-                         <td className="py-3 font-mono text-sm text-gray-600">{issue.page}</td>
+                         <td className="py-3 font-mono text-sm text-gray-600">
+                           {issue.page ? (
+                             <a 
+                               href={issue.page} 
+                               target="_blank" 
+                               rel="noopener noreferrer"
+                               className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                             >
+                               {issue.page}
+                             </a>
+                           ) : (
+                             <span className="text-gray-400">N/A</span>
+                           )}
+                         </td>
                          <td className="py-3">
                            <Badge
                              className={

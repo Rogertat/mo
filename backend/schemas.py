@@ -962,3 +962,37 @@ class AnalyticsPresenceAuditSummary(BaseModel):
     average_health_score: float = Field(..., description="Average health score across all audits")
     most_common_issues: List[str] = Field(..., description="Most common issues found")
     recent_audits: List[AnalyticsPresenceAudit] = Field(..., description="Recent audit results")
+
+# CTA Tracking Pydantic models
+class CtaTrackingResults(BaseModel):
+    """CTA tracking analysis results"""
+    total_interactions: int = Field(..., description="Total number of button interactions tested")
+    successful_interactions: int = Field(..., description="Number of successful interactions")
+    failed_interactions: int = Field(..., description="Number of failed interactions")
+    tracking_calls_with_link_params: int = Field(..., description="Number of tracking calls with link parameters")
+    navigation_events: int = Field(..., description="Number of navigation events")
+    popup_events: int = Field(..., description="Number of popup events")
+    timeout_events: int = Field(..., description="Number of timeout events")
+    success_rate: float = Field(..., description="Success rate percentage")
+    link_tracking_rate: float = Field(..., description="Link tracking rate percentage")
+
+class CtaTrackingScenario(BaseModel):
+    """CTA tracking scenario result"""
+    scenario_id: str = Field(..., description="Scenario identifier")
+    scenario_title: str = Field(..., description="Scenario title")
+    status: str = Field(..., description="Scenario status (PASS, WARN, FAIL)")
+    evidence: List[str] = Field(..., description="Evidence items")
+    details: str = Field(..., description="Detailed description")
+    recommendation: str = Field(..., description="Recommendation for improvement")
+
+class CtaTrackingAnalysis(BaseModel):
+    """Complete CTA tracking analysis"""
+    cta_tracking_results: CtaTrackingResults = Field(..., description="CTA tracking results")
+    cta_scenarios: List[CtaTrackingScenario] = Field(..., description="CTA tracking scenarios")
+    total_interactions: int = Field(..., description="Total interactions")
+    successful_interactions: int = Field(..., description="Successful interactions")
+    failed_interactions: int = Field(..., description="Failed interactions")
+    tracking_calls_with_link_params: int = Field(..., description="Tracking calls with link params")
+    navigation_events: int = Field(..., description="Navigation events")
+    popup_events: int = Field(..., description="Popup events")
+    timeout_events: int = Field(..., description="Timeout events")

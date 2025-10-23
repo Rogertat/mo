@@ -62,10 +62,10 @@ SAMPLE_METADATA = {
         {"id": 3, "name": "Prod"}
     ],
     "analytics_tools": [
-        {"id": 1, "name": "Google Analytics"},
-        {"id": 2, "name": "Adobe Analytics"},
-        {"id": 3, "name": "AEP"},
-        {"id": 4, "name": "Matomo"},
+        {"id": 1, "name": "Adobe Analytics"},
+        {"id": 2, "name": "Adobe Launch"},
+        {"id": 3, "name": "Adobe DTM"},
+        {"id": 4, "name": "AEP"},
         {"id": 5, "name": "Other"}
     ]
 }
@@ -1956,69 +1956,55 @@ async def get_analytics_audit_status(task_id: str):
 
 @router.get("/api/analytics-presence-audit/core-logics", response_model=Dict, tags=["AnalyticsPresenceAudit"])
 def get_core_audit_logics():
-    """Get information about the 10 core analytics audit logics"""
+    """Get information about the 7 core Adobe Analytics audit logics"""
     return {
-        "total_logics": 10,
+        "total_logics": 7,
         "core_logics": [
             {
                 "id": 1,
-                "name": "Default Analytics Code Presence Detection",
-                "description": "Detects AppMeasurement.js, Adobe Launch, and Legacy DTM implementations"
+                "name": "Adobe Analytics Beacons Detection",
+                "description": "Detects /b/ss/ API calls in network requests to verify Adobe Analytics implementation"
             },
             {
                 "id": 2,
-                "name": "Implementation Type Detection",
-                "description": "Identifies server-side SDK, Launch, direct AppMeasurement, or legacy DTM"
+                "name": "Adobe Analytics JavaScript Objects",
+                "description": "Checks for window.s and AppMeasurement objects in JavaScript environment"
             },
             {
                 "id": 3,
-                "name": "PageName Reporting Validation",
-                "description": "Validates meaningful pageName parameters in analytics calls"
+                "name": "Adobe Launch Container",
+                "description": "Detects launch-*.min.js scripts and _satellite object for Adobe Launch implementation"
             },
             {
                 "id": 4,
-                "name": "Environment Detection",
-                "description": "Detects multiple container environments (Dev/QA/Prod) via RSID/MID values"
+                "name": "Adobe DTM (Legacy)",
+                "description": "Detects satelliteLib-*.js scripts for legacy Dynamic Tag Management"
             },
             {
                 "id": 5,
-                "name": "SPA Implementation Detection",
-                "description": "Identifies SPA frameworks and virtual pageview tracking"
+                "name": "Multiple Server Call Analysis",
+                "description": "Analyzes timing of multiple /b/ss/ calls to detect misconfiguration issues"
             },
             {
                 "id": 6,
-                "name": "Server-side Implementation Detection",
-                "description": "Detects Edge Network/Web SDK implementations"
+                "name": "RSID Detection and Validation",
+                "description": "Extracts and validates Report Suite ID from Adobe Analytics beacons"
             },
             {
                 "id": 7,
-                "name": "Error Page Tagging",
-                "description": "Validates pageType='errorPage' on 404 pages"
-            },
-            {
-                "id": 8,
-                "name": "Multiple Report Suites",
-                "description": "Checks for multiple RSID configurations"
-            },
-            {
-                "id": 9,
-                "name": "Custom Link Events",
-                "description": "Detects s.tl() calls and pe='lnk_o' parameters"
-            },
-            {
-                "id": 10,
-                "name": "Form Analytics",
-                "description": "Comprehensive form tracking (load, start, error, drop, complete events)"
+                "name": "PageName Detection and Validation",
+                "description": "Extracts and validates pageName parameters from Adobe Analytics beacons"
             }
         ],
         "features": [
-            "Multi-source detection (page source, network requests, DOM inspection, console logs)",
-            "Confidence scoring (high/medium/low)",
-            "Comprehensive evidence collection",
-            "Smart recommendations based on findings",
-            "Real-time network monitoring",
-            "Form analytics with 5 event types",
-            "SPA detection and virtual pageview tracking"
+            "Adobe Analytics specific detection (/b/ss/ beacon analysis)",
+            "Network request monitoring with timestamp analysis",
+            "JavaScript object detection (window.s, AppMeasurement, _satellite)",
+            "Container type identification (Launch vs DTM vs Direct)",
+            "Multiple server call pattern analysis",
+            "RSID and PageName parameter extraction",
+            "Real-time WebSocket progress updates",
+            "Comprehensive evidence collection and recommendations"
         ]
     }
 

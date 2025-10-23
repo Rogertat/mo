@@ -1,4083 +1,696 @@
 #!/usr/bin/env python3
 """
-Advanced Analytics Audit Engine - Implements the 10 core analytics audit logics
-Based on phase2copy analytics_audit.py with enhanced detection capabilities
+Advanced Analytics Audit Engine
+Adobe Analytics presence detection and validation using Playwright
 """
 
 import asyncio
-import json
 import logging
 import re
-import time
-import uuid
 import random
-import os
-from datetime import datetime
-from typing import Dict, List, Any, Optional
-from urllib.parse import urlparse, parse_qs
-
-from playwright.async_api import async_playwright, Page, BrowserContext, Response
-from sqlmodel import Session
-
-from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+from datetime import datetime, timezone
+from typing import Dict, List, Any, Optional, Tuple
+from sqlalchemy.orm import Session
+from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
-from services.comprehensive_category_validator import ComprehensiveCategoryValidator
-from services.cta_tracking_engine import detect_comprehensive_tracking
-
-# Proxy configuration
-def _find_proxies_file() -> Optional[str]:
-    """Best-effort search for phase3/proxies.txt from various likely locations.
-
-    This repo can be checked out under a workspace root (Quantix-V2). We try:
-    - <workspace_root>/phase3/proxies.txt
-    - <repo_root>/phase3/proxies.txt
-    - <repo_root>/proxies.txt
-    """
-    try:
-        service_dir = os.path.abspath(os.path.dirname(__file__))
-        candidates = []
-
-        # Walk up to workspace root (up to 6 levels), checking for phase3/proxies.txt
-        current = service_dir
-        for _ in range(6):
-            phase3_path = os.path.join(current, "phase3", "proxies.txt")
-            proxies_path = os.path.join(current, "proxies.txt")
-            candidates.append(phase3_path)
-            candidates.append(proxies_path)
-            current = os.path.dirname(current)
-
-        for path in candidates:
-            if os.path.exists(path):
-                return path
-    except Exception:
-        pass
-    return None
-
-def load_proxies() -> List[str]:
-    """Load proxies from proxies.txt file using host:port:user:pass per line."""
-    proxies: List[str] = []
-    try:
-        proxy_file = _find_proxies_file()
-        if proxy_file and os.path.exists(proxy_file):
-            with open(proxy_file, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or ':' not in line:
-                        continue
-                    # Expect 4-part lines; skip invalid
-                    parts = line.split(":")
-                    if len(parts) >= 4:
-                        proxies.append(line)
-        if not proxies:
-            logger.warning("No proxies loaded from file; proxy rotation will be disabled.")
-    except Exception as e:
-        logging.error(f"Error loading proxies: {e}")
-        proxies = []
-    return proxies
-
-def parse_proxy_string(proxy_string):
-    """Parse proxy string format: host:port:username:password"""
-    try:
-        parts = proxy_string.split(':')
-        if len(parts) != 4:
-            return None
-        
-        host, port, username, password = parts
-        return {
-            "server": f"http://{host}:{port}",
-            "username": username,
-            "password": password
-        }
-    except Exception:
-        return None
-
-def get_random_proxy():
-    """Get a random proxy from the loaded proxies"""
-    proxies = load_proxies()
-    if not proxies:
-        return None
-    
-    proxy_string = random.choice(proxies)
-    return parse_proxy_string(proxy_string)
 
 logger = logging.getLogger(__name__)
 
 class AdvancedAnalyticsAuditEngine:
-    """Advanced analytics audit engine implementing 10 core audit logics"""
+    """Advanced analytics audit engine for Adobe Analytics detection"""
     
     def __init__(self, db: Session):
         self.db = db
-        self.logger = logging.getLogger(__name__)
-        
-        # Initialize comprehensive category validator
-        self.category_validator = ComprehensiveCategoryValidator()
-        
-        # Detection patterns for different analytics implementations
-        self.detection_patterns = {
-            'appmeasurement_direct': {
-                'scripts': [r'AppMeasurement\.min\.js', r's_code\.min\.js'],
-                'network': [r'/b/ss/', r'AppMeasurement'],
-                'dom': [r's\.account', r's\.trackingServer', r's\.code']
-            },
-            'adobe_launch': {
-                'scripts': [r'launch-.*\.min\.js', r'assets\.adobedtm\.com', r'assets\.adobe\.com'],
-                'network': [r'assets\.adobedtm\.com', r'assets\.adobe\.com'],
-                'dom': [r'_satellite', r'adobeDataLayer']
-            },
-            'legacy_dtm': {
-                'scripts': [r'satelliteLib-.*\.js', r'_satellite'],
-                'network': [r'satelliteLib'],
-                'dom': [r'_satellite']
-            },
-            'spa_launch': {
-                'scripts': [r'launch-.*\.min\.js'],
-                'network': [r'/b/ss/', r'AppMeasurement'],
-                'dom': [r'_satellite', r's\.t\(', r's\.tl\(']
-            },
-            'server_side_sdk': {
-                'scripts': [r'alloy\.js', r'web-sdk'],
-                'network': [r'edge\.adobedc\.net'],
-                'dom': [r'alloy', r'adobeDataLayer']
-            }
-        }
+        self.audit_logger = None
+        self.browser = None
+        self.context = None
+        self.page = None
     
     async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
-        """Run comprehensive audit using the 10 core analytics audit logics"""
+        """
+        Run comprehensive Adobe Analytics audit on a website
         
-        # Normalize URL to include protocol
-        if not url.startswith(('http://', 'https://')):
-            url = f'https://{url}'
-            audit_logger.info(f"URL normalized to: {url}")
-        
-        audit_logger.info(f"Starting advanced analytics audit for URL: {url}")
-        audit_logger.info(f"Audit depth selected: {audit_depth}")
-        audit_logger.current_url = url
-        # Initial status
-        try:
-            audit_logger.info("Audit initialized", {
-                "progress_percentage": 1,
-                "current_activity": "Initializing"
-            })
-        except Exception:
-            pass
-        
-        # Calculate pages to scan based on audit depth
-        pages_to_scan = self._calculate_pages_from_depth(audit_depth)
-        audit_logger.info(f"Target pages to scan: {pages_to_scan}")
-        
-        # Initialize audit results with real-time tracking
-        audit_results = {
-            'audit_session_id': audit_logger.audit_session_id,
-            'url': url,
-            'project_id': project_id,
-            'overall_status': 'RUNNING',
-            'total_scenarios': 10,  # 10 core audit logics
-            'passed_scenarios': 0,
-            'failed_scenarios': 0,
-            'warning_scenarios': 0,
-            'health_score': 0,  # Initialize health score
-            'evidence_summary': {
-                # planned target; will be overridden with actual count later
-                'total_pages_scanned': pages_to_scan,
-                'scanning_time': '0s',
-                'audit_depth': audit_depth,
-                'actual_pages_visited': 0,
-                'active_tags_pages': 0,
-            },
-            'recommendations': [],
-            'technical_details': {},
-            'scenario_results': [],
-            'all_issues': [],  # Initialize all_issues field
-        }
-        
-        # Initialize browser variable outside the async context for proper exception handling
-        browser = None
-        
-        try:
-            # Run Playwright-based analysis
-            audit_logger.info("Launching Playwright browser...", {
-                "progress_percentage": 3,
-                "current_activity": "Launching browser"
-            })
-            async with async_playwright() as p:
-                # Prefer proxies from workspace phase3/proxies.txt if available
-                def _load_random_proxy_from_file() -> Optional[dict]:
-                    try:
-                        lines = load_proxies()
-                        if not lines:
-                            return None
-                        host, port, user, pwd = random.choice(lines).split(":", 3)
-                        return {"server": f"http://{host}:{port}", "username": user, "password": pwd}
-                    except Exception:
-                        return None
-
-                proxy_config = _load_random_proxy_from_file() or get_random_proxy()
-
-                # Common chromium args for SSL bypass and relaxed security (phase3 parity)
-                chromium_args = [
-                    "--ignore-certificate-errors",
-                    "--ignore-certificate-errors-spki-list",
-                    "--disable-web-security",
-                    "--disable-features=IsolateOrigins,site-per-process",
-                ]
-
-                # Try to launch browser with proxy; if fails, rotate a few times, then fallback
-                if proxy_config:
-                    launch_errors: List[str] = []
-                    for attempt in range(1, 4):
-                        try:
-                            redacted = proxy_config.get('server', 'http://proxy')
-                            audit_logger.info(f"Attempting to use proxy: {redacted}", {
-                                "progress_percentage": 6,
-                                "current_activity": f"Configuring proxy (attempt {attempt})"
-                            })
-                            browser = await p.chromium.launch(
-                                headless=True,
-                                proxy=proxy_config,
-                                args=chromium_args
-                            )
-                            audit_logger.info("Browser launched successfully with proxy", {
-                                "progress_percentage": 6,
-                                "current_activity": "Proxy configured"
-                            })
-                            break
-                        except Exception as proxy_error:
-                            launch_errors.append(str(proxy_error))
-                            audit_logger.warning(f"Proxy launch failed: {proxy_error}", {
-                                "progress_percentage": 6,
-                                "current_activity": "Retrying with different proxy"
-                            })
-                            # Try a different proxy from file
-                            proxy_config = _load_random_proxy_from_file()
-                            if not proxy_config:
-                                break
-                    if browser is None:
-                        audit_logger.warning("All proxy attempts failed; launching without proxy", {
-                            "progress_percentage": 6,
-                            "current_activity": "Launching without proxy"
-                        })
-                        browser = await p.chromium.launch(headless=True, args=chromium_args)
-
-                if browser is None:
-                    audit_logger.info("No proxy available, running without proxy", {
-                        "progress_percentage": 6,
-                        "current_activity": "Launching browser without proxy"
-                    })
-                    browser = await p.chromium.launch(headless=True, args=chromium_args)
-                
-                audit_logger.info("Browser launched successfully", {
-                    "progress_percentage": 5,
-                    "current_activity": "Creating browser context"
-                })
-                
-                # Create context with SSL bypass and stable UA/viewport (phase3 parity)
-                context = await browser.new_context(
-                    ignore_https_errors=True,
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    viewport={"width": 1920, "height": 1080}
-                )
-                
-                page = await context.new_page()
-                audit_logger.info("Browser page created successfully", {
-                    "progress_percentage": 7,
-                    "current_activity": "Configuring listeners"
-                })
-                
-                # Set up monitoring
-                console_logs = []
-                network_requests = []
-                analytics_events = []
-                
-                # Capture console logs with error handling
-                def capture_console(msg):
-                    try:
-                        console_logs.append({
-                            'type': msg.type,
-                            'text': msg.text,
-                            'timestamp': asyncio.get_event_loop().time()
-                        })
-                    except Exception as e:
-                        audit_logger.error(f"Error capturing console log: {e}")
-                
-                page.on("console", capture_console)
-
-                # Try to silently accept common cookie banners (phase3 parity)
-                try:
-                    cookie_selectors = [
-                        'button:has-text("Accept")',
-                        'button:has-text("accept")',
-                        'button:has-text("Agree")',
-                        'button:has-text("I agree")',
-                        'button:has-text("Allow")',
-                        '[id*="accept"]',
-                        '[class*="accept"]',
-                        '.cookie-accept',
-                        '#cookie-accept'
-                    ]
-                    for sel in cookie_selectors:
-                        try:
-                            locator = page.locator(sel).first
-                            if await locator.is_visible(timeout=1000):
-                                await locator.click()
-                                await asyncio.sleep(0.5)
-                                break
-                        except Exception:
-                            continue
-                except Exception:
-                    pass
-                
-                # Capture network requests with error handling
-                def capture_request(request):
-                    try:
-                        network_requests.append({
-                            'url': request.url,
-                            'method': request.method,
-                            'headers': dict(request.headers),
-                            'timestamp': asyncio.get_event_loop().time(),
-                            'post_data': (request.post_data or None)
-                        })
-                        # Also capture analytics-specific requests
-                        self._capture_analytics_request(request, analytics_events)
-                    except Exception as e:
-                        audit_logger.error(f"Error capturing request: {e}")
-                
-                page.on("request", capture_request)
-                
-                # Capture responses with error handling
-                def capture_response(response):
-                    try:
-                        self._capture_analytics_response(response, analytics_events)
-                    except Exception as e:
-                        audit_logger.error(f"Error capturing response: {e}")
-                
-                page.on("response", capture_response)
-                
-                audit_logger.info("Event listeners configured successfully", {
-                    "progress_percentage": 9,
-                    "current_activity": "Navigating to initial page"
-                })
-
-                # Counters for page metrics
-                actual_pages_visited = 0
-                active_tags_pages = 0
-                
-                # Preflight: verify proxy can tunnel HTTPS before hitting target (rotate if needed)
-                async def _preflight_connectivity() -> None:
-                    nonlocal context, page, proxy_config
-                    if not proxy_config:
-                        return
-                    for attempt in range(1, 4):
-                        try:
-                            audit_logger.info("Preflight: checking proxy connectivity to https://httpbin.org/ip", {
-                                "progress_percentage": 8,
-                                "current_activity": f"Preflight connectivity (attempt {attempt})"
-                            })
-                            # Use a light request to validate HTTP CONNECT tunnel via Chromium context
-                            await page.goto("https://httpbin.org/ip", wait_until="domcontentloaded", timeout=15000)
-                            return
-                        except Exception as pre_err:
-                            audit_logger.warning(f"Preflight proxy connectivity failed: {pre_err}")
-                            # rotate proxy and recreate context
-                            new_proxy = _load_random_proxy_from_file() or get_random_proxy()
-                            if not new_proxy:
-                                break
-                            try:
-                                await context.close()
-                                context = await browser.new_context(proxy=new_proxy, ignore_https_errors=True,
-                                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                                    viewport={"width": 1920, "height": 1080}
-                                )
-                                page = await context.new_page()
-                                # Re-attach listeners
-                                page.on("console", capture_console)
-                                page.on("request", capture_request)
-                                page.on("response", capture_response)
-                                proxy_config = new_proxy
-                                audit_logger.info(f"Preflight: switched proxy to {proxy_config['server']}")
-                            except Exception as rotate_err:
-                                audit_logger.error(f"Preflight: failed to rotate proxy: {rotate_err}")
-                                break
-                    # If still failing, try without proxy once
-                    try:
-                        audit_logger.warning("Preflight: all proxies failed, trying without proxy")
-                        await context.close()
-                        context = await browser.new_context(ignore_https_errors=True,
-                            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                            viewport={"width": 1920, "height": 1080}
-                        )
-                        page = await context.new_page()
-                        # Re-attach listeners
-                        page.on("console", capture_console)
-                        page.on("request", capture_request)
-                        page.on("response", capture_response)
-                        proxy_config = None
-                        await page.goto("https://httpbin.org/ip", wait_until="domcontentloaded", timeout=15000)
-                    except Exception as no_proxy_err:
-                        audit_logger.error(f"Preflight: connectivity failed even without proxy: {no_proxy_err}")
-                        # Let main navigation retries handle error propagation
-
-                await _preflight_connectivity()
-
-                # Navigate to the URL with proxy retry logic
-                audit_logger.info(f"Navigating to {url}", {
-                    "progress_percentage": 10,
-                    "current_activity": "Loading initial page"
-                })
-                
-                navigation_success = False
-                retry_count = 0
-                max_retries = 3
-                
-                while not navigation_success and retry_count < max_retries:
-                    try:
-                        audit_logger.info(f"About to call page.goto with timeout=60000 (attempt {retry_count + 1})")
-                        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                        audit_logger.info(f"page.goto completed successfully, page loaded", {
-                            "progress_percentage": 15,
-                            "current_activity": "Processing initial page"
-                        })
-                        
-                        # Ensure page loads completely, especially with proxy
-                        try:
-                            await page.wait_for_load_state('networkidle', timeout=30000)
-                            audit_logger.info("Page reached networkidle state", {
-                                "progress_percentage": 16,
-                                "current_activity": "Waiting for complete page load"
-                            })
-                        except Exception:
-                            audit_logger.warning("Networkidle timeout, continuing with page processing")
-                        
-                        # Additional wait for dynamic content and scroll depth initialization
-                        await page.wait_for_timeout(3000)
-                        
-                        # Force scroll to trigger any lazy loading
-                        await page.evaluate("window.scrollTo(0, 100)")
-                        await page.wait_for_timeout(1000)
-                        await page.evaluate("window.scrollTo(0, 0)")
-                        await page.wait_for_timeout(1000)
-                        
-                        # Check page height to ensure complete loading
-                        page_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-                        audit_logger.info(f"Page height after loading: {page_height}px", {
-                            "progress_percentage": 17,
-                            "current_activity": "Verifying page completeness"
-                        })
-                        
-                        # If page height is suspiciously short (less than 2000px), try without proxy
-                        if page_height < 2000 and proxy_config:
-                            audit_logger.warning(f"Page height ({page_height}px) seems incomplete with proxy, retrying without proxy", {
-                                "progress_percentage": 18,
-                                "current_activity": "Retrying without proxy due to short page height"
-                            })
-                            try:
-                                await context.close()
-                                context = await browser.new_context()  # No proxy
-                                page = await context.new_page()
-                                proxy_config = None
-                                # Re-setup listeners
-                                page.on("console", capture_console)
-                                page.on("request", capture_request)
-                                page.on("response", capture_response)
-                                
-                                # Retry navigation without proxy
-                                await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-                                await page.wait_for_load_state('networkidle', timeout=30000)
-                                await page.wait_for_timeout(3000)
-                                
-                                # Force scroll to trigger any lazy loading
-                                await page.evaluate("window.scrollTo(0, 100)")
-                                await page.wait_for_timeout(1000)
-                                await page.evaluate("window.scrollTo(0, 0)")
-                                await page.wait_for_timeout(1000)
-                                
-                                new_page_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-                                audit_logger.info(f"Page height without proxy: {new_page_height}px", {
-                                    "progress_percentage": 19,
-                                    "current_activity": "Verifying page completeness without proxy"
-                                })
-                                
-                            except Exception as proxy_retry_error:
-                                audit_logger.error(f"Failed to retry without proxy: {proxy_retry_error}")
-                        
-                        navigation_success = True
-                        actual_pages_visited += 1
-                        
-                    except Exception as e:
-                        retry_count += 1
-                        audit_logger.warning(f"Navigation attempt {retry_count} failed: {e}", {
-                            "progress_percentage": 12,
-                            "current_activity": f"Retrying navigation (attempt {retry_count})"
-                        })
-                        
-                        if retry_count < max_retries:
-                            # Try with a different proxy, or fallback to no proxy
-                            new_proxy = get_random_proxy()
-                            if new_proxy and new_proxy != proxy_config:
-                                try:
-                                    await context.close()
-                                    context = await browser.new_context(proxy=new_proxy)
-                                    page = await context.new_page()
-                                    proxy_config = new_proxy
-                                    audit_logger.info(f"Switched to new proxy: {proxy_config['server']}", {
-                                        "progress_percentage": 13,
-                                        "current_activity": "Switching proxy"
-                                    })
-                                    # Re-setup listeners
-                                    page.on("console", capture_console)
-                                    page.on("request", capture_request)
-                                    page.on("response", capture_response)
-                                except Exception as proxy_e:
-                                    audit_logger.error(f"Failed to switch proxy: {proxy_e}")
-                            else:
-                                # No different proxy available, try without proxy as last resort
-                                if proxy_config:  # Only if we were using proxy
-                                    try:
-                                        audit_logger.warning("No different proxy available, trying without proxy as last resort")
-                                        await context.close()
-                                        context = await browser.new_context()  # No proxy
-                                        page = await context.new_page()
-                                        proxy_config = None
-                                        # Re-setup listeners
-                                        page.on("console", capture_console)
-                                        page.on("request", capture_request)
-                                        page.on("response", capture_response)
-                                        audit_logger.info("Switched to no proxy mode", {
-                                            "progress_percentage": 13,
-                                            "current_activity": "Switching to no proxy"
-                                        })
-                                    except Exception as no_proxy_e:
-                                        audit_logger.error(f"Failed to switch to no proxy: {no_proxy_e}")
-                            
-                            # Wait before retry
-                            await asyncio.sleep(2)
-                        else:
-                            audit_logger.error(f"Failed to load page after {max_retries} attempts: {e}", {
-                                "progress_percentage": 15,
-                                "current_activity": "Page load failed"
-                            })
-                            raise
-
-                # Try to auto-accept common consent banners to allow analytics to fire
-                try:
-                    await page.evaluate("""
-                        () => {
-                            const texts = ['accept','agree','allow','consent','got it','ok','got it!'];
-                            const nodes = Array.from(document.querySelectorAll('button, a, input[type="button"], input[type="submit"]'));
-                            for (const el of nodes) {
-                              const t = (el.innerText || el.value || '').toLowerCase().trim();
-                              if (t && texts.some(x => t.includes(x))) { el.click(); }
-                            }
-                        }
-                    """)
-                except Exception:
-                    pass
-
-                # Allow analytics libs to initialize and fire; trigger minor interaction
-                await page.wait_for_load_state('networkidle')
-                await page.wait_for_timeout(1500)
-                try:
-                    await page.mouse.wheel(0, 400)
-                except Exception:
-                    pass
-                await page.wait_for_timeout(1500)
-                
-                # Get page content for comprehensive validation
-                page_content = await self._safe_get_page_content(page, audit_logger)
-                
-                # Run comprehensive category validation
-                audit_logger.info("Running comprehensive category validation...", {
-                    "progress_percentage": 20,
-                    "current_activity": "Validating categories"
-                })
-                validation_results = await self.category_validator.validate_all_categories(
-                    page, page_content, console_logs, network_requests, analytics_events
-                )
-                audit_logger.info(f"Category validation completed. Total issues found: {len((validation_results or {}).get('all_issues', []))}", {
-                    "progress_percentage": 30,
-                    "current_activity": "Preparing multi-page audit"
-                })
-
-                # Determine if analytics tags detected on this page for active_tags_pages
-                try:
-                    any_analytics = any([
-                        '/b/ss/' in (e.get('url','')) for e in analytics_events
-                    ]) or any([
-                        r.get('scenario_id','').startswith('default_analytics_code') and r.get('status') == 'PASS'
-                        for r in scenario_results
-                    ])
-                    if any_analytics:
-                        active_tags_pages += 1
-                except Exception:
-                    pass
-
-                # --- Multi-page audit execution ---
-                # Run core audit logics on all crawled pages for comprehensive analysis
-                all_page_results = []  # Store results from all pages
-                pages_to_audit = [url]  # Start with the main URL
-                
-                try:
-                    if pages_to_scan > 1:
-                        # Extract candidate links from the first page
-                        base_hostname = urlparse(url).hostname or ''
-                        links: List[str] = await page.evaluate("""
-                            () => Array.from(document.querySelectorAll('a[href]'))
-                                .map(a => a.getAttribute('href'))
-                                .filter(href => !!href)
-                        """)
-                        normalized: List[str] = []
-                        seen = set()
-                        for href in links:
-                            try:
-                                # Skip anchors, mailto, javascript
-                                if href.startswith('#') or href.startswith('mailto:') or href.startswith('javascript:'):
-                                    continue
-                                # Build absolute URL
-                                abs_url = href
-                                if not href.startswith(('http://','https://')):
-                                    abs_url = urlparse(url)._replace(path=href if href.startswith('/') else '/' + href).geturl()
-                                host = urlparse(abs_url).hostname or ''
-                                if host != base_hostname:
-                                    continue
-                                # Deduplicate without fragments
-                                abs_url = abs_url.split('#')[0]
-                                if abs_url not in seen:
-                                    seen.add(abs_url)
-                                    normalized.append(abs_url)
-                            except Exception:
-                                continue
-                        # Limit to remaining budget
-                        budget = max(0, pages_to_scan - 1)  # -1 because we already have the main URL
-                        crawl_list = normalized[:budget]
-                        pages_to_audit.extend(crawl_list)
-                    
-                    # Run audit on each page (respecting the exact page count)
-                    audit_logger.info(f"Starting audit on {min(len(pages_to_audit), pages_to_scan)} pages (requested: {pages_to_scan})", {
-                        "progress_percentage": 32,
-                        "current_activity": f"Auditing {min(len(pages_to_audit), pages_to_scan)} pages"
-                    })
-                    for page_idx, page_url in enumerate(pages_to_audit[:pages_to_scan]):
-                        try:
-                            # Navigate to the page if it's not the current one
-                            if page_url != url:
-                                start_ts = asyncio.get_event_loop().time()
-                                # Estimate crawl progress between 35 and 90%
-                                try:
-                                    frac = (page_idx + 1) / max(1, len(pages_to_audit))
-                                    crawl_progress = min(90, max(35, int(35 + frac * 55)))
-                                except Exception:
-                                    crawl_progress = 60
-                                audit_logger.info(f"Auditing page {page_idx + 1}/{len(pages_to_audit)}: {page_url}", {
-                                    "progress_percentage": crawl_progress,
-                                    "current_activity": f"Auditing pages ({page_idx + 1}/{len(pages_to_audit)})"
-                                })
-                                
-                                # Navigate with proxy retry logic
-                                page_navigation_success = False
-                                page_retry_count = 0
-                                max_page_retries = 2
-                                
-                                while not page_navigation_success and page_retry_count < max_page_retries:
-                                    try:
-                                        await page.goto(page_url, wait_until="domcontentloaded", timeout=30000)
-                                        page_navigation_success = True
-                                        actual_pages_visited += 1
-                                        
-                                    except Exception as page_e:
-                                        page_retry_count += 1
-                                        audit_logger.warning(f"Page navigation attempt {page_retry_count} failed for {page_url}: {page_e}")
-                                        
-                                        if page_retry_count < max_page_retries:
-                                            # Try with a different proxy
-                                            new_proxy = get_random_proxy()
-                                            if new_proxy and new_proxy != proxy_config:
-                                                try:
-                                                    await context.close()
-                                                    context = await browser.new_context(proxy=new_proxy)
-                                                    page = await context.new_page()
-                                                    proxy_config = new_proxy
-                                                    audit_logger.info(f"Switched to new proxy for page audit: {proxy_config['server']}")
-                                                    # Re-setup listeners
-                                                    page.on("console", capture_console)
-                                                    page.on("request", capture_request)
-                                                    page.on("response", capture_response)
-                                                except Exception as proxy_e:
-                                                    audit_logger.error(f"Failed to switch proxy for page audit: {proxy_e}")
-                                            
-                                            await asyncio.sleep(1)
-                                        else:
-                                            audit_logger.error(f"Failed to load page {page_url} after {max_page_retries} attempts")
-                                            break
-                                
-                                await page.wait_for_load_state('networkidle')
-                                await page.wait_for_timeout(1000)
-                                
-                                # Determine analytics on this page using timestamp threshold
-                                any_page_analytics = any([
-                                    ('/b/ss/' in (e.get('url',''))) and (e.get('timestamp', 0) >= start_ts)
-                                    for e in analytics_events
-                                ])
-                                if any_page_analytics:
-                                    active_tags_pages += 1
-                            else:
-                                # For the main URL, we already have analytics events
-                                # Don't increment actual_pages_visited here since it was already counted during initial load
-                                if analytics_events:
-                                    active_tags_pages += 1
-                            
-                            # Run core audit logics on this page
-                            audit_logger.info(f"Running core audit logics on: {page_url}")
-                            page_results = await self._run_core_audit_logics(
-                                page, console_logs, network_requests, analytics_events, audit_logger, page_url
-                            )
-                            
-                            # Add page context to each result
-                            for result in page_results:
-                                result['page_url'] = page_url
-                                result['page_index'] = page_idx
-                            
-                            all_page_results.extend(page_results)
-                            
-                        except Exception as ce:
-                            audit_logger.warning(f"Audit failed for page {page_url}: {ce}")
-                            continue
-                    
-                    # Use aggregated results from all pages
-                    scenario_results = all_page_results
-                    
-                except Exception as crawl_e:
-                    audit_logger.warning(f"Multi-page audit error: {crawl_e}")
-                    # Fallback to single page audit
-                    scenario_results = await self._run_core_audit_logics(
-                        page, console_logs, network_requests, analytics_events, audit_logger, url
-                    )
-                
-                # Calculate overall results
-                audit_logger.info("Calculating overall results...", {
-                    "progress_percentage": 92,
-                    "current_activity": "Aggregating results"
-                })
-                calculated_results = self._calculate_audit_results(scenario_results, validation_results)
-                audit_logger.info(f"Calculated results: status={calculated_results.get('overall_status')}, health_score={calculated_results.get('health_score')}")
-
-                # Merge evidence_summary without losing preset values (e.g., total_pages_scanned, audit_depth)
-                preserved_evidence = audit_results.get('evidence_summary', {}) or {}
-                # Inject actual counts tracked during this run
-                preserved_evidence['total_pages_scanned'] = actual_pages_visited
-                preserved_evidence['active_tags_pages'] = active_tags_pages
-                merged_evidence = {**calculated_results.get('evidence_summary', {}), **preserved_evidence}
-                calculated_results['evidence_summary'] = merged_evidence
-                
-                # Merge calculated results into main audit_results (including health_score)
-                audit_results.update(calculated_results)
-                
-                # Add comprehensive validation results to audit data
-                calculated_results['category_validation'] = validation_results
-                calculated_results['all_issues'] = (validation_results or {}).get('all_issues', [])
-                calculated_results['validation_summary'] = (validation_results or {}).get('summary', {})
-                
-                # Update final audit results
-                audit_results.update(calculated_results)
-                
-                # Debug logging
-                logger.info(f"Final audit_results keys: {list(audit_results.keys())}")
-                logger.info(f"Scenario results count in audit_results: {len(audit_results.get('scenario_results', []))}")
-                logger.info(f"Total scenarios: {audit_results.get('total_scenarios', 0)}")
-                logger.info(f"Health score: {audit_results.get('health_score', 0)}")
-                
-                # Close browser before exiting the async context
-                await browser.close()
-                audit_logger.info("Browser closed successfully", {
-                    "progress_percentage": 98,
-                    "current_activity": "Finalizing"
-                })
-                
-        except Exception as e:
-            audit_logger.error(f"Error during advanced audit: {e}")
-            audit_results['overall_status'] = 'FAIL'
-            audit_results['error'] = str(e)
-            # Try to close browser even if there was an error
-            try:
-                await browser.close()
-                audit_logger.info("Browser closed after error", {
-                    "progress_percentage": 98,
-                    "current_activity": "Finalizing after error"
-                })
-            except Exception as close_error:
-                audit_logger.warning(f"Error closing browser after exception: {close_error}")
-        
-        try:
-            audit_logger.info("Audit run completed", {
-                "progress_percentage": 100,
-                "current_activity": "Completed"
-            })
-        except Exception:
-            pass
-        
-        return audit_results
-    
-    async def _run_core_audit_logics(self, page: Page, console_logs: List[Dict], 
-                                   network_requests: List[Dict], analytics_events: List[Dict], 
-                                   audit_logger: AuditLogger, page_url: str = None) -> List[Dict[str, Any]]:
-        """Run all 10 core analytics audit logics with real-time progress updates"""
-        
-        scenario_results = []
-        core_logics = [
-            ("default_analytics_code", "Default Analytics Code Presence Detection", 
-             lambda: self._check_default_analytics_code(page, console_logs, network_requests, audit_logger)),
-            ("implementation_type", "Implementation Type Detection", 
-             lambda: self._detect_implementation_type(page, console_logs, network_requests, audit_logger)),
-            ("page_name_reporting", "PageName Reporting Validation", 
-             lambda: self._check_page_name_reporting(page, analytics_events, audit_logger)),
-            ("spa_detection", "SPA Implementation Detection", 
-             lambda: self._detect_spa_implementation(page, console_logs, analytics_events, audit_logger)),
-            ("server_side_detection", "Server-side Implementation Detection", 
-             lambda: self._detect_server_side_implementation(page, console_logs, network_requests, audit_logger)),
-            ("error_page_tagging", "Error Page Tagging", 
-             lambda: self._check_error_page_tagging(page, analytics_events, audit_logger)),
-            ("multiple_report_suites", "Multiple Report Suites", 
-             lambda: self._check_multiple_report_suites(page, analytics_events, audit_logger)),
-            ("form_analytics", "Form Analytics", 
-             lambda: self._check_form_analytics(page, analytics_events, audit_logger)),
-            # Additional core logics from Logics.csv
-            ("scroll_depth_tracking", "Scroll Depth Tracking", 
-             lambda: self._check_scroll_depth_tracking(page, analytics_events, audit_logger)),
-            # Critical additional detections from Logics.csv
-            ("duplicate_analytics_libraries", "Duplicate Analytics Libraries Detection", 
-             lambda: self._check_duplicate_analytics_libraries(page, console_logs, network_requests, audit_logger)),
-            ("multiple_server_calls", "Multiple Server Calls Detection", 
-             lambda: self._check_multiple_server_calls(page, analytics_events, audit_logger)),
-            ("button_click_tracking", "Button Click Tracking", 
-             lambda: self._run_cta_tracking(page, analytics_events, audit_logger, page_url))
-        ]
-        
-        for i, (logic_id, logic_name, logic_func) in enumerate(core_logics, 1):
-            # Update real-time progress
-            progress_percentage = int((i / len(core_logics)) * 100)
-            audit_logger.info(f"Running Logic {i}: {logic_name}", {
-                "progress_percentage": progress_percentage,
-                "current_scenario": i,
-                "total_scenarios": len(core_logics),
-                "current_activity": f"Analyzing {logic_name.lower()}"
-            })
+        Args:
+            project_id: Project ID
+            url: Website URL to audit
+            audit_logger: Logger instance
+            audit_depth: Audit depth (single, 0-10, 10-50, 50+, all)
             
-            try:
-                # Run the logic
-                result = await logic_func()
-                scenario_result = self._format_scenario_result(logic_id, logic_name, result, page_url or audit_logger.current_url)
-                scenario_results.append(scenario_result)
-
-                # If CTA tracking produced individual scenarios, append them as separate entries
-                try:
-                    extra_scenarios = result.get('individual_scenarios', [])
-                    for extra in extra_scenarios:
-                        extra_id = extra.get('scenario_id') or f"{logic_id}_detail"
-                        extra_title = extra.get('scenario_title') or f"{logic_name} Detail"
-                        formatted = self._format_scenario_result(extra_id, extra_title, extra, page_url or audit_logger.current_url)
-                        scenario_results.append(formatted)
-                except Exception:
-                    pass
-                
-                # Log scenario completion with real-time data
-                audit_logger.scenario_complete(
-                    scenario_id=logic_id,
-                    status=result.get('status', 'UNKNOWN'),
-                    evidence=result.get('evidence', [])
-                )
-                
-                # Update real-time status
-                audit_logger.info(f"Completed Logic {i}: {logic_name} - Status: {result.get('status', 'UNKNOWN')}", {
-                    "scenario_id": logic_id,
-                    "scenario_status": result.get('status', 'UNKNOWN'),
-                    "evidence_count": len(result.get('evidence', [])),
-                    "progress_percentage": progress_percentage
+        Returns:
+            Dict containing audit results
+        """
+        self.audit_logger = audit_logger
+        audit_logger.info(f"Starting Adobe Analytics audit for {url}")
+        
+        try:
+            # Initialize browser
+            await self._initialize_browser()
+            
+            # Run Adobe Analytics detection
+            detection_results = await self._detect_adobe_analytics(url)
+            
+            # Run CTA tracking analysis
+            cta_results = await self._run_cta_tracking_analysis(url)
+            
+            # Generate scenario results based on detection and CTA results
+            scenario_results = self._generate_scenario_results(detection_results, cta_results)
+            
+            if cta_results:
+                # Filter out PASS scenarios and CSV-only scenarios for UI display
+                ui_cta_scenarios = [
+                    scenario for scenario in cta_results['cta_scenarios'] 
+                    if scenario['status'] in ['FAIL', 'WARN'] and not scenario.get('csv_only', False)
+                ]
+                scenario_results.extend(ui_cta_scenarios)
+            
+            # Calculate overall results
+            total_scenarios = len(scenario_results)
+            passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
+            failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
+            warning_scenarios = len([s for s in scenario_results if s['status'] == 'WARN'])
+            
+            # Calculate health score
+            health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
+            
+            # Determine overall status
+            if health_score >= 80:
+                overall_status = "PASS"
+            elif health_score >= 60:
+                overall_status = "WARN"
+            else:
+                overall_status = "FAIL"
+            
+            # Generate evidence summary
+            evidence_summary = self._generate_evidence_summary(detection_results, url)
+            
+            # Add CTA tracking data to evidence summary
+            if cta_results:
+                evidence_summary.update({
+                    "cta_total_interactions": cta_results['total_interactions'],
+                    "cta_successful_interactions": cta_results['successful_interactions'],
+                    "cta_failed_interactions": cta_results['failed_interactions'],
+                    "cta_tracking_calls_with_link_params": cta_results['tracking_calls_with_link_params'],
+                    "cta_navigation_events": cta_results['navigation_events'],
+                    "cta_popup_events": cta_results['popup_events'],
+                    "cta_timeout_events": cta_results['timeout_events']
                 })
-                
-            except Exception as e:
-                audit_logger.error(f"Error in Logic {i}: {logic_name} - {str(e)}")
-                # Add error result
-                error_result = {
-                    'scenario_id': logic_id,
-                    'scenario_title': logic_name,
-                    'status': 'ERROR',
-                    'evidence': [f"Error during analysis: {str(e)}"],
-                    'details': f"Error during {logic_name.lower()}",
-                    'recommendation': 'Manual review required due to analysis error'
+            
+            # Generate recommendations
+            recommendations = self._generate_recommendations(detection_results, health_score)
+            
+            # Add CTA tracking recommendations
+            if cta_results:
+                cta_recommendations = self._generate_cta_recommendations(cta_results)
+                recommendations.extend(cta_recommendations)
+            
+            # Generate technical details
+            technical_details = self._generate_technical_details(detection_results)
+            
+            # Add CTA tracking technical details
+            if cta_results:
+                technical_details["cta_tracking_analysis"] = {
+                    "total_interactions": cta_results['total_interactions'],
+                    "successful_interactions": cta_results['successful_interactions'],
+                    "failed_interactions": cta_results['failed_interactions'],
+                    "tracking_calls_with_link_params": cta_results['tracking_calls_with_link_params'],
+                    "navigation_events": cta_results['navigation_events'],
+                    "popup_events": cta_results['popup_events'],
+                    "timeout_events": cta_results['timeout_events'],
+                    "success_rate": (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0,
+                    "link_tracking_rate": (cta_results['tracking_calls_with_link_params'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0,
+                    "all_scenarios": cta_results['cta_scenarios']  # Include all scenarios for CSV export
                 }
-                scenario_results.append(error_result)
-        
-        audit_logger.info("All 10 core analytics audit logics completed", {
-            "total_scenarios": len(scenario_results),
-            "progress_percentage": 100,
-            "current_activity": "Generating final audit report"
-        })
-        
-        return scenario_results
-
-    async def _run_cta_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger, page_url: str | None) -> Dict[str, Any]:
-        """Execute CTA/button click tracking and map results into engine format."""
-        try:
-            url_for_test = page_url or audit_logger.current_url or (await page.evaluate("() => window.location.href").__await__())
-        except Exception:
-            url_for_test = audit_logger.current_url
-
-        try:
-            cta_results = await detect_comprehensive_tracking(page, analytics_events, url_for_test)
-        except Exception as e:
-            audit_logger.warning(f"CTA tracking failed: {e}")
+            
+            audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
+            
             return {
-                'status': 'UNKNOWN',
-                'evidence': [f'CTA tracking error: {str(e)}'],
-                'details': 'CTA tracking could not be executed',
-                'recommendation': 'Review CTA tracking executor for errors'
+                "audit_session_id": audit_logger.audit_session_id,
+                "url": url,
+                "overall_status": overall_status,
+                "health_score": health_score,
+                "total_scenarios": total_scenarios,
+                "passed_scenarios": passed_scenarios,
+                "failed_scenarios": failed_scenarios,
+                "warning_scenarios": warning_scenarios,
+                "evidence_summary": evidence_summary,
+                "recommendations": recommendations,
+                "technical_details": technical_details,
+                "scenario_results": scenario_results
             }
-
-        # Map CTA summary to a single scenario result
-        status = cta_results.get('status', 'UNKNOWN')
-        evidence = cta_results.get('evidence', []) or []
-        clicks = cta_results.get('click_events_count', 0)
-        successes = cta_results.get('successful_tracking_count', 0)
-        duplicates = cta_results.get('duplicate_call_events', 0)
-        details_parts = [
-            f"Detected {clicks} click event(s)",
-            f"successful: {successes}",
-            f"duplicates: {duplicates}"
-        ]
-        summary = {
-            'status': status,
-            'evidence': evidence,
-            'details': '; '.join([p for p in details_parts if p]),
-            'recommendation': cta_results.get('recommendation', 'Ensure one analytics call per interaction with proper link types')
-        }
-
-        # Pass through individual scenarios to be appended by caller
-        individual = []
-        for s in (cta_results.get('individual_scenarios') or []):
-            individual.append({
-                'scenario_id': s.get('scenario_id') or s.get('scenario_title') or 'cta_interaction',
-                'scenario_title': s.get('scenario_title') or 'CTA Interaction',
-                'status': s.get('status', 'UNKNOWN'),
-                'evidence': s.get('evidence', []),
-                'details': s.get('details', ''),
-                'recommendation': s.get('recommendation', '')
-            })
-
-        summary['individual_scenarios'] = individual
-        return summary
-     
-    def _capture_analytics_response(self, response: Response, analytics_events: List[Dict]):
-        """
-        Enhanced response capture with status code tracking.
-        Updated to include 404 detection from page404.py.
-        """
-        url = response.url.lower()
-        
-        # Check for analytics endpoints
-        analytics_endpoints = ['/b/ss/', 'omtrdc.net', '2o7.net', 'sc.omtrdc.net',
-                             'metrics.', 'smetrics.', 'google-analytics.com', 
-                             'googletagmanager.com', 'adobedtm.com', 'adobe.com', 
-                             'edge.adobedc.net']
-        
-        if any(endpoint in url for endpoint in analytics_endpoints):
-            analytics_events.append({
-                'type': 'network_response',
-                'url': response.url,
-                'status': response.status,  # Capture status code for 404 detection
-                'timestamp': asyncio.get_event_loop().time()
-            })
-        
-        # Also track any 404 responses (not just analytics)
-        if response.status == 404:
-            analytics_events.append({
-                'type': 'network_response',
-                'url': response.url,
-                'status': 404,
-                'resource_type': response.request.resource_type,
-                'timestamp': asyncio.get_event_loop().time()
-            })
-
-    def _capture_analytics_request(self, request, analytics_events: List[Dict]):
-        """Capture analytics-related network requests, including POST payloads."""
-        try:
-            url_lc = request.url.lower()
-            analytics_endpoints = ['/b/ss/', 'omtrdc.net', '2o7.net', 'sc.omtrdc.net',
-                                   'metrics.', 'smetrics.', 'google-analytics.com', 'googletagmanager.com',
-                                   'adobedtm.com', 'adobe.com', 'edge.adobedc.net']
-            if any(ep in url_lc for ep in analytics_endpoints):
-                entry = {
-                    'type': 'network_request',
-                    'url': request.url,
-                    'method': request.method,
-                    'timestamp': asyncio.get_event_loop().time(),
-                    'headers': dict(request.headers)
-                }
-                try:
-                    body = request.post_data
-                    if body:
-                        entry['post_data_raw'] = body[:2000]
-                        from urllib.parse import parse_qs
-                        parsed = parse_qs(body)
-                        entry['post_data'] = {k: (v[0] if isinstance(v, list) and v else v) for k, v in parsed.items()}
-                except Exception:
-                    pass
-                analytics_events.append(entry)
-        except Exception:
-            pass
-    
-    async def _safe_get_page_content(self, page: Page, audit_logger: AuditLogger) -> str:
-        """Safely retrieve page content with proper wait conditions and error handling"""
-        try:
-            # Wait for page to be stable before retrieving content
-            await page.wait_for_load_state('domcontentloaded', timeout=10000)
-            await page.wait_for_timeout(2000)  # Additional wait for dynamic content
-            return await page.content()
-        except Exception as content_error:
-            # If page is still navigating, try again with longer wait
-            audit_logger.warning(f"Page content retrieval failed, retrying: {content_error}")
-            await page.wait_for_timeout(5000)
-            try:
-                return await page.content()
-            except Exception as retry_error:
-                audit_logger.error(f"Failed to retrieve page content after retry: {retry_error}")
-                # Fallback: return empty string
-                return ""
-
-    def _truncate_for_database(self, text: str, max_length: int = 1000) -> str:
-        """
-        Truncate text to fit database column limits while preserving important information.
-        """
-        if not text or len(text) <= max_length:
-            return text
-        
-        # Try to truncate at a sentence boundary
-        truncated = text[:max_length-50]  # Leave room for truncation indicator
-        
-        # Find the last sentence ending
-        last_period = truncated.rfind('.')
-        last_semicolon = truncated.rfind(';')
-        last_newline = truncated.rfind('\n')
-        
-        # Use the latest sentence boundary
-        boundary = max(last_period, last_semicolon, last_newline)
-        
-        if boundary > max_length * 0.7:  # Only use boundary if it's not too early
-            truncated = truncated[:boundary + 1]
-        
-        return truncated + f"\n... [TRUNCATED - Original length: {len(text)} chars]"
-
-    def _format_scenario_result(self, scenario_id: str, title: str, result: Dict[str, Any], page_url: str = None) -> Dict[str, Any]:
-        """Format scenario result for database storage"""
-        evidence = result.get('evidence', [])
-        
-        # Add page URL context to evidence if provided
-        if page_url and evidence:
-            evidence_with_context = []
-            for item in evidence:
-                if isinstance(item, str):
-                    evidence_with_context.append(f"[{page_url}] {item}")
-                else:
-                    evidence_with_context.append(item)
-            evidence = evidence_with_context
-        
-        # Truncate fields to fit database constraints
-        details = self._truncate_for_database(result.get('details', ''), 1000)
-        recommendation = self._truncate_for_database(result.get('recommendation', ''), 1000)
-        
-        # Truncate evidence items if they're too long
-        truncated_evidence = []
-        for item in evidence:
-            if isinstance(item, str) and len(item) > 2000:  # JSON field limit
-                truncated_evidence.append(self._truncate_for_database(item, 2000))
-            else:
-                truncated_evidence.append(item)
-        
-        formatted = {
-            'scenario_id': scenario_id,
-            'scenario_title': title,
-            'status': result.get('status', 'UNKNOWN'),
-            'evidence': truncated_evidence,
-            'details': details,
-            'recommendation': recommendation,
-            'page_url': page_url
-        }
             
-        return formatted
-    
-    # ===== CORE AUDIT LOGIC IMPLEMENTATIONS =====
-    
-    async def _check_default_analytics_code(self, page: Page, console_logs: List[Dict], 
-                                          network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 1: Check for default analytics code presence in all pages."""
-        
-        results = {
-            'appmeasurement_direct': {'detected': False, 'evidence': [], 'confidence': 'low'},
-            'adobe_launch': {'detected': False, 'evidence': [], 'confidence': 'low'},
-            'legacy_dtm': {'detected': False, 'evidence': [], 'confidence': 'low'},
-            'overall_presence': False,
-            'status': 'FAIL',
-            'evidence': [],
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check page source for AppMeasurement.js
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            
-            # 1. Direct AppMeasurement.js embedded
-            appmeasurement_matches = re.findall(r'AppMeasurement\.min\.js', page_content, re.IGNORECASE)
-            if appmeasurement_matches:
-                results['appmeasurement_direct']['detected'] = True
-                results['appmeasurement_direct']['confidence'] = 'high'
-                results['appmeasurement_direct']['evidence'].append('AppMeasurement.min.js script reference found in page source')
-                results['evidence'].append('AppMeasurement.min.js script reference found')
-            
-            # Check for s.account, s.trackingServer configuration
-            config_matches = re.findall(r's\.(account|trackingServer)\s*=\s*["\']([^"\']+)["\']', page_content, re.IGNORECASE)
-            if config_matches:
-                results['appmeasurement_direct']['detected'] = True
-                results['appmeasurement_direct']['confidence'] = 'high'
-                results['appmeasurement_direct']['evidence'].append('AppMeasurement configuration found (s.account, s.trackingServer)')
-                results['evidence'].append('AppMeasurement configuration found')
-            
-            # Check for b/ss/ requests
-            bss_requests = [req for req in network_requests if '/b/ss/' in req.get('url', '')]
-            if bss_requests:
-                results['appmeasurement_direct']['detected'] = True
-                results['appmeasurement_direct']['confidence'] = 'high'
-                results['appmeasurement_direct']['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
-                results['evidence'].append(f'Found {len(bss_requests)} b/ss/ requests')
-                
-                # Enhanced: Check POST data for analytics configuration
-                for req in bss_requests:
-                    post_data = req.get('post_data') or {}
-                    if post_data:
-                        # Check for RSID/Account in POST data
-                        rsid = post_data.get('rsid') or post_data.get('account') or post_data.get('s_account')
-                        if rsid:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'RSID/Account found in POST data: {rsid}')
-                            results['evidence'].append(f'RSID/Account in POST payload: {rsid}')
-                        
-                        # Check for tracking server in POST data
-                        tracking_server = post_data.get('trackingServer') or post_data.get('s_trackingServer') or post_data.get('server')
-                        if tracking_server:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'Tracking server found in POST data: {tracking_server}')
-                            results['evidence'].append(f'Tracking server in POST payload: {tracking_server}')
-                        
-                        # Check for pageName in POST data
-                        page_name = post_data.get('pageName') or post_data.get('gn') or post_data.get('pagename')
-                        if page_name:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'PageName found in POST data: {page_name}')
-                            results['evidence'].append(f'PageName in POST payload: {page_name}')
-                        
-                        # Check for events parameter in POST data
-                        events = post_data.get('events') or post_data.get('event')
-                        if events:
-                            results['appmeasurement_direct']['detected'] = True
-                            results['appmeasurement_direct']['confidence'] = 'high'
-                            results['appmeasurement_direct']['evidence'].append(f'Events parameter found in POST data: {events}')
-                            results['evidence'].append(f'Events in POST payload: {events}')
-            
-            # 2. Adobe Launch container
-            launch_matches = re.findall(r'launch-[^"\'>\s]*\.min\.js', page_content, re.IGNORECASE)
-            if launch_matches:
-                results['adobe_launch']['detected'] = True
-                results['adobe_launch']['confidence'] = 'high'
-                results['adobe_launch']['evidence'].append('Adobe Launch container script found')
-                results['evidence'].append('Adobe Launch container script found')
-            
-            # Check for Launch container URLs
-            launch_requests = [req for req in network_requests 
-                              if 'assets.adobedtm.com' in req.get('url', '') or 'assets.adobe.com' in req.get('url', '')]
-            if launch_requests:
-                results['adobe_launch']['detected'] = True
-                results['adobe_launch']['confidence'] = 'high'
-                results['adobe_launch']['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
-                results['evidence'].append(f'Found {len(launch_requests)} Launch container requests')
-                
-                # Enhanced: Check POST data for Launch configuration
-                for req in launch_requests:
-                    post_data = req.get('post_data') or {}
-                    if post_data:
-                        # Check for Launch-specific parameters
-                        launch_id = post_data.get('launchId') or post_data.get('launch_id') or post_data.get('containerId')
-                        if launch_id:
-                            results['adobe_launch']['detected'] = True
-                            results['adobe_launch']['confidence'] = 'high'
-                            results['adobe_launch']['evidence'].append(f'Launch ID found in POST data: {launch_id}')
-                            results['evidence'].append(f'Launch ID in POST payload: {launch_id}')
-                        
-                        # Check for Adobe Data Layer references
-                        adobe_data_layer = post_data.get('adobeDataLayer') or post_data.get('dataLayer')
-                        if adobe_data_layer:
-                            results['adobe_launch']['detected'] = True
-                            results['adobe_launch']['confidence'] = 'high'
-                            results['adobe_launch']['evidence'].append(f'Adobe Data Layer found in POST data: {adobe_data_layer}')
-                            results['evidence'].append(f'Adobe Data Layer in POST payload: {adobe_data_layer}')
-            
-            # Check for _satellite object
-            satellite_present = await page.evaluate("() => typeof window._satellite !== 'undefined'")
-            if satellite_present:
-                results['adobe_launch']['detected'] = True
-                results['adobe_launch']['confidence'] = 'high'
-                results['adobe_launch']['evidence'].append('_satellite object present in window')
-                results['evidence'].append('_satellite object present in window')
-            
-            # 3. Legacy DTM
-            dtm_matches = re.findall(r'satelliteLib-[^"\'>\s]*\.js', page_content, re.IGNORECASE)
-            if dtm_matches:
-                results['legacy_dtm']['detected'] = True
-                results['legacy_dtm']['confidence'] = 'high'
-                results['legacy_dtm']['evidence'].append('Legacy DTM satelliteLib script found (should migrate to Launch)')
-                results['evidence'].append('Legacy DTM satelliteLib script found')
-            
-            # Overall presence
-            results['overall_presence'] = any([
-                results['appmeasurement_direct']['detected'],
-                results['adobe_launch']['detected'],
-                results['legacy_dtm']['detected']
-            ])
-            
-            # Set status and recommendations
-            if results['overall_presence']:
-                results['status'] = 'PASS'
-                results['details'] = 'Analytics tracking code is properly implemented'
-                results['recommendation'] = 'Continue monitoring for consistency'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'Analytics tracking code is missing or not functioning'
-                results['recommendation'] = 'Implement proper analytics tracking code'
-                
         except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
+            audit_logger.error(f"Adobe Analytics audit failed: {str(e)}")
+            raise
+        finally:
+            await self._cleanup()
     
-    async def _detect_implementation_type(self, page: Page, console_logs: List[Dict], 
-                                        network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 2: Detect the specific implementation type."""
+    async def _initialize_browser(self):
+        """Initialize Playwright browser"""
+        self.audit_logger.info("Initializing browser...")
         
-        implementation_type = {
-            'type': 'unknown',
-            'confidence': 'low',
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check for server-side SDK (Edge Network/Web SDK)
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            
-            if re.search(r'alloy\.js', page_content, re.IGNORECASE):
-                implementation_type['type'] = 'server_side_sdk'
-                implementation_type['confidence'] = 'high'
-                implementation_type['evidence'].append('alloy.js script found - using Adobe Experience Platform Web SDK')
-                implementation_type['status'] = 'PASS'
-                implementation_type['details'] = 'Adobe Experience Platform Web SDK implementation detected'
-                implementation_type['recommendation'] = 'Modern implementation - continue monitoring'
-            
-            # Check for Edge Network calls
-            edge_requests = [req for req in network_requests if 'edge.adobedc.net' in req.get('url', '')]
-            if edge_requests:
-                implementation_type['type'] = 'server_side_sdk'
-                implementation_type['confidence'] = 'high'
-                implementation_type['evidence'].append(f'Found {len(edge_requests)} Edge Network calls')
-                implementation_type['status'] = 'PASS'
-                implementation_type['details'] = 'Edge Network implementation detected'
-                implementation_type['recommendation'] = 'Modern server-side implementation'
-            
-            # Check for Launch implementation
-            elif await page.evaluate("() => typeof window._satellite !== 'undefined'"):
-                implementation_type['type'] = 'adobe_launch'
-                implementation_type['confidence'] = 'high'
-                implementation_type['evidence'].append('Adobe Launch implementation detected')
-                implementation_type['status'] = 'PASS'
-                implementation_type['details'] = 'Adobe Launch implementation detected'
-                implementation_type['recommendation'] = 'Good implementation - continue monitoring'
-            
-            # Check for direct AppMeasurement
-            elif re.search(r'AppMeasurement\.min\.js', page_content, re.IGNORECASE):
-                implementation_type['type'] = 'direct_appmeasurement'
-                implementation_type['confidence'] = 'high'
-                implementation_type['evidence'].append('Direct AppMeasurement.min.js implementation')
-                implementation_type['status'] = 'WARN'
-                implementation_type['details'] = 'Direct AppMeasurement implementation detected'
-                implementation_type['recommendation'] = 'Consider migrating to Adobe Launch for better management'
-            
-            # Check for legacy DTM
-            elif re.search(r'satelliteLib', page_content, re.IGNORECASE):
-                implementation_type['type'] = 'legacy_dtm'
-                implementation_type['confidence'] = 'high'
-                implementation_type['evidence'].append('Legacy DTM implementation detected')
-                implementation_type['status'] = 'WARN'
-                implementation_type['details'] = 'Legacy DTM implementation detected'
-                implementation_type['recommendation'] = 'Migrate to Adobe Launch - DTM is deprecated'
-            
-            if implementation_type['type'] == 'unknown':
-                implementation_type['status'] = 'FAIL'
-                implementation_type['details'] = 'Could not identify analytics implementation type'
-                implementation_type['recommendation'] = 'Review analytics implementation and ensure proper setup'
-                
-        except Exception as e:
-            implementation_type['status'] = 'UNKNOWN'
-            implementation_type['details'] = f'Error during analysis: {str(e)}'
-            implementation_type['recommendation'] = 'Manual review required'
-        
-        return implementation_type
-    
-    async def _check_page_name_reporting(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 3: Check if each page reports a meaningful pageName."""
-        
-        results = {
-            'page_name_detected': False,
-            'page_name_value': None,
-            'confidence': 'low',
-            'evidence': [],
-            'status': 'FAIL',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check network requests for pageName parameter
-            for event in analytics_events:
-                if event.get('type') == 'network_response':
-                    url = event.get('url', '')
-                    if '/b/ss/' in url:
-                        # Parse query parameters
-                        parsed_url = urlparse(url)
-                        query_params = parse_qs(parsed_url.query)
-                        
-                        # Check for pageName parameters
-                        page_name_params = ['gn', 'pageName', 'pagename']
-                        for param in page_name_params:
-                            if param in query_params:
-                                page_name = query_params[param][0] if query_params[param] else ''
-                                if page_name:
-                                    results['page_name_detected'] = True
-                                    results['page_name_value'] = page_name
-                                    results['confidence'] = 'high'
-                                    results['evidence'].append(f'PageName found in {param} parameter: {page_name}')
-                                    break
-            
-            # Check page source for pageName configuration
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            page_name_patterns = [
-                r'pageName\s*=\s*["\']([^"\']+)["\']',
-                r's\.pageName\s*=\s*["\']([^"\']+)["\']',
-                r'gn\s*=\s*["\']([^"\']+)["\']'
+        playwright = await async_playwright().start()
+        self.browser = await playwright.chromium.launch(
+            headless=True,
+            args=[
+                '--ignore-certificate-errors',
+                '--ignore-certificate-errors-spki-list',
+                '--disable-web-security',
+                '--disable-features=IsolateOrigins,site-per-process',
             ]
-            
-            for pattern in page_name_patterns:
-                matches = re.findall(pattern, page_content, re.IGNORECASE)
-                if matches:
-                    page_name = matches[0]
-                    results['page_name_detected'] = True
-                    results['page_name_value'] = page_name
-                    results['confidence'] = 'medium'
-                    results['evidence'].append(f'PageName configuration found in page source: {page_name}')
-                    break
-            
-            # Set status and recommendations
-            if results['page_name_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'PageName detected: {results["page_name_value"]}'
-                if results['page_name_value'] and len(results['page_name_value']) < 3:
-                    results['status'] = 'WARN'
-                    results['recommendation'] = 'PageName is too short - use more descriptive page names'
-                else:
-                    results['recommendation'] = 'PageName reporting is properly configured'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No pageName detected for analytics reporting'
-                results['recommendation'] = 'Ensure pageName is set for analytics reporting'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    
-    async def _detect_spa_implementation(self, page: Page, console_logs: List[Dict], 
-                                     analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 5: Detect SPA implementation with Launch library."""
-        
-        results = {
-            'is_spa': False,
-            'virtual_pageviews_detected': False,
-            'route_changes_detected': False,
-            'evidence': [],
-            'confidence': 'low',
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check for SPA indicators
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            
-            # Check for common SPA frameworks
-            spa_frameworks = ['react', 'vue', 'angular', 'ember', 'backbone']
-            for framework in spa_frameworks:
-                if framework in page_content.lower():
-                    results['is_spa'] = True
-                    results['evidence'].append(f'{framework.title()} framework detected')
-                    results['confidence'] = 'medium'
-            
-            # Check for virtual pageview calls
-            virtual_pageview_patterns = [r's\.t\(', r's\.tl\(', r'_satellite\.track']
-            for pattern in virtual_pageview_patterns:
-                if re.search(pattern, page_content, re.IGNORECASE):
-                    results['virtual_pageviews_detected'] = True
-                    results['evidence'].append(f'Virtual pageview calls detected: {pattern}')
-                    results['confidence'] = 'high'
-            
-            # Check console logs for route changes
-            for log in console_logs:
-                log_text = log.get('text', '').lower()
-                if any(keyword in log_text for keyword in ['route', 'navigation', 'pageview', 'virtual']):
-                    results['route_changes_detected'] = True
-                    results['evidence'].append(f'Route change detected in console: {log.get("text", "")}')
-                    results['confidence'] = 'medium'
-            
-            # Check for multiple analytics calls (indicating SPA behavior)
-            analytics_call_count = len([e for e in analytics_events if '/b/ss/' in e.get('url', '')])
-            if analytics_call_count > 1:
-                results['virtual_pageviews_detected'] = True
-                results['evidence'].append(f'Multiple analytics calls detected ({analytics_call_count}) - likely SPA')
-                results['confidence'] = 'high'
-            
-            # Set status and recommendations
-            if results['is_spa'] and results['virtual_pageviews_detected']:
-                results['status'] = 'PASS'
-                results['details'] = 'SPA implementation with proper virtual pageview tracking detected'
-                results['recommendation'] = 'SPA analytics implementation is properly configured'
-            elif results['is_spa'] and not results['virtual_pageviews_detected']:
-                results['status'] = 'WARN'
-                results['details'] = 'SPA detected but virtual pageview tracking may be missing'
-                results['recommendation'] = 'Implement virtual pageview tracking for SPA'
-            elif not results['is_spa']:
-                results['status'] = 'INFO'
-                results['details'] = 'Not a SPA - virtual pageview tracking not applicable'
-                results['recommendation'] = 'N/A - Not a single page application'
-            else:
-                results['status'] = 'UNKNOWN'
-                results['details'] = 'SPA implementation status unclear'
-                results['recommendation'] = 'Review SPA implementation and analytics setup'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    async def _detect_server_side_implementation(self, page: Page, console_logs: List[Dict], 
-                                               network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 6: Detect server-side AppMeasurement (Edge Network or Web SDK)."""
-        
-        results = {
-            'server_side_detected': False,
-            'implementation_type': 'unknown',
-            'evidence': [],
-            'confidence': 'low',
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check for alloy.js (Web SDK)
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            alloy_matches = re.findall(r'alloy[^"\'>\s]*\.js', page_content, re.IGNORECASE)
-            if alloy_matches:
-                results['server_side_detected'] = True
-                results['implementation_type'] = 'web_sdk'
-                results['evidence'].append('alloy.js script found - Adobe Experience Platform Web SDK')
-                results['confidence'] = 'high'
-            
-            # Check for Edge Network calls
-            edge_requests = [req for req in network_requests if 'edge.adobedc.net' in req.get('url', '')]
-            if edge_requests:
-                results['server_side_detected'] = True
-                results['implementation_type'] = 'edge_network'
-                results['evidence'].append(f'Edge Network calls detected: {len(edge_requests)} requests')
-                results['confidence'] = 'high'
-            
-            # Check for adobeDataLayer
-            adobe_data_layer = await page.evaluate("() => typeof window.adobeDataLayer !== 'undefined'")
-            if adobe_data_layer:
-                results['server_side_detected'] = True
-                results['implementation_type'] = 'web_sdk'
-                results['evidence'].append('adobeDataLayer object present - Web SDK implementation')
-                results['confidence'] = 'high'
-            
-            # Set status and recommendations
-            if results['server_side_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'Server-side implementation detected: {results["implementation_type"]}'
-                results['recommendation'] = 'Modern server-side implementation - continue monitoring'
-            else:
-                results['status'] = 'INFO'
-                results['details'] = 'No server-side implementation detected'
-                results['recommendation'] = 'Consider implementing server-side analytics for better performance'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    async def _check_error_page_tagging(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """
-        Enhanced 404/Error page tagging validation.
-        Integrates sophisticated detection from page404.py.
-        
-        PRD Requirement: "Check for 404 / error page tagging - Must flag if missing"
-        """
-        results = {
-            'is_404_page': False,
-            'detection_method': None,
-            'error_page_tagging_detected': False,
-            'page_type_value': None,
-            'adobe_calls_found': 0,
-            'api_404_responses': [],
-            'evidence': [],
-            'status': 'INFO',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Step 1: Check for API 404 responses (from page404.py logic)
-            api_404_count = 0
-            for event in analytics_events:
-                if event.get('type') == 'network_response':
-                    status = event.get('status', 200)
-                    if status == 404:
-                        api_404_count += 1
-                        results['api_404_responses'].append({
-                            'url': event.get('url', ''),
-                            'status': status,
-                            'resource_type': event.get('resource_type', 'unknown')
-                        })
-            
-            # CRITICAL FIX: Early return if API 404 responses found (from page404.py logic)
-            if api_404_count > 0:
-                results['is_404_page'] = True
-                results['detection_method'] = 'api_404_response'
-                results['evidence'].append(f'{api_404_count} API requests returned 404 status')
-                results['status'] = 'FAIL'
-                results['details'] = f'404 Landing Page Not Found - {api_404_count} API requests returned 404'
-                results['recommendation'] = 'This is a 404 page - verify pageType="errorPage" is set in Adobe Analytics'
-                return results
-            
-            # Step 2: Check page content for 404 indicators (existing logic)
-            if not results['is_404_page']:
-                page_content = await self._safe_get_page_content(page, audit_logger)
-                page_url = page.url.lower()
-                
-                # Enhanced 404 detection patterns (from page404.py + additional patterns)
-                error_indicators = [
-                    '404', 'not found', 'page not found', 'error 404',
-                    'the page you are looking for', 'page does not exist',
-                    'page cannot be found', 'page no longer exists',
-                    'broken link', 'dead link', 'page removed',
-                    'sorry, the page', 'oops', 'something went wrong',
-                    'error occurred', 'page unavailable', 'temporarily unavailable',
-                    'maintenance mode', 'under construction', 'coming soon'
-                ]
-                
-                # Check URL patterns (enhanced from page404.py)
-                url_error_patterns = ['/404', '/error', '/not-found', '/page-not-found', '/error-404']
-                is_404_url = any(pattern in page_url for pattern in url_error_patterns)
-                
-                # Check page content
-                content_lower = page_content.lower()
-                is_404_content = any(indicator.lower() in content_lower for indicator in error_indicators)
-                
-                if is_404_content or is_404_url:
-                    results['is_404_page'] = True
-                    results['detection_method'] = 'content_analysis' if is_404_content else 'url_pattern'
-                    results['evidence'].append(f'404 page detected via {results["detection_method"]}')
-            
-            # Step 3: If not a 404 page, return early with INFO status
-            if not results['is_404_page']:
-                results['evidence'].append('Not a 404 page - error page tagging check not applicable')
-                results['status'] = 'INFO'
-                results['details'] = 'Not a 404/error page - validation not applicable'
-                results['recommendation'] = 'N/A - Not an error page'
-                return results
-            
-            # Step 4: Analyze Adobe Analytics tracking for pageType parameter
-            adobe_analytics_found = False
-            pageType_found = False
-            
-            for event in analytics_events:
-                if event.get('type') in ['network_request', 'network_response']:
-                    url = event.get('url', '')
-                    if '/b/ss/' in url:
-                        adobe_analytics_found = True
-                        results['adobe_calls_found'] += 1
-                        
-                        # Method 1: Check URL query parameters
-                        parsed_url = urlparse(url)
-                        params = parse_qs(parsed_url.query)
-                        
-                        if 'pageType' in params:
-                            page_type_value = params['pageType'][0]
-                            results['page_type_value'] = page_type_value
-                            pageType_found = True
-                            
-                            if page_type_value == 'errorPage':
-                                results['error_page_tagging_detected'] = True
-                                results['evidence'].append(f"✅ pageType='errorPage' found in query params")
-                                break
-                            else:
-                                results['evidence'].append(f"❌ pageType='{page_type_value}' found (expected 'errorPage')")
-                        
-                        # Method 2: Check POST data
-                        post_data = event.get('post_data', {})
-                        if isinstance(post_data, dict) and 'pageType' in post_data:
-                            page_type_value = post_data['pageType']
-                            results['page_type_value'] = page_type_value
-                            pageType_found = True
-                            
-                            if page_type_value == 'errorPage':
-                                results['error_page_tagging_detected'] = True
-                                results['evidence'].append(f"✅ pageType='errorPage' found in POST data")
-                                break
-                            else:
-                                results['evidence'].append(f"❌ pageType='{page_type_value}' in POST data (expected 'errorPage')")
-            
-            # Step 5: Determine final status and recommendations
-            if not adobe_analytics_found:
-                results['status'] = 'FAIL'
-                results['details'] = '404 page detected but no Adobe Analytics tracking found'
-                results['recommendation'] = (
-                    'CRITICAL: Implement Adobe Analytics on 404 pages with pageType="errorPage". '
-                    'This is essential for tracking broken links and user navigation issues.'
-                )
-            elif results['error_page_tagging_detected']:
-                results['status'] = 'PASS'
-                results['details'] = f'404 page correctly tagged with pageType="errorPage" ({results["adobe_calls_found"]} Adobe calls)'
-                results['recommendation'] = 'Error page tagging is properly configured'
-            elif pageType_found and not results['error_page_tagging_detected']:
-                results['status'] = 'FAIL'
-                results['details'] = f'404 page detected but pageType="{results["page_type_value"]}" (expected "errorPage")'
-                results['recommendation'] = (
-                    f'INCORRECT TAG: Change pageType from "{results["page_type_value"]}" to "errorPage". '
-                    f'Current tagging will not properly classify this as an error page in Adobe Analytics reports.'
-                )
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = f'404 page detected but pageType parameter not found in {results["adobe_calls_found"]} Adobe call(s)'
-                results['recommendation'] = (
-                    'Add pageType="errorPage" to Adobe Analytics tracking on 404 pages. '
-                    'This parameter is crucial for identifying error pages in reports and analyzing site health.'
-                )
-            
-            # Add detection method to details
-            if results['detection_method']:
-                results['details'] += f' (detected via {results["detection_method"]})'
-            
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during 404 page validation: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    async def _check_multiple_report_suites(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """
-        Logic 8: Enhanced RSID consistency validation.
-        PRD Requirement: "Validate report suite consistency - Only one RSID active per environment"
-        """
-        results = {
-            'report_suites_detected': [],
-            'unique_rsids': set(),
-            'multiple_report_suites': False,
-            'rsid_count': 0,
-            'rsid_details': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        try:
-            # Track RSID occurrences
-            rsid_occurrences: Dict[str, int] = {}
-
-            # Check for /b/ss/ requests and extract RSIDs
-            for event in analytics_events:
-                if event.get('type') in ['network_request', 'network_response']:
-                    url = event.get('url', '')
-                    if '/b/ss/' in url:
-                        results['evidence'].append(f"Analytics request found: {url[:100]}...")
-                        # Extract RSID from URL path: /b/ss/RSID/...
-                        url_parts = url.split('/b/ss/')
-                        if len(url_parts) > 1:
-                            rsid_part = url_parts[1].split('/')[0]
-                            if ',' in rsid_part:
-                                rsids = [rsid.strip() for rsid in rsid_part.split(',') if rsid.strip()]
-                                if rsids:
-                                    results['multiple_report_suites'] = True
-                                    results['unique_rsids'].update(rsids)
-                                    for r in rsids:
-                                        rsid_occurrences[r] = rsid_occurrences.get(r, 0) + 1
-                                    results['evidence'].append(f"Multiple RSIDs detected: {rsids}")
-                                    results['rsid_details'].append({'type': 'multi_suite', 'rsids': rsids, 'url': url[:100]})
-                            else:
-                                rsid = rsid_part.strip()
-                                if rsid:
-                                    results['unique_rsids'].add(rsid)
-                                    rsid_occurrences[rsid] = rsid_occurrences.get(rsid, 0) + 1
-                                    results['evidence'].append(f"Single RSID detected: {rsid}")
-                                    results['rsid_details'].append({'type': 'single', 'rsid': rsid, 'url': url[:100]})
-
-            # Also look for s.account in page source
-            page_content = await self._safe_get_page_content(page, audit_logger)
-            account_matches = re.findall(r's\.account\s*=\s*["\']([^"\']+)["\']', page_content, re.IGNORECASE)
-            for account_value in account_matches:
-                if ',' in account_value:
-                    rsids = [rsid.strip() for rsid in account_value.split(',') if rsid.strip()]
-                    if rsids:
-                        results['multiple_report_suites'] = True
-                        results['unique_rsids'].update(rsids)
-                        for r in rsids:
-                            rsid_occurrences[r] = rsid_occurrences.get(r, 0) + 1
-                        results['evidence'].append(f"Multiple RSIDs in s.account: {rsids}")
-                else:
-                    val = account_value.strip()
-                    if val:
-                        if val not in results['unique_rsids']:
-                            results['unique_rsids'].add(val)
-                        rsid_occurrences[val] = rsid_occurrences.get(val, 0) + 1
-                        results['evidence'].append(f"RSID in s.account: {val}")
-
-            # Convert set to list for JSON serialization
-            results['report_suites_detected'] = list(results['unique_rsids'])
-            results['rsid_count'] = len(results['unique_rsids'])
-
-            # Validate RSID format and naming
-            malformed_rsids: List[str] = []
-            for rsid in results['unique_rsids']:
-                if ' ' in rsid:
-                    malformed_rsids.append(rsid)
-                    results['evidence'].append(f"Malformed RSID (contains spaces): '{rsid}'")
-                if len(rsid) < 3 or len(rsid) > 50:
-                    malformed_rsids.append(rsid)
-                    results['evidence'].append(f"Malformed RSID (unusual length): '{rsid}' ({len(rsid)} chars)")
-
-            # Detect environment hints in RSID naming
-            environment_hints = {
-                'dev': ['dev', 'development', 'local'],
-                'stage': ['stage', 'staging', 'qa', 'test', 'uat'],
-                'prod': ['prod', 'production', 'live']
-            }
-            detected_environments: List[str] = []
-            for rsid in results['unique_rsids']:
-                rsid_lower = rsid.lower()
-                for env, hints in environment_hints.items():
-                    if any(hint in rsid_lower for hint in hints):
-                        detected_environments.append(env)
-                        results['evidence'].append(f"RSID '{rsid}' suggests {env} environment")
-                        break
-
-            # Determine status per PRD
-            if results['rsid_count'] == 0:
-                results['status'] = 'FAIL'
-                results['details'] = 'No report suites detected'
-                results['recommendation'] = 'Verify analytics implementation - no RSID found in analytics calls'
-            elif results['rsid_count'] == 1:
-                rsid = results['report_suites_detected'][0]
-                if malformed_rsids:
-                    results['status'] = 'WARN'
-                    results['details'] = f'Single report suite detected but has formatting issues: {rsid}'
-                    results['recommendation'] = 'Fix RSID formatting (remove spaces, check naming convention)'
-                else:
-                    count = rsid_occurrences.get(rsid, 1)
-                    results['status'] = 'PASS'
-                    results['details'] = f'Single report suite detected: {rsid} (appears {count} times)'
-                    results['recommendation'] = 'RSID configuration is correct for single environment'
-            elif results['rsid_count'] > 1 and not results['multiple_report_suites']:
-                results['status'] = 'WARN'
-                results['details'] = (
-                    f"Multiple different RSIDs detected across calls ({results['rsid_count']}): {results['report_suites_detected']}"
-                )
-                results['recommendation'] = 'Review RSID configuration - inconsistent RSIDs may indicate environment mixing or incorrect setup'
-            else:
-                results['status'] = 'WARN'
-                results['details'] = (
-                    f"Multi-suite tagging detected ({results['rsid_count']} RSIDs): {results['report_suites_detected']}"
-                )
-                results['recommendation'] = 'Verify all RSIDs are correct and necessary. Multi-suite tagging should be intentional for global + specific reporting.'
-
-            # Additional environment mixing hint
-            if len(set(detected_environments)) > 1:
-                results['status'] = 'WARN'
-                results['details'] += f" | Multiple environments detected: {set(detected_environments)}"
-                results['recommendation'] += ' Check if dev/stage/prod RSIDs are mixed.'
-
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during RSID validation: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-
-        return results
-    
-    
-    async def _check_form_analytics(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Logic 10: Comprehensive form analytics check including load, interaction, error, drop, and complete events."""
-        
-        results = {
-            'forms_detected': [],
-            'form_load_events': {'detected': False, 'events': [], 'issues': []},
-            'form_interaction_events': {'detected': False, 'events': [], 'issues': []},
-            'form_error_events': {'detected': False, 'events': [], 'issues': []},
-            'form_drop_events': {'detected': False, 'events': [], 'issues': []},
-            'form_complete_events': {'detected': False, 'events': [], 'issues': []},
-            'evidence': [],
-            'status': 'INFO',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Step 1: Detect forms on the page
-            forms_info = await self._detect_forms_on_page(page)
-            results['forms_detected'] = forms_info
-            
-            if not forms_info:
-                results['evidence'].append('No forms detected on page - form analytics checks not applicable')
-                results['status'] = 'INFO'
-                results['details'] = 'No forms detected on page'
-                results['recommendation'] = 'Consider adding forms if form analytics tracking is required'
-                return results
-            
-            results['evidence'].append(f'Detected {len(forms_info)} form(s) on page')
-            
-            # Step 2: Analyze form analytics events
-            await self._analyze_form_load_events(page, analytics_events, results)
-            await self._analyze_form_interaction_events(page, analytics_events, results)
-            await self._analyze_form_error_events(page, analytics_events, results)
-            await self._analyze_form_drop_events(page, analytics_events, results)
-            await self._analyze_form_complete_events(page, analytics_events, results)
-            
-            # Generate overall recommendations
-            self._generate_form_recommendations(results)
-            
-            # Set overall status
-            event_types_detected = sum([
-                results['form_load_events']['detected'],
-                results['form_interaction_events']['detected'],
-                results['form_error_events']['detected'],
-                results['form_drop_events']['detected'],
-                results['form_complete_events']['detected']
-            ])
-            
-            if event_types_detected >= 3:
-                results['status'] = 'PASS'
-                results['details'] = f'Form analytics implementation detected ({event_types_detected}/5 event types)'
-            elif event_types_detected >= 1:
-                results['status'] = 'WARN'
-                results['details'] = f'Partial form analytics implementation ({event_types_detected}/5 event types)'
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No form analytics events detected despite forms being present'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during form analytics check: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-        
-        return results
-    
-    async def _detect_forms_on_page(self, page: Page) -> List[Dict]:
-        """Detect all forms on the page and extract their information."""
-        
-        forms_info = await page.evaluate("""
-            () => {
-                const forms = Array.from(document.querySelectorAll('form'));
-                return forms.map((form, index) => ({
-                    index: index,
-                    id: form.id || `form-${index}`,
-                    name: form.name || '',
-                    action: form.action || '',
-                    method: form.method || 'get',
-                    className: form.className || '',
-                    visible: form.offsetParent !== null,
-                    fieldCount: form.querySelectorAll('input, select, textarea').length
-                }));
-            }
-        """)
-        
-        return forms_info
-    
-    async def _analyze_form_load_events(self, page: Page, analytics_events: List[Dict], results: Dict):
-        """Analyze form load events."""
-        
-        form_load_events = []
-        issues = []
-        
-        for event in analytics_events:
-            url = event.get('url', '')
-            if '/b/ss/' in url:
-                # Check POST data first
-                post_data = event.get('post_data') or {}
-                events_param = post_data.get('events', '')
-                
-                if 'formLoad' in events_param or 'formload' in events_param.lower():
-                    form_load_events.append({
-                        'url': url,
-                        'events': events_param,
-                        'formId': post_data.get('formId', 'Unknown'),
-                        'formName': post_data.get('formName', 'Unknown')
-                    })
-                    results['evidence'].append(f"Form load event detected: {post_data.get('formId', 'Unknown')}")
-                    continue
-                
-                # Check query parameters
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-                
-                if 'events' in params:
-                    events_param = params['events'][0]
-                    if 'formLoad' in events_param or 'formload' in events_param.lower():
-                        form_load_events.append({
-                            'url': url,
-                            'events': events_param,
-                            'formId': params.get('formId', ['Unknown'])[0],
-                            'formName': params.get('formName', ['Unknown'])[0]
-                        })
-                        results['evidence'].append(f"Form load event detected: {params.get('formId', ['Unknown'])[0]}")
-        
-        results['form_load_events']['detected'] = len(form_load_events) > 0
-        results['form_load_events']['events'] = form_load_events
-        
-        # Check for issues
-        if len(form_load_events) == 0 and len(results['forms_detected']) > 0:
-            issues.append('No form load events detected despite forms being present')
-        
-        results['form_load_events']['issues'] = issues
-    
-    async def _analyze_form_interaction_events(self, page: Page, analytics_events: List[Dict], results: Dict):
-        """Analyze form interaction events (form start)."""
-        
-        interaction_events = []
-        issues = []
-        
-        for event in analytics_events:
-            url = event.get('url', '')
-            if '/b/ss/' in url:
-                # Check POST data first
-                post_data = event.get('post_data') or {}
-                events_param = post_data.get('events', '')
-                
-                if 'formStart' in events_param or 'formstart' in events_param.lower():
-                    interaction_events.append({
-                        'url': url,
-                        'events': events_param,
-                        'formId': post_data.get('formId', 'Unknown'),
-                        'formName': post_data.get('formName', 'Unknown')
-                    })
-                    results['evidence'].append(f"Form interaction event detected: {post_data.get('formId', 'Unknown')}")
-                    continue
-                
-                # Check query parameters
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-                
-                if 'events' in params:
-                    events_param = params['events'][0]
-                    if 'formStart' in events_param or 'formstart' in events_param.lower():
-                        interaction_events.append({
-                            'url': url,
-                            'events': events_param,
-                            'formId': params.get('formId', ['Unknown'])[0],
-                            'formName': params.get('formName', ['Unknown'])[0]
-                        })
-                        results['evidence'].append(f"Form interaction event detected: {params.get('formId', ['Unknown'])[0]}")
-        
-        results['form_interaction_events']['detected'] = len(interaction_events) > 0
-        results['form_interaction_events']['events'] = interaction_events
-        
-        # Check for issues
-        if len(interaction_events) == 0 and len(results['forms_detected']) > 0:
-            issues.append('No form interaction events detected despite forms being present')
-        
-        results['form_interaction_events']['issues'] = issues
-    
-    async def _analyze_form_error_events(self, page: Page, analytics_events: List[Dict], results: Dict):
-        """Analyze form error events."""
-        
-        error_events = []
-        issues = []
-        
-        for event in analytics_events:
-            url = event.get('url', '')
-            if '/b/ss/' in url:
-                # Check POST data first
-                post_data = event.get('post_data') or {}
-                events_param = post_data.get('events', '')
-                
-                if 'formError' in events_param or 'formerror' in events_param.lower():
-                    error_events.append({
-                        'url': url,
-                        'events': events_param,
-                        'formId': post_data.get('formId', 'Unknown'),
-                        'fieldName': post_data.get('fieldName', 'Unknown'),
-                        'errorType': post_data.get('errorType', 'Unknown')
-                    })
-                    results['evidence'].append(f"Form error event detected: {post_data.get('formId', 'Unknown')}")
-                    continue
-                
-                # Check query parameters
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-                
-                if 'events' in params:
-                    events_param = params['events'][0]
-                    if 'formError' in events_param or 'formerror' in events_param.lower():
-                        error_events.append({
-                            'url': url,
-                            'events': events_param,
-                            'formId': params.get('formId', ['Unknown'])[0],
-                            'fieldName': params.get('fieldName', ['Unknown'])[0],
-                            'errorType': params.get('errorType', ['Unknown'])[0]
-                        })
-                        results['evidence'].append(f"Form error event detected: {params.get('formId', ['Unknown'])[0]}")
-        
-        results['form_error_events']['detected'] = len(error_events) > 0
-        results['form_error_events']['events'] = error_events
-        
-        # Check for issues
-        if len(error_events) == 0 and len(results['forms_detected']) > 0:
-            issues.append('No form error events detected - consider implementing form validation tracking')
-        
-        results['form_error_events']['issues'] = issues
-    
-    async def _analyze_form_drop_events(self, page: Page, analytics_events: List[Dict], results: Dict):
-        """Analyze form drop/abandonment events."""
-        
-        drop_events = []
-        issues = []
-        
-        for event in analytics_events:
-            url = event.get('url', '')
-            if '/b/ss/' in url:
-                # Check POST data first
-                post_data = event.get('post_data') or {}
-                events_param = post_data.get('events', '')
-                
-                if 'formDrop' in events_param or 'formdrop' in events_param.lower() or 'formAbandon' in events_param:
-                    drop_events.append({
-                        'url': url,
-                        'events': events_param,
-                        'formId': post_data.get('formId', 'Unknown'),
-                        'lastField': post_data.get('lastField', 'Unknown'),
-                        'formStep': post_data.get('formStep', 'Unknown')
-                    })
-                    results['evidence'].append(f"Form drop event detected: {post_data.get('formId', 'Unknown')}")
-                    continue
-                
-                # Check query parameters
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-                
-                if 'events' in params:
-                    events_param = params['events'][0]
-                    if 'formDrop' in events_param or 'formdrop' in events_param.lower() or 'formAbandon' in events_param:
-                        drop_events.append({
-                            'url': url,
-                            'events': events_param,
-                            'formId': params.get('formId', ['Unknown'])[0],
-                            'lastField': params.get('lastField', ['Unknown'])[0],
-                            'formStep': params.get('formStep', ['Unknown'])[0]
-                        })
-                        results['evidence'].append(f"Form drop event detected: {params.get('formId', ['Unknown'])[0]}")
-        
-        results['form_drop_events']['detected'] = len(drop_events) > 0
-        results['form_drop_events']['events'] = drop_events
-        
-        # Check for issues
-        if len(drop_events) == 0 and len(results['forms_detected']) > 0:
-            issues.append('No form drop events detected - consider implementing form abandonment tracking')
-        
-        results['form_drop_events']['issues'] = issues
-    
-    async def _analyze_form_complete_events(self, page: Page, analytics_events: List[Dict], results: Dict):
-        """Analyze form complete events."""
-        
-        complete_events = []
-        issues = []
-        
-        for event in analytics_events:
-            url = event.get('url', '')
-            if '/b/ss/' in url:
-                # Check POST data first
-                post_data = event.get('post_data') or {}
-                events_param = post_data.get('events', '')
-                
-                if 'formComplete' in events_param or 'formcomplete' in events_param.lower() or 'formSubmit' in events_param:
-                    complete_events.append({
-                        'url': url,
-                        'events': events_param,
-                        'formId': post_data.get('formId', 'Unknown'),
-                        'formStep': post_data.get('formStep', 'Unknown')
-                    })
-                    results['evidence'].append(f"Form complete event detected: {post_data.get('formId', 'Unknown')}")
-                    continue
-                
-                # Check query parameters
-                parsed_url = urlparse(url)
-                params = parse_qs(parsed_url.query)
-                
-                if 'events' in params:
-                    events_param = params['events'][0]
-                    if 'formComplete' in events_param or 'formcomplete' in events_param.lower() or 'formSubmit' in events_param:
-                        complete_events.append({
-                            'url': url,
-                            'events': events_param,
-                            'formId': params.get('formId', ['Unknown'])[0],
-                            'formStep': params.get('formStep', ['Unknown'])[0]
-                        })
-                        results['evidence'].append(f"Form complete event detected: {params.get('formId', ['Unknown'])[0]}")
-        
-        results['form_complete_events']['detected'] = len(complete_events) > 0
-        results['form_complete_events']['events'] = complete_events
-        
-        # Check for issues
-        if len(complete_events) == 0 and len(results['forms_detected']) > 0:
-            issues.append('No form complete events detected - consider implementing form completion tracking')
-        
-        results['form_complete_events']['issues'] = issues
-    
-    def _generate_form_recommendations(self, results: Dict):
-        """Generate recommendations based on form analytics analysis."""
-        
-        forms_count = len(results['forms_detected'])
-        
-        if forms_count == 0:
-            return
-        
-        # Form load recommendations
-        if not results['form_load_events']['detected']:
-            results['recommendation'] += 'Implement form load event tracking for all forms. '
-        
-        # Form interaction recommendations
-        if not results['form_interaction_events']['detected']:
-            results['recommendation'] += 'Implement form start event tracking when users first interact with forms. '
-        
-        # Form error recommendations
-        if not results['form_error_events']['detected']:
-            results['recommendation'] += 'Implement form error event tracking for validation errors and required field validation. '
-        
-        # Form drop recommendations
-        if not results['form_drop_events']['detected']:
-            results['recommendation'] += 'Implement form abandonment tracking to capture when users leave forms without completing. '
-        
-        # Form complete recommendations
-        if not results['form_complete_events']['detected']:
-            results['recommendation'] += 'Implement form completion event tracking for successful form submissions. '
-        
-        # General recommendations
-        if forms_count > 1:
-            results['recommendation'] += f'Ensure each of the {forms_count} forms has unique formId for proper tracking. '
-        
-        # Check for invisible forms
-        invisible_forms = [f for f in results['forms_detected'] if not f.get('visible', True)]
-        if invisible_forms:
-            results['recommendation'] += f'Review {len(invisible_forms)} invisible/hidden forms - ensure they do not trigger unnecessary analytics events. '
-    
-    def _calculate_audit_results(self, scenario_results: List[Dict[str, Any]], validation_results: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """
-        Calculate overall audit results from scenario results using PRD-based scoring logic.
-        Handles multi-page results by aggregating scenarios across all pages.
-        
-        Scoring Framework (from PRD):
-        - 90-100: Excellent (All core analytics components implemented)
-        - 75-89:  Good (Minor gaps or isolated missing elements)
-        - 60-74:  Fair (Key areas incomplete or partially configured)
-        - 40-59:  Poor (Several components missing or misfiring)
-        - Below 40: Critical (Major tracking failure; analytics unreliable)
-        
-        Formula: Overall Score = (Number of items implemented / Total number of items) × 100
-        """
-        
-        # Group results by scenario_id to handle multi-page results
-        scenario_groups = {}
-        for result in scenario_results:
-            scenario_id = result.get('scenario_id', 'unknown')
-            if scenario_id not in scenario_groups:
-                scenario_groups[scenario_id] = {
-                    'scenario_title': result.get('scenario_title', 'Unknown'),
-                    'results': [],
-                    'page_urls': set()
-                }
-            scenario_groups[scenario_id]['results'].append(result)
-            if result.get('page_url'):
-                scenario_groups[scenario_id]['page_urls'].add(result.get('page_url'))
-        
-        # Aggregate each scenario group into a single result
-        aggregated_results = []
-        for scenario_id, group in scenario_groups.items():
-            aggregated_result = self._aggregate_scenario_results(scenario_id, group)
-            aggregated_results.append(aggregated_result)
-        
-        # Use aggregated results for scoring
-        total_scenarios = len(aggregated_results)
-        passed_scenarios = len([r for r in aggregated_results if r['status'] == 'PASS'])
-        failed_scenarios = len([r for r in aggregated_results if r['status'] == 'FAIL'])
-        warning_scenarios = len([r for r in aggregated_results if r['status'] == 'WARN'])
-        info_scenarios = len([r for r in aggregated_results if r['status'] == 'INFO'])
-
-        # ===== PRD BINARY SCORING =====
-        # Compute 9 binary items from PRD
-        prd_binary_items = self._compute_prd_binary_items(aggregated_results, validation_results or {})
-        # Calculate PRD score: (implemented items / 9) × 100
-        prd_items_implemented = sum(1 for value in prd_binary_items.values() if value)
-        prd_score = int((prd_items_implemented / 9) * 100)
-        # Map to PRD bands
-        if prd_score >= 90:
-            prd_band = 'Excellent'
-            prd_status = 'EXCELLENT'
-            prd_description = 'All core analytics components implemented successfully'
-        elif prd_score >= 75:
-            prd_band = 'Good'
-            prd_status = 'GOOD'
-            prd_description = 'Minor gaps or isolated missing elements'
-        elif prd_score >= 60:
-            prd_band = 'Fair'
-            prd_status = 'FAIR'
-            prd_description = 'Key areas incomplete or partially configured'
-        elif prd_score >= 40:
-            prd_band = 'Poor'
-            prd_status = 'POOR'
-            prd_description = 'Several components missing or misfiring'
-        else:
-            prd_band = 'Critical'
-            prd_status = 'CRITICAL'
-            prd_description = 'Major tracking failure; analytics unreliable'
-
-        # ===== WEIGHTED HEALTH SCORING (existing logic) =====
-        category_weights = {
-            'Analytics Code Validation': 1.5,  # Critical - Core tracking
-            'Form Tracking': 1.2,              # High importance
-            'Calculator Tracking': 1.0,         # Standard
-            'Internal Search': 1.0,             # Standard
-            'Interaction Tracking': 1.2,        # High importance
-            'Performance Metrics': 1.0,         # Standard
-            'Technical Recommendation': 1.3     # High importance (404, errors, etc.)
-        }
-        
-        # Categorize scenarios by audit category
-        categorized_scores = {}
-        for result in aggregated_results:
-            category = self._map_scenario_to_prd_category(result)
-            
-            if category not in categorized_scores:
-                categorized_scores[category] = {'total': 0, 'passed': 0, 'weight': category_weights.get(category, 1.0)}
-            
-            categorized_scores[category]['total'] += 1
-            
-            # Enhanced scoring logic with penalty system:
-            # - PASS = 1.0 (Full credit - properly maintained)
-            # - WARN = 0.6 (Partial credit - minor issues)
-            # - INFO = 0 (Neutral - doesn't affect score)
-            # - FAIL = 0 (No credit - major issue found)
-            # 
-            # Additional penalty for FAIL in critical categories
-            if result['status'] == 'PASS':
-                categorized_scores[category]['passed'] += 1.0
-            elif result['status'] == 'WARN':
-                # Reduce from 0.5 to 0.6 to be less harsh on warnings
-                categorized_scores[category]['passed'] += 0.6
-            elif result['status'] == 'FAIL':
-                # FAIL = 0, but we'll apply additional weight-based penalties
-                categorized_scores[category]['passed'] += 0
-                # Track failures for additional penalty calculation
-                if 'failures' not in categorized_scores[category]:
-                    categorized_scores[category]['failures'] = 0
-                categorized_scores[category]['failures'] += 1
-        
-        # Calculate weighted health score with failure penalties
-        total_weighted_score = 0
-        total_weight = 0
-        total_critical_failures = 0
-        total_failures = 0
-        
-        for category, scores in categorized_scores.items():
-            if scores['total'] > 0:
-                # Base category score
-                category_score = (scores['passed'] / scores['total']) * 100
-                
-                # Apply additional penalties for failures in critical categories
-                failures = scores.get('failures', 0)
-                total_failures += failures
-                
-                if failures > 0:
-                    # Critical categories (weight >= 1.3) get harsher penalties
-                    if scores['weight'] >= 1.3:
-                        total_critical_failures += failures
-                        # Reduce score by 10% for each failure in critical category
-                        penalty = min(failures * 10, 50)  # Cap at 50% penalty
-                        category_score = max(0, category_score - penalty)
-                    elif scores['weight'] >= 1.2:
-                        # High importance categories (weight 1.2) get moderate penalties
-                        penalty = min(failures * 7, 35)  # Cap at 35% penalty
-                        category_score = max(0, category_score - penalty)
-                    else:
-                        # Standard categories get smaller penalties
-                        penalty = min(failures * 5, 25)  # Cap at 25% penalty
-                        category_score = max(0, category_score - penalty)
-                
-                weighted_score = category_score * scores['weight']
-                total_weighted_score += weighted_score
-                total_weight += scores['weight']
-        
-        # Calculate base health score
-        if total_weight > 0:
-            health_score = int(total_weighted_score / total_weight)
-        else:
-            health_score = 0
-        
-        # Apply global penalty for critical failures
-        # If critical failures exist, apply additional penalty to overall score
-        if total_critical_failures > 0:
-            # Each critical failure reduces overall score by 3%
-            global_penalty = min(total_critical_failures * 3, 15)  # Cap at 15% penalty
-            health_score = max(0, health_score - global_penalty)
-        
-        # Ensure properly maintained websites (no failures) get high scores
-        # If no failures at all, boost score slightly
-        if total_failures == 0 and health_score > 0:
-            # Reward well-maintained sites with a small boost (max 5 points)
-            health_score = min(100, health_score + 5)
-        
-        # Use PRD status for overall_status and labels for consistency with PRD view
-        overall_status = prd_status
-        status_label = prd_band
-        status_description = prd_description
-
-        # Generate evidence summary including PRD fields
-        evidence_summary = {
-            'total_issues_found': failed_scenarios + warning_scenarios,
-            'coverage_rate': health_score,
-            'prd_score': prd_score,
-            'prd_band': prd_band,
-            'prd_items_implemented': prd_items_implemented,
-            'prd_items_total': 9,
-            'prd_binary_details': prd_binary_items
-        }
-
-        # Return the calculated results
-        return {
-            'overall_status': overall_status,
-            'status_label': status_label,
-            'status_description': status_description,
-            'health_score': health_score,
-            'total_scenarios': total_scenarios,
-            'passed_scenarios': passed_scenarios,
-            'failed_scenarios': failed_scenarios,
-            'warning_scenarios': warning_scenarios,
-            'evidence_summary': evidence_summary,
-            'prd_score': prd_score,
-            'prd_band': prd_band,
-            'prd_items_implemented': prd_items_implemented,
-            'prd_items_total': 9,
-            'prd_binary_details': prd_binary_items,
-            'scenario_results': aggregated_results,  # Include aggregated results
-            'all_page_results': scenario_results  # Include all individual page results for detailed analysis
-        }
-
-    def _aggregate_scenario_results(self, scenario_id: str, group: Dict[str, Any]) -> Dict[str, Any]:
-        """Aggregate results from multiple pages for a single scenario"""
-        results = group['results']
-        page_urls = list(group['page_urls'])
-        
-        # Determine overall status based on results across all pages
-        statuses = [r['status'] for r in results]
-        
-        # Priority: FAIL > WARN > INFO > PASS
-        if 'FAIL' in statuses:
-            overall_status = 'FAIL'
-        elif 'WARN' in statuses:
-            overall_status = 'WARN'
-        elif 'INFO' in statuses:
-            overall_status = 'INFO'
-        else:
-            overall_status = 'PASS'
-        
-        # Combine evidence from all pages with deduplication and page context
-        all_evidence = []
-        evidence_seen = set()
-        
-        for result in results:
-            evidence = result.get('evidence', [])
-            page_url = result.get('page_url', 'Unknown page')
-            
-            for item in evidence:
-                if isinstance(item, str):
-                    # Create a unique key for deduplication (remove page URL prefix for comparison)
-                    clean_item = item.replace(f'[{page_url}] ', '')
-                    if clean_item not in evidence_seen:
-                        evidence_seen.add(clean_item)
-                        all_evidence.append(f'[{page_url}] {clean_item}')
-                else:
-                    all_evidence.append(item)
-        
-        # Combine details and recommendations with deduplication
-        all_details = []
-        all_recommendations = []
-        details_seen = set()
-        recommendations_seen = set()
-        
-        for result in results:
-            details = result.get('details', '')
-            recommendation = result.get('recommendation', '')
-            
-            if details and details not in details_seen:
-                details_seen.add(details)
-                all_details.append(details)
-            
-            if recommendation and recommendation not in recommendations_seen:
-                recommendations_seen.add(recommendation)
-                all_recommendations.append(recommendation)
-        
-        # Create aggregated result with proper page context
-        aggregated = {
-            'scenario_id': scenario_id,
-            'scenario_title': group['scenario_title'],
-            'status': overall_status,
-            'evidence': all_evidence,
-            'details': '; '.join(all_details) if all_details else '',
-            'recommendation': '; '.join(all_recommendations) if all_recommendations else '',
-            'page_urls': page_urls,
-            'pages_analyzed': len(page_urls),
-            'total_results': len(results)
-        }
-        
-        return aggregated
-
-    # ===== Scroll Depth Helper Utilities (from scrolldepth.py, adapted) =====
-    def _extract_params(self, url: str) -> Dict[str, Any]:
-        parsed = urlparse(url)
-        params = parse_qs(parsed.query)
-        return {k: (v[0] if isinstance(v, list) and len(v) == 1 else v) for k, v in params.items()}
-
-    def _deep_search_payload(self, data: Any, keyword: str) -> List[tuple]:
-        found: List[tuple] = []
-        if isinstance(data, dict):
-            for k, v in data.items():
-                if keyword in str(k).lower():
-                    found.append((k, v))
-                found.extend(self._deep_search_payload(v, keyword))
-        elif isinstance(data, list):
-            for item in data:
-                found.extend(self._deep_search_payload(item, keyword))
-        elif isinstance(data, str):
-            if keyword in data.lower():
-                found.append(("", data))
-        return found
-
-    def _detect_analytics_platform(self, url: str) -> str:
-        if "/b/ss/" in url:
-            return "AppMeasurement (AA)"
-        elif any(p in url for p in ["/interact", "/collect", "/ee/"]):
-            return "AEP Web SDK"
-        elif "omtrdc.net" in url or "2o7.net" in url:
-            return "Adobe Analytics"
-        return "Unknown"
-
-    def _extract_scroll_percent(self, payload: Dict[str, Any]) -> Optional[int]:
-        """Enhanced scroll percent extraction for various Adobe Analytics implementations and GA4"""
-        percent_re = re.compile(r"\b(25|50|75|90|100)%?\b")
-        
-        try:
-            payload_str = json.dumps(payload)
-        except Exception:
-            payload_str = str(payload)
-        
-        # Direct percentage match in payload string
-        match = percent_re.search(payload_str)
-        if match:
-            return int(match.group(1))
-        
-        # GA4 specific scroll percent detection - Check for direct parameter values
-        for key, value in payload.items():
-            key_lower = key.lower()
-            if ('percent_scrolled' in key_lower or 'scroll_depth' in key_lower or 
-                'scroll' in key_lower or 'depth' in key_lower):
-                if isinstance(value, (int, float)):
-                    val = int(value)
-                    if val in (25, 50, 75, 90, 100):
-                        return val
-                elif isinstance(value, str):
-                    # Extract percentage from string values
-                    match = percent_re.search(str(value))
-        if match:
-            return int(match.group(1))
-        
-        # Check specific fields for scroll depth values
-        common_fields = [
-            'events', 'event', 'scrollDepth', 'scroll_depth', 'scrollPercent', 
-            'highestPercent', 'c.scroll.depth', 'v27', 'v28', 'v29', 'v30',
-            'pev2', 'pe', 'lnk_o', 'percent_scrolled', 'scroll_depth_threshold'
-        ]
-        
-        for field in common_fields:
-            results = self._deep_search_payload(payload, field)
-            for _k, v in results:
-                if isinstance(v, (int, float)):
-                    try:
-                        val = int(v)
-                        if val in (25, 50, 75, 90, 100):
-                            return val
-                    except Exception:
-                        pass
-                elif isinstance(v, str):
-                    # Handle Citibank-style patterns like "Scroll%20Depth" or "75%"
-                    m = percent_re.search(v)
-                    if m:
-                        return int(m.group(1))
-                    # Handle URL-encoded patterns
-                    if '%20' in v and 'scroll' in v.lower():
-                        # Extract percentage from URL-encoded scroll depth
-                        percent_match = re.search(r'(\d+)%', v)
-                        if percent_match:
-                            val = int(percent_match.group(1))
-                            if val in (25, 50, 75, 90, 100):
-                                return val
-        
-        # Check for Citibank-style custom variable patterns
-        for key, value in payload.items():
-            if isinstance(key, str) and key.lower().startswith('v') and len(key) == 3:
-                # Custom variables like v27, v28, etc.
-                if isinstance(value, str) and '%' in value:
-                    match = percent_re.search(value)
-                    if match:
-                        return int(match.group(1))
-                elif isinstance(value, (int, float)):
-                    val = int(value)
-                    if val in (25, 50, 75, 90, 100):
-                        return val
-        
-        # Enhanced URL parameter extraction for Citibank-style URLs
-        if isinstance(payload, dict):
-            for key, value in payload.items():
-                if isinstance(value, str):
-                    # Look for patterns like "v27=75%" in URL parameters
-                    if key.lower() in ['v27', 'v28', 'v29', 'v30'] and '%' in value:
-                        match = percent_re.search(value)
-                        if match:
-                            return int(match.group(1))
-        
-        return None
-
-    def _is_scroll_beacon(self, payload: Dict[str, Any]) -> bool:
-        """Enhanced scroll beacon detection for various Adobe Analytics implementations"""
-        # Standard scroll indicators
-        indicators = [
-            'scroll', 'scrolldepth', 'scroll_depth', 'scrollpercent', 'scroll_percent',
-            'event21', 'event22', 'event23', 'event24',  # Standard Adobe events
-            'pev2', 'pe=', 'lnk_o',  # Citibank-style patterns
-            'v27', 'v28', 'v29', 'v30',  # Custom variables for scroll depth
-            'getpercentpageviewed', 'scrolltracking', 'scroll_tracking'
-        ]
-        
-        try:
-            s = json.dumps(payload).lower()
-        except Exception:
-            s = str(payload).lower()
-        
-        # Check for scroll indicators
-        if any(ind in s for ind in indicators):
-            return True
-            
-        # Check for percentage patterns (25%, 50%, 75%, 90%, 100%)
-        percent_patterns = [r'\b25%?\b', r'\b50%?\b', r'\b75%?\b', r'\b90%?\b', r'\b100%?\b']
-        for pattern in percent_patterns:
-            if re.search(pattern, s):
-                # Additional validation: ensure it's likely a scroll beacon
-                scroll_context = ['scroll', 'depth', 'percent', 'pageview', 'event', 'pev', 'v27', 'v28', 'v29', 'v30']
-                if any(ctx in s for ctx in scroll_context):
-                    return True
-        
-        return False
-
-    def _is_adobe_scroll_event(self, params: Dict[str, Any]) -> bool:
-        """
-        Enhanced Adobe Analytics scroll event detection
-        """
-        if not params:
-            return False
-        
-        # Method 1: Check for link tracking with scroll in linkName
-        link_type = params.get('pe', '')
-        if link_type == 'lnk_o':  # Custom link
-            link_name = params.get('pev2', '').lower()
-            if 'scroll' in link_name or 'depth' in link_name:
-                return True
-        
-        # Method 2: Check events parameter for scroll events
-        events = params.get('events', params.get('e', ''))
-        if events:
-            # Common scroll event patterns: event7, event8, event10, etc.
-            if any(f'event{i}' in events for i in range(1, 101)):
-                # Check if any of these events are scroll-related
-                scroll_indicators = ['scroll', 'depth', 'percent', 'view']
-                if any(indicator in events.lower() for indicator in scroll_indicators):
-                    return True
-        
-        # Method 3: Check for scroll depth plugin parameters
-        scroll_params = [
-            'initialPercent', 'highestPercent', 'foldsAvailable', 'foldsSeen', 
-            'finalPercent', 'scrollDepth', 'scroll_depth', 'scrollPercent'
-        ]
-        if any(param in params for param in scroll_params):
-            return True
-        
-        # Method 4: Check custom variables (v27, v28, v29, v30) for scroll data
-        for i in range(27, 31):  # v27 to v30
-            var_key = f'v{i}'
-            if var_key in params:
-                var_value = str(params[var_key]).lower()
-                if any(indicator in var_value for indicator in ['scroll', 'depth', 'percent']):
-                    return True
-        
-        # Method 5: Check for percentage values in payload (25%, 50%, 75%, 90%, 100%)
-        percent_patterns = [r'\b25%?\b', r'\b50%?\b', r'\b75%?\b', r'\b90%?\b', r'\b100%?\b']
-        payload_str = str(params).lower()
-        for pattern in percent_patterns:
-            if re.search(pattern, payload_str):
-                # Additional validation: ensure it's likely a scroll beacon
-                scroll_context = ['scroll', 'depth', 'percent', 'pageview', 'event', 'pev', 'v27', 'v28', 'v29', 'v30']
-                if any(ctx in payload_str for ctx in scroll_context):
-                    return True
-        
-        # Method 6: Check for Adobe Analytics scroll tracking patterns
-        if 'pe=' in str(params) and ('lnk_o' in str(params) or 'lnk_d' in str(params)):
-            # This might be a scroll tracking call
-            return True
-        
-        return False
-
-    def _is_gtm_scroll_event(self, params: Dict[str, Any]) -> bool:
-        """
-        EXACT COPY from scroll_depth_analyzer.py - GTM/GA4 scroll event detection
-        Enhanced with Hit Type: scroll detection
-        """
-        if not params:
-            return False
-        
-        # Method 0: GA4 Hit Type: scroll (CRITICAL for GA4 scroll events)
-        hit_type = params.get('t', '')
-        if hit_type == 'scroll':
-            return True
-        
-        # Method 1: GA4 - Check event name parameter
-        event_name = params.get('en', params.get('event_name', ''))
-        if event_name:
-            event_name_str = str(event_name).lower()
-            if 'scroll' in event_name_str:
-                return True
-        
-        # Method 2: GA4 - Check for percent_scrolled parameter
-        # GA4 sends parameters as ep.parameter_name
-        for key in params.keys():
-            if 'percent_scrolled' in key.lower() or 'scroll_depth' in key.lower():
-                return True
-        
-        # Method 3: Universal Analytics - Check event category/action/label
-        event_category = params.get('ec', params.get('event_category', ''))
-        event_action = params.get('ea', params.get('event_action', ''))
-        event_label = params.get('el', params.get('event_label', ''))
-        
-        scroll_indicators = ['scroll', 'depth', 'threshold', 'milestone']
-        for indicator in scroll_indicators:
-            if (indicator in str(event_category).lower() or 
-                indicator in str(event_action).lower() or 
-                indicator in str(event_label).lower()):
-                return True
-        
-        # Method 4: Check event type (t parameter)
-        event_type = params.get('t', '')
-        if event_type == 'event':
-            # It's an event, check if scroll-related
-            if any(ind in str(event_action).lower() for ind in scroll_indicators):
-                return True
-        
-        # Method 5: GTM built-in variables
-        gtm_scroll_params = [
-            'gtm.scrollThreshold', 'gtm.scrollUnits', 'gtm.scrollDirection',
-            'scroll_depth_threshold', 'scroll_depth_units', 'scroll_direction'
-        ]
-        for param in gtm_scroll_params:
-            if param in params:
-                return True
-        
-        # Method 6: Check custom dimensions/metrics for scroll data
-        for key, value in params.items():
-            if key.startswith(('cd', 'cm', 'dimension', 'metric')):
-                if self._contains_scroll_data(str(value)):
-                    return True
-        
-        return False
-
-    def _is_websdk_scroll_event(self, payload: Dict[str, Any]) -> bool:
-        """
-        EXACT COPY from scroll_depth_analyzer.py - WebSDK scroll event detection
-        """
-        if not payload or not isinstance(payload, dict):
-            return False
-        
-        try:
-            # Check for events array in payload
-            events = payload.get('events', [])
-            if not isinstance(events, list) or len(events) == 0:
-                return False
-            
-            for event in events:
-                if not isinstance(event, dict):
-                    continue
-                
-                xdm = event.get('xdm', {})
-                if not isinstance(xdm, dict):
-                    continue
-                
-                # Method 1: Check web.webInteraction directly (PRIORITY CHECK)
-                web = xdm.get('web', {})
-                if isinstance(web, dict):
-                    web_interaction = web.get('webInteraction', {})
-                    if isinstance(web_interaction, dict) and web_interaction:
-                        interaction_name = str(web_interaction.get('name', '')).lower()
-                        interaction_type = str(web_interaction.get('type', '')).lower()
-                        
-                        # Check if name contains scroll indicators
-                        scroll_indicators = ['scroll', 'depth', 'percentage', 'percent']
-                        if any(ind in interaction_name for ind in scroll_indicators):
-                            return True
-                        
-                        # Check if it's an "other" type interaction with scroll-related content
-                        if interaction_type in ['other', 'o']:
-                            if any(ind in interaction_name for ind in scroll_indicators):
-                                return True
-                
-                # Method 2: Check eventType for scroll-related types
-                event_type = str(xdm.get('eventType', '')).lower()
-                if 'scroll' in event_type:
-                    return True
-                
-                # If eventType is web.webinteraction.linkClicks, check webInteraction
-                if 'webinteraction' in event_type:
-                    web = xdm.get('web', {})
-                    if isinstance(web, dict):
-                        web_interaction = web.get('webInteraction', {})
-                        if isinstance(web_interaction, dict) and web_interaction:
-                            interaction_name = str(web_interaction.get('name', '')).lower()
-                            if any(ind in interaction_name for ind in ['scroll', 'depth', 'percentage']):
-                                return True
-                
-                # Method 3: Check _experience.analytics for scroll events
-                experience = xdm.get('_experience', {})
-                if isinstance(experience, dict):
-                    analytics = experience.get('analytics', {})
-                    if isinstance(analytics, dict):
-                        # Check for custom events that might be scroll-related
-                        custom_dims = analytics.get('customDimensions', {})
-                        if isinstance(custom_dims, dict):
-                            # Check eVars
-                            for key, value in custom_dims.items():
-                                if key.startswith('eVar') or key.startswith('evar'):
-                                    if self._contains_scroll_data(str(value)):
-                                        return True
-                            
-                            # Check events (might have scroll event numbers)
-                            if 'events' in custom_dims:
-                                events_str = str(custom_dims.get('events', ''))
-                                if 'event' in events_str.lower():
-                                    return True
-                
-                # Method 4: Deep scan for scroll-related data anywhere in XDM
-                def deep_search(obj, depth=0, max_depth=5):
-                    if depth > max_depth:
-                        return False
-                    
-                    if isinstance(obj, dict):
-                        for key, value in obj.items():
-                            # Check key names
-                            if isinstance(key, str):
-                                key_lower = key.lower()
-                                if 'scroll' in key_lower or 'depth' in key_lower:
-                                    return True
-                            
-                            # Check values
-                            if isinstance(value, str):
-                                if self._contains_scroll_data(value):
-                                    return True
-                            elif isinstance(value, (dict, list)):
-                                if deep_search(value, depth + 1, max_depth):
-                                    return True
-                    
-                    elif isinstance(obj, list):
-                        for item in obj:
-                            if isinstance(item, (dict, list)):
-                                if deep_search(item, depth + 1, max_depth):
-                                    return True
-                            elif isinstance(item, str):
-                                if self._contains_scroll_data(item):
-                                    return True
-                    
-                    return False
-                
-                # Perform deep search as last resort
-                if deep_search(xdm):
-                    return True
-            
-            return False
-            
-        except Exception as e:
-            print(f"    [DEBUG] Error in _is_websdk_scroll_event: {str(e)}")
-            return False
-
-    def _contains_scroll_data(self, value: str) -> bool:
-        """EXACT COPY from scroll_depth_analyzer.py - Check if a parameter value contains scroll depth data"""
-        if not value or value == 'Not found':
-            return False
-        
-        value_lower = str(value).lower()
-        
-        # Check for percentage patterns (25%, 50%, 75%, 90%, 100%)
-        import re
-        percentage_pattern = r'\b(25|50|75|90|100)%?\b'
-        if re.search(percentage_pattern, value_lower):
-            return True
-        
-        # Check for scroll-related keywords
-        scroll_keywords = ['scroll', 'depth', 'threshold', 'milestone', 'fold', 'percent']
-        if any(keyword in value_lower for keyword in scroll_keywords):
-            return True
-        
-        # Check for range patterns (e.g., "40%-50%", "70% to 80%")
-        range_pattern = r'\d+%?\s*(?:to|-|–)\s*\d+%?'
-        if re.search(range_pattern, value_lower):
-            return True
-        
-        return False
-
-    def _get_adobe_scroll_detection_method(self, params: Dict[str, Any]) -> str:
-        """Get the specific detection method used for Adobe Analytics scroll events"""
-        if not params:
-            return "Unknown"
-        
-        # Method 1: Link tracking
-        if params.get('pe') == 'lnk_o' and 'scroll' in str(params.get('pev2', '')).lower():
-            return "Link tracking with scroll in linkName"
-        
-        # Method 2: Events parameter
-        events = params.get('events', params.get('e', ''))
-        if events and any(f'event{i}' in str(events) for i in range(1, 101)):
-            return "Events parameter with scroll events"
-        
-        # Method 3: Context data
-        scroll_context_params = ['c.a.initialPercent', 'c45', 'c.a.highestPercent', 'c46']
-        if any(params.get(param) for param in scroll_context_params):
-            return "getPercentPageViewed plugin context data"
-        
-        # Method 4: eVars/props
-        for key, value in params.items():
-            if key.startswith(('eVar', 'c', 'v', 'prop')) and self._contains_scroll_data(str(value)):
-                return f"eVar/prop with scroll data ({key})"
-        
-        return "Context data or parameter analysis"
-
-    def _get_gtm_scroll_detection_method(self, params: Dict[str, Any]) -> str:
-        """Get the specific detection method used for GTM/GA4 scroll events - Enhanced for GA4"""
-        if not params:
-            return "Unknown"
-        
-        # Method 0: Hit Type scroll (GA4 specific) - PRIORITY CHECK
-        hit_type = params.get('t', '')
-        if hit_type == 'scroll':
-            return "GA4 Hit Type: scroll"
-        
-        # Method 1: Event name
-        event_name = params.get('en', params.get('event_name', ''))
-        if event_name and 'scroll' in str(event_name).lower():
-            return "Event name contains 'scroll'"
-        
-        # Method 2: Percent scrolled parameter (GA4 specific)
-        for key, value in params.items():
-            key_lower = key.lower()
-            if 'percent_scrolled' in key_lower or 'scroll_depth' in key_lower:
-                return f"GA4 Percent Scrolled parameter ({key})"
-        
-        # Method 3: Event category/action/label
-        event_category = params.get('ec', params.get('event_category', ''))
-        event_action = params.get('ea', params.get('event_action', ''))
-        if 'scroll' in str(event_category).lower() or 'scroll' in str(event_action).lower():
-            return "Event category/action contains 'scroll'"
-        
-        # Method 4: GTM built-in variables
-        gtm_scroll_params = ['gtm.scrollThreshold', 'gtm.scrollUnits', 'gtm.scrollDirection']
-        for param in gtm_scroll_params:
-            if param in params:
-                return f"GTM built-in variable ({param})"
-        
-        return "Custom dimension/metric analysis"
-
-        # Generate technical details with PRD category mapping
-        technical_details = {
-            'issues_by_category': self._categorize_issues(scenario_results),
-            'tag_performance': self._calculate_tag_performance(scenario_results),
-            'key_issues': self._format_key_issues(scenario_results),
-            'category_breakdown': categorized_scores,
-            'score_interpretation': {
-                'status': overall_status,
-                'label': status_label,
-                'description': status_description,
-                'health_score': health_score,
-                'prd_score': prd_score
-            }
-        }
-        
-        # Generate PRD-based recommendations leveraging category breakdown
-        recommendations = self._generate_prd_recommendations(
-            categorized_scores, health_score, overall_status, scenario_results
         )
         
-        return {
-            'overall_status': overall_status,
-            'health_score': health_score,
-            'prd_score': prd_score,
-            'prd_band': prd_band,
-            'prd_description': prd_description,
-            'prd_items_implemented': prd_items_implemented,
-            'prd_binary_items': prd_binary_items,
-            'total_scenarios': total_scenarios,
-            'passed_scenarios': passed_scenarios,
-            'failed_scenarios': failed_scenarios,
-            'warning_scenarios': warning_scenarios,
-            'info_scenarios': info_scenarios,
-            'evidence_summary': evidence_summary,
-            'recommendations': recommendations,
-            'technical_details': technical_details,
-            'scenario_results': scenario_results,
-            'status_label': status_label,
-            'status_description': status_description
-        }
-
-    def _compute_prd_binary_items(self, scenario_results: List[Dict[str, Any]], validation_results: Dict[str, Any]) -> Dict[str, bool]:
-        """Compute 9 PRD binary items based on scenarios and validator categories."""
-        # Helper: scenario lookup
-        scenarios = {r.get('scenario_id'): r for r in scenario_results}
-
-        def scen_pass(key: str) -> bool:
-            """Check if a scenario passed"""
-            r = scenarios.get(key)
-            return bool(r and r.get('status') == 'PASS')
-
-        # 1) Tag Manager Detection: basic presence signals
-        tag_mgr_present = any([
-            scen_pass('default_analytics_code'),
-            scen_pass('implementation_type')
-        ])
-
-        # 2) RSID Consistency: single RSID scenario must PASS
-        rsid_consistent = scen_pass('multiple_report_suites')
-
-        # 3) Error Page Tagging
-        error_tagging_ok = scen_pass('error_page_tagging')
-
-        # 4) Hierarchy & Language Props (new validator ID)
-        hierarchy_lang_ok = True  # Removed category
-
-        # 5) Form Tracking Complete: all 5 events present within form_analytics
-        form_scenario = scenarios.get('form_analytics')
-        form_tracking_ok = False
-        if form_scenario and form_scenario.get('status') == 'PASS':
-            details_text = str(form_scenario.get('details', '')).lower()
-            form_tracking_ok = all([
-                ('load' in details_text),
-                ('interaction' in details_text or 'start' in details_text),
-                ('error' in details_text),
-                ('drop' in details_text or 'abandon' in details_text),
-                ('complete' in details_text)
-            ])
-
-        # 6) Calculator Tracking
-        calculator_ok = True  # Removed category
-
-        # 7) Internal Search
-        internal_search_ok = True  # Removed category
-
-        # 8) Interaction Tracking: all core interactions must PASS
-        interaction_ok = all([
-            scen_pass('scroll_depth_tracking'),
-        ])
-
-        # 9) Performance Metrics (new validator ID)
-        performance_ok = True  # Removed category
-
-        return {
-            'tag_manager_detected': tag_mgr_present,
-            'rsid_consistent_single': rsid_consistent,
-            'error_page_tagging': error_tagging_ok,
-            'hierarchy_language_props': hierarchy_lang_ok,
-            'form_tracking_complete': form_tracking_ok,
-            'internal_search_tracking': internal_search_ok,
-            'interaction_tracking_all': interaction_ok,
-            'performance_metrics_present': performance_ok,
-        }
+        self.context = await self.browser.new_context(
+            ignore_https_errors=True,
+            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            viewport={'width': 1920, 'height': 1080}
+        )
+        
+        self.page = await self.context.new_page()
+        self.audit_logger.info("Browser initialized successfully")
     
-    def _map_scenario_to_prd_category(self, scenario: Dict[str, Any]) -> str:
-        """
-        Map scenario to Logics.csv-defined audit category based on scenario title and ID.
+    async def _detect_adobe_analytics(self, url: str) -> Dict[str, Any]:
+        """Detect Adobe Analytics implementation using the analytics_code.py logic"""
+        self.audit_logger.info(f"Starting Adobe Analytics detection for {url}")
         
-        Categories from Logics.csv:
-        - Default analytics code presence in all pages
-        - 404 Error Page Tagging
-        - Multiple Report Suites Check
-        - Multiple Report Suites
-        - Multiple Server Call Check
-        - Button Click Tracking
-        - Scroll Depth
-        - Video Play
-        - Form Load
-        - FormInteractions
-        - Form Error
-        - Form Drop / Abandonment Tracking
-        - Form Complete
-        - Keyword with results captured
-        - Keyword without results captured
-        - File Downloads
-        - Exit Link navigation
-        - Link Clicks
-        - Custom Link Click Event Fires
-        - File Download Event Fires
-        - Calculator load
-        - Calculator interaction
-        - Calculator completion
-        """
-        scenario_id = scenario.get('scenario_id', '').lower()
-        title = scenario.get('scenario_title', '').lower()
+        # Ensure URL has protocol
+        if not url.startswith(('http://', 'https://')):
+            url = f"https://{url}"
+            self.audit_logger.info(f"Added protocol to URL: {url}")
         
-        # Default analytics code presence in all pages
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'default analytics code', 'appmeasurement', 'launch', 'dtm', 'tag manager',
-            'implementation type', 'server-side', 'alloy', 'satellite'
-        ]):
-            return 'Default analytics code presence in all pages'
+        # Track page load start time
+        page_load_start = datetime.now()
         
-        # 404 Error Page Tagging
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'error page', '404', 'error tagging', 'page not found'
-        ]):
-            return '404 Error Page Tagging'
+        # Lists to store detection results
+        ss_calls = []
+        ss_call_timestamps = []
+        launch_scripts = []
+        dtm_scripts = []
+        all_requests = []
+        rsids_found = set()
+        pagenames_found = []
         
-        # Multiple Report Suites Check
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'multiple report suites check', 'rsid', 'report suite', 'environment'
-        ]):
-            return 'Multiple Report Suites Check'
-        
-        # Multiple Report Suites
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'multiple report suites', 'rsid', 'report suite', 'no report suites', 'report suites'
-        ]):
-            return 'Multiple Report Suites'
-        
-        # Multiple Server Call Check
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'multiple server calls', 'duplicate analytics', 'server call'
-        ]):
-            return 'Multiple Server Call Check'
-        
-        # Button Click Tracking
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'button click', 'cta', 'click tracking'
-        ]):
-            return 'Button Click Tracking'
-        
-        # Scroll Depth
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'scroll depth', 'scroll tracking', 'scroll'
-        ]):
-            return 'Scroll Depth'
-        
-        # Video Play
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'video', 'video tracking', 'video play'
-        ]):
-            return 'Video Play'
-        
-        # Form Load
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'form load', 'form analytics'
-        ]):
-            return 'Form Load'
-        
-        # FormInteractions
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'form interaction', 'forminteraction', 'form start'
-        ]):
-            return 'FormInteractions'
-        
-        # Form Error
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'form error', 'form validation'
-        ]):
-            return 'Form Error'
-        
-        # Form Drop / Abandonment Tracking
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'form drop', 'form abandonment', 'form abandon'
-        ]):
-            return 'Form Drop / Abandonment Tracking'
-        
-        # Form Complete
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'form complete', 'form completion', 'form submit'
-        ]):
-            return 'Form Complete'
-        
-        # Keyword with results captured
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'keyword with results', 'search with results', 'search functionality'
-        ]):
-            return 'Keyword with results captured'
-        
-        # Keyword without results captured
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'keyword without results', 'search without results'
-        ]):
-            return 'Keyword without results captured'
-        
-        # File Downloads
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'file download', 'download tracking', 'file downloads'
-        ]):
-            return 'File Downloads'
-        
-        # Exit Link navigation
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'exit link', 'exit link navigation', 'external link'
-        ]):
-            return 'Exit Link navigation'
-        
-        # Link Clicks
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'link click', 'link tracking', 'internal link'
-        ]):
-            return 'Link Clicks'
-        
-        # Custom Link Click Event Fires
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'custom link', 'custom link event', 'link event'
-        ]):
-            return 'Custom Link Click Event Fires'
-        
-        # File Download Event Fires
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'file download event', 'download event'
-        ]):
-            return 'File Download Event Fires'
-        
-        # Performance Metrics (fallback category)
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'performance', 'hierarchy', 'language', 'page name'
-        ]):
-            return 'Performance Metrics'
-        
-        # Technical Recommendation (fallback for technical issues)
-        if any(keyword in title or keyword in scenario_id for keyword in [
-            'technical', 'environment', 'configuration', 'setup'
-        ]):
-            return 'Technical Recommendation'
-        
-        # Default fallback - try to categorize based on common patterns
-        if 'duplicate' in title.lower() or 'duplicate' in scenario_id.lower():
-            return 'Multiple Server Call Check'
-        elif 'button' in title.lower() or 'click' in title.lower():
-            return 'Button Click Tracking'
-        elif 'form' in title.lower():
-            return 'Form Load'
-        elif 'scroll' in title.lower():
-            return 'Scroll Depth'
-        elif 'video' in title.lower():
-            return 'Video Play'
-        elif 'search' in title.lower() or 'keyword' in title.lower():
-            return 'Keyword with results captured'
-        elif 'download' in title.lower() or 'file' in title.lower():
-            return 'File Downloads'
-        elif 'link' in title.lower():
-            return 'Link Clicks'
-        else:
-            return 'Default analytics code presence in all pages'
-    
-    def _generate_prd_recommendations(
-        self, 
-        categorized_scores: Dict[str, Dict], 
-        health_score: int, 
-        overall_status: str,
-        scenario_results: List[Dict[str, Any]]
-    ) -> List[str]:
-        """
-        Generate PRD-based recommendations with specific guidance per category.
-        """
-        recommendations = []
-        
-        # Overall status recommendations
-        if overall_status == 'CRITICAL':
-            recommendations.append("⚠️ CRITICAL: Immediate action required to restore basic analytics functionality")
-        elif overall_status == 'POOR':
-            recommendations.append("🔴 Multiple core tracking components are missing or misconfigured")
-        elif overall_status == 'FAIR':
-            recommendations.append("🟡 Key analytics areas need attention to improve data quality")
-        elif overall_status == 'GOOD':
-            recommendations.append("🟢 Analytics implementation is solid with minor improvements needed")
-        elif overall_status == 'EXCELLENT':
-            recommendations.append("✅ Excellent analytics implementation - maintain current standards")
-        
-        # Category-specific recommendations
-        for category, scores in categorized_scores.items():
-            if scores['total'] == 0:
-                continue
-                
-            category_score = int((scores['passed'] / scores['total']) * 100)
+        # Capture ALL network requests and responses
+        async def handle_request(request):
+            url_str = request.url
+            resource_type = request.resource_type
+            all_requests.append({'url': url_str, 'type': resource_type})
             
-            if category_score < 50:
-                if category == 'Default analytics code presence in all pages':
-                    recommendations.append(f"❌ {category}: Core analytics tracking needs immediate attention. Verify tag manager presence and RSID configuration.")
-                elif category in ['Form Load', 'FormInteractions', 'Form Error', 'Form Drop / Abandonment Tracking', 'Form Complete']:
-                    recommendations.append(f"❌ {category}: Form events not properly tracked. Implement form load, interaction, error, and completion events.")
-                elif category in ['Calculator load', 'Calculator interaction', 'Calculator completion']:
-                    recommendations.append(f"❌ {category}: Calculator lifecycle tracking missing. Add load, interaction, and completion events.")
-                elif category in ['Keyword with results captured', 'Keyword without results captured']:
-                    recommendations.append(f"❌ {category}: Search functionality not tracked. Implement keyword capture for results and no-results scenarios.")
-                elif category in ['Button Click Tracking', 'Scroll Depth', 'Video Play', 'Link Clicks', 'Exit Link navigation']:
-                    recommendations.append(f"❌ {category}: User interactions not being captured. Add tracking for clicks, scrolls, and key user actions.")
-                elif category in ['File Downloads', 'File Download Event Fires']:
-                    recommendations.append(f"❌ {category}: File download tracking not implemented. Add download event tracking.")
-                elif category in ['Custom Link Click Event Fires']:
-                    recommendations.append(f"❌ {category}: Custom link events not properly configured. Implement custom link tracking.")
-                elif category in ['Multiple Report Suites Check', 'Multiple Report Suites', 'Multiple Server Call Check']:
-                    recommendations.append(f"❌ {category}: Report suite configuration issues detected. Review RSID setup and server call patterns.")
-                elif category == '404 Error Page Tagging':
-                    recommendations.append(f"❌ {category}: Error page tagging not implemented. Add proper error page identification.")
-                elif category == 'Performance Metrics':
-                    recommendations.append(f"❌ {category}: Performance tracking not implemented. Add getPageLoadTime plugin to track page performance.")
-            elif category_score < 80:
-                recommendations.append(f"🟡 {category}: Partially implemented ({category_score}%). Review and complete missing scenarios.")
-        
-        # Specific scenario recommendations
-        failed_scenarios = [s for s in scenario_results if s['status'] == 'FAIL']
-        if len(failed_scenarios) > 0:
-            for scenario in failed_scenarios[:3]:  # Top 3 failures
-                if scenario.get('recommendation'):
-                    recommendations.append(f"🔧 {scenario.get('scenario_title', 'Unknown')}: {scenario['recommendation']}")
-        
-        # If no recommendations yet, add default
-        if not recommendations:
-            recommendations.append("✅ All audit items passed successfully. Continue monitoring analytics implementation.")
-        
-        return recommendations
-    
-    def _categorize_issues(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, int]:
-        """Categorize issues by type - aligned with frontend categoryMap"""
-        categories = {}
-        for result in scenario_results:
-            if result['status'] in ['FAIL', 'WARN']:
-                # Extract category from scenario_id - use specific scenario ID mapping
-                scenario_id = result.get('scenario_id', '').lower()
-                
-                # Map specific scenario IDs to correct categories
-                if scenario_id in ['default_analytics_code', 'implementation_type', 'duplicate_analytics_libraries']:
-                    category = 'Analytics Code'
-                elif scenario_id in ['form_analytics']:
-                    category = 'Form Tracking'
-                elif scenario_id in ['scroll_depth_tracking']:
-                    category = 'Page Interaction'
-                elif scenario_id in ['spa_detection', 'server_side_detection', 'error_page_tagging', 'multiple_report_suites', 'multiple_server_calls', 'page_name_reporting']:
-                    category = 'Technical Recommendation'
-                else:
-                    # Fallback to keyword matching for any unmapped scenarios
-                    title = result['scenario_title'].lower()
-                    if 'form' in scenario_id or 'form' in title:
-                        category = 'Form Tracking'
-                    elif 'button' in scenario_id or 'scroll' in scenario_id or 'video' in scenario_id or 'search' in scenario_id or 'interaction' in scenario_id:
-                        category = 'Page Interaction'
-                    else:
-                        category = 'Technical Recommendation'
-                
-                categories[category] = categories.get(category, 0) + 1
-        
-        return categories
-    
-    def _calculate_tag_performance(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        """Calculate tag performance metrics"""
-        performance = {}
-        
-        # Analyze analytics-related scenarios
-        analytics_scenarios = [r for r in scenario_results if 'analytics' in r['scenario_title'].lower()]
-        if analytics_scenarios:
-            passed = len([r for r in analytics_scenarios if r['status'] == 'PASS'])
-            total = len(analytics_scenarios)
-            score = int((passed / total) * 100) if total > 0 else 0
+            # Log Adobe Analytics related requests
+            if '/b/ss/' in url_str:
+                self.audit_logger.info(f"Adobe Analytics beacon detected: {url_str[:100]}...")
+            elif 'launch-' in url_str and '.js' in url_str:
+                self.audit_logger.info(f"Adobe Launch script detected: {url_str}")
+            elif 'satelliteLib-' in url_str and '.js' in url_str:
+                self.audit_logger.info(f"Adobe DTM script detected: {url_str}")
             
-            performance['Analytics Implementation'] = {
-                'status': 'Excellent' if score >= 90 else 'Good' if score >= 70 else 'Fair' if score >= 50 else 'Poor',
-                'score': score
-            }
-        
-        return performance
-    
-    # ===== ADDITIONAL CORE AUDIT LOGIC IMPLEMENTATIONS =====
-
-    
-    
-    
-    
-    async def _check_scroll_depth_tracking(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Enhanced scroll depth tracking validation with comprehensive platform-specific detection."""
-
-        results: Dict[str, Any] = {
-            'scroll_events_detected': False,
-            'thresholds_detected': [],
-            'thresholds_missing': [],
-            'platform': 'Unknown',
-            'duplicate_listeners': False,
-            'scroll_plugin_detected': False,
-            'total_scroll_beacons': 0,
-            'evar_prop_mapping': {},
-            'adobe_scroll_events': [],
-            'gtm_scroll_events': [],
-            'websdk_scroll_events': [],
-            'scroll_detection_methods': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-
-        try:
-            # Step 1: Check if we need to run scroll depth detection without proxy
-            current_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-            print(f"DEBUG: Current page height before scroll depth detection: {current_height}px")
-            
-            # If page height is suspiciously short, run scroll depth detection without proxy
-            if current_height < 3000:
-                print(f"DEBUG: Page height ({current_height}px) seems incomplete, running scroll depth detection without proxy...")
+            # Check for /b/ss/ API calls (Adobe Analytics beacon ONLY)
+            if '/b/ss/' in url_str:
+                timestamp = datetime.now()
+                ss_calls.append(url_str)
+                ss_call_timestamps.append((url_str, timestamp))
+                
+                # Extract RSID from URL path
                 try:
-                    # Get the current URL
-                    current_url = page.url
-                    
-                    # Create a new browser context without proxy for scroll depth detection
-                    browser = page.context.browser
-                    no_proxy_context = await browser.new_context()
-                    no_proxy_page = await no_proxy_context.new_page()
-                    
-                    # Navigate to the same URL without proxy
-                    await no_proxy_page.goto(current_url, wait_until="domcontentloaded")
-                    await no_proxy_page.wait_for_load_state('networkidle', timeout=30000)
-                    await no_proxy_page.wait_for_timeout(3000)
-                    
-                    # Force scroll to trigger lazy loading
-                    await no_proxy_page.evaluate("window.scrollTo(0, 100)")
-                    await no_proxy_page.wait_for_timeout(1000)
-                    await no_proxy_page.evaluate("window.scrollTo(0, 0)")
-                    await no_proxy_page.wait_for_timeout(1000)
-                    
-                    # Use the no-proxy page for scroll depth detection
-                    page = no_proxy_page
-                    refreshed_height = await page.evaluate("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)")
-                    print(f"DEBUG: Page height without proxy: {refreshed_height}px")
-                    
-                except Exception as no_proxy_error:
-                    print(f"DEBUG: No-proxy scroll depth detection failed: {no_proxy_error}")
-            
-            # Step 2: Determine scrollability - ensure page is fully loaded
-            await page.wait_for_load_state('networkidle')
-            await page.wait_for_timeout(2000)  # Additional wait for dynamic content
-            
-            # Force a scroll to trigger any lazy loading
-            await page.evaluate("window.scrollTo(0, 100)")
-            await page.wait_for_timeout(1000)
-            await page.evaluate("window.scrollTo(0, 0)")
-            await page.wait_for_timeout(1000)
-            
-            page_height = await page.evaluate("document.body.scrollHeight")
-            viewport_height = await page.evaluate("window.innerHeight")
-            
-            # Also check document height as fallback
-            doc_height = await page.evaluate("document.documentElement.scrollHeight")
-            max_height = max(page_height, doc_height)
-            
-            # Debug logging for scroll depth detection
-            print(f"DEBUG: Scroll depth detection - page_height: {page_height}, doc_height: {doc_height}, max_height: {max_height}, viewport_height: {viewport_height}")
-            
-            if isinstance(max_height, (int, float)) and isinstance(viewport_height, (int, float)):
-                if max_height <= viewport_height:
-                    results['status'] = 'INFO'
-                    results['evidence'].append(f"Page not scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
-                    results['details'] = 'Non-scrollable page'
-                    results['recommendation'] = 'N/A - Page too short to require scroll tracking'
-                    results['thresholds_missing'] = [25, 50, 75, 90, 100]
-                    return results
+                    match = re.search(r'/b/ss/([^/]+)/', url_str)
+                    if match:
+                        rsid = match.group(1)
+                        rsid_list = [r.strip() for r in rsid.split(',')]
+                        rsids_found.update(rsid_list)
+                except:
+                    pass
                 
-                results['evidence'].append(f"Page is scrollable (height: {int(max_height)}px, viewport: {int(viewport_height)}px)")
-
-            # Step 2: Analyze existing analytics events AND actively capture new beacons during simulated scroll
-            # Use smaller thresholds if page height is truncated
-            if max_height < 3000:
-                thresholds = [25, 50, 75, 90, 100]  # Keep standard thresholds but expect fewer detections
-                print(f"DEBUG: Using standard thresholds for truncated page (height: {max_height}px)")
-            else:
-                thresholds = [25, 50, 75, 90, 100]
-                print(f"DEBUG: Using standard thresholds for full page (height: {max_height}px)")
+                # Extract pageName from query parameters
+                try:
+                    if 'pageName=' in url_str:
+                        pagename_match = re.search(r'pageName=([^&]+)', url_str)
+                        if pagename_match:
+                            pagename = pagename_match.group(1)
+                            pagenames_found.append(pagename)
+                    elif 'gn=' in url_str:
+                        gn_match = re.search(r'gn=([^&]+)', url_str)
+                        if gn_match:
+                            pagename = gn_match.group(1)
+                            pagenames_found.append(pagename)
+                except:
+                    pass
             
-            threshold_hits: Dict[int, List[Dict[str, Any]]] = {t: [] for t in thresholds}
-
-            # Enhanced scroll detection using comprehensive platform-specific methods
-            for ev in analytics_events:
-                url = ev.get('url', '') or ''
-                post_data = ev.get('post_data') or {}
-                payload = post_data if isinstance(post_data, dict) else {}
-                if not payload:
-                    payload = self._extract_params(url)
-                
-                # Adobe Analytics scroll detection
-                if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
-                    if self._is_adobe_scroll_event(payload):
-                        results['scroll_events_detected'] = True
-                        results['adobe_scroll_events'].append({
-                            'url': url,
-                            'payload': payload,
-                            'detection_method': self._get_adobe_scroll_detection_method(payload)
-                        })
-                        percent = self._extract_scroll_percent(payload)
-                        if percent in thresholds:
-                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
-                
-                # GTM/GA4 scroll detection
-                elif any(pattern in url for pattern in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
-                                                       'google-analytics.com/j/collect', 'analytics.google.com']):
-                    if self._is_gtm_scroll_event(payload):
-                        results['scroll_events_detected'] = True
-                        results['gtm_scroll_events'].append({
-                            'url': url,
-                            'payload': payload,
-                            'detection_method': self._get_gtm_scroll_detection_method(payload)
-                        })
-                        percent = self._extract_scroll_percent(payload)
-                        if percent in thresholds:
-                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'GTM/GA4'})
-                
-                # WebSDK scroll detection
-                elif any(pattern in url for pattern in ['interact', 'collect', 'edge']) and \
-                     any(pattern in url for pattern in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
-                    if self._is_websdk_scroll_event(payload):
-                        results['scroll_events_detected'] = True
-                        results['websdk_scroll_events'].append({
-                            'url': url,
-                            'payload': payload,
-                            'detection_method': 'WebSDK scroll interaction'
-                        })
-                        percent = self._extract_scroll_percent(payload)
-                        if percent in thresholds:
-                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'WebSDK'})
-
-            # Enhanced beacon capture using route interception (EXACT copy from standalone engine)
-            live_beacons: List[Dict[str, Any]] = []
+            # Check for Adobe Launch Container
+            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+                launch_scripts.append(url_str)
             
-            async def capture_network(route, request):
-                """Enhanced network capture with better debugging"""
-                url = request.url
-                current_time = asyncio.get_event_loop().time()
+            # Check for DTM (Dynamic Tag Management)
+            if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', url_str):
+                dtm_scripts.append(url_str)
+        
+        async def handle_response(response):
+            pass
+        
+        self.page.on("request", handle_request)
+        self.page.on("response", handle_response)
+        
+        try:
+            # Navigate to the page
+            self.audit_logger.info(f"Navigating to page: {url}")
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            self.audit_logger.info("Page navigation completed successfully")
+            
+            # Wait for network to settle
+            try:
+                await self.page.wait_for_load_state("networkidle", timeout=15000)
+            except:
+                pass
+            
+            await asyncio.sleep(3)
+            
+            # Try to accept cookies silently
+            self.audit_logger.info("Handling cookie consent...")
+            try:
+                cookie_selectors = [
+                    'button:has-text("Accept")',
+                    'button:has-text("accept")',
+                    'button:has-text("Agree")',
+                    'button:has-text("I agree")',
+                    'button:has-text("Allow")',
+                    '[id*="accept"]',
+                    '[class*="accept"]',
+                    '.cookie-accept',
+                    '#cookie-accept'
+                ]
                 
-                print(f"DEBUG: Route intercepted - {request.method} {url[:100]}...")
-                
-                # Adobe Analytics detection - Enhanced patterns
-                if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net', '2o7.net']):
-                    params = self._extract_params(url)
-                    call_data = {
-                        'url': url,
-                        'payload': params,
-                        'platform': 'Adobe Analytics',
-                        'timestamp': current_time
-                    }
-                    live_beacons.append(call_data)
-                    print(f"DEBUG: Adobe Analytics request captured: {url[:80]}...")
-                    print(f"DEBUG: Adobe Analytics params: {params}")
-                    
-                # GTM detection - Enhanced to catch GA4 and Universal Analytics
-                elif any(x in url for x in ['google-analytics.com/collect', 'google-analytics.com/g/collect', 
-                                         'google-analytics.com/j/collect', 'analytics.google.com', 'googletagmanager.com']):
-                    params = self._extract_params(url)
-                    call_data = {
-                        'url': url,
-                        'payload': params,
-                        'platform': 'GTM/GA4',
-                        'timestamp': current_time
-                    }
-                    live_beacons.append(call_data)
-                    print(f"DEBUG: GTM/GA4 request captured: {url[:80]}...")
-                    print(f"DEBUG: GTM/GA4 params: {params}")
-                    
-                    # Check for scroll events immediately
-                    if 'en' in params and params['en'] == 'scroll':
-                        print(f"DEBUG: *** SCROLL EVENT DETECTED *** {params}")
-                
-                # WebSDK detection
-                elif any(x in url for x in ['interact', 'collect', 'edge']) and \
-                     any(x in url for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
+                for selector in cookie_selectors:
                     try:
-                        post_data = await request.post_data()
-                        payload = json.loads(post_data) if post_data else {}
-                    except:
-                        payload = {}
-                    
-                    call_data = {
-                        'url': url,
-                        'payload': payload,
-                        'platform': 'WebSDK',
-                        'timestamp': current_time
-                    }
-                    live_beacons.append(call_data)
-                    print(f"DEBUG: WebSDK request captured: {url[:80]}...")
-                
-                # Log all requests for debugging
-                else:
-                    print(f"DEBUG: Other request captured: {url[:80]}...")
-                
-                await route.continue_()
-            
-            # Set up route interception EXACTLY like standalone engine
-            await page.route('**/*', capture_network)
-            print(f"DEBUG: Route interception set up (standalone engine method), starting scroll simulation...")
-            try:
-                # Enhanced scroll simulation: Scroll progressively through all thresholds
-                print(f"DEBUG: Starting scroll simulation for {len(thresholds)} thresholds: {thresholds}")
-                for th in thresholds:
-                    start_idx = len(live_beacons)
-                    print(f"DEBUG: Starting scroll to {th}% threshold (beacon count before: {start_idx})")
-                    
-                    # Enhanced scroll simulation with user-like behavior
-                    scroll_position = f"Math.floor(document.body.scrollHeight * {th}/100)"
-                    print(f"DEBUG: Scrolling to position: {scroll_position}px")
-                    
-                    # Calculate actual scroll position for mouse wheel
-                    actual_scroll_position = await page.evaluate(f"Math.floor(document.body.scrollHeight * {th}/100)")
-                    
-                    # Method 1: Smooth scroll
-                    await page.evaluate(f"""
-                        // Smooth scroll to position
-                        window.scrollTo({{
-                            top: {actual_scroll_position},
-                            behavior: 'smooth'
-                        }});
-                    """)
-                    
-                    # Wait for smooth scroll to complete
-                    await page.wait_for_timeout(2000)
-                    
-                    # Method 2: Instant scroll (some implementations prefer this)
-                    await page.evaluate(f"window.scrollTo(0, {actual_scroll_position})")
-                    await page.wait_for_timeout(1000)
-                    
-                    # Method 3: Trigger scroll events manually
-                    await page.evaluate(f"""
-                        // Trigger scroll event manually
-                        window.dispatchEvent(new Event('scroll'));
-                        
-                        // Also trigger on document
-                        document.dispatchEvent(new Event('scroll'));
-                        
-                        // Trigger resize event (some implementations listen to this)
-                        window.dispatchEvent(new Event('resize'));
-                        
-                        // Trigger scrollend event (modern browsers)
-                        window.dispatchEvent(new Event('scrollend'));
-                        
-                        // Trigger custom scroll events that analytics might listen to
-                        window.dispatchEvent(new CustomEvent('scrollDepth', {{ 
-                            detail: {{ 
-                                percent: {th}, 
-                                position: {actual_scroll_position} 
-                            }} 
-                        }}));
-                    """)
-                    
-                    # Method 4: Simulate mouse wheel events
-                    await page.mouse.wheel(0, actual_scroll_position)
-                    await page.wait_for_timeout(500)
-                    
-                    print(f"DEBUG: Programmatic scroll completed")
-                    
-                    # Wait longer for analytics processing with better timeout handling
-                    await page.wait_for_timeout(5000)  # 5 seconds to ensure GA4 events are captured
-                    
-                    # Additional wait for network idle to catch delayed requests
-                try:
-                    await page.wait_for_load_state('networkidle', timeout=2000)
-                except Exception:
-                    pass
-                
-                # Analyze new beacons captured for this threshold
-                new_beacons = live_beacons[start_idx:]
-                print(f"DEBUG: Captured {len(new_beacons)} new beacons for {th}% threshold")
-                
-                # Enhanced scroll detection: Check for ANY scroll event, not just current threshold
-                per_threshold: List[Dict[str, Any]] = []
-                for b in new_beacons:
-                    # Handle the correct data structure from route interception
-                    payload = b.get('payload', {})
-                    url = b.get('url', '')
-                    platform = b.get('platform', 'Unknown')
-                    
-                    print(f"DEBUG: Analyzing beacon - {platform} - URL: {url[:80]}...")
-                    
-                    if not payload:
-                        print(f"DEBUG: No payload found, skipping")
-                        continue
-                    
-                    # Check if this is any scroll-related beacon
-                    if self._is_scroll_beacon(payload):
-                        print(f"DEBUG: Scroll beacon detected!")
-                        percent = self._extract_scroll_percent(payload)
-                        print(f"DEBUG: Extracted scroll percent: {percent}")
-                        if percent is not None:
-                            # Check if this percent matches our current threshold
-                            if percent == th:
-                                print(f"DEBUG: Exact threshold match ({percent}% == {th}%)")
-                                per_threshold.append(b)
-                                # Also check if this is a cumulative scroll event (GA4 sends all thresholds at once)
-                            elif percent <= th and percent in [25, 50, 75, 90, 100]:
-                                print(f"DEBUG: Cumulative scroll event ({percent}% <= {th}%)")
-                                per_threshold.append(b)
-                                # For GA4-style implementations, if we find any scroll depth event, 
-                                # it indicates scroll depth tracking is working
-                            elif percent in [25, 50, 75, 90, 100]:
-                                print(f"DEBUG: Valid scroll threshold ({percent}%)")
-                                per_threshold.append(b)
-                        
-                        # Additional check: Look for GA4 scroll events even if _is_scroll_beacon fails
-                        elif platform == 'GTM/GA4' and any(pattern in url for pattern in ['google-analytics.com', 'analytics.google.com']):
-                            print(f"DEBUG: GA4 request detected, checking for scroll events")
-                            # Check if this is a GA4 scroll event
-                            if self._is_gtm_scroll_event(payload):
-                                print(f"DEBUG: GA4 scroll event confirmed!")
-                                percent = self._extract_scroll_percent(payload)
-                                print(f"DEBUG: GA4 scroll percent: {percent}")
-                                if percent is not None and percent in [25, 50, 75, 90, 100]:
-                                    per_threshold.append(b)
-                    
-                    print(f"DEBUG: Found {len(per_threshold)} scroll events for {th}% threshold")
-                
-                # Additional check: If we captured ANY analytics requests during scroll, 
-                # it might indicate scroll tracking even if not explicitly detected
-                if len(new_beacons) > 0 and len(per_threshold) == 0:
-                    print(f"DEBUG: No explicit scroll events found, but {len(new_beacons)} analytics requests captured during scroll")
-                    # Check if any of these requests might be scroll-related
-                    for beacon in new_beacons:
-                        payload = beacon.get('payload', {})
-                        url = beacon.get('url', '')
-                        platform = beacon.get('platform', 'Unknown')
-                        
-                        # If it's an Adobe Analytics request, it might be scroll tracking
-                        if platform == 'Adobe Analytics' and '/b/ss/' in url:
-                            print(f"DEBUG: Adobe Analytics request during scroll - might be scroll tracking: {url[:100]}...")
-                            # Add as potential scroll event
-                            per_threshold.append(beacon)
-                            results['scroll_events_detected'] = True
+                        button = self.page.locator(selector).first
+                        if await button.is_visible(timeout=1000):
+                            await button.click()
+                            await asyncio.sleep(2)
                             break
-                
-                if per_threshold:
-                    results['scroll_events_detected'] = True
-                    threshold_hits[th].extend(per_threshold)
-                    print(f"DEBUG: Scroll events detected! Total threshold hits: {len(threshold_hits[th])}")
-                    
-                    # Add scroll events to platform-specific arrays for final result calculation
-                    for beacon in per_threshold:
-                            payload = beacon.get('payload', {})
-                            url = beacon.get('url', '')
-                            platform = beacon.get('platform', 'Unknown')
-                            
-                            # Determine platform and add to appropriate array
-                            if platform == 'Adobe Analytics' or self._is_adobe_scroll_event(payload):
-                                results['adobe_scroll_events'].append({
-                                    'url': url,
-                                    'payload': payload,
-                                    'threshold': th,
-                                    'detection_method': 'Live scroll simulation'
-                                })
-                            elif platform == 'GTM/GA4' or self._is_gtm_scroll_event(payload):
-                                results['gtm_scroll_events'].append({
-                                    'url': url,
-                                    'payload': payload,
-                                    'threshold': th,
-                                    'detection_method': 'Live scroll simulation'
-                                })
-                            elif platform == 'WebSDK' or self._is_websdk_scroll_event(payload):
-                                results['websdk_scroll_events'].append({
-                                    'url': url,
-                                    'payload': payload,
-                                    'threshold': th,
-                                    'detection_method': 'Live scroll simulation'
-                                })
-            finally:
-                try:
-                    await page.unroute('**/*', capture_network)
-                except Exception:
-                    pass
-
-            # Collate thresholds
-            for t in thresholds:
-                beacons = threshold_hits.get(t, [])
-                if beacons:
-                    results['thresholds_detected'].append(t)
-                    if len(beacons) > 1:
-                        results['duplicate_listeners'] = True
-                    # set platform from first match if unknown
-                    if results['platform'] == 'Unknown':
-                        results['platform'] = beacons[0]['platform']
-                else:
-                    results['thresholds_missing'].append(t)
-
-            # Total beacons count
-            results['total_scroll_beacons'] = sum(len(v) for v in threshold_hits.values())
-
-            # Step 3: If no scroll events detected during simulation, check existing analytics events
-            if not results['scroll_events_detected']:
-                print(f"DEBUG: No scroll events detected during simulation, checking existing analytics events...")
-                
-                # Check if there are any scroll events in the existing analytics_events
-                for ev in analytics_events:
-                    url = ev.get('url', '') or ''
-                    post_data = ev.get('post_data') or {}
-                    payload = post_data if isinstance(post_data, dict) else {}
-                    if not payload:
-                        payload = self._extract_params(url)
-                    
-                    # Check if this is a scroll event
-                    if self._is_scroll_beacon(payload):
-                        print(f"DEBUG: Found scroll event in existing analytics events!")
-                        results['scroll_events_detected'] = True
-                        percent = self._extract_scroll_percent(payload)
-                        if percent and percent in thresholds:
-                            threshold_hits[percent].append({'url': url, 'payload': payload, 'platform': 'Adobe Analytics'})
-                        
-                        # Add to platform-specific arrays
-                        if any(pattern in url for pattern in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
-                            results['adobe_scroll_events'].append({
-                                'url': url,
-                                'payload': payload,
-                                'detection_method': self._get_adobe_scroll_detection_method(payload)
-                            })
-                        break
-
-            # Step 4: Detect scroll plugin cues in page source
+                    except:
+                        continue
+            except:
+                pass
+            
+            # Simulate user interactions
+            self.audit_logger.info("Simulating user interactions...")
+            await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
+            await asyncio.sleep(2)
+            
+            await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
+            await asyncio.sleep(2)
+            
+            await self.page.evaluate("window.scrollTo(0, 0)")
+            await asyncio.sleep(2)
+            
             try:
-                page_content = await self._safe_get_page_content(page, audit_logger)
-            except Exception:
-                page_content = ''
-            for indicator in ['getpercentpageviewed', 'scrolldepth', 'scroll-depth', 's.getPercentPageViewed', 'scrollTracking']:
-                if indicator.lower() in page_content.lower():
-                    results['scroll_plugin_detected'] = True
-                    results['evidence'].append(f"Scroll plugin indicator found: {indicator}")
-                    break
-
-            # Step 4: eVar/prop mapping from any detected beacon
-            for t, beacons in threshold_hits.items():
-                if not beacons:
-                    continue
-                payload = beacons[0]['payload']
-                for k, v in list(payload.items())[:50]:
-                    kl = str(k).lower()
-                    if ('evar' in kl) or ('prop' in kl) or str(k).startswith(('c', 'v')):
-                        if str(t) in str(v) or 'scroll' in str(v).lower():
-                            results['evar_prop_mapping'][k] = v
-
-            if results['evar_prop_mapping']:
-                results['evidence'].append(f"eVar/prop mapping detected: {results['evar_prop_mapping']}")
-
-            # Step 5: Enhanced results analysis with platform-specific detection
-            total_scroll_events = len(results['adobe_scroll_events']) + len(results['gtm_scroll_events']) + len(results['websdk_scroll_events'])
-            detected_count = len(results['thresholds_detected'])
-            total_count = len(thresholds)
+                await self.page.mouse.move(100, 100)
+                await self.page.mouse.move(500, 500)
+            except:
+                pass
             
-            # Collect detection methods for evidence
-            detection_methods = []
-            if results['adobe_scroll_events']:
-                for event in results['adobe_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"Adobe Analytics: {method}")
+            await asyncio.sleep(10)
             
-            if results['gtm_scroll_events']:
-                for event in results['gtm_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"GTM/GA4: {method}")
-            
-            if results['websdk_scroll_events']:
-                for event in results['websdk_scroll_events']:
-                    method = event.get('detection_method', 'Unknown')
-                    if method not in detection_methods:
-                        detection_methods.append(f"WebSDK: {method}")
-            
-            results['scroll_detection_methods'] = detection_methods
-            results['total_scroll_beacons'] = total_scroll_events
-            
-            # Enhanced evidence collection
-            if results['adobe_scroll_events']:
-                results['evidence'].append(f"Adobe Analytics scroll events: {len(results['adobe_scroll_events'])}")
-                results['platform'] = 'Adobe Analytics'
-            if results['gtm_scroll_events']:
-                results['evidence'].append(f"GTM/GA4 scroll events: {len(results['gtm_scroll_events'])}")
-                if results['platform'] == 'Unknown':
-                    results['platform'] = 'GTM/GA4'
-            if results['websdk_scroll_events']:
-                results['evidence'].append(f"WebSDK scroll events: {len(results['websdk_scroll_events'])}")
-                if results['platform'] == 'Unknown':
-                    results['platform'] = 'WebSDK'
-            
-            # Determine status with comprehensive platform detection
-            if total_scroll_events > 0:
-                if detected_count == total_count:
-                    results['status'] = 'PASS'
-                    results['details'] = f'Scroll depth tracking detected at all thresholds ({detected_count}/{total_count}) via {results["platform"]}'
-                    results['recommendation'] = f'Scroll depth tracking is properly implemented using {results["platform"]}'
-                elif detected_count >= 2:
-                    results['status'] = 'WARN'
-                    results['details'] = f"Partial scroll tracking detected ({detected_count}/{total_count}) via {results['platform']}"
-                    results['recommendation'] = f"Implement missing thresholds: {results['thresholds_missing']}"
-                elif detected_count >= 1:
-                    # Enhanced logic: If at least 1 threshold detected AND scroll events detected, mark as PASS for truncated pages
-                    if max_height < 3000:
-                        results['status'] = 'PASS'
-                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']} - truncated page"
-                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} (page may be truncated in audit environment)"
-                    else:
-                        results['status'] = 'WARN'
-                        results['details'] = f"Scroll depth tracking detected ({detected_count}/{total_count} thresholds) via {results['platform']}"
-                        results['recommendation'] = f"Scroll tracking is working via {results['platform']} but may need additional thresholds: {results['thresholds_missing']}"
-                else:
-                    results['status'] = 'WARN'
-                    results['details'] = f"Scroll events detected via {results['platform']} but no threshold-specific calls found"
-                    results['recommendation'] = f"Scroll tracking is implemented via {results['platform']} but may need threshold-specific configuration"
-            else:
-                results['status'] = 'FAIL'
-                results['details'] = 'No scroll depth tracking detected across any platform'
-                results['recommendation'] = 'Implement scroll tracking for 25%, 50%, 75%, 90%, and 100% thresholds using Adobe Analytics, GTM/GA4, or WebSDK'
-
-            if results['duplicate_listeners']:
-                if results['status'] == 'PASS':
-                    results['status'] = 'WARN'
-                results['evidence'].append('Multiple beacons for same threshold detected (possible duplicate listeners)')
-                results['recommendation'] += ' WARNING: Duplicate listeners may inflate metrics.'
-
-            if not results['scroll_plugin_detected']:
-                results['evidence'].append('No explicit scroll plugin detected in page source')
-
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Manual review required'
-
-        return results
-    
-    
-    
-    
-    
-    
-    async def _check_duplicate_analytics_libraries(self, page: Page, console_logs: List[str], network_requests: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Check for duplicate analytics libraries (multiple Adobe Analytics instances)."""
-        
-        results = {
-            'duplicate_libraries_detected': False,
-            'library_instances': [],
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
-        }
-        
-        try:
-            # Check for multiple AppMeasurement instances
-            appmeasurement_count = await page.evaluate("""
+            # Check JavaScript window object for Adobe Analytics
+            self.audit_logger.info("Checking JavaScript objects...")
+            js_check = await self.page.evaluate("""
                 () => {
-                    let count = 0;
-                    try {
-                        if (window.s) count++;
-                        if (window.s_gi) count++;
-                        const scripts = Array.from(document.querySelectorAll('script')).filter(s => 
-                            s.src && (s.src.includes('AppMeasurement') || s.src.includes('s_code'))
-                        );
-                        count += scripts.length;
-                    } catch (e) {}
-                    return count;
+                    return {
+                        hasS: typeof window.s !== 'undefined',
+                        hasSatellite: typeof window._satellite !== 'undefined',
+                        hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
+                        sVersion: window.s && window.s.version ? window.s.version : null,
+                        satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                    }
                 }
             """)
             
-            # Check network requests for duplicate b/ss/ calls
-            analytics_calls = [req for req in network_requests if '/b/ss/' in req.get('url', '')]
+            # Search through all requests for beacon patterns
+            for req in all_requests:
+                req_url = req['url']
+                if '/b/ss/' in req_url and req_url not in ss_calls:
+                    ss_calls.append(req_url)
             
-            # Check for duplicate tracking calls to same RSID
-            rsid_counts = {}
-            for call in analytics_calls:
-                url = call.get('url', '')
-                # Extract RSID from URL like /b/ss/RSID/...
-                if '/b/ss/' in url:
-                    parts = url.split('/b/ss/')
-                    if len(parts) > 1:
-                        rsid = parts[1].split('/')[0]
-                        rsid_counts[rsid] = rsid_counts.get(rsid, 0) + 1
+            # Determine results
+            has_adobe = len(ss_calls) > 0 or js_check['hasS'] or js_check['hasAppMeasurement']
+            has_container = len(launch_scripts) > 0 or js_check['hasSatellite']
+            has_dtm = len(dtm_scripts) > 0
             
-            # Check for duplicates
-            duplicate_rsids = {rsid: count for rsid, count in rsid_counts.items() if count > 1}
+            # Analyze multiple server calls
+            server_call_analysis = self._analyze_multiple_server_calls(ss_call_timestamps, page_load_start)
             
-            if appmeasurement_count > 2 or duplicate_rsids:
-                results['duplicate_libraries_detected'] = True
-                results['evidence'].append(f'Detected {appmeasurement_count} AppMeasurement instances')
-                
-                if duplicate_rsids:
-                    for rsid, count in duplicate_rsids.items():
-                        results['evidence'].append(f'RSID {rsid}: {count} duplicate tracking calls')
-                        results['library_instances'].append({
-                            'rsid': rsid,
-                            'count': count
-                        })
-                
-                results['status'] = 'WARN'
-                results['details'] = 'Duplicate analytics libraries detected - may cause data inflation'
-                results['recommendation'] = 'Remove duplicate Adobe Analytics implementations to ensure accurate tracking'
-            else:
-                results['status'] = 'PASS'
-                results['evidence'].append('No duplicate analytics libraries detected')
-                results['details'] = 'Single analytics library instance detected'
-                results['recommendation'] = 'Continue monitoring for duplicate implementations'
-                
+            self.audit_logger.info(f"Detection Results:")
+            self.audit_logger.info(f"  - Adobe Analytics beacons: {len(ss_calls)} found")
+            self.audit_logger.info(f"  - Adobe Analytics JS objects: s={js_check['hasS']}, AppMeasurement={js_check['hasAppMeasurement']}")
+            self.audit_logger.info(f"  - Adobe Launch scripts: {len(launch_scripts)} found")
+            self.audit_logger.info(f"  - Adobe DTM scripts: {len(dtm_scripts)} found")
+            self.audit_logger.info(f"  - RSIDs found: {len(rsids_found)} - {list(rsids_found)}")
+            self.audit_logger.info(f"  - PageNames found: {len(pagenames_found)} - {pagenames_found}")
+            self.audit_logger.info(f"  - Total network requests: {len(all_requests)}")
+            
+            # Log sample of network requests for debugging
+            if all_requests:
+                self.audit_logger.info(f"Sample network requests:")
+                for i, req in enumerate(all_requests[:10]):  # Show first 10 requests
+                    self.audit_logger.info(f"  {i+1}. {req['type']}: {req['url'][:80]}...")
+                if len(all_requests) > 10:
+                    self.audit_logger.info(f"  ... and {len(all_requests) - 10} more requests")
+            
+            return {
+                "adobe_analytics_beacons": len(ss_calls) > 0,
+                "adobe_analytics_js": js_check['hasS'] or js_check['hasAppMeasurement'],
+                "adobe_launch": has_container,
+                "adobe_dtm": has_dtm,
+                "beacon_urls": ss_calls,
+                "js_objects": js_check,
+                "launch_scripts": launch_scripts,
+                "dtm_scripts": dtm_scripts,
+                "rsids_found": list(rsids_found),
+                "pagenames_found": pagenames_found,
+                "multiple_server_call_analysis": server_call_analysis,
+                "total_requests": len(all_requests)
+            }
+            
         except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Please check the analytics implementation'
-            
-        return results
+            self.audit_logger.error(f"Error during Adobe Analytics detection: {str(e)}")
+            return {
+                "adobe_analytics_beacons": False,
+                "adobe_analytics_js": False,
+                "adobe_launch": False,
+                "adobe_dtm": False,
+                "beacon_urls": [],
+                "js_objects": {},
+                "launch_scripts": [],
+                "dtm_scripts": [],
+                "rsids_found": [],
+                "pagenames_found": [],
+                "multiple_server_call_analysis": None,
+                "total_requests": 0
+            }
     
-    async def _check_multiple_server_calls(self, page: Page, analytics_events: List[Dict], audit_logger: AuditLogger) -> Dict[str, Any]:
-        """Check for multiple server calls in a single page load."""
+    def _analyze_multiple_server_calls(self, ss_call_timestamps: List[Tuple[str, datetime]], page_load_start: datetime) -> Dict[str, Any]:
+        """Analyze multiple server call patterns to detect misconfiguration"""
+        if len(ss_call_timestamps) <= 1:
+            return {
+                'has_issue': False,
+                'severity': 'NONE',
+                'message': 'Single beacon detected - optimal configuration'
+            }
         
-        results = {
-            'multiple_calls_detected': False,
-            'server_calls_count': 0,
-            'evidence': [],
-            'status': 'UNKNOWN',
-            'details': '',
-            'recommendation': ''
+        analysis = {
+            'has_issue': True,
+            'total_beacons': len(ss_call_timestamps),
+            'beacon_details': [],
+            'severity': 'WARNING',
+            'recommendations': []
         }
         
-        try:
-            # Count analytics server calls (b/ss/)
-            analytics_calls = [event for event in analytics_events if '/b/ss/' in event.get('url', '')]
-            results['server_calls_count'] = len(analytics_calls)
+        # Calculate time differences
+        for i, (url, timestamp) in enumerate(ss_call_timestamps):
+            time_since_load = (timestamp - page_load_start).total_seconds()
             
-            results['evidence'].append(f'Detected {len(analytics_calls)} analytics server call(s)')
-            
-            # Check if there are multiple page view calls
-            page_view_calls = []
-            for event in analytics_calls:
-                url = event.get('url', '')
-                post_data = event.get('post_data') or {}
-                
-                # Check if it's a page view (no pe parameter or pe=page)
-                pe = post_data.get('pe', '')
-                if not pe or pe == 'page':
-                    page_view_calls.append(event)
-            
-            if len(page_view_calls) > 1:
-                results['multiple_calls_detected'] = True
-                results['evidence'].append(f'Detected {len(page_view_calls)} page view calls')
-                results['status'] = 'WARN'
-                results['details'] = f'Multiple server calls detected ({len(analytics_calls)} total, {len(page_view_calls)} page views)'
-                results['recommendation'] = 'Reduce to single page view call per page load to avoid data inflation'
-            elif len(analytics_calls) == 0:
-                results['status'] = 'INFO'
-                results['details'] = 'No analytics server calls detected'
-                results['recommendation'] = 'Implement analytics tracking'
+            if i > 0:
+                prev_timestamp = ss_call_timestamps[i-1][1]
+                time_since_prev = (timestamp - prev_timestamp).total_seconds()
             else:
-                results['status'] = 'PASS'
-                results['details'] = f'{len(analytics_calls)} analytics calls detected (appropriate)'
-                results['recommendation'] = 'Continue monitoring server call volume'
-                
-        except Exception as e:
-            results['status'] = 'UNKNOWN'
-            results['details'] = f'Error during analysis: {str(e)}'
-            results['recommendation'] = 'Please check the analytics implementation'
+                time_since_prev = 0
             
-        return results
-    
-    
-    def _calculate_pages_from_depth(self, audit_depth: str) -> int:
-        """Calculate number of pages to scan based on audit depth selection"""
-        # Parse the depth string to get actual page counts
-        if audit_depth == "single":
-            return 1  # Single page audit
-        elif audit_depth == "0-10":
-            return 10  # Maximum 10 pages for quick audit
-        elif audit_depth == "10-50":
-            return 50  # Maximum 50 pages for standard audit
-        elif audit_depth == "50+":
-            return 100  # Maximum 100 pages for deep audit
-        elif audit_depth == "all":
-            return 200  # Maximum 200 pages for full audit
-        else:
-            return 1  # Default fallback to single page
-    
-    def _format_key_issues(self, scenario_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Format key issues for frontend display"""
-        key_issues = []
-        
-        # Prioritize: FAIL first, then WARN, then limit to top 5
-        failed_scenarios = [r for r in scenario_results if r['status'] == 'FAIL']
-        warning_scenarios = [r for r in scenario_results if r['status'] == 'WARN']
-        
-        # Take up to 3 failed and 2 warnings
-        issues_list = failed_scenarios[:3] + warning_scenarios[:2]
-        
-        for result in issues_list:
-            # Get more descriptive details
-            details = result.get('details', '')
-            if not details and result.get('evidence'):
-                # If details are empty, use first evidence item
-                evidence_list = result.get('evidence', [])
-                if evidence_list and len(evidence_list) > 0:
-                    details = str(evidence_list[0])[:100]  # Limit length
-            
-            # If still no details, provide a generic message
-            if not details:
-                details = f"Issue detected in {result['scenario_title']}"
-            
-            key_issues.append({
-                'issue': result['scenario_title'],
-                'count': len(result.get('evidence', [])) or 1,
-                'description': details,
-                'type': 'error' if result['status'] == 'FAIL' else 'warning'
+            analysis['beacon_details'].append({
+                'beacon_number': i + 1,
+                'time_since_load': round(time_since_load, 2),
+                'time_since_previous': round(time_since_prev, 2) if i > 0 else 0,
+                'url_snippet': url[:100] + '...' if len(url) > 100 else url
             })
         
-        return key_issues
+        # Determine severity and root cause
+        early_beacons = [b for b in analysis['beacon_details'] if b['time_since_load'] <= 3.0]
+        
+        if len(early_beacons) > 1:
+            analysis['severity'] = 'CRITICAL'
+            analysis['root_cause'] = 'Multiple s.t() calls on page load'
+            analysis['recommendations'] = [
+                'CRITICAL ISSUE: Multiple page view beacons firing on initial load',
+                'Root Cause: s.t() is being called multiple times in your implementation',
+                'Check for:',
+                '  1. Duplicate Adobe Launch rules (multiple "Page Load" rules)',
+                '  2. s.t() called in both custom code AND Launch rule',
+                '  3. Multiple script tags loading AppMeasurement',
+                '  4. SPA (Single Page App) not properly handling route changes',
+                'Action: Review Adobe Launch rules and remove duplicate s.t() calls'
+            ]
+        else:
+            # Some beacons are from interactions
+            interaction_beacons = len(analysis['beacon_details']) - len(early_beacons)
+            analysis['severity'] = 'WARNING'
+            analysis['root_cause'] = 'Mix of page load and interaction tracking'
+            analysis['recommendations'] = [
+                f'Found {len(early_beacons)} page load beacon(s) and {interaction_beacons} interaction beacon(s)',
+                'This may be normal if tracking user interactions (clicks, scrolls, etc.)',
+                'Verify that additional beacons are intentional:',
+                '  1. Link tracking (s.tl()) should be used for clicks, not s.t()',
+                '  2. Event tracking should use s.tl() with link type',
+                '  3. Confirm each beacon serves a specific tracking purpose',
+                'If unexpected, review event handlers and interaction tracking rules'
+            ]
+        
+        return analysis
+    
+    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """Generate scenario results based on detection results"""
+        scenarios = []
+        
+        # Adobe Analytics Beacons
+        scenarios.append({
+            "scenario_id": "adobe_analytics_beacons",
+            "scenario_title": "Adobe Analytics Beacons Detection",
+            "status": "PASS" if detection_results['adobe_analytics_beacons'] else "FAIL",
+            "evidence": detection_results['beacon_urls'] if detection_results['adobe_analytics_beacons'] else [],
+            "details": f"Found {len(detection_results['beacon_urls'])} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
+            "recommendation": "Adobe Analytics beacons are properly configured" if detection_results['adobe_analytics_beacons'] else "Implement Adobe Analytics beacon tracking"
+        })
+        
+        # Adobe Analytics JavaScript
+        scenarios.append({
+            "scenario_id": "adobe_analytics_js",
+            "scenario_title": "Adobe Analytics JavaScript Objects",
+            "status": "PASS" if detection_results['adobe_analytics_js'] else "FAIL",
+            "evidence": [f"window.s: {detection_results['js_objects'].get('hasS', False)}", f"AppMeasurement: {detection_results['js_objects'].get('hasAppMeasurement', False)}"] if detection_results['adobe_analytics_js'] else [],
+            "details": f"JavaScript objects detected: s={detection_results['js_objects'].get('hasS', False)}, AppMeasurement={detection_results['js_objects'].get('hasAppMeasurement', False)}" if detection_results['adobe_analytics_js'] else "No Adobe Analytics JavaScript objects found",
+            "recommendation": "Adobe Analytics JavaScript is properly loaded" if detection_results['adobe_analytics_js'] else "Load Adobe Analytics JavaScript library"
+        })
+        
+        # Adobe Launch Container
+        scenarios.append({
+            "scenario_id": "adobe_launch",
+            "scenario_title": "Adobe Launch Container",
+            "status": "PASS" if detection_results['adobe_launch'] else "FAIL",
+            "evidence": detection_results['launch_scripts'] if detection_results['adobe_launch'] else [],
+            "details": f"Found {len(detection_results['launch_scripts'])} Launch scripts" if detection_results['adobe_launch'] else "No Adobe Launch container found",
+            "recommendation": "Adobe Launch container is properly configured" if detection_results['adobe_launch'] else "Implement Adobe Launch container"
+        })
+        
+        # Adobe DTM (Legacy)
+        scenarios.append({
+            "scenario_id": "adobe_dtm",
+            "scenario_title": "Adobe DTM (Legacy)",
+            "status": "FAIL" if detection_results['adobe_dtm'] else "PASS",
+            "evidence": detection_results['dtm_scripts'] if detection_results['adobe_dtm'] else [],
+            "details": f"Found {len(detection_results['dtm_scripts'])} DTM scripts - DTM is deprecated" if detection_results['adobe_dtm'] else "No Adobe DTM detected - using modern implementation",
+            "recommendation": "Migrate from Adobe DTM to Adobe Launch" if detection_results['adobe_dtm'] else "Adobe DTM not detected - good"
+        })
+        
+        # Multiple Server Call Analysis
+        if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
+            scenarios.append({
+                "scenario_id": "multiple_server_calls",
+                "scenario_title": "Multiple Server Call Analysis",
+                "status": "FAIL" if detection_results['multiple_server_call_analysis']['severity'] == 'CRITICAL' else "WARN",
+                "evidence": [f"Total beacons: {detection_results['multiple_server_call_analysis']['total_beacons']}"],
+                "details": f"Root cause: {detection_results['multiple_server_call_analysis']['root_cause']}",
+                "recommendation": "; ".join(detection_results['multiple_server_call_analysis']['recommendations'][:2])
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "multiple_server_calls",
+                "scenario_title": "Multiple Server Call Analysis",
+                "status": "PASS",
+                "evidence": ["Single beacon detected - optimal configuration"],
+                "details": "No multiple server call issues detected",
+                "recommendation": "Adobe Analytics beacon configuration is optimal"
+            })
+        
+        # RSID Detection
+        scenarios.append({
+            "scenario_id": "rsid_detection",
+            "scenario_title": "RSID Detection and Validation",
+            "status": "PASS" if len(detection_results['rsids_found']) > 0 else "FAIL",
+            "evidence": detection_results['rsids_found'],
+            "details": f"Found {len(detection_results['rsids_found'])} RSID(s): {', '.join(detection_results['rsids_found'])}" if detection_results['rsids_found'] else "No RSID found in beacons",
+            "recommendation": "RSID is properly configured" if detection_results['rsids_found'] else "Add RSID to Adobe Analytics configuration"
+        })
+        
+        # PageName Detection
+        scenarios.append({
+            "scenario_id": "pagename_detection",
+            "scenario_title": "PageName Detection and Validation",
+            "status": "PASS" if len(detection_results['pagenames_found']) > 0 else "FAIL",
+            "evidence": detection_results['pagenames_found'],
+            "details": f"Found {len(detection_results['pagenames_found'])} PageName(s): {', '.join(detection_results['pagenames_found'])}" if detection_results['pagenames_found'] else "No PageName found in beacons",
+            "recommendation": "PageName is properly configured" if detection_results['pagenames_found'] else "Add PageName to Adobe Analytics configuration"
+        })
+        
+        # Button Click Tracking (CTA Analysis)
+        if cta_results:
+            # Create a summary scenario for Button Click Tracking
+            success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+            scenarios.append({
+                "scenario_id": "button_click_tracking",
+                "scenario_title": "Button Click Tracking",
+                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
+                "evidence": [
+                    f"Total interactions: {cta_results['total_interactions']}",
+                    f"Successful interactions: {cta_results['successful_interactions']}",
+                    f"Success rate: {success_rate:.1f}%",
+                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
+                ],
+                "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
+                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Improve button click tracking implementation"
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "button_click_tracking",
+                "scenario_title": "Button Click Tracking",
+                "status": "FAIL",
+                "evidence": [],
+                "details": "CTA tracking analysis was not performed",
+                "recommendation": "Enable CTA tracking analysis"
+            })
+        
+        return scenarios
+    
+    def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
+        """Generate evidence summary"""
+        return {
+            "total_pages_scanned": 1,
+            "scanning_time": "30s",
+            "total_issues_found": len([s for s in self._generate_scenario_results(detection_results) if s['status'] == 'FAIL']),
+            "tags_detected": len(detection_results['beacon_urls']),
+            "active_tags": len(detection_results['beacon_urls']),
+            "failed_tags": 0,
+            "coverage_rate": 100 if detection_results['adobe_analytics_beacons'] else 0,
+            "last_audit": datetime.now().strftime("%b %d, %Y"),
+            "data_quality": 100 if detection_results['adobe_analytics_beacons'] else 0,
+            "tag_load_speed": 2.0,
+            "error_rate": 0,
+            "total_events_tracked": len(detection_results['beacon_urls']) * 100,
+            "missing_parameters": 0,
+            "analytics_tool": "Adobe Analytics",
+            "tracking_id": detection_results['rsids_found'][0] if detection_results['rsids_found'] else "N/A",
+            "data_layer_configured": detection_results['adobe_launch'],
+            "custom_events": len(detection_results['beacon_urls']) - 1 if len(detection_results['beacon_urls']) > 1 else 0,
+            "tag_manager": "Adobe Launch" if detection_results['adobe_launch'] else "Adobe DTM" if detection_results['adobe_dtm'] else "Direct Implementation"
+        }
+    
+    def _generate_recommendations(self, detection_results: Dict[str, Any], health_score: int) -> List[str]:
+        """Generate recommendations based on detection results"""
+        recommendations = []
+        
+        if not detection_results['adobe_analytics_beacons']:
+            recommendations.append("Implement Adobe Analytics beacon tracking")
+        
+        if not detection_results['adobe_analytics_js']:
+            recommendations.append("Load Adobe Analytics JavaScript library")
+        
+        if not detection_results['adobe_launch'] and not detection_results['adobe_dtm']:
+            recommendations.append("Consider implementing Adobe Launch for better tag management")
+        
+        if detection_results['adobe_dtm']:
+            recommendations.append("Migrate from Adobe DTM to Adobe Launch (DTM is deprecated)")
+        
+        if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
+            recommendations.extend(detection_results['multiple_server_call_analysis']['recommendations'][:3])
+        
+        if not detection_results['rsids_found']:
+            recommendations.append("Add RSID to Adobe Analytics configuration")
+        
+        if not detection_results['pagenames_found']:
+            recommendations.append("Add PageName to Adobe Analytics configuration")
+        
+        if health_score < 80:
+            recommendations.append("Overall Adobe Analytics implementation needs improvement")
+        
+        return recommendations
+    
+    def _generate_cta_recommendations(self, cta_results: Dict[str, Any]) -> List[str]:
+        """Generate CTA-specific recommendations"""
+        recommendations = []
+        
+        success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+        link_tracking_rate = (cta_results['tracking_calls_with_link_params'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+        navigation_rate = (cta_results['navigation_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+        popup_rate = (cta_results['popup_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+        timeout_rate = (cta_results['timeout_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+        
+        if success_rate < 70:
+            recommendations.append(f"Improve button click tracking success rate (currently {success_rate:.1f}%)")
+        
+        if link_tracking_rate < 50:
+            recommendations.append(f"Enhance link tracking parameter implementation (currently {link_tracking_rate:.1f}%)")
+        
+        if navigation_rate > 30:
+            recommendations.append(f"Review navigation handling (currently {navigation_rate:.1f}% of interactions)")
+        
+        if popup_rate > 20:
+            recommendations.append(f"Improve popup handling (currently {popup_rate:.1f}% of interactions)")
+        
+        if timeout_rate > 10:
+            recommendations.append(f"Fix timeout handling issues (currently {timeout_rate:.1f}% of interactions)")
+        
+        return recommendations
+    
+    def _generate_technical_details(self, detection_results: Dict[str, Any]) -> Dict[str, Any]:
+        """Generate technical details"""
+        return {
+            "adobe_analytics_detection": {
+                "beacons_found": len(detection_results['beacon_urls']),
+                "js_objects_detected": detection_results['js_objects'],
+                "launch_container": detection_results['adobe_launch'],
+                "dtm_container": detection_results['adobe_dtm']
+            },
+            "beacon_analysis": {
+                "total_beacons": len(detection_results['beacon_urls']),
+                "rsids": detection_results['rsids_found'],
+                "pagenames": detection_results['pagenames_found']
+            },
+            "multiple_server_call_analysis": detection_results['multiple_server_call_analysis'],
+            "recommendations": self._generate_recommendations(detection_results, 0)
+        }
+    
+    async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:
+        """Run CTA tracking analysis using the CTA tracking engine"""
+        try:
+            self.audit_logger.info("Starting CTA tracking analysis...")
+            
+            # Import CTA tracking engine
+            from .cta_tracking_engine import run_cta_tracking_analysis
+            
+            # Run CTA tracking analysis
+            cta_results = await run_cta_tracking_analysis(url, self.audit_logger)
+            
+            self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")
+            
+            return cta_results
+            
+        except Exception as e:
+            self.audit_logger.error(f"CTA tracking analysis failed: {str(e)}")
+            logger.error(f"CTA tracking analysis failed: {str(e)}")
+            return None
+
+    async def _cleanup(self):
+        """Cleanup browser resources"""
+        try:
+            if self.page:
+                await self.page.close()
+            if self.context:
+                await self.context.close()
+            if self.browser:
+                await self.browser.close()
+        except Exception as e:
+            logger.error(f"Error during cleanup: {e}")

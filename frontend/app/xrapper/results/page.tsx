@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ValidationApi } from "@/lib/api/validation-api"
-import { CheckCircle, RotateCcw, Play } from "lucide-react"
+import { CheckCircle, RotateCcw, Play, ExternalLink } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 // import { EnvironmentDebug } from "@/components/environment-debug"
 
@@ -415,7 +415,18 @@ export default function XrapperResultsPage() {
                           console.log(url, issues);
                           return (
                             <AccordionItem value={url} key={url}>
-                              <AccordionTrigger>{url}</AccordionTrigger>
+                              <AccordionTrigger className="flex items-center justify-between">
+                                <span className="text-left">{url}</span>
+                                <a 
+                                  href={url} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer ml-2"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                </a>
+                              </AccordionTrigger>
                               <AccordionContent>
                                 <ul className="list-disc list-inside text-sm text-red-600 ml-2">
                                   {(issues as any[]).map((issue, i) => (

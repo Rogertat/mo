@@ -49,6 +49,7 @@ export interface Issue {
   details?: string;
   recommendation?: string;
   scenario_id?: string;
+  category?: string;
 }
 
 export interface PageDetailsContent {
@@ -226,6 +227,13 @@ const transformAuditData = (
     missingParameters: number;
     analyticsTool: string;
     tagManager: string;
+    ctaTotalInteractions: number;
+    ctaSuccessfulInteractions: number;
+    ctaFailedInteractions: number;
+    ctaTrackingCallsWithLinkParams: number;
+    ctaNavigationEvents: number;
+    ctaPopupEvents: number;
+    ctaTimeoutEvents: number;
   };
 } => {
   // Default empty/zero state
@@ -250,7 +258,15 @@ const transformAuditData = (
         totalEventsTracked: 0,
         missingParameters: 0,
         analyticsTool: "Not Detected",
-        tagManager: "Not Configured"
+        tagManager: "Not Configured",
+        // CTA Tracking metrics
+        ctaTotalInteractions: 0,
+        ctaSuccessfulInteractions: 0,
+        ctaFailedInteractions: 0,
+        ctaTrackingCallsWithLinkParams: 0,
+        ctaNavigationEvents: 0,
+        ctaPopupEvents: 0,
+        ctaTimeoutEvents: 0
       }
     };
   }
@@ -269,58 +285,48 @@ const transformAuditData = (
     evidence: scenario.evidence || [],
     details: scenario.details || '',
     recommendation: scenario.recommendation || '',
-    scenario_id: scenario.scenario_id
+    scenario_id: scenario.scenario_id,
+    category: scenario.category
   }));
 
-  // Group issues by category
+  // Group issues by Adobe Analytics categories
   const requestedCategories = [
-    "Default analytics code presence in all pages",
-    "404 Error Page Tagging",
-    "Multiple Report Suites Check",
-    "Multiple Report Suites",
-    "Multiple Server Call Check",
-    "Button Click Tracking",
-    "Scroll Depth",
-    "Video Play",
-    "Form Load",
-    "FormInteractions",
-    "Form Error",
-    "Form Drop / Abandonment Tracking",
-    "Form Complete",
-    "Keyword with results captured",
-    "Keyword without results captured",
-    "File Downloads",
-    "Exit Link navigation",
-    "Link Clicks",
-    "Custom Link Click Event Fires",
-    "File Download Event Fires",
+    "Adobe Analytics Beacons Detection",
+    "Adobe Analytics JavaScript Objects", 
+    "Adobe Launch Container",
+    "Adobe DTM (Legacy)",
+    "Multiple Server Call Analysis",
+    "RSID Detection and Validation",
+    "PageName Detection and Validation",
+    "Button Click Tracking"
   ] as const
 
-  // Simple mapper from issue type/message to these categories (heuristic)
-  const categorize = (issue: Issue): string => {
-    const t = (issue.message || '').toLowerCase()
-    if (t.includes('appmeasurement') || t.includes('launch') || t.includes('analytics')) return requestedCategories[0]
-    if (t.includes('404')) return requestedCategories[1]
-    if (t.includes('rsid') && t.includes('check')) return requestedCategories[2]
-    if (t.includes('rsid') || t.includes('report suite')) return requestedCategories[3]
-    if (t.includes('duplicate') || t.includes('multiple') || t.includes('server call')) return requestedCategories[4]
-    if (t.includes('click') || t.includes('button')) return requestedCategories[5]
-    if (t.includes('scroll')) return requestedCategories[6]
-    if (t.includes('video')) return requestedCategories[7]
-    if (t.includes('form load')) return requestedCategories[8]
-    if (t.includes('form error')) return requestedCategories[10]
-    if (t.includes('form drop') || t.includes('abandon')) return requestedCategories[11]
-    if (t.includes('form complete')) return requestedCategories[12]
-    if (t.includes('form')) return requestedCategories[9]
-    if (t.includes('keyword') && t.includes('with results')) return requestedCategories[13]
-    if (t.includes('keyword') && (t.includes('without results') || t.includes('no result'))) return requestedCategories[14]
-    if (t.includes('file download') && t.includes('event')) return requestedCategories[18]
-    if (t.includes('file download')) return requestedCategories[15]
-    if (t.includes('exit link') || t.includes('external link')) return requestedCategories[16]
-    if (t.includes('link click')) return requestedCategories[17]
-    if (t.includes('custom link') && (t.includes('event') || t.includes('click'))) return requestedCategories[17]
-    return requestedCategories[0]
-  }
+  // Simple mapper from issue type/message to Adobe Analytics categories
+        const categorize = (issue: Issue): string => {
+            // First check if the issue has an explicit category field
+            if (issue.category) {
+                return issue.category
+            }
+            
+            // Fallback to keyword detection for legacy issues
+            const t = (issue.message || '').toLowerCase()
+            if (t.includes('beacons') || t.includes('/b/ss/')) return requestedCategories[0]
+            if (t.includes('javascript') || t.includes('window.s') || t.includes('appmeasurement')) return requestedCategories[1]
+            if (t.includes('launch') && !t.includes('dtm')) return requestedCategories[2]
+            if (t.includes('dtm') || t.includes('satellite')) return requestedCategories[3]
+            if (t.includes('multiple server') || t.includes('duplicate')) return requestedCategories[4]
+            if (t.includes('rsid') || t.includes('report suite')) return requestedCategories[5]
+            if (t.includes('pagename') || t.includes('page name')) return requestedCategories[6]
+            
+            // All CTA-related scenarios fall under Button Click Tracking
+            if (t.includes('button') || t.includes('click') || t.includes('cta') || 
+                t.includes('interaction') || t.includes('tracking') || t.includes('link') ||
+                t.includes('navigation') || t.includes('popup') || t.includes('timeout')) {
+                return requestedCategories[7] // Button Click Tracking
+            }
+            
+            return requestedCategories[0] // Default to beacons detection
+        }
 
   const issuesByCategory = new Map<string, Issue[]>()
   requestedCategories.forEach(c => issuesByCategory.set(c, []))
@@ -373,7 +379,15 @@ const transformAuditData = (
     totalEventsTracked: (evidence as any).total_events_tracked || 0,
     missingParameters: (evidence as any).missing_parameters || 0,
     analyticsTool: (evidence as any).analytics_tool || "Unknown",
-    tagManager: (evidence as any).tag_manager || "Unknown"
+    tagManager: (evidence as any).tag_manager || "Unknown",
+    // CTA Tracking metrics
+    ctaTotalInteractions: (evidence as any).cta_total_interactions || 0,
+    ctaSuccessfulInteractions: (evidence as any).cta_successful_interactions || 0,
+    ctaFailedInteractions: (evidence as any).cta_failed_interactions || 0,
+    ctaTrackingCallsWithLinkParams: (evidence as any).cta_tracking_calls_with_link_params || 0,
+    ctaNavigationEvents: (evidence as any).cta_navigation_events || 0,
+    ctaPopupEvents: (evidence as any).cta_popup_events || 0,
+    ctaTimeoutEvents: (evidence as any).cta_timeout_events || 0
   };
 
   return { 
@@ -425,7 +439,15 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     totalEventsTracked: 0,
     missingParameters: 0,
     analyticsTool: "Not Detected",
-    tagManager: "Not Configured"
+    tagManager: "Not Configured",
+    // CTA Tracking metrics
+    ctaTotalInteractions: 0,
+    ctaSuccessfulInteractions: 0,
+    ctaFailedInteractions: 0,
+    ctaTrackingCallsWithLinkParams: 0,
+    ctaNavigationEvents: 0,
+    ctaPopupEvents: 0,
+    ctaTimeoutEvents: 0
   })
 
   // Load audit data when component mounts
@@ -965,6 +987,45 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
             </CardContent>
           </Card>
+
+          {/* CTA Tracking Metrics */}
+          {summaryMetrics.ctaTotalInteractions > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">CTA Tracking Metrics</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Total Interactions</span>
+                  <span className="text-lg font-bold text-gray-900">{summaryMetrics.ctaTotalInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Successful Interactions</span>
+                  <span className="text-lg font-bold text-green-600">{summaryMetrics.ctaSuccessfulInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Failed Interactions</span>
+                  <span className="text-lg font-bold text-red-600">{summaryMetrics.ctaFailedInteractions}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Link Tracking Calls</span>
+                  <span className="text-lg font-bold text-blue-600">{summaryMetrics.ctaTrackingCallsWithLinkParams}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Navigation Events</span>
+                  <span className="text-lg font-bold text-orange-600">{summaryMetrics.ctaNavigationEvents}</span>
+                </div>
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <span className="text-sm text-gray-600">Popup Events</span>
+                  <span className="text-lg font-bold text-purple-600">{summaryMetrics.ctaPopupEvents}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-600">Timeout Events</span>
+                  <span className="text-lg font-bold text-red-600">{summaryMetrics.ctaTimeoutEvents}</span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Right Column - Main Content */}
@@ -1086,7 +1147,19 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                         </td>
                         <td className="py-3 font-mono text-sm text-gray-600">
                           <div className="max-w-xs truncate" title={issue.page}>
-                            {issue.page}
+                            {issue.page ? (
+                              <a 
+                                href={issue.page} 
+                                target="_blank" 
+                                rel="noopener noreferrer"
+                                className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {issue.page}
+                              </a>
+                            ) : (
+                              <span className="text-gray-400">N/A</span>
+                            )}
                           </div>
                         </td>
                         <td className="py-3">
@@ -1480,6 +1553,31 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </h4>
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                       <p className="text-sm text-blue-800 leading-relaxed">{selectedIssue.recommendation}</p>
+                    </div>
+                  </div>
+                )}
+
+                {selectedIssue?.page && (
+                  <div>
+                    <h4 className="font-semibold text-gray-900 mb-3 flex items-center gap-2">
+                      <ExternalLink className="h-4 w-4" />
+                      Affected Page
+                    </h4>
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm text-gray-600 font-mono break-all">{selectedIssue.page}</p>
+                        </div>
+                        <Button 
+                          size="sm" 
+                          variant="outline" 
+                          onClick={() => window.open(selectedIssue.page, '_blank')}
+                          className="ml-3 flex-shrink-0"
+                        >
+                          <ExternalLink className="h-4 w-4 mr-1" />
+                          Open
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 )}

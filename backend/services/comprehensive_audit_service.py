@@ -11,7 +11,7 @@ from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, Projec
 import uuid
 from services.audit_logger import AuditLogger
 from websocket_manager import websocket_manager
-# RealAuditEngine imported locally to avoid circular imports
+# AdvancedAnalyticsAuditEngine is the only audit engine now
 
 logger = logging.getLogger(__name__)
 
@@ -78,33 +78,17 @@ class ComprehensiveAuditService:
             except Exception as e:
                 logger.error(f"Advanced analytics audit engine failed with error: {e}", exc_info=True)
                 audit_logger.error(f"Advanced analytics audit engine failed: {str(e)}")
-                audit_logger.info("Falling back to legacy real audit engine")
+                audit_logger.info("Falling back to mock Adobe Analytics data")
                 
                 # Send WebSocket error update
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "ERROR",
                     "progress_percentage": 0,
-                    "current_activity": f"Audit failed: {str(e)}"
+                    "current_activity": f"Adobe Analytics audit failed: {str(e)}"
                 })
                 
-                try:
-                    from .real_audit_engine import RealAuditEngine
-                    real_engine = RealAuditEngine(self.db)
-                    audit_data = await real_engine.run_comprehensive_audit(project_id, url, audit_logger)
-                    audit_logger.info("Legacy real audit engine completed successfully")
-                except Exception as e2:
-                    logger.error(f"Legacy real audit engine also failed: {e2}")
-                    audit_logger.error(f"Legacy real audit engine also failed: {str(e2)}")
-                    audit_logger.info("Falling back to enhanced mock data")
-                    
-                    # Send WebSocket error update
-                    await websocket_manager.send_audit_status_update(audit_session_id, {
-                        "status": "ERROR",
-                        "progress_percentage": 0,
-                        "current_activity": "All audit methods failed"
-                    })
-                    
-                    audit_data = self._get_comprehensive_audit_data(url, audit_logger)
+                # Use mock data for Adobe Analytics
+                audit_data = self._get_comprehensive_audit_data(url, audit_logger)
             
             # Extract all_issues and validation data from audit_data
             all_issues = audit_data.get("all_issues", [])
@@ -330,11 +314,11 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": random.choice(["Adobe Analytics", "Google Analytics", "Mixpanel", "Amplitude"]),
+            "analytics_tool": "Adobe Analytics",
             "tracking_id": "N/A",
             "data_layer_configured": random.choice([True, False]),
             "custom_events": random.randint(5, 20),
-            "tag_manager": random.choice(["Google Tag Manager", "Adobe Launch", "Tealium", "Segment"])
+            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
         }
         
         # Generate recommendations based on results
@@ -371,10 +355,9 @@ class ComprehensiveAuditService:
                 "Calculator Tracking": random.randint(0, 2)
             },
             "tag_performance": {
-                "Google Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 100)},
-                "Facebook Pixel": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(50, 95)},
-                "Adobe Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(40, 90)},
-                "Google Tag Manager": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)}
+                "Adobe Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                "Adobe Launch": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                "Adobe DTM": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
             },
             "key_issues": [
                 "Missing analytics tracking on key pages",
@@ -434,46 +417,66 @@ class ComprehensiveAuditService:
         }
     
     def _load_scenarios_from_csv(self) -> List[Dict[str, Any]]:
-        """Load scenarios from the Logics.csv file"""
-        scenarios = []
-        try:
-            import csv
-            import os
-            
-            # Path to the CSV file
-            csv_path = os.path.join(os.path.dirname(__file__), "../../../docs/Logics.csv")
-            
-            with open(csv_path, 'r', encoding='utf-8') as file:
-                reader = csv.DictReader(file)
-                for i, row in enumerate(reader, 1):
-                    if row.get('Items') and row.get('Scenario / Implementation Logic'):
-                        scenarios.append({
-                            'scenario_id': f'scenario_{i}',
-                            'category': row['Items'],
-                            'title': row['Scenario / Implementation Logic'],
-                            'implementation': row.get('How it\'s usually implemented by developers', ''),
-                            'detection_method': row.get('How to detect in payload or DOM / network', '')
-                        })
-        except Exception as e:
-            logger.error(f"Error loading scenarios from CSV: {e}")
-            # Fallback to core audit logics if CSV loading fails
-            scenarios = [
-                {
-                    'scenario_id': 'scenario_1',
-                    'category': 'Default Analytics Code',
-                    'title': 'Default Analytics Code Presence Detection',
-                    'implementation': 'Detect AppMeasurement.js, Adobe Launch, Legacy DTM',
-                    'detection_method': 'Check page source and network requests'
-                },
-                {
-                    'scenario_id': 'scenario_2',
-                    'category': 'Implementation Type',
-                    'title': 'Implementation Type Detection',
-                    'implementation': 'Identify server-side SDK, Launch, direct AppMeasurement',
-                    'detection_method': 'Analyze scripts and network calls'
-                },
-                # Add other core audit logics here
-            ]
+        """Load Adobe Analytics detection scenarios"""
+        # Return predefined Adobe Analytics scenarios instead of CSV
+        scenarios = [
+            {
+                'scenario_id': 'adobe_analytics_beacons',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Analytics Beacons Detection',
+                'implementation': 'Detect /b/ss/ API calls in network requests',
+                'detection_method': 'Monitor network requests for Adobe Analytics beacons'
+            },
+            {
+                'scenario_id': 'adobe_analytics_js',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Analytics JavaScript Objects',
+                'implementation': 'Check for window.s and AppMeasurement objects',
+                'detection_method': 'Evaluate JavaScript window object'
+            },
+            {
+                'scenario_id': 'adobe_launch',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Launch Container',
+                'implementation': 'Detect launch-*.min.js scripts and _satellite object',
+                'detection_method': 'Check network requests and JavaScript objects'
+            },
+            {
+                'scenario_id': 'adobe_dtm',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe DTM (Legacy)',
+                'implementation': 'Detect satelliteLib-*.js scripts',
+                'detection_method': 'Check network requests for DTM scripts'
+            },
+            {
+                'scenario_id': 'multiple_server_calls',
+                'category': 'Adobe Analytics',
+                'title': 'Multiple Server Call Analysis',
+                'implementation': 'Analyze timing of multiple /b/ss/ calls',
+                'detection_method': 'Monitor beacon timing and frequency'
+            },
+            {
+                'scenario_id': 'rsid_detection',
+                'category': 'Adobe Analytics',
+                'title': 'RSID Detection and Validation',
+                'implementation': 'Extract RSID from beacon URLs',
+                'detection_method': 'Parse /b/ss/ URL parameters'
+            },
+            {
+                'scenario_id': 'pagename_detection',
+                'category': 'Adobe Analytics',
+                'title': 'PageName Detection and Validation',
+                'implementation': 'Extract pageName from beacon parameters',
+                'detection_method': 'Parse pageName and gn parameters'
+            },
+            {
+                'scenario_id': 'button_click_tracking',
+                'category': 'Button Click Tracking',
+                'title': 'Button Click Tracking',
+                'implementation': 'Analyze CTA interactions and tracking calls',
+                'detection_method': 'Monitor button clicks and Adobe Analytics tracking calls'
+            }
+        ]
         
         return scenarios
 
@@ -520,8 +523,8 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": random.choice(["Adobe Analytics", "Google Analytics", "Mixpanel", "Amplitude"]),
-            "tag_manager": random.choice(["Google Tag Manager", "Adobe Launch", "Tealium", "Segment"])
+            "analytics_tool": "Adobe Analytics",
+            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
         }
         
         # Generate recommendations
@@ -696,27 +699,27 @@ class ComprehensiveAuditService:
                 # Analytics Code Issues
                 {
                     "scenario_id": "analytics_code_001",
-                    "scenario_title": "Missing Google Analytics on checkout page",
+                    "scenario_title": "Missing Adobe Analytics beacons",
                     "status": "FAIL",
-                    "evidence": ["/checkout page missing GA tracking"],
-                    "details": "Google Analytics tracking code is not present on the checkout page",
-                    "recommendation": "Add Google Analytics tracking code to checkout page"
+                    "evidence": ["No /b/ss/ API calls found in network requests"],
+                    "details": "Adobe Analytics beacons are not firing on the page",
+                    "recommendation": "Implement Adobe Analytics beacon tracking"
                 },
                 {
                     "scenario_id": "analytics_code_002",
-                    "scenario_title": "Duplicate Facebook Pixel firing",
-                    "status": "FAIL",
-                    "evidence": ["/products page has duplicate FB pixel"],
-                    "details": "Facebook Pixel is firing multiple times on the products page",
-                    "recommendation": "Remove duplicate Facebook Pixel implementation"
+                    "scenario_title": "Multiple Adobe Analytics server calls",
+                    "status": "WARN",
+                    "evidence": ["Multiple /b/ss/ calls detected within 3 seconds"],
+                    "details": "Multiple Adobe Analytics beacons are firing on page load",
+                    "recommendation": "Review Adobe Launch rules to prevent duplicate s.t() calls"
                 },
                 {
                     "scenario_id": "analytics_code_003",
-                    "scenario_title": "GTM container not loading on mobile",
+                    "scenario_title": "Adobe Launch container not loading",
                     "status": "FAIL",
-                    "evidence": ["GTM container fails to load on mobile devices"],
-                    "details": "Google Tag Manager container is not loading properly on mobile devices",
-                    "recommendation": "Fix GTM container loading issues on mobile"
+                    "evidence": ["Launch scripts fail to load on mobile devices"],
+                    "details": "Adobe Launch container is not loading properly on mobile devices",
+                    "recommendation": "Fix Adobe Launch container loading issues on mobile"
                 },
                 {
                     "scenario_id": "analytics_code_004",

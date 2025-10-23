@@ -1,26 +1,77 @@
-#!/usr/bin/env python3
-"""
-CTA Tracking Engine - Comprehensive Button Click Detection
-Adapted from cta.py for integration with the audit system
-"""
-
 import asyncio
+from playwright.async_api import async_playwright
 import re
 import random
 from urllib.parse import urlparse, parse_qs, unquote
-from typing import Dict, List, Any, Optional
-from playwright.async_api import Page
+from dataclasses import dataclass
+from typing import Optional, List, Dict, Any
+import time
+import logging
+
+logger = logging.getLogger(__name__)
+
+# ============================================================================
+# CONFIGURATION
+# ============================================================================
+NUM_WORKERS = 4  # Number of parallel browser instances
+MAX_ITERATIONS = 10  # Total iterations to distribute across workers
+
+# ============================================================================
+# DATA STRUCTURES
+# ============================================================================
+@dataclass
+class WorkerResult:
+    """Result from a single worker"""
+    worker_id: int
+    iteration: int
+    success: bool
+    button_info: str
+    tracking_calls: int
+    has_link_tracking: bool
+    link_type: Optional[str]
+    error: Optional[str]
+    navigation_occurred: bool
+    popup_detected: bool
+    timeout_occurred: bool
+
+@dataclass
+class AggregatedResults:
+    """Final aggregated results"""
+    total_iterations: int
+    successful_interactions: int
+    failed_interactions: int
+    total_tracking_calls: int
+    tracking_calls_with_link_params: int
+    navigation_events: int
+    popup_events: int
+    timeout_events: int
+    worker_results: List[WorkerResult]
+
+# ============================================================================
+# UTILITY FUNCTIONS (unchanged from original)
+# ============================================================================
+def load_proxies(file_path):
+    """Load proxies from a file"""
+    proxies = []
+    try:
+        with open(file_path, 'r') as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    parts = line.split(':')
+                    if len(parts) == 4:
+                        proxy = {
+                            'server': f'http://{parts[0]}:{parts[1]}',
+                            'username': parts[2],
+                            'password': parts[3]
+                        }
+                        proxies.append(proxy)
+    except FileNotFoundError:
+        print(f"Warning: Proxy file '{file_path}' not found. Running without proxy.")
+    return proxies
 
 def check_link_tracking_in_payload(url):
-    """
-    Check if the URL contains link tracking parameters (lnk_o, lnk_d, or lnk_e)
-    
-    Args:
-        url: The beacon URL to check
-        
-    Returns:
-        tuple: (has_link_tracking, link_type)
-    """
+    """Check if the URL contains link tracking parameters"""
     if 'lnk_o=' in url or 'pe=lnk_o' in url:
         return True, 'lnk_o (Custom Link)'
     elif 'lnk_d=' in url or 'pe=lnk_d' in url:
@@ -29,36 +80,98 @@ def check_link_tracking_in_payload(url):
         return True, 'lnk_e (Exit Link)'
     return False, None
 
-
-async def handle_cookie_consent(page: Page) -> bool:
-    """
-    Handle cookie consent popups - reusable function
-    
-    Args:
-        page: The page object
+async def is_menu_element(element, page):
+    """Use regex patterns to detect if element is part of menu/navigation bar"""
+    try:
+        menu_patterns = [
+            r'\bnav\b', r'\bnavbar\b', r'\bnavigation\b', r'\bmenu\b',
+            r'\bmega-?menu\b', r'\bdropdown-?menu\b', r'\bsite-?menu\b',
+            r'\bheader\b', r'\btop-?bar\b', r'\btop-?nav\b',
+            r'\bmain-?nav\b', r'\bprimary-?nav\b', r'\bsecondary-?nav\b',
+        ]
         
-    Returns:
-        bool: True if cookie handled, False if not found
-    """
+        menu_regex = re.compile('|'.join(menu_patterns), re.IGNORECASE)
+        
+        element_info = await element.evaluate("""
+            (el) => {
+                const className = el.className || '';
+                const id = el.id || '';
+                const ariaLabel = el.getAttribute('aria-label') || '';
+                const dataAttrs = Array.from(el.attributes)
+                    .filter(attr => attr.name.startsWith('data-'))
+                    .map(attr => attr.value)
+                    .join(' ');
+                
+                let parentClasses = '';
+                let parentIds = '';
+                let parentTags = '';
+                let current = el.parentElement;
+                let level = 0;
+                
+                while (current && level < 5) {
+                    parentClasses += ' ' + (current.className || '');
+                    parentIds += ' ' + (current.id || '');
+                    parentTags += ' ' + current.tagName.toLowerCase();
+                    current = current.parentElement;
+                    level++;
+                }
+                
+                const rect = el.getBoundingClientRect();
+                const topPosition = rect.top + window.scrollY;
+                
+                return {
+                    className: String(className),
+                    id: String(id),
+                    ariaLabel: String(ariaLabel),
+                    dataAttrs: String(dataAttrs),
+                    parentClasses: parentClasses,
+                    parentIds: parentIds,
+                    parentTags: parentTags,
+                    topPosition: topPosition
+                };
+            }
+        """)
+        
+        attributes_to_check = [
+            element_info['className'], element_info['id'], element_info['ariaLabel'],
+            element_info['dataAttrs'], element_info['parentClasses'], element_info['parentIds']
+        ]
+        
+        for attr in attributes_to_check:
+            if menu_regex.search(attr):
+                if not re.search(r'\bfooter\b|\bbottom\b', attr, re.IGNORECASE):
+                    return True
+        
+        parent_tags = element_info['parentTags'].lower()
+        if 'header' in parent_tags or 'nav' in parent_tags:
+            if 'footer' not in parent_tags:
+                return True
+        
+        if element_info['topPosition'] < 120:
+            combined_text = ' '.join(attributes_to_check).lower()
+            if any(keyword in combined_text for keyword in ['nav', 'menu', 'header']):
+                return True
+        
+        return False
+    except:
+        return False
+
+async def handle_cookie_consent(page):
+    """Handle cookie consent popups"""
     try:
         cookie_selectors = [
-            'button:has-text("Accept")',
-            'button:has-text("accept")',
-            'button:has-text("Agree")',
-            'button:has-text("I agree")',
-            'button:has-text("Allow")',
-            '[id*="accept"]',
-            '[class*="accept"]',
-            '.cookie-accept',
-            '#cookie-accept'
+            'button:has-text("Accept")', 'button:has-text("accept")',
+            'button:has-text("Agree")', 'button:has-text("I agree")',
+            'button:has-text("Allow")', '[id*="accept"]', '[class*="accept"]',
+            '.cookie-accept', '#cookie-accept'
         ]
         
         for selector in cookie_selectors:
             try:
                 button = page.locator(selector).first
-                if await button.is_visible(timeout=1000):
+                if await button.is_visible(timeout=800):
                     await button.click()
-                    await asyncio.sleep(3)
+                    await asyncio.sleep(2)
                     return True
             except:
                 continue
@@ -66,68 +179,50 @@ async def handle_cookie_consent(page: Page) -> bool:
         pass
     return False
 
-async def filter_clickable_elements(buttons: List, page: Page) -> List:
-    """
-    Filter out non-clickable or truly empty decorative elements
-    Keep: buttons/links with text, aria-label, or title (including icon buttons)
-    Remove: decorative spans/divs with no text/labels, hidden elements
-    
-    Args:
-        buttons: List of element handles
-        page: The page object
-        
-    Returns:
-        list: Filtered list of clickable elements
-    """
+async def filter_clickable_elements(buttons, page):
+    """Filter out non-clickable or truly empty decorative elements"""
     filtered = []
-    filtered_count = 0
     
     for button in buttons:
         try:
-            # Check visibility and enabled state
             is_visible = await button.is_visible()
             is_enabled = await button.is_enabled()
             
             if not is_visible or not is_enabled:
-                filtered_count += 1
                 continue
             
-            # Get element info
             tag_name = await button.evaluate('el => el.tagName.toLowerCase()')
             inner_text = await button.inner_text()
             aria_label = await button.get_attribute('aria-label')
             title = await button.get_attribute('title')
             
-            # Check if element has any meaningful content
             has_text = inner_text and inner_text.strip()
             has_aria = aria_label and aria_label.strip()
             has_title = title and title.strip()
             
-            # If it's a decorative element (span/div) with no content, skip it
             if tag_name in ['span', 'div']:
                 if not (has_text or has_aria or has_title):
-                    filtered_count += 1
                     continue
             
-            # Keep all buttons and links (even without text - they might be icon buttons)
             filtered.append(button)
-            
         except:
-            # If we can't check, keep it to be safe
             filtered.append(button)
     
     return filtered
 
-async def check_popup_exists(page: Page) -> bool:
-    """
-    Check if a popup/modal is currently visible
+async def filter_menu_elements(buttons, page):
+    """Filter out menu/navigation bar elements"""
+    non_menu_elements = []
     
-    Args:
-        page: The page object
-        
-    Returns:
-        bool: True if popup exists
-    """
+    for button in buttons:
+        is_menu = await is_menu_element(button, page)
+        if not is_menu:
+            non_menu_elements.append(button)
+    
+    return non_menu_elements
+
+async def check_popup_exists(page):
+    """Check if a popup/modal is currently visible"""
     try:
         popup_exists = await page.evaluate("""
             () => {
@@ -150,33 +245,27 @@ async def check_popup_exists(page: Page) -> bool:
     except:
         return False
 
-async def try_close_button(page: Page) -> bool:
+async def try_close_button(page):
     """Try clicking X/Close button"""
     close_selectors = [
-        'button[aria-label*="close" i]',
-        'button[aria-label*="Close" i]',
-        'button[title*="close" i]',
-        'button[title*="Close" i]',
-        'button.close',
-        '.modal-close',
-        '.popup-close',
-        '[class*="close-button"]',
-        '[id*="close-button"]',
-        'button:has-text("×")',
-        'button:has-text("✕")'
+        'button[aria-label*="close" i]', 'button[aria-label*="Close" i]',
+        'button[title*="close" i]', 'button[title*="Close" i]',
+        'button.close', '.modal-close', '.popup-close',
+        '[class*="close-button"]', '[id*="close-button"]',
+        'button:has-text("×")', 'button:has-text("✕")'
     ]
     
     for selector in close_selectors:
         try:
             button = page.locator(selector).first
-            if await button.is_visible(timeout=500):
-                await button.click(timeout=1000)
+            if await button.is_visible(timeout=400):
+                await button.click(timeout=800)
                 return True
         except:
             continue
     return False
 
-async def try_escape_key(page: Page) -> bool:
+async def try_escape_key(page):
     """Try pressing ESC key"""
     try:
         await page.keyboard.press('Escape')
@@ -184,7 +273,7 @@ async def try_escape_key(page: Page) -> bool:
     except:
         return False
 
-async def try_backdrop_click(page: Page) -> bool:
+async def try_backdrop_click(page):
     """Try clicking backdrop/overlay"""
     try:
         backdrop_clicked = await page.evaluate("""
@@ -206,31 +295,26 @@ async def try_backdrop_click(page: Page) -> bool:
     except:
         return False
 
-async def try_cancel_button(page: Page) -> bool:
+async def try_cancel_button(page):
     """Try clicking cancel/no thanks buttons"""
     cancel_selectors = [
-        'button:has-text("Cancel")',
-        'button:has-text("cancel")',
-        'button:has-text("No thanks")',
-        'button:has-text("no thanks")',
-        'button:has-text("Maybe later")',
-        'button:has-text("Skip")',
-        'button:has-text("skip")',
-        'button:has-text("Close")',
-        'button:has-text("close")'
+        'button:has-text("Cancel")', 'button:has-text("cancel")',
+        'button:has-text("No thanks")', 'button:has-text("no thanks")',
+        'button:has-text("Maybe later")', 'button:has-text("Skip")',
+        'button:has-text("skip")', 'button:has-text("Close")', 'button:has-text("close")'
     ]
     
     for selector in cancel_selectors:
         try:
             button = page.locator(selector).first
-            if await button.is_visible(timeout=500):
-                await button.click(timeout=1000)
+            if await button.is_visible(timeout=400):
+                await button.click(timeout=800)
                 return True
         except:
             continue
     return False
 
-async def try_js_removal(page: Page) -> bool:
+async def try_js_removal(page):
     """Last resort: remove popup via JavaScript"""
     try:
         await page.evaluate("""
@@ -240,13 +324,11 @@ async def try_js_removal(page: Page) -> bool:
                 );
                 modals.forEach(modal => modal.remove());
                 
-                // Remove backdrops
                 const backdrops = document.querySelectorAll(
                     '.modal-backdrop, .overlay, [class*="backdrop"], [class*="overlay"]'
                 );
                 backdrops.forEach(backdrop => backdrop.remove());
                 
-                // Re-enable body scroll
                 document.body.style.overflow = '';
                 document.documentElement.style.overflow = '';
             }
@@ -255,17 +337,8 @@ async def try_js_removal(page: Page) -> bool:
     except:
         return False
 
-async def escape_popup(page: Page) -> tuple[bool, Optional[str]]:
-    """
-    Try non-destructive methods to close popup
-    Priority: X button → ESC key → backdrop click → cancel buttons → JS removal
-    
-    Args:
-        page: The page object
-        
-    Returns:
-        tuple: (success, method_used)
-    """
+async def escape_popup(page):
+    """Try non-destructive methods to close popup"""
     escape_methods = [
         ("X/Close button", try_close_button),
         ("ESC key", try_escape_key),
@@ -278,8 +351,7 @@ async def escape_popup(page: Page) -> tuple[bool, Optional[str]]:
         try:
             success = await method_func(page)
             if success:
-                await asyncio.sleep(1)
-                # Verify popup is gone
+                await asyncio.sleep(0.8)
                 popup_gone = not await check_popup_exists(page)
                 if popup_gone:
                     return True, method_name
@@ -288,559 +360,614 @@ async def escape_popup(page: Page) -> tuple[bool, Optional[str]]:
     
     return False, None
 
-async def handle_navigation_and_new_tabs(page: Page, context, original_url: str) -> bool:
-    """
-    Handle new tabs and navigation
-    Close new tabs, return to original page if navigated
-    
-    Args:
-        page: The main page object
-        context: Browser context
-        original_url: Original page URL before interaction
-        
-    Returns:
-        bool: True if navigation occurred
-    """
+async def handle_navigation_and_new_tabs(page, context, original_url):
+    """Handle new tabs and navigation"""
     navigation_occurred = False
     
     try:
-        # Get all pages in context
         all_pages = context.pages
         
-        # Close any new tabs (pages other than the main one)
         if len(all_pages) > 1:
             for p in all_pages:
                 if p != page:
                     await p.close()
             navigation_occurred = True
         
-        # Check if main page navigated away
         if page.url != original_url:
-            await page.go_back(timeout=10000)
-            await asyncio.sleep(3)
+            await page.go_back(timeout=8000)
+            await asyncio.sleep(2)
             navigation_occurred = True
-            
-    except Exception as e:
+    except:
         pass
     
     return navigation_occurred
 
-async def refresh_and_recover(page: Page, url: str) -> bool:
-    """
-    Refresh page and re-initialize
-    Used when popup escape fails
-    
-    Args:
-        page: The page object
-        url: URL to reload
-        
-    Returns:
-        bool: Success status
-    """
+async def get_comprehensive_button_info(button):
+    """Get comprehensive information about a button element"""
     try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=120000)
-        try:
-            await page.wait_for_load_state("networkidle", timeout=20000)
-        except:
-            pass
-        await asyncio.sleep(2)
+        element_data = await button.evaluate("""
+            (el) => {
+                const info = {
+                    tagName: el.tagName.toLowerCase(),
+                    innerText: (el.innerText || '').trim().substring(0, 50),
+                    innerHTML: (el.innerHTML || '').trim().substring(0, 100),
+                    id: el.id || '',
+                    className: el.className || '',
+                    type: el.type || '',
+                    value: el.value || '',
+                    title: el.title || '',
+                    ariaLabel: el.getAttribute('aria-label') || '',
+                    ariaLabelledBy: el.getAttribute('aria-labelledby') || '',
+                    role: el.getAttribute('role') || '',
+                    href: el.href || '',
+                    src: el.src || '',
+                    alt: el.alt || '',
+                    placeholder: el.placeholder || '',
+                    name: el.name || ''
+                };
+                
+                const computedStyle = window.getComputedStyle(el);
+                info.isVisible = computedStyle.display !== 'none' && 
+                               computedStyle.visibility !== 'hidden' && 
+                               computedStyle.opacity !== '0';
+                
+                const rect = el.getBoundingClientRect();
+                info.position = {
+                    top: Math.round(rect.top),
+                    left: Math.round(rect.left),
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height)
+                };
+                
+                return info;
+            }
+        """)
         
-        # Re-handle cookie consent
-        cookie_handled = await handle_cookie_consent(page)
-        if cookie_handled:
-            print("✓ Cookie consent re-accepted after refresh")
-        await asyncio.sleep(2)
+        parts = []
+        parts.append(f"<{element_data['tagName']}>")
         
-        return True
+        primary_id = ""
+        if element_data['innerText']:
+            primary_id = f'"{element_data["innerText"]}"'
+        elif element_data['ariaLabel']:
+            primary_id = f'[aria-label="{element_data["ariaLabel"]}"]'
+        elif element_data['title']:
+            primary_id = f'[title="{element_data["title"]}"]'
+        elif element_data['value']:
+            primary_id = f'[value="{element_data["value"]}"]'
+        elif element_data['id']:
+            primary_id = f'[id="{element_data["id"]}"]'
+        elif element_data['className']:
+            classes = element_data['className'].split()
+            if classes:
+                primary_id = f'[class="{classes[0]}"]'
+        
+        if primary_id:
+            parts.append(primary_id)
+        
+        pos = element_data['position']
+        parts.append(f"pos=({pos['left']},{pos['top']})")
+        
+        return " ".join(parts)
     except:
-        return False
+        return "<unknown>"
 
-async def detect_comprehensive_tracking(page: Page, analytics_events: List[Dict], url: str) -> Dict[str, Any]:
+# ============================================================================
+# WORKER FUNCTION - Core Iteration Logic
+# ============================================================================
+async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
+                url: str, proxy: Optional[Dict], all_buttons: List, page_context: Dict):
     """
-    Comprehensive button click detection and tracking validation
-    Adapted from cta.py for integration with audit system
-    
-    Args:
-        page: The page object
-        analytics_events: List of analytics events captured
-        url: The webpage URL being tested
-        
-    Returns:
-        dict: Comprehensive tracking results
+    Worker that processes iterations from the work queue
+    Each worker maintains its own browser context
     """
-    
-    # Initialize results structure
-    results = {
-        'buttons_detected': [],
-        'button_click_events_detected': False,
-        'click_events_count': 0,
-        'link_tracking_params_detected': False,
-        'link_tracking_types': [],
-        'duplicate_call_events': 0,
-        'interaction_results': [],
-        'total_interactions_tested': 0,
-        'successful_tracking_count': 0,
-        'failed_tracking_count': 0,
-        'evidence': [],
-        'status': 'UNKNOWN',
-        'details': '',
-        'recommendation': ''
-    }
-    
-    try:
-        print(f"\n{'='*80}")
-        print(f"Testing URL: {url}")
-        print(f"{'='*80}\n")
+    async with async_playwright() as p:
+        # Launch browser with proxy and SSL bypass
+        launch_options = {
+            'headless': False,
+            'args': [
+                '--ignore-certificate-errors',
+                '--ignore-certificate-errors-spki-list',
+                '--disable-web-security',
+                '--disable-features=IsolateOrigins,site-per-process',
+            ]
+        }
+        if proxy:
+            launch_options['proxy'] = proxy
         
-        # Step 1: Check if analytics is implemented
-        initial_ss_calls = [event for event in analytics_events if '/b/ss/' in event.get('url', '')]
+        browser = await p.chromium.launch(**launch_options)
+        context = await browser.new_context(
+            ignore_https_errors=True,
+            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            viewport={'width': 1920, 'height': 1080}
+        )
         
-        if len(initial_ss_calls) == 0:
-            print("\n❌ Adobe Analytics NOT implemented - No /b/ss/ calls detected")
-            results['status'] = 'FAIL'
-            results['details'] = 'Adobe Analytics not implemented'
-            results['recommendation'] = 'Implement Adobe Analytics tracking'
-            return results
-        
-        print(f"\n✓ Adobe Analytics detected - {len(initial_ss_calls)} initial /b/ss/ call(s) found")
-        print(f"{'='*80}\n")
-        
-        # Step 2: Find all clickable buttons
-        print("Finding clickable buttons on the page...")
-        
-        # Scroll through the page to load lazy elements
-        print("Scrolling page to load all elements...")
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 4)")
-        await asyncio.sleep(1)
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
-        await asyncio.sleep(1)
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight * 3 / 4)")
-        await asyncio.sleep(1)
-        await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-        await asyncio.sleep(1)
-        await page.evaluate("window.scrollTo(0, 0)")
-        await asyncio.sleep(1)
-        
-        buttons = await page.locator('button, a, [role="button"], input[type="button"], input[type="submit"]').all()
-        
-        # Filter out non-clickable elements
-        buttons = await filter_clickable_elements(buttons, page)
-        
-        if len(buttons) == 0:
-            print("⚠️  No clickable elements found on the page")
-            results['status'] = 'INFO'
-            results['details'] = 'No clickable elements found on page'
-            results['recommendation'] = 'N/A - No clickable elements present'
-            return results
-        
-        print(f"Found {len(buttons)} clickable elements\n")
-        results['buttons_detected'] = [{'count': len(buttons)}]
-        results['evidence'].append(f'Detected {len(buttons)} clickable elements on page')
-        
-        # Step 3: Handle cookie consent
-        print("Handling cookie consent...")
-        cookie_handled = await handle_cookie_consent(page)
-        if cookie_handled:
-            print("✓ Cookie consent accepted")
-            results['evidence'].append('Cookie consent handled')
-        
-        # Additional wait after cookie consent
-        await asyncio.sleep(5)
-        
-        # Step 4: Perform interactions on random buttons (5 base iterations + popup compensation)
-        # Start with 5 interactions; add extra interactions only when popups are encountered
-        max_iterations = min(5, len(buttons))
-        popup_compensation_count = 0
-        max_popup_compensations = 3  # Maximum extra interactions for popups
-        
-        print(f"\n🎯 INTERACTION TESTING")
-        print(f"Found {len(buttons)} interactive elements")
-        print(f"Base interactions: {max_iterations}")
-        tested_buttons = []
+        # Track network calls
         interaction_calls = []
+        initial_load_complete = False
         
-        # Track all /b/ss/ calls during interactions (matching cta.py approach)
-        all_ss_calls = []
-        initial_call_count = 0
-        
-        # Context-level network tracking (catches all requests including new tabs)
-        async def handle_context_request(request):
+        async def handle_request(request):
             url_str = request.url
-            if '/b/ss/' in url_str:
-                all_ss_calls.append(url_str)
+            if '/b/ss/' in url_str and initial_load_complete:
                 interaction_calls.append(url_str)
         
-        # Set up context-level request tracking
-        page.context.on("request", handle_context_request)
+        context.on("request", handle_request)
+        page = await context.new_page()
         
-        # Get initial calls count
-        initial_call_count = len(all_ss_calls)
-        
-        # Calculate total iterations including popup compensation
-        total_iterations = max_iterations + popup_compensation_count
-        
-        for iteration in range(total_iterations):
-            is_popup_compensation = iteration >= max_iterations
-            iteration_type = "popup compensation" if is_popup_compensation else "regular"
+        try:
+            print(f"[Worker {worker_id}] Starting...")
             
-            print(f"\n{'─'*80}")
-            print(f"ITERATION {iteration + 1} of {total_iterations} ({iteration_type})")
-            print(f"{'─'*80}")
-            
-            # Select a random button that hasn't been tested
-            available_buttons = [b for b in buttons if b not in tested_buttons]
-            if not available_buttons:
-                print("No more untested buttons available")
-                break
-            
-            button = random.choice(available_buttons)
-            tested_buttons.append(button)
-            
-            # Get button info
+            # Navigate to page (each worker does this independently)
+            await page.goto(url, wait_until="domcontentloaded", timeout=90000)
             try:
-                button_text = await button.inner_text()
-                button_text = button_text.strip()[:50] if button_text else "No text"
+                await page.wait_for_load_state("networkidle", timeout=15000)
             except:
-                button_text = "Unable to get text"
+                pass
+            await asyncio.sleep(1.5)
             
-            try:
-                tag_name = await button.evaluate('el => el.tagName.toLowerCase()')
-            except:
-                tag_name = "unknown"
+            # Handle cookie consent
+            await handle_cookie_consent(page)
+            await asyncio.sleep(1.5)
             
-            print(f"\nTarget Element: <{tag_name}> \"{button_text}\"")
+            initial_load_complete = True
             
-            # Store original state
-            original_url = page.url
-            calls_before_click = len(all_ss_calls)
+            # Get worker's copy of buttons
+            buttons = await page.locator('button, a, [role="button"], input[type="button"], input[type="submit"]').all()
+            buttons = await filter_clickable_elements(buttons, page)
+            buttons = await filter_menu_elements(buttons, page)
             
-            # Clear interaction calls tracker (matching cta.py)
-            interaction_calls.clear()
+            print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
             
-            # Perform the click
-            try:
-                # Scroll button into view
-                await button.scroll_into_view_if_needed()
-                await asyncio.sleep(0.5)
+            tested_buttons = []
+            
+            # Process work items from queue
+            while True:
+                try:
+                    iteration = await asyncio.wait_for(work_queue.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    break  # No more work
                 
-                print("Clicking element...")
-                await button.click(timeout=5000)
+                print(f"[Worker {worker_id}] Processing iteration {iteration + 1}")
                 
-                # Wait for interaction to complete
-                await asyncio.sleep(5)
+                # Select random untested button
+                available_buttons = [b for b in buttons if b not in tested_buttons]
+                if not available_buttons:
+                    print(f"[Worker {worker_id}] No more untested buttons")
+                    work_queue.task_done()
+                    continue
                 
-                # Handle navigation and new tabs
-                nav_occurred = await handle_navigation_and_new_tabs(page, page.context, original_url)
-                if nav_occurred:
-                    print("✓ Navigation detected, returned to original page")
+                button = random.choice(available_buttons)
+                tested_buttons.append(button)
                 
-                # Check for popup
-                popup_exists = await check_popup_exists(page)
+                button_info = await get_comprehensive_button_info(button)
+                print(f"[Worker {worker_id}] Iter {iteration + 1}: {button_info}")
                 
-                if popup_exists:
-                    print("✓ Popup detected")
+                # Clear interaction tracker
+                interaction_calls.clear()
+                original_url = page.url
+                
+                # Perform click
+                timeout_occurred = False
+                navigation_occurred = False
+                popup_detected = False
+                error_msg = None
+                
+                try:
+                    await button.scroll_into_view_if_needed()
+                    await asyncio.sleep(0.4)
+                    await button.click(timeout=4000)
+                    await asyncio.sleep(3)
                     
-                    # Add popup compensation if this is a regular iteration and we haven't exceeded max
-                    if not is_popup_compensation and popup_compensation_count < max_popup_compensations:
-                        popup_compensation_count += 1
-                        total_iterations = max_iterations + popup_compensation_count
-                        print(f"📝 Added popup compensation interaction (total: {popup_compensation_count})")
+                    # Handle navigation/new tabs
+                    navigation_occurred = await handle_navigation_and_new_tabs(page, context, original_url)
                     
-                    # Try clicking Continue/Proceed buttons
-                    popup_selectors = [
-                        'button:has-text("Continue")',
-                        'button:has-text("continue")',
-                        'button:has-text("Proceed")',
-                        'button:has-text("proceed")',
-                        'button:has-text("Yes")',
-                        'button:has-text("yes")',
-                        'button:has-text("OK")',
-                        'button:has-text("Ok")',
-                        'button:has-text("Confirm")',
-                        'button:has-text("confirm")',
-                        'a:has-text("Continue")',
-                        'a:has-text("continue")'
-                    ]
+                    # Check for popup
+                    popup_detected = await check_popup_exists(page)
                     
-                    popup_button_clicked = False
-                    for selector in popup_selectors:
+                    if popup_detected:
+                        # Try popup buttons
+                        popup_selectors = [
+                            'button:has-text("Continue")', 'button:has-text("continue")',
+                            'button:has-text("Proceed")', 'button:has-text("proceed")',
+                            'button:has-text("Yes")', 'button:has-text("OK")'
+                        ]
+                        
+                        for selector in popup_selectors:
+                            try:
+                                popup_button = page.locator(selector).first
+                                if await popup_button.is_visible(timeout=800):
+                                    await popup_button.click()
+                                    await asyncio.sleep(1.5)
+                                    break
+                            except:
+                                continue
+                        
+                        # If no tracking, try to escape popup
+                        if len(interaction_calls) == 0:
+                            escape_success, _ = await escape_popup(page)
+                            await asyncio.sleep(3)
+                    else:
                         try:
-                            popup_button = page.locator(selector).first
-                            if await popup_button.is_visible(timeout=1000):
-                                await popup_button.click()
-                                await asyncio.sleep(2)
-                                popup_button_clicked = True
-                                break
+                            await page.wait_for_load_state("networkidle", timeout=8000)
                         except:
-                            continue
+                            pass
+                        await asyncio.sleep(1.5)
                     
-                    # Check if API calls were triggered (matching cta.py)
-                    new_calls = len(interaction_calls)
-                    
-                    if new_calls == 0:
-                        print("⚠️  Popup interaction - No tracking call fired")
-                        
-                        # Attempt to escape popup
-                        escape_success, escape_method = await escape_popup(page)
-                        
-                        if escape_success:
-                            print(f"✓ Popup closed using: {escape_method}")
-                            
-                            # Wait for delayed tracking
-                            await asyncio.sleep(5)
-                            
-                            # Check again for delayed calls
-                            delayed_calls = len(interaction_calls)
-                            if delayed_calls > 0:
-                                print(f"✓ Delayed tracking call captured after popup")
-                                new_calls = delayed_calls
-                            else:
-                                print("⚠️  No tracking call fired for this interaction")
-                        else:
-                            print("⚠️  All escape methods failed")
-                else:
-                    # No popup detected
-                    try:
-                        await page.wait_for_load_state("networkidle", timeout=10000)
-                    except:
-                        pass
-                    await asyncio.sleep(2)
+                except Exception as e:
+                    error_msg = str(e)
+                    if 'timeout' in error_msg.lower():
+                        timeout_occurred = True
                 
-                # Final check and validation (matching cta.py)
-                new_calls = len(interaction_calls)
+                # Check for link tracking
+                has_link_tracking = False
+                link_type = None
+                if len(interaction_calls) > 0:
+                    has_link_tracking, link_type = check_link_tracking_in_payload(interaction_calls[0])
                 
-                # Record interaction result
-                interaction_result = {
-                    'iteration': iteration + 1,
-                    'element': f'<{tag_name}> "{button_text}"',
-                    'calls_fired': new_calls,
-                    'status': 'SUCCESS' if new_calls > 0 else 'FAILED',
-                    'interaction_type': iteration_type,
-                    'popup_detected': popup_exists,
-                    'popup_handled': popup_exists and (popup_button_clicked or escape_success if 'escape_success' in locals() else False)
-                }
+                # Create result
+                result = WorkerResult(
+                    worker_id=worker_id,
+                    iteration=iteration,
+                    success=(len(interaction_calls) > 0),
+                    button_info=button_info,
+                    tracking_calls=len(interaction_calls),
+                    has_link_tracking=has_link_tracking,
+                    link_type=link_type,
+                    error=error_msg,
+                    navigation_occurred=navigation_occurred,
+                    popup_detected=popup_detected,
+                    timeout_occurred=timeout_occurred
+                )
                 
-                # Categorize interaction result
-                if new_calls == 0:
-                    print("Result: ❌ FAIL - No tracking call fired for this interaction")
-                    results['failed_tracking_count'] += 1
-                    interaction_result['status'] = 'FAIL'
-                    interaction_result['result_category'] = 'FAIL'
-                    interaction_result['failure_reason'] = 'No analytics tracking call detected'
-                elif new_calls == 1:
-                    print(f"Result: ✅ PASS - Single tracking call fired")
-                    results['successful_tracking_count'] += 1
-                    results['button_click_events_detected'] = True
-                    results['click_events_count'] += 1
-                    interaction_result['status'] = 'SUCCESS'
-                    interaction_result['result_category'] = 'PASS'
-                else:
-                    print(f"Result: ⚠️  WARN - DUPLICATE CALLS FOUND - {new_calls} tracking calls fired!")
-                    print("         Expected: 1 call per interaction")
-                    results['duplicate_call_events'] += 1
-                    results['successful_tracking_count'] += 1
-                    results['button_click_events_detected'] = True
-                    results['click_events_count'] += new_calls
-                    interaction_result['status'] = 'SUCCESS'
-                    interaction_result['result_category'] = 'WARN'
-                    interaction_result['warning_reason'] = f'Duplicate calls detected ({new_calls} calls instead of 1)'
+                await result_queue.put(result)
                 
-                # Check payloads for link tracking parameters (matching cta.py)
-                if new_calls > 0:
-                    print("\nChecking tracking call payload(s)...")
-                    
-                    for idx, call_url in enumerate(interaction_calls, 1):
-                        has_link_tracking, link_type = check_link_tracking_in_payload(call_url)
-                        
-                        if has_link_tracking:
-                            print(f"  Call {idx}: ✓ Link tracking found - {link_type}")
-                            results['link_tracking_params_detected'] = True
-                            if link_type not in results['link_tracking_types']:
-                                results['link_tracking_types'].append(link_type)
-                            results['evidence'].append(f"Link tracking found ({link_type})")
-                        else:
-                            print(f"  Call {idx}: ❌ ERROR - Link tracking NOT found!")
-                            print(f"           Expected one of: lnk_o, lnk_d, or lnk_e")
-                            results['evidence'].append(f"Missing link tracking parameters in call {idx}")
+                print(f"[Worker {worker_id}] Iter {iteration + 1}: "
+                      f"{'✓' if result.success else '✗'} "
+                      f"Calls={result.tracking_calls} "
+                      f"Link={'✓' if has_link_tracking else '✗'}")
                 
-                results['interaction_results'].append(interaction_result)
-                print(f"\nInteraction {iteration + 1} complete. Moving to next iteration...")
-                await asyncio.sleep(1)
-                
-            except Exception as e:
-                print(f"⚠️  Failed to complete interaction: {str(e)}")
-                results['interaction_results'].append({
-                    'iteration': iteration + 1,
-                    'element': f'<{tag_name}> "{button_text}"',
-                    'calls_fired': 0,
-                    'status': 'ERROR',
-                    'error': str(e)
-                })
-                results['failed_tracking_count'] += 1
-                continue
+                work_queue.task_done()
+                await asyncio.sleep(0.5)
         
-        # Final results
-        results['total_interactions_tested'] = len(results['interaction_results'])
+        except Exception as e:
+            print(f"[Worker {worker_id}] Fatal error: {str(e)}")
+        finally:
+            await browser.close()
+            print(f"[Worker {worker_id}] Finished")
+
+# ============================================================================
+# MAIN ORCHESTRATOR
+# ============================================================================
+async def run_parallel_analysis(url: str, proxies: List[Dict]):
+    """
+    Main orchestrator that spawns workers and collects results
+    """
+    print(f"\n{'='*80}")
+    print(f"PARALLEL ANALYSIS - {NUM_WORKERS} Workers")
+    print(f"URL: {url}")
+    print(f"{'='*80}\n")
+    
+    # Create work queue with iterations 0-9
+    work_queue = asyncio.Queue()
+    for i in range(MAX_ITERATIONS):
+        await work_queue.put(i)
+    
+    # Create result queue
+    result_queue = asyncio.Queue()
+    
+    # Assign proxies to workers
+    worker_proxies = []
+    for i in range(NUM_WORKERS):
+        if proxies:
+            worker_proxies.append(random.choice(proxies))
+        else:
+            worker_proxies.append(None)
+    
+    # Launch workers
+    start_time = time.time()
+    
+    worker_tasks = [
+        asyncio.create_task(
+            worker(i+1, work_queue, result_queue, url, worker_proxies[i], None, {})
+        )
+        for i in range(NUM_WORKERS)
+    ]
+    
+    # Wait for all work to complete
+    await work_queue.join()
+    
+    # Cancel workers (they'll finish current iteration and exit gracefully)
+    for task in worker_tasks:
+        task.cancel()
+    
+    await asyncio.gather(*worker_tasks, return_exceptions=True)
+    
+    elapsed_time = time.time() - start_time
+    
+    # Collect all results
+    results = []
+    while not result_queue.empty():
+        results.append(await result_queue.get())
+    
+    # Sort results by iteration number
+    results.sort(key=lambda r: r.iteration)
+    
+    # Aggregate statistics
+    total_iterations = len(results)
+    successful = sum(1 for r in results if r.success)
+    failed = total_iterations - successful
+    total_tracking_calls = sum(r.tracking_calls for r in results)
+    tracking_with_link = sum(1 for r in results if r.has_link_tracking)
+    navigation_events = sum(1 for r in results if r.navigation_occurred)
+    popup_events = sum(1 for r in results if r.popup_detected)
+    timeout_events = sum(1 for r in results if r.timeout_occurred)
+    
+    # Print detailed results
+    print(f"\n{'='*80}")
+    print(f"RESULTS - Completed in {elapsed_time:.2f}s")
+    print(f"{'='*80}\n")
+    
+    print("Per-Iteration Results:")
+    print(f"{'Iter':<6} {'Worker':<8} {'Status':<8} {'Calls':<7} {'Link':<6} {'Button Info':<50}")
+    print(f"{'-'*80}")
+    
+    for r in results:
+        status = "✓ PASS" if r.success else "✗ FAIL"
+        link_status = "✓" if r.has_link_tracking else "✗"
+        button_short = r.button_info[:45] + "..." if len(r.button_info) > 45 else r.button_info
         
-        # Log testing results
-        print(f"\n🎯 TESTING COMPLETE")
-        print(f"Total interactions attempted (including popup compensations): {results['total_interactions_tested']}")
+        print(f"{r.iteration+1:<6} W{r.worker_id:<7} {status:<8} {r.tracking_calls:<7} "
+              f"{link_status:<6} {button_short}")
+    
+    print(f"\n{'='*80}")
+    print("FINAL SUMMARY")
+    print(f"{'='*80}")
+    print(f"Total iterations: {total_iterations}")
+    print(f"Successful: {successful}")
+    print(f"Failed: {failed}")
+    print(f"Total tracking calls: {total_tracking_calls}")
+    print(f"Calls with link tracking: {tracking_with_link}")
+    print(f"Navigation events: {navigation_events}")
+    print(f"Popup events: {popup_events}")
+    print(f"Timeout events: {timeout_events}")
+    print(f"Execution time: {elapsed_time:.2f}s")
+    print(f"Average time per iteration: {elapsed_time/total_iterations:.2f}s")
+    
+    return AggregatedResults(
+        total_iterations=total_iterations,
+        successful_interactions=successful,
+        failed_interactions=failed,
+        total_tracking_calls=total_tracking_calls,
+        tracking_calls_with_link_params=tracking_with_link,
+        navigation_events=navigation_events,
+        popup_events=popup_events,
+        timeout_events=timeout_events,
+        worker_results=results
+    )
+
+# ============================================================================
+# INTEGRATION FUNCTION FOR AUDIT ENGINE
+# ============================================================================
+async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, Any]:
+    """
+    Integration function for CTA tracking analysis
+    Returns structured data compatible with audit engine
+    """
+    try:
+        if audit_logger:
+            audit_logger.info(f"Starting CTA tracking analysis for {url}")
         
-        # Categorize results for frontend display
-        fail_cases = [r for r in results['interaction_results'] if r.get('result_category') == 'FAIL']
-        warn_cases = [r for r in results['interaction_results'] if r.get('result_category') == 'WARN']
-        pass_cases = [r for r in results['interaction_results'] if r.get('result_category') == 'PASS']
+        # Load proxies (optional)
+        proxies = load_proxies('proxies.txt')
         
-        # Add categorized results to main results for frontend
-        results['categorized_results'] = {
-            'pass_cases': pass_cases,
-            'warn_cases': warn_cases,
-            'fail_cases': fail_cases,
-            'summary': {
-                'total_interactions': results['total_interactions_tested'],
-                'pass_count': len(pass_cases),
-                'warn_count': len(warn_cases),
-                'fail_count': len(fail_cases),
-                'total_calls_captured': len(all_ss_calls),
-                'initial_calls': initial_call_count,
-                'interaction_calls': len(all_ss_calls) - initial_call_count
-            }
+        # Ensure URL has protocol
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        
+        # Run parallel analysis
+        results = await run_parallel_analysis(url, proxies)
+        
+        # Convert to audit engine format
+        cta_scenarios = _generate_cta_scenarios(results)
+        
+        if audit_logger:
+            audit_logger.info(f"CTA tracking analysis completed: {results.successful_interactions} successful interactions")
+        
+        return {
+            "cta_tracking_results": results,
+            "cta_scenarios": cta_scenarios,
+            "total_interactions": results.total_iterations,
+            "successful_interactions": results.successful_interactions,
+            "failed_interactions": results.failed_interactions,
+            "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
+            "navigation_events": results.navigation_events,
+            "popup_events": results.popup_events,
+            "timeout_events": results.timeout_events
         }
         
-        # Add detailed failure and warning information for frontend
-        results['detailed_issues'] = []
-        
-        # Add FAIL cases to detailed issues
-        for i, case in enumerate(fail_cases, 1):
-            issue = {
-                'type': 'FAIL',
-                'case_number': i,
-                'element': case['element'],
-                'calls_fired': case['calls_fired'],
-                'reason': case.get('failure_reason', 'No tracking call detected'),
-                'interaction_type': case.get('interaction_type', 'regular'),
-                'popup_detected': case.get('popup_detected', False),
-                'popup_handled': case.get('popup_handled', False),
-                'iteration': case.get('iteration', i)
-            }
-            results['detailed_issues'].append(issue)
-        
-        # Add WARN cases to detailed issues
-        for i, case in enumerate(warn_cases, 1):
-            issue = {
-                'type': 'WARN',
-                'case_number': i,
-                'element': case['element'],
-                'calls_fired': case['calls_fired'],
-                'reason': case.get('warning_reason', 'Duplicate calls detected'),
-                'interaction_type': case.get('interaction_type', 'regular'),
-                'popup_detected': case.get('popup_detected', False),
-                'popup_handled': case.get('popup_handled', False),
-                'iteration': case.get('iteration', i)
-            }
-            results['detailed_issues'].append(issue)
-        
-        # Add PASS cases summary
-        results['pass_summary'] = []
-        for i, case in enumerate(pass_cases, 1):
-            pass_item = {
-                'case_number': i,
-                'element': case['element'],
-                'calls_fired': case['calls_fired'],
-                'iteration': case.get('iteration', i)
-            }
-            results['pass_summary'].append(pass_item)
-        
-        # Set final status and recommendations
-        if results['button_click_events_detected']:
-            results['status'] = 'PASS'
-            details_parts = [f"Button/link tracking detected ({results['click_events_count']} events)"]
-            if results['link_tracking_params_detected']:
-                details_parts.append(f"link types: {', '.join(results['link_tracking_types'])}")
-            if results['duplicate_call_events']:
-                details_parts.append(f"duplicates: {results['duplicate_call_events']}")
-            results['details'] = '; '.join(details_parts)
-            results['recommendation'] = 'Continue monitoring; ensure one call per interaction and use lnk_o/d/e appropriately'
-        else:
-            results['status'] = 'WARN'
-            results['details'] = 'No button click tracking detected'
-            results['recommendation'] = 'Implement click tracking using s.tl() with pe=lnk_o/d/e and meaningful labels'
-        
-        # Add individual scenarios for each interaction (excluding timeouts)
-        results['individual_scenarios'] = []
-        results['ui_scenarios'] = []  # Only WARN and FAIL for UI
-        results['downloadable_scenarios'] = []  # All scenarios for download
-        
-        for i, interaction in enumerate(results['interaction_results']):
-            # Skip timeout scenarios
-            if interaction.get('status') == 'TIMEOUT' or interaction.get('result_category') == 'TIMEOUT':
-                continue
-                
-            # Map result category to standard audit statuses
-            category_mapping = {
-                'PASS': 'PASS',
-                'WARN': 'WARN',
-                'FAIL': 'FAIL',
-                'ERROR': 'FAIL'
-            }
-            mapped_status = category_mapping.get(interaction.get('result_category', 'FAIL'), 'UNKNOWN')
-            
-            # Build clean evidence (no PASS/FAIL/WARN text)
-            evidence_parts = [f"Interaction {i+1}: {interaction['element']} - {interaction['calls_fired']} tracking calls fired"]
-            if interaction.get('popup_detected'):
-                evidence_parts.append(f"Popup detected and {'handled' if interaction.get('popup_handled') else 'not handled'}")
-            if interaction.get('interaction_type') == 'popup compensation':
-                evidence_parts.append("Popup compensation interaction")
-            
-            # Build clean details (no PASS/FAIL/WARN text)
-            details_parts = [f"Tested {interaction['element']} - {interaction['calls_fired']} analytics calls detected"]
-            if interaction.get('failure_reason'):
-                details_parts.append(interaction['failure_reason'])
-            elif interaction.get('warning_reason'):
-                details_parts.append(interaction['warning_reason'])
-            else:
-                details_parts.append("Tracking call detected successfully")
-            
-            # Build recommendation based on result
-            if interaction.get('result_category') == 'FAIL':
-                recommendation = 'Implement click tracking for this element using s.tl() with proper link tracking parameters'
-            elif interaction.get('result_category') == 'WARN':
-                recommendation = 'Fix duplicate tracking calls - ensure only one call per interaction'
-            else:
-                recommendation = 'Ensure proper link tracking parameters (lnk_o/d/e) are used'
-            
-            # Create base scenario
-            scenario = {
-                'scenario_id': f'cta_interaction_{i+1}',
-                'scenario_title': f'Button Click Test {i+1}: {interaction["element"]}',
-                'status': mapped_status,
-                'evidence': evidence_parts,
-                'details': '; '.join(details_parts),
-                'recommendation': recommendation,
-                'category': 'Button Click Tracking',
-                'interaction_type': interaction.get('interaction_type', 'regular'),
-                'popup_detected': interaction.get('popup_detected', False),
-                'popup_handled': interaction.get('popup_handled', False),
-                'result_category': interaction.get('result_category', 'FAIL'),
-                'failure_reason': interaction.get('failure_reason'),
-                'warning_reason': interaction.get('warning_reason'),
-                'calls_fired': interaction.get('calls_fired', 0)
-            }
-            
-            # Add to all scenarios for download
-            results['individual_scenarios'].append(scenario)
-            results['downloadable_scenarios'].append(scenario)
-            
-            # Only add WARN and FAIL to UI scenarios
-            if mapped_status in ['WARN', 'FAIL']:
-                results['ui_scenarios'].append(scenario)
-        
-        return results
-        
     except Exception as e:
-        print(f"\n❌ Error during testing: {str(e)}")
-        results['status'] = 'UNKNOWN'
-        results['details'] = f'Error during analysis: {str(e)}'
-        results['recommendation'] = 'Manual review required'
-        return results
- 
+        if audit_logger:
+            audit_logger.error(f"CTA tracking analysis failed: {str(e)}")
+        logger.error(f"CTA tracking analysis failed: {str(e)}")
+        raise
+
+def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
+    """Generate individual CTA tracking scenarios for audit engine"""
+    scenarios = []
+    
+    # Generate individual button click scenarios based on actual worker results
+    for i, worker_result in enumerate(results.worker_results):
+        # Skip timeout interactions
+        if worker_result.timeout_occurred:
+            continue
+            
+        # Generate individual scenarios for each interaction
+        interaction_id = f"cta_interaction_{i+1}"
+        
+        # Button Click Success/Failure
+        if worker_result.success:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_success",
+                "scenario_title": f"Button Click Success - Interaction {i+1}",
+                "status": "PASS",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"Button clicked successfully: {worker_result.button_info}",
+                    f"Worker ID: {worker_result.worker_id}",
+                    f"Tracking calls made: {worker_result.tracking_calls}"
+                ],
+                "details": f"Button '{worker_result.button_info}' clicked successfully with {worker_result.tracking_calls} tracking calls",
+                "recommendation": "Button click tracking is working properly"
+            })
+        else:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_failure",
+                "scenario_title": f"Button Click Failure - Interaction {i+1}",
+                "status": "FAIL",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"Button click failed: {worker_result.button_info}",
+                    f"Error: {worker_result.error or 'Unknown error'}",
+                    f"Worker ID: {worker_result.worker_id}"
+                ],
+                "details": f"Button '{worker_result.button_info}' failed to track: {worker_result.error or 'Unknown error'}",
+                "recommendation": "Fix button click tracking implementation"
+            })
+        
+        # Link Tracking Parameter Detection
+        if worker_result.has_link_tracking:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_link_params_success",
+                "scenario_title": f"Link Tracking Parameters Found - Interaction {i+1}",
+                "status": "PASS",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"Link parameters detected in tracking calls",
+                    f"Button: {worker_result.button_info}",
+                    f"Link type: {worker_result.link_type or 'Unknown'}"
+                ],
+                "details": f"Link tracking parameters properly configured for button '{worker_result.button_info}'",
+                "recommendation": "Link tracking parameters are working correctly"
+            })
+        else:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_link_params_missing",
+                "scenario_title": f"Link Tracking Parameters Missing - Interaction {i+1}",
+                "status": "WARN",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"No link parameters found in tracking calls",
+                    f"Button: {worker_result.button_info}",
+                    f"Tracking calls: {worker_result.tracking_calls}"
+                ],
+                "details": f"Link tracking parameters missing for button '{worker_result.button_info}'",
+                "recommendation": "Implement proper link tracking parameters"
+            })
+        
+        # Navigation Event Handling
+        if worker_result.navigation_occurred:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_navigation",
+                "scenario_title": f"Navigation Event Triggered - Interaction {i+1}",
+                "status": "WARN",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"Navigation event triggered by button click",
+                    f"Button: {worker_result.button_info}",
+                    f"Worker ID: {worker_result.worker_id}"
+                ],
+                "details": f"Button '{worker_result.button_info}' triggered navigation",
+                "recommendation": "Review navigation handling for this button"
+            })
+        
+        # Popup Event Handling
+        if worker_result.popup_detected:
+            scenarios.append({
+                "scenario_id": f"{interaction_id}_popup",
+                "scenario_title": f"Popup Opened - Interaction {i+1}",
+                "status": "WARN",
+                "category": "Button Click Tracking",
+                "evidence": [
+                    f"Popup opened by button click",
+                    f"Button: {worker_result.button_info}",
+                    f"Worker ID: {worker_result.worker_id}"
+                ],
+                "details": f"Button '{worker_result.button_info}' opened popup",
+                "recommendation": "Review popup handling for this button"
+            })
+    
+    # Add summary scenarios for overall metrics (only for CSV, not UI)
+    if results.total_iterations > 0:
+        success_rate = (results.successful_interactions / results.total_iterations * 100)
+        link_tracking_rate = (results.tracking_calls_with_link_params / results.total_iterations * 100)
+        navigation_rate = (results.navigation_events / results.total_iterations * 100)
+        popup_rate = (results.popup_events / results.total_iterations * 100)
+        
+        # These will be used for CSV export but not displayed in UI
+        scenarios.extend([
+            {
+                "scenario_id": "cta_summary_success_rate",
+                "scenario_title": "Overall Button Click Success Rate",
+                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
+                "category": "Button Click Tracking",
+                "evidence": [f"Success rate: {success_rate:.1f}%"],
+                "details": f"Overall success rate: {success_rate:.1f}%",
+                "recommendation": "Overall button click tracking performance",
+                "csv_only": True
+            },
+            {
+                "scenario_id": "cta_summary_link_tracking",
+                "scenario_title": "Overall Link Tracking Rate",
+                "status": "PASS" if link_tracking_rate >= 50 else "WARN" if link_tracking_rate >= 20 else "FAIL",
+                "category": "Button Click Tracking",
+                "evidence": [f"Link tracking rate: {link_tracking_rate:.1f}%"],
+                "details": f"Overall link tracking rate: {link_tracking_rate:.1f}%",
+                "recommendation": "Overall link tracking performance",
+                "csv_only": True
+            },
+            {
+                "scenario_id": "cta_summary_navigation",
+                "scenario_title": "Overall Navigation Rate",
+                "status": "PASS" if navigation_rate <= 30 else "WARN" if navigation_rate <= 60 else "FAIL",
+                "category": "Button Click Tracking",
+                "evidence": [f"Navigation rate: {navigation_rate:.1f}%"],
+                "details": f"Overall navigation rate: {navigation_rate:.1f}%",
+                "recommendation": "Overall navigation handling",
+                "csv_only": True
+            },
+            {
+                "scenario_id": "cta_summary_popup",
+                "scenario_title": "Overall Popup Rate",
+                "status": "PASS" if popup_rate <= 20 else "WARN" if popup_rate <= 40 else "FAIL",
+                "category": "Button Click Tracking",
+                "evidence": [f"Popup rate: {popup_rate:.1f}%"],
+                "details": f"Overall popup rate: {popup_rate:.1f}%",
+                "recommendation": "Overall popup handling",
+                "csv_only": True
+            }
+        ])
+    
+    return scenarios
+
+# ============================================================================
+# ENTRY POINT (for standalone usage)
+# ============================================================================
+async def main():
+    # Load proxies
+    proxies = load_proxies('proxies.txt')
+    
+    # Get URL
+    url = input("Enter the webpage URL to check: ").strip()
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    
+    if proxies:
+        print(f"Loaded {len(proxies)} proxies")
+    else:
+        print("No proxies found, running without proxy")
+    
+    # Run parallel analysis
+    await run_parallel_analysis(url, proxies)
+
+if __name__ == "__main__":
+    asyncio.run(main())

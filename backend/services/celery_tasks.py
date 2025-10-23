@@ -15,7 +15,7 @@ from sqlmodel import Session, create_engine
 from celery_config import celery_app
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, ProjectDB
 from services.advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-from services.comprehensive_category_validator import ComprehensiveCategoryValidator
+# DEPRECATED: ComprehensiveCategoryValidator no longer used in Adobe Analytics-only implementation
 from services.audit_logger import AuditLogger
 
 # Database connection - use environment variable or default
@@ -381,52 +381,13 @@ def run_page_analysis(self, url: str, analysis_type: str = "full"):
         logger.error(f"Page analysis task {task_id} failed: {str(e)}")
         raise
 
-@celery_app.task(bind=True, name='services.celery_tasks.run_scenario_validation')
-def run_scenario_validation(self, audit_id: int, scenarios: List[Dict]):
-    """
-    Celery task for running scenario validation
-    """
-    task_id = self.request.id
-    logger.info(f"Starting scenario validation task {task_id} for audit ID: {audit_id}")
-    
-    try:
-        with Session(engine) as db:
-            # Get audit record
-            audit_record = db.query(AnalyticsPresenceAuditDB).filter(
-                AnalyticsPresenceAuditDB.id == audit_id
-            ).first()
-            
-            if not audit_record:
-                raise ValueError(f"Audit record with ID {audit_id} not found")
-            
-            # Initialize validator
-            validator = ComprehensiveCategoryValidator()
-            
-            # Run validation for each scenario
-            validation_results = []
-            for i, scenario in enumerate(scenarios):
-                self.update_state(
-                    state='PROGRESS',
-                    meta={
-                        'status': 'Validating scenarios',
-                        'progress_percentage': int((i / len(scenarios)) * 100),
-                        'current_activity': f'Validating scenario {i+1}/{len(scenarios)}'
-                    }
-                )
-                
-                # Run validation
-                result = validator.validate_scenario(scenario)
-                validation_results.append(result)
-            
-            return {
-                'status': 'SUCCESS',
-                'audit_id': audit_id,
-                'validation_results': validation_results
-            }
-            
-    except Exception as e:
-        logger.error(f"Scenario validation task {task_id} failed: {str(e)}")
-        raise
+# DEPRECATED: This Celery task is no longer used in Adobe Analytics-only implementation
+# @celery_app.task(bind=True, name='services.celery_tasks.run_scenario_validation')
+# def run_scenario_validation(self, audit_id: int, scenarios: List[Dict]):
+#     """
+#     Celery task for running scenario validation - DEPRECATED
+#     """
+#     pass
 
 @celery_app.task(bind=True, name='services.celery_tasks.batch_audit')
 def batch_audit(self, project_id: int, urls: List[str], audit_depth: str = "single"):
