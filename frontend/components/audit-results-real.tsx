@@ -543,19 +543,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const title = scenarioTitle.toLowerCase();
     const id = (scenarioId || '').toLowerCase();
     
-    // Analytical code presence (formerly: Default analytics code presence in all pages)
+    // Button Click Tracking - Check FIRST to catch CTA tracking scenarios
     if (
-      title.includes('analytics code') ||
-      title.includes('appmeasurement') ||
-      title.includes('launch') ||
-      title.includes('dtm') ||
-      title.includes('tag manager') ||
-      id.includes('analytics') ||
-      title.includes('default analytics') ||
-      title.includes('page name') || title.includes('pagename') || title.includes('page reporting') ||
-      title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')
+      title.includes('button click') || 
+      title.includes('click tracking') ||
+      title.includes('link tracking parameters') ||
+      title.includes('interaction') ||
+      id.includes('cta_') ||
+      id.includes('button_') ||
+      id.includes('click_') ||
+      (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||
+      (title.includes('link') && title.includes('tracking'))
     ) {
-      return 'Analytical code presence';
+      return 'Button Click Tracking';
     }
 
     // 404 Error Tagging
@@ -566,11 +566,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // Multiple Report Suite (aggregate any RSID/report suite checks)
     if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite') || title.includes('multiple report')) {
       return 'Multiple Report Suite';
-    }
-    
-    // Button Click Tracking
-    if (title.includes('click') || title.includes('button') || id.includes('click') || id.includes('button') || title.includes('button click tracking')) {
-      return 'Button Click Tracking';
     }
 
     // Scroll Depth
@@ -588,6 +583,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       title.includes('form interaction') || id.includes('form_interaction')
     ) {
       return 'Form Tracking';
+    }
+    
+    // Analytical code presence (formerly: Default analytics code presence in all pages)
+    // This should be checked LAST as it's the default fallback
+    if (
+      title.includes('analytics code') ||
+      title.includes('appmeasurement') ||
+      title.includes('launch') ||
+      title.includes('dtm') ||
+      title.includes('tag manager') ||
+      id.includes('analytics') ||
+      title.includes('default analytics') ||
+      title.includes('page name') || title.includes('pagename') || title.includes('page reporting') ||
+      title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')
+    ) {
+      return 'Analytical code presence';
     }
 
     // Default bucket
