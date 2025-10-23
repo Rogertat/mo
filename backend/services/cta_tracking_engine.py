@@ -791,6 +791,52 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, An
         logger.error(f"CTA tracking analysis failed: {str(e)}")
         raise
 
+def _extract_button_name(button_info: str) -> str:
+    """
+    Extract clean button name from button_info string
+    Similar to the format used in cta.py reference
+    """
+    try:
+        # Parse the button_info string to extract the main identifier
+        # Format is typically: <tag> "text" pos=(x,y) or <tag> [attr="value"] pos=(x,y)
+        
+        # Look for quoted text first (most common case)
+        import re
+        quoted_match = re.search(r'"([^"]+)"', button_info)
+        if quoted_match:
+            return f'<{button_info.split()[0][1:-1]}> "{quoted_match.group(1)}"'
+        
+        # Look for aria-label
+        aria_match = re.search(r'\[aria-label="([^"]+)"\]', button_info)
+        if aria_match:
+            return f'<{button_info.split()[0][1:-1]}> [aria-label="{aria_match.group(1)}"]'
+        
+        # Look for title attribute
+        title_match = re.search(r'\[title="([^"]+)"\]', button_info)
+        if title_match:
+            return f'<{button_info.split()[0][1:-1]}> [title="{title_match.group(1)}"]'
+        
+        # Look for value attribute
+        value_match = re.search(r'\[value="([^"]+)"\]', button_info)
+        if value_match:
+            return f'<{button_info.split()[0][1:-1]}> [value="{value_match.group(1)}"]'
+        
+        # Look for id attribute
+        id_match = re.search(r'\[id="([^"]+)"\]', button_info)
+        if id_match:
+            return f'<{button_info.split()[0][1:-1]}> [id="{id_match.group(1)}"]'
+        
+        # Fallback to first part of button_info
+        parts = button_info.split()
+        if len(parts) >= 2:
+            return f'{parts[0]} {parts[1]}'
+        
+        return button_info
+        
+    except Exception:
+        # If parsing fails, return the original string
+        return button_info
+
 def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
     """Generate individual CTA tracking scenarios for audit engine"""
     scenarios = []
@@ -804,148 +850,65 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         # Generate individual scenarios for each interaction
         interaction_id = f"cta_interaction_{i+1}"
         
-        # Button Click Success/Failure
+        # Format button info to extract clean button name
+        button_name = _extract_button_name(worker_result.button_info)
+        
+        # Build the details string (like cta.py console output)
+        details_parts = [
+            f"Target Element: {button_name}",
+            ""
+        ]
+        
+        # Determine result and status
         if worker_result.success:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_success",
-                "scenario_title": f"Button Click Success - Interaction {i+1}",
-                "status": "PASS",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"Button clicked successfully: {worker_result.button_info}",
-                    f"Worker ID: {worker_result.worker_id}",
-                    f"Tracking calls made: {worker_result.tracking_calls}"
-                ],
-                "details": f"Button '{worker_result.button_info}' clicked successfully with {worker_result.tracking_calls} tracking calls",
-                "recommendation": "Button click tracking is working properly"
-            })
+            # Tracking call was fired
+            if worker_result.tracking_calls == 1:
+                result_text = "✓ Single tracking call fired"
+                status = "PASS"
+            else:
+                result_text = f"⚠️ {worker_result.tracking_calls} tracking calls fired (DUPLICATE CALLS DETECTED)"
+                status = "WARN"
+            
+            details_parts.append(f"Result: {result_text}")
+            details_parts.append("")
+            details_parts.append("Checking tracking call payload...")
+            
+            # Check link tracking
+            if worker_result.has_link_tracking:
+                details_parts.append(f"  ✓ Link tracking found - {worker_result.link_type or 'Unknown'}")
+            else:
+                details_parts.append("  ❌ ERROR - Link tracking NOT found!")
+                details_parts.append("     Expected one of: lnk_o, lnk_d, or lnk_e")
+                status = "FAIL"  # Override to FAIL if no link tracking
+            
+            recommendation = "Button click tracking is working properly" if status == "PASS" else "Fix link tracking implementation"
+            
         else:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_failure",
-                "scenario_title": f"Button Click Failure - Interaction {i+1}",
-                "status": "FAIL",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"Button click failed: {worker_result.button_info}",
-                    f"Error: {worker_result.error or 'Unknown error'}",
-                    f"Worker ID: {worker_result.worker_id}"
-                ],
-                "details": f"Button '{worker_result.button_info}' failed to track: {worker_result.error or 'Unknown error'}",
-                "recommendation": "Fix button click tracking implementation"
-            })
+            # No tracking call fired
+            result_text = "❌ No tracking call fired for this interaction"
+            status = "FAIL"
+            
+            details_parts.append(f"Result: {result_text}")
+            
+            if worker_result.error:
+                details_parts.append(f"Error: {worker_result.error}")
+            
+            recommendation = "Fix button click tracking implementation"
         
-        # Link Tracking Parameter Detection
-        if worker_result.has_link_tracking:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_link_params_success",
-                "scenario_title": f"Link Tracking Parameters Found - Interaction {i+1}",
-                "status": "PASS",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"Link parameters detected in tracking calls",
-                    f"Button: {worker_result.button_info}",
-                    f"Link type: {worker_result.link_type or 'Unknown'}"
-                ],
-                "details": f"Link tracking parameters properly configured for button '{worker_result.button_info}'",
-                "recommendation": "Link tracking parameters are working correctly"
-            })
-        else:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_link_params_missing",
-                "scenario_title": f"Link Tracking Parameters Missing - Interaction {i+1}",
-                "status": "WARN",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"No link parameters found in tracking calls",
-                    f"Button: {worker_result.button_info}",
-                    f"Tracking calls: {worker_result.tracking_calls}"
-                ],
-                "details": f"Link tracking parameters missing for button '{worker_result.button_info}'",
-                "recommendation": "Implement proper link tracking parameters"
-            })
-        
-        # Navigation Event Handling
-        if worker_result.navigation_occurred:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_navigation",
-                "scenario_title": f"Navigation Event Triggered - Interaction {i+1}",
-                "status": "WARN",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"Navigation event triggered by button click",
-                    f"Button: {worker_result.button_info}",
-                    f"Worker ID: {worker_result.worker_id}"
-                ],
-                "details": f"Button '{worker_result.button_info}' triggered navigation",
-                "recommendation": "Review navigation handling for this button"
-            })
-        
-        # Popup Event Handling
-        if worker_result.popup_detected:
-            scenarios.append({
-                "scenario_id": f"{interaction_id}_popup",
-                "scenario_title": f"Popup Opened - Interaction {i+1}",
-                "status": "WARN",
-                "category": "Button Click Tracking",
-                "evidence": [
-                    f"Popup opened by button click",
-                    f"Button: {worker_result.button_info}",
-                    f"Worker ID: {worker_result.worker_id}"
-                ],
-                "details": f"Button '{worker_result.button_info}' opened popup",
-                "recommendation": "Review popup handling for this button"
-            })
-    
-    # Add summary scenarios for overall metrics (only for CSV, not UI)
-    if results.total_iterations > 0:
-        success_rate = (results.successful_interactions / results.total_iterations * 100)
-        link_tracking_rate = (results.tracking_calls_with_link_params / results.total_iterations * 100)
-        navigation_rate = (results.navigation_events / results.total_iterations * 100)
-        popup_rate = (results.popup_events / results.total_iterations * 100)
-        
-        # These will be used for CSV export but not displayed in UI
-        scenarios.extend([
-            {
-                "scenario_id": "cta_summary_success_rate",
-                "scenario_title": "Overall Button Click Success Rate",
-                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
-                "category": "Button Click Tracking",
-                "evidence": [f"Success rate: {success_rate:.1f}%"],
-                "details": f"Overall success rate: {success_rate:.1f}%",
-                "recommendation": "Overall button click tracking performance",
-                "csv_only": True
-            },
-            {
-                "scenario_id": "cta_summary_link_tracking",
-                "scenario_title": "Overall Link Tracking Rate",
-                "status": "PASS" if link_tracking_rate >= 50 else "WARN" if link_tracking_rate >= 20 else "FAIL",
-                "category": "Button Click Tracking",
-                "evidence": [f"Link tracking rate: {link_tracking_rate:.1f}%"],
-                "details": f"Overall link tracking rate: {link_tracking_rate:.1f}%",
-                "recommendation": "Overall link tracking performance",
-                "csv_only": True
-            },
-            {
-                "scenario_id": "cta_summary_navigation",
-                "scenario_title": "Overall Navigation Rate",
-                "status": "PASS" if navigation_rate <= 30 else "WARN" if navigation_rate <= 60 else "FAIL",
-                "category": "Button Click Tracking",
-                "evidence": [f"Navigation rate: {navigation_rate:.1f}%"],
-                "details": f"Overall navigation rate: {navigation_rate:.1f}%",
-                "recommendation": "Overall navigation handling",
-                "csv_only": True
-            },
-            {
-                "scenario_id": "cta_summary_popup",
-                "scenario_title": "Overall Popup Rate",
-                "status": "PASS" if popup_rate <= 20 else "WARN" if popup_rate <= 40 else "FAIL",
-                "category": "Button Click Tracking",
-                "evidence": [f"Popup rate: {popup_rate:.1f}%"],
-                "details": f"Overall popup rate: {popup_rate:.1f}%",
-                "recommendation": "Overall popup handling",
-                "csv_only": True
-            }
-        ])
+        # Create single comprehensive scenario per interaction
+        scenarios.append({
+            "scenario_id": f"{interaction_id}",
+            "scenario_title": f"Button Click - Interaction {i+1}",
+            "status": status,
+            "category": "Button Click Tracking",
+            "evidence": [
+                f"Button: {worker_result.button_info}",
+                f"Tracking calls: {worker_result.tracking_calls}",
+                f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
+            ],
+            "details": "\n".join(details_parts),
+            "recommendation": recommendation
+        })
     
     return scenarios
 
