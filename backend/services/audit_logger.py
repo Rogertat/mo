@@ -32,8 +32,10 @@ class AuditLogger:
         logs_dir = Path("logs")
         logs_dir.mkdir(exist_ok=True)
         
-        # Create audit-specific log file
-        log_file = logs_dir / f"audit_{self.audit_session_id}.log"
+        # Create audit-specific log file with date and .txt extension
+        from datetime import datetime
+        date_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_file = logs_dir / f"audit_{date_str}_{self.audit_session_id}.txt"
         
         # Setup logger
         self.logger = logging.getLogger(f"audit_{self.audit_session_id}")
