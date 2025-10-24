@@ -115,6 +115,7 @@ class ComprehensiveAuditService:
             if all_issues:
                 technical_details["all_issues"] = all_issues
                 logger.info(f"Added {len(all_issues)} issues to technical_details")
+            print(f"-----------------------{technical_details}---------------------final techinal details")
             
             # Find existing audit record by audit_id (preferred) or audit_session_id
             from sqlmodel import select
