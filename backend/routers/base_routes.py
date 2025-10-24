@@ -1852,6 +1852,7 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
     try:
+        print('-------------------------------------------------------------')
         # Generate session ID immediately
         import uuid
         audit_session_id = f"audit_{uuid.uuid4()}"
@@ -1882,7 +1883,6 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
             audit_id=audit_record.id,  # Return the actual audit ID
             task_id=None,
         )
-        
         # Start audit in background (don't await)
         import asyncio
         asyncio.create_task(run_audit_background(db, request, audit_session_id, audit_record.id))
@@ -1907,7 +1907,7 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
                 audit_session_id=audit_session_id,
                 audit_id=audit_id
             )
-            
+            print(f"++++++++++++++++++++++++++++++++++++++++++++++++++++++{result}")
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
             return result
             

@@ -27,8 +27,7 @@ class ComprehensiveAuditService:
         """
         try:
             # Use provided session ID or generate new one
-            if not audit_session_id:
-                audit_session_id = str(uuid.uuid4())
+            audit_session_id = str(uuid.uuid4())
             audit_logger = AuditLogger(audit_session_id, project_id)
             
             # Initialize real-time monitoring
@@ -61,6 +60,7 @@ class ComprehensiveAuditService:
             
             # Use advanced analytics audit engine for actual website analysis
             try:
+                print("--------------------------------santhosh----------")
                 from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
                 advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
                 audit_logger.info("Starting advanced analytics audit engine...")
