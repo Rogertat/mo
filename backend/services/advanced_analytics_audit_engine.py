@@ -34,7 +34,7 @@ class AdvancedAnalyticsAuditEngine:
             project_id: Project ID
             url: Website URL to audit
             audit_logger: Logger instance
-            audit_depth: Audit depth (single, 0-10, 10-50, 50+, all)
+            audit_depth: Audit depth (single, 10, 50, 100, all)
             
         Returns:
             Dict containing audit results

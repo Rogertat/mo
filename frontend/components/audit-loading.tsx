@@ -11,7 +11,7 @@ interface AuditLoadingProps {
   auditId?: number
 }
 
-export function AuditLoading({ depth = "0-10", auditSessionId, auditId }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
