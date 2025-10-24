@@ -27,7 +27,8 @@ class ComprehensiveAuditService:
         """
         try:
             # Use provided session ID or generate new one
-            audit_session_id = str(uuid.uuid4())
+            if not audit_session_id:
+                audit_session_id = str(uuid.uuid4())
             audit_logger = AuditLogger(audit_session_id, project_id)
             
             # Initialize real-time monitoring
