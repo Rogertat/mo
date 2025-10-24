@@ -7,10 +7,12 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError, DisconnectionError
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, ProjectDB
 import uuid
 from services.audit_logger import AuditLogger
 from websocket_manager import websocket_manager
+from database import get_db_session, DatabaseSessionManager
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 
 logger = logging.getLogger(__name__)
@@ -24,249 +26,253 @@ class ComprehensiveAuditService:
     async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single", audit_session_id: str = None, audit_id: int = None) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring
+        Uses a new database connection to avoid MySQL connection issues during long-running operations
         """
-        try:
-            # Use provided session ID or generate new one
-            if not audit_session_id:
-                audit_session_id = str(uuid.uuid4())
-            audit_logger = AuditLogger(audit_session_id, project_id)
-            
-            # Initialize real-time monitoring
-            from .real_time_audit_monitor import get_audit_monitor
-            monitor = get_audit_monitor(self.db)
-            monitor.start_monitoring(audit_session_id, project_id, url)
-            
-            # Verify project exists
-            project = self.db.get(ProjectDB, project_id)
-            if not project:
-                raise ValueError(f"Project with ID {project_id} not found")
-            
-            audit_logger.start_audit(url, project_id)
-            logger.info(f"Creating real comprehensive audit for project {project_id}, URL: {url}")
-            
-            # Update monitor with initial status
-            monitor.update_progress(audit_session_id, {
-                "status": "RUNNING",
-                "progress_percentage": 0,
-                "current_activity": "Starting audit engine..."
-            })
-            
-            # Send initial WebSocket status update
-            await websocket_manager.send_audit_status_update(audit_session_id, {
-                "status": "RUNNING",
-                "progress_percentage": 0,
-                "current_activity": "Starting audit engine...",
-                "url": url
-            })
-            
-            # Use advanced analytics audit engine for actual website analysis
+        # Use provided session ID or generate new one
+        if not audit_session_id:
+            audit_session_id = str(uuid.uuid4())
+        audit_logger = AuditLogger(audit_session_id, project_id)
+        
+        # Create a new database connection for this audit process
+        # This prevents MySQL connection timeouts during long-running operations
+        with DatabaseSessionManager() as audit_db:
             try:
-                print("--------------------------------santhosh----------")
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-                audit_logger.info("Starting advanced analytics audit engine...")
-                audit_logger.info(f"Using audit session ID: {audit_session_id}")
-                audit_logger.info(f"Audit depth: {audit_depth}")
-                audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth=audit_depth)
-                audit_logger.info("Advanced analytics audit engine completed successfully")
-                audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
-                audit_logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                logger.info(f"Created new database connection for audit session: {audit_session_id}")
                 
-                # Send WebSocket updates during audit (no audit.id reference yet)
-                for scenario in audit_data.get('scenario_results', []):
-                    await websocket_manager.send_scenario_update(audit_session_id, scenario)
+                # Initialize real-time monitoring with new connection
+                from .real_time_audit_monitor import get_audit_monitor
+                monitor = get_audit_monitor(audit_db)
+                monitor.start_monitoring(audit_session_id, project_id, url)
+                
+                # Verify project exists using new connection
+                project = audit_db.get(ProjectDB, project_id)
+                if not project:
+                    raise ValueError(f"Project with ID {project_id} not found")
+            
+                audit_logger.start_audit(url, project_id)
+                logger.info(f"Creating real comprehensive audit for project {project_id}, URL: {url}")
+                
+                # Update monitor with initial status
+                monitor.update_progress(audit_session_id, {
+                    "status": "RUNNING",
+                    "progress_percentage": 0,
+                    "current_activity": "Starting audit engine..."
+                })
+                
+                # Send initial WebSocket status update
+                await websocket_manager.send_audit_status_update(audit_session_id, {
+                    "status": "RUNNING",
+                    "progress_percentage": 0,
+                    "current_activity": "Starting audit engine...",
+                    "url": url
+                })
+                
+                # Use advanced analytics audit engine for actual website analysis
+                try:
+                    print("--------------------------------santhosh----------")
+                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                    advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
+                    audit_logger.info("Starting advanced analytics audit engine...")
+                    audit_logger.info(f"Using audit session ID: {audit_session_id}")
+                    audit_logger.info(f"Audit depth: {audit_depth}")
+                    audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth=audit_depth)
+                    audit_logger.info("Advanced analytics audit engine completed successfully")
+                    audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
+                    audit_logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                    
+                    # Send WebSocket updates during audit (no audit.id reference yet)
+                    for scenario in audit_data.get('scenario_results', []):
+                        await websocket_manager.send_scenario_update(audit_session_id, scenario)
+                    
+                except Exception as e:
+                    logger.error(f"Advanced analytics audit engine failed with error: {e}", exc_info=True)
+                    audit_logger.error(f"Advanced analytics audit engine failed: {str(e)}")
+                    audit_logger.info("Falling back to mock Adobe Analytics data")
+                    
+                    # Send WebSocket error update
+                    await websocket_manager.send_audit_status_update(audit_session_id, {
+                        "status": "ERROR",
+                        "progress_percentage": 0,
+                        "current_activity": f"Adobe Analytics audit failed: {str(e)}"
+                    })
+                    
+                    # Use mock data for Adobe Analytics
+                    audit_data = self._get_comprehensive_audit_data(url, audit_logger)
+            
+                # Extract all_issues and validation data from audit_data
+                all_issues = audit_data.get("all_issues", [])
+                category_validation = audit_data.get("category_validation", {})
+                validation_summary = audit_data.get("validation_summary", {})
+                
+                # Log for debugging
+                logger.info(f"Audit data contains {len(all_issues)} issues from comprehensive validator")
+                audit_logger.info(f"Extracted {len(all_issues)} issues from audit_data")
+                
+                # Merge all_issues into evidence_summary for frontend access
+                evidence_summary = audit_data.get("evidence_summary", {})
+                if all_issues:
+                    evidence_summary["all_issues"] = all_issues
+                    evidence_summary["category_validation"] = category_validation
+                    evidence_summary["validation_summary"] = validation_summary
+                    logger.info(f"Added {len(all_issues)} issues to evidence_summary")
+                else:
+                    logger.warning("No all_issues found in audit_data - this may indicate a problem")
+                
+                # Also add all_issues to technical_details as a backup
+                technical_details = audit_data.get("technical_details", {})
+                if all_issues:
+                    technical_details["all_issues"] = all_issues
+                    logger.info(f"Added {len(all_issues)} issues to technical_details")
+                print(f"-----------------------{technical_details}---------------------final techinal details")
+                
+                # Find existing audit record by audit_id (preferred) or audit_session_id
+                from sqlmodel import select
+                audit = None
+                
+                if audit_id:
+                    statement = select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.id == audit_id
+                    )
+                    audit = audit_db.exec(statement).first()
+                
+                if not audit and audit_session_id:
+                    statement = select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                    audit = audit_db.exec(statement).first()
+            
+                if audit:
+                    # Update existing record
+                    audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
+                    audit.health_score = audit_data.get("health_score", 0)
+                    audit.total_scenarios = audit_data.get("total_scenarios", 0)
+                    audit.passed_scenarios = audit_data.get("passed_scenarios", 0)
+                    audit.failed_scenarios = audit_data.get("failed_scenarios", 0)
+                    audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
+                    audit.evidence_summary = evidence_summary
+                    audit.recommendations = audit_data.get("recommendations", [])
+                    audit.technical_details = technical_details
+                else:
+                    # Create new record if not found
+                    audit = AnalyticsPresenceAuditDB(
+                        project_id=project_id,
+                        audit_session_id=audit_session_id,
+                        url=url,
+                        overall_status=audit_data.get("overall_status", "UNKNOWN"),
+                        health_score=audit_data.get("health_score", 0),
+                        total_scenarios=audit_data.get("total_scenarios", 0),
+                        passed_scenarios=audit_data.get("passed_scenarios", 0),
+                        failed_scenarios=audit_data.get("failed_scenarios", 0),
+                        warning_scenarios=audit_data.get("warning_scenarios", 0),
+                        evidence_summary=evidence_summary,
+                        recommendations=audit_data.get("recommendations", []),
+                        technical_details=technical_details
+                    )
+                    audit_db.add(audit)
+                
+                audit_db.flush()  # Get the audit ID
+                
+                # Delete existing scenarios for this audit to replace data instead of creating new entries
+                audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                    AnalyticsPresenceScenarioDB.audit_id == audit.id
+                ).delete()
+                audit_db.commit()
+            
+                # Create scenario results
+                logger.info(f"Audit data keys: {list(audit_data.keys())}")
+                logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
+                
+                scenario_results = audit_data.get("scenario_results", [])
+                if not scenario_results:
+                    logger.warning("No scenario results found in audit_data!")
+                    logger.info(f"Available keys: {list(audit_data.keys())}")
+                
+                for scenario_data in scenario_results:
+                    # Truncate fields to fit database constraints
+                    details = scenario_data.get("details", "")
+                    recommendation = scenario_data.get("recommendation", "")
+                    evidence = scenario_data.get("evidence", [])
+                    
+                    # Truncate details and recommendation to 1000 characters
+                    if len(details) > 1000:
+                        details = details[:997] + "..."
+                    if len(recommendation) > 1000:
+                        recommendation = recommendation[:997] + "..."
+                    
+                    # Truncate evidence items if they're too long
+                    truncated_evidence = []
+                    for item in evidence:
+                        if isinstance(item, str) and len(item) > 2000:
+                            truncated_evidence.append(item[:1997] + "...")
+                        else:
+                            truncated_evidence.append(item)
+                    
+                    scenario = AnalyticsPresenceScenarioDB(
+                        audit_id=audit.id,
+                        scenario_id=scenario_data["scenario_id"],
+                        scenario_title=scenario_data["scenario_title"],
+                        status=scenario_data["status"],
+                        evidence=truncated_evidence,
+                        details=details,
+                        recommendation=recommendation
+                    )
+                    audit_db.add(scenario)
+                
+                audit_db.commit()
+            
+                # Set audit status to COMPLETED
+                audit.overall_status = "COMPLETED"
+                audit_db.commit()
+                
+                audit_logger.audit_complete(
+                    health_score=audit_data.get("health_score", 0),
+                    total_scenarios=audit_data.get("total_scenarios", 0),
+                    passed=audit_data.get("passed_scenarios", 0),
+                    failed=audit_data.get("failed_scenarios", 0),
+                    warnings=audit_data.get("warning_scenarios", 0)
+                )
+                
+                # Mark audit as completed in monitor
+                final_results = {
+                    "audit_id": audit.id,
+                    "health_score": audit.health_score,
+                    "overall_status": audit.overall_status,
+                    "total_scenarios": audit.total_scenarios,
+                    "passed_scenarios": audit.passed_scenarios,
+                    "failed_scenarios": audit.failed_scenarios,
+                    "warning_scenarios": audit.warning_scenarios
+                }
+                monitor.complete_audit(audit_session_id, final_results)
+                
+                # Send final WebSocket completion message NOW that audit.id exists
+                await websocket_manager.send_audit_completed(audit_session_id, final_results)
+                
+                logger.info(f"Comprehensive audit created successfully with ID: {audit.id}")
+                logger.info(f"Saved {len(audit_data.get('scenario_results', []))} scenario results")
+                
+                return {
+                    "audit_session_id": audit_session_id,
+                    "status": "completed",
+                    "message": f"Comprehensive audit completed for {url}",
+                    "audit_id": audit.id,
+                    "health_score": audit.health_score,
+                    "overall_status": audit.overall_status
+                }
                 
             except Exception as e:
-                logger.error(f"Advanced analytics audit engine failed with error: {e}", exc_info=True)
-                audit_logger.error(f"Advanced analytics audit engine failed: {str(e)}")
-                audit_logger.info("Falling back to mock Adobe Analytics data")
+                # Improved error handling with MySQL connection retry
+                logger.error(f"Error creating comprehensive audit: {e}")
+                logger.error(f"Error type: {type(e)}")
                 
                 # Send WebSocket error update
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "ERROR",
                     "progress_percentage": 0,
-                    "current_activity": f"Adobe Analytics audit failed: {str(e)}"
+                    "current_activity": f"Audit failed: {str(e)}"
                 })
                 
-                # Use mock data for Adobe Analytics
-                audit_data = self._get_comprehensive_audit_data(url, audit_logger)
-            
-            # Extract all_issues and validation data from audit_data
-            all_issues = audit_data.get("all_issues", [])
-            category_validation = audit_data.get("category_validation", {})
-            validation_summary = audit_data.get("validation_summary", {})
-            
-            # Log for debugging
-            logger.info(f"Audit data contains {len(all_issues)} issues from comprehensive validator")
-            audit_logger.info(f"Extracted {len(all_issues)} issues from audit_data")
-            
-            # Merge all_issues into evidence_summary for frontend access
-            evidence_summary = audit_data.get("evidence_summary", {})
-            if all_issues:
-                evidence_summary["all_issues"] = all_issues
-                evidence_summary["category_validation"] = category_validation
-                evidence_summary["validation_summary"] = validation_summary
-                logger.info(f"Added {len(all_issues)} issues to evidence_summary")
-            else:
-                logger.warning("No all_issues found in audit_data - this may indicate a problem")
-            
-            # Also add all_issues to technical_details as a backup
-            technical_details = audit_data.get("technical_details", {})
-            if all_issues:
-                technical_details["all_issues"] = all_issues
-                logger.info(f"Added {len(all_issues)} issues to technical_details")
-            print(f"-----------------------{technical_details}---------------------final techinal details")
-            
-            # Find existing audit record by audit_id (preferred) or audit_session_id
-            from sqlmodel import select
-            audit = None
-            
-            if audit_id:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.id == audit_id
-                )
-                audit = self.db.exec(statement).first()
-            
-            if not audit and audit_session_id:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                )
-                audit = self.db.exec(statement).first()
-            
-            if audit:
-                # Update existing record
-                audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
-                audit.health_score = audit_data.get("health_score", 0)
-                audit.total_scenarios = audit_data.get("total_scenarios", 0)
-                audit.passed_scenarios = audit_data.get("passed_scenarios", 0)
-                audit.failed_scenarios = audit_data.get("failed_scenarios", 0)
-                audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
-                audit.evidence_summary = evidence_summary
-                audit.recommendations = audit_data.get("recommendations", [])
-                audit.technical_details = technical_details
-            else:
-                # Create new record if not found
-                audit = AnalyticsPresenceAuditDB(
-                    project_id=project_id,
-                    audit_session_id=audit_session_id,
-                    url=url,
-                    overall_status=audit_data.get("overall_status", "UNKNOWN"),
-                    health_score=audit_data.get("health_score", 0),
-                    total_scenarios=audit_data.get("total_scenarios", 0),
-                    passed_scenarios=audit_data.get("passed_scenarios", 0),
-                    failed_scenarios=audit_data.get("failed_scenarios", 0),
-                    warning_scenarios=audit_data.get("warning_scenarios", 0),
-                    evidence_summary=evidence_summary,
-                    recommendations=audit_data.get("recommendations", []),
-                    technical_details=technical_details
-                )
-                self.db.add(audit)
-            
-            self.db.flush()  # Get the audit ID
-            
-            # Delete existing scenarios for this audit to replace data instead of creating new entries
-            self.db.query(AnalyticsPresenceScenarioDB).filter(
-                AnalyticsPresenceScenarioDB.audit_id == audit.id
-            ).delete()
-            self.db.commit()
-            
-            # Create scenario results
-            logger.info(f"Audit data keys: {list(audit_data.keys())}")
-            logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
-            logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
-            
-            scenario_results = audit_data.get("scenario_results", [])
-            if not scenario_results:
-                logger.warning("No scenario results found in audit_data!")
-                logger.info(f"Available keys: {list(audit_data.keys())}")
-            
-            for scenario_data in scenario_results:
-                # Truncate fields to fit database constraints
-                details = scenario_data.get("details", "")
-                recommendation = scenario_data.get("recommendation", "")
-                evidence = scenario_data.get("evidence", [])
-                
-                # Truncate details and recommendation to 1000 characters
-                if len(details) > 1000:
-                    details = details[:997] + "..."
-                if len(recommendation) > 1000:
-                    recommendation = recommendation[:997] + "..."
-                
-                # Truncate evidence items if they're too long
-                truncated_evidence = []
-                for item in evidence:
-                    if isinstance(item, str) and len(item) > 2000:
-                        truncated_evidence.append(item[:1997] + "...")
-                    else:
-                        truncated_evidence.append(item)
-                
-                scenario = AnalyticsPresenceScenarioDB(
-                    audit_id=audit.id,
-                    scenario_id=scenario_data["scenario_id"],
-                    scenario_title=scenario_data["scenario_title"],
-                    status=scenario_data["status"],
-                    evidence=truncated_evidence,
-                    details=details,
-                    recommendation=recommendation
-                )
-                self.db.add(scenario)
-            
-            self.db.commit()
-            
-            # Set audit status to COMPLETED
-            audit.overall_status = "COMPLETED"
-            self.db.commit()
-            
-            audit_logger.audit_complete(
-                health_score=audit_data.get("health_score", 0),
-                total_scenarios=audit_data.get("total_scenarios", 0),
-                passed=audit_data.get("passed_scenarios", 0),
-                failed=audit_data.get("failed_scenarios", 0),
-                warnings=audit_data.get("warning_scenarios", 0)
-            )
-            
-            # Mark audit as completed in monitor
-            final_results = {
-                "audit_id": audit.id,
-                "health_score": audit.health_score,
-                "overall_status": audit.overall_status,
-                "total_scenarios": audit.total_scenarios,
-                "passed_scenarios": audit.passed_scenarios,
-                "failed_scenarios": audit.failed_scenarios,
-                "warning_scenarios": audit.warning_scenarios
-            }
-            monitor.complete_audit(audit_session_id, final_results)
-            
-            # Send final WebSocket completion message NOW that audit.id exists
-            await websocket_manager.send_audit_completed(audit_session_id, final_results)
-            
-            logger.info(f"Comprehensive audit created successfully with ID: {audit.id}")
-            logger.info(f"Saved {len(audit_data.get('scenario_results', []))} scenario results")
-            
-            return {
-                "audit_session_id": audit_session_id,
-                "status": "completed",
-                "message": f"Comprehensive audit completed for {url}",
-                "audit_id": audit.id,
-                "health_score": audit.health_score,
-                "overall_status": audit.overall_status
-            }
-            
-        except Exception as e:
-            # Improved error handling with MySQL connection retry
-            try:
-                self.db.rollback()
-            except Exception as rollback_error:
-                logger.error(f"Rollback failed: {rollback_error}")
-                # Try to close and recreate session if rollback fails
-                try:
-                    self.db.close()
-                    logger.warning("Database session closed due to rollback failure")
-                except Exception as close_error:
-                    logger.error(f"Failed to close database session: {close_error}")
-            
-            logger.error(f"Error creating comprehensive audit: {e}")
-            raise
+                raise
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
