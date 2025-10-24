@@ -5452,3 +5452,34 @@ passlib.exc.UnknownHashError: hash could not be identified
 2025-10-22 16:28:49 - websocket_auth - ERROR - WebSocket authentication error: 403: No API key provided
 2025-10-22 16:28:49 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-22 16:28:49 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:49:31 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 16:49:31 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:49:31 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:59:45 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-3628' coro=<Connection.run() done, defined at C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py:268> exception=InvalidStateError('invalid state')>
+Traceback (most recent call last):
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py", line 277, in run
+    await self._transport.run()
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_transport.py", line 173, in run
+    self._stopped_future.set_result(None)
+asyncio.exceptions.InvalidStateError: invalid state
+2025-10-24 17:05:28 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-8929' coro=<Connection.run() done, defined at C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py:268> exception=InvalidStateError('invalid state')>
+Traceback (most recent call last):
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py", line 277, in run
+    await self._transport.run()
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_transport.py", line 173, in run
+    self._stopped_future.set_result(None)
+asyncio.exceptions.InvalidStateError: invalid state
+2025-10-24 17:14:56 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:14:56 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:14:56 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:28:53 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:28:53 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:28:53 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:44 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:32:44 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:44 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:45 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:32:45 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:45 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

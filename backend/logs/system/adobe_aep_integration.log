@@ -48715,3 +48715,844 @@ passlib.exc.UnknownHashError: hash could not be identified
 2025-10-22 16:28:49 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-22 16:28:49 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
 2025-10-22 16:28:49 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:48:51 - logging_config - INFO - ================================================================================
+2025-10-24 16:48:51 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-24 16:48:51 - logging_config - INFO - ================================================================================
+2025-10-24 16:48:51 - logging_config - INFO - 📁 Log Directory: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs
+2025-10-24 16:48:51 - logging_config - INFO - 📊 System Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-24 16:48:51 - logging_config - INFO - 📋 Response Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-24 16:48:51 - logging_config - INFO - 📅 Today's Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-24
+2025-10-24 16:48:51 - logging_config - INFO - 🔧 Log Features:
+2025-10-24 16:48:51 - logging_config - INFO -    - Console logging with colors
+2025-10-24 16:48:51 - logging_config - INFO -    - System log files with rotation
+2025-10-24 16:48:51 - logging_config - INFO -    - JSON structured logging
+2025-10-24 16:48:51 - logging_config - INFO -    - Error-specific logging
+2025-10-24 16:48:51 - logging_config - INFO -    - Performance logging
+2025-10-24 16:48:51 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-24 16:48:51 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-24 16:48:51 - logging_config - INFO - ================================================================================
+2025-10-24 16:48:51 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-24 16:48:51 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-24 16:48:51 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-24 16:48:51 - __main__ - INFO - 🐍 Python: 3.11.9
+2025-10-24 16:48:51 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-24 16:48:51 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-24 16:48:51 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-24 16:48:51 - __main__ - INFO - 🗄️ Database: active
+2025-10-24 16:48:51 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-24 16:48:51 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-24 16:48:51 - __main__ - INFO - 🖥️ Display: :99
+2025-10-24 16:48:51 - __main__ - INFO - 🌐 Server IP: None
+2025-10-24 16:48:51 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-24 16:48:51 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-24 16:48:51 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-24 16:48:51 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-24 16:48:51 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-24 16:48:51 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-24 16:48:51 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-24 16:48:51 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-24 16:48:51 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-24 16:48:51 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-24 16:48:51 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-24 16:48:51 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-24 16:48:52 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-24 16:48:52 - main - INFO - ✅ Admin panel setup completed
+2025-10-24 16:48:52 - main - INFO - ✅ Base routers included successfully
+2025-10-24 16:48:52 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-24 16:48:52 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-24 16:48:52 - main - INFO - ⏭️ Skipping Celery Analytics Router (CELERY DISABLED)
+2025-10-24 16:48:52 - main - INFO - ✅ WebSocket Router included successfully
+2025-10-24 16:48:52 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-24 16:48:52 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-24 16:49:29 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/", "project_id": 598, "audit_session_id": "audit_86eff286-3d00-4368-81b3-fc8110b9411a"}
+2025-10-24 16:49:29 - services.comprehensive_audit_service - INFO - 🚀 Creating comprehensive audit for project 598, URL: https://www.citibank.ae/, depth: 10
+2025-10-24 16:49:29 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Audit Configuration:
+2025-10-24 16:49:29 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📍 Project ID: 598
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🌐 Base URL: https://www.citibank.ae/
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Audit Depth: 10
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting URL discovery for audit depth: 10
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📍 Base URL: https://www.citibank.ae/
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🕷️ Crawling mode activated - target limit: 10 URLs
+2025-10-24 16:49:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Starting web crawling to discover URLs...
+2025-10-24 16:49:31 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:49:31 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 16:49:31 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:49:31 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-24 16:49:31 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 16:49:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Crawling completed - discovered 95 total URLs
+2025-10-24 16:49:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Applied depth limit (10) - selected 10 URLs from 95 discovered
+2025-10-24 16:49:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📋 URLs selected for processing:
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    1. https://www.citibank.ae/
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    2. https://www.citibank.ae/about-us
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    3. https://www.citibank.ae/ar
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    4. https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    5. https://www.citibank.ae/contact-us
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    6. https://www.citibank.ae/contact-us/location
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    7. https://www.citibank.ae/corporate-governance
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    8. https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    9. https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    10. https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ URL discovery completed - 10 URLs ready for analysis
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📋 URL Discovery Summary:
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🔢 Total URLs to process: 10
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🎯 Processing mode: Multi-URL Crawling
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔄 Starting analysis of 10 URLs...
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 1/10: https://www.citibank.ae/
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 1/10: https://www.citibank.ae/
+2025-10-24 16:49:39 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:49:39 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 1/10...'}
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 1/10
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 1/10: https://www.citibank.ae/
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/
+2025-10-24 16:49:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 16:49:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 16:49:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/
+2025-10-24 16:49:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/
+2025-10-24 16:49:43 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 16:49:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 16:49:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 16:49:48 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s36273565952643?AQB=1&ndh=1...
+2025-10-24 16:49:49 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Ahome']
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 95
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/...
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 16:50:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 85 more requests
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 16:50:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 47% health score, FAIL status
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 1/10
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 1/10:
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 17
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 47%
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 1/10
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 1/10
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 2/10: https://www.citibank.ae/about-us
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 2/10: https://www.citibank.ae/about-us
+2025-10-24 16:51:59 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:51:59 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 2/10...'}
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 2/10
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 2/10: https://www.citibank.ae/about-us
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/about-us
+2025-10-24 16:51:59 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 16:52:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 16:52:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/about-us
+2025-10-24 16:52:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/about-us
+2025-10-24 16:52:03 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 16:52:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 16:52:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 16:52:07 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s36096711731637?AQB=1&ndh=1...
+2025-10-24 16:52:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 16:52:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Aabout-us']
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 59
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/about-us...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 49 more requests
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 16:52:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/about-us
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 44% health score, FAIL status
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 2/10
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 2/10:
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 18
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 44%
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 16:53:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 2/10
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 2/10
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 3/10: https://www.citibank.ae/ar
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 3/10: https://www.citibank.ae/ar
+2025-10-24 16:53:45 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:53:45 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 3/10...'}
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 3/10
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 3/10: https://www.citibank.ae/ar
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/ar
+2025-10-24 16:53:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 16:53:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 16:53:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/ar
+2025-10-24 16:53:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/ar
+2025-10-24 16:53:49 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 16:53:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 16:53:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 0 found
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=False, AppMeasurement=False
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 0 found
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 0 - []
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 0 - []
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 60
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 16:54:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/ar...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 50 more requests
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 16:54:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/ar
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 0 successful interactions
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 0 successful interactions
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 16% health score, FAIL status
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 3/10
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 3/10:
+2025-10-24 16:57:25 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 12
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 16%
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 3/10
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 3/10
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 4/10: https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 4/10: https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:26 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:57:26 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 4/10...'}
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 4/10
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 4/10: https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 16:57:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 16:57:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:57:30 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 16:57:33 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 16:57:34 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 16:57:34 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s32996418181522?AQB=1&ndh=1...
+2025-10-24 16:57:36 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Acitibank-careers%3Acurrent-vacancies']
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 61
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/citibank-careers/current-vacancies...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 51 more requests
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 16:57:52 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/citibank-careers/current-vacancies
+2025-10-24 16:59:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:59:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 16:59:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 50% health score, FAIL status
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 4/10
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 4/10:
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 16
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 50%
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 4/10
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 4/10
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 5/10: https://www.citibank.ae/contact-us
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 5/10: https://www.citibank.ae/contact-us
+2025-10-24 16:59:02 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 16:59:02 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 5/10...'}
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 5/10
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 5/10: https://www.citibank.ae/contact-us
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/contact-us
+2025-10-24 16:59:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 16:59:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 16:59:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/contact-us
+2025-10-24 16:59:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/contact-us
+2025-10-24 16:59:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 16:59:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 16:59:09 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 16:59:10 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s39396148863267?AQB=1&ndh=1...
+2025-10-24 16:59:11 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Acontact-us']
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 61
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 16:59:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/contact-us...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 51 more requests
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 16:59:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/contact-us
+2025-10-24 16:59:45 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-3628' coro=<Connection.run() done, defined at C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py:268> exception=InvalidStateError('invalid state')>
+Traceback (most recent call last):
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py", line 277, in run
+    await self._transport.run()
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_transport.py", line 173, in run
+    self._stopped_future.set_result(None)
+asyncio.exceptions.InvalidStateError: invalid state
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 8 successful interactions
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 8 successful interactions
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 50% health score, FAIL status
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 5/10
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 5/10:
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 16
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 50%
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 5/10
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 5/10
+2025-10-24 17:00:50 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 6/10: https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 6/10: https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:51 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:00:51 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 6/10...'}
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 6/10
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 6/10: https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:51 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 17:00:53 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 17:00:53 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:53 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/contact-us/location
+2025-10-24 17:00:55 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 17:01:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 17:01:03 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:01:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s37822518746966?AQB=1&ndh=1...
+2025-10-24 17:01:05 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Acontact-us%3Alocation']
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 424
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/contact-us/location...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 414 more requests
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 17:01:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/contact-us/location
+2025-10-24 17:03:34 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 9 successful interactions
+2025-10-24 17:03:34 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 9 successful interactions
+2025-10-24 17:03:34 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 66% health score, WARN status
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 6/10
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 6/10:
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 12
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 66%
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: WARN
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 6/10
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 6/10
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 7/10: https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 7/10: https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:35 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:03:35 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 7/10...'}
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 7/10
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 7/10: https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:35 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 17:03:37 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 17:03:37 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:37 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/corporate-governance
+2025-10-24 17:03:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 17:03:42 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 17:03:42 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:03:43 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s39526050098663?AQB=1&ndh=1...
+2025-10-24 17:03:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Acorporate-governance']
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 62
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/corporate-governance...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 52 more requests
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 17:04:00 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/corporate-governance
+2025-10-24 17:05:17 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 44% health score, FAIL status
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 7/10
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 7/10:
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 18
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 44%
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 7/10
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 7/10
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 8/10: https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 8/10: https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:18 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:05:18 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 8/10...'}
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 8/10
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:05:18 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 8/10: https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:19 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:19 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 17:05:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 17:05:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:21 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:05:22 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 17:05:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 17:05:26 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:05:27 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s35362577300427?AQB=1&ndh=1...
+2025-10-24 17:05:28 - asyncio - ERROR - Task exception was never retrieved
+future: <Task finished name='Task-8929' coro=<Connection.run() done, defined at C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py:268> exception=InvalidStateError('invalid state')>
+Traceback (most recent call last):
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_connection.py", line 277, in run
+    await self._transport.run()
+  File "C:\Users\abhinavkrishna\AppData\Local\Programs\Python\Python311\Lib\site-packages\playwright\_impl\_transport.py", line 173, in run
+    self._stopped_future.set_result(None)
+asyncio.exceptions.InvalidStateError: invalid state
+2025-10-24 17:05:28 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Acorporate%3Acommercial-banking']
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 62
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/corporate/commercial-banking...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:05:44 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 52 more requests
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 17:05:45 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/corporate/commercial-banking
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 7 successful interactions
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 7 successful interactions
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 61% health score, WARN status
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 8/10
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 8/10:
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 13
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 61%
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: WARN
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 8/10
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 8/10
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 9/10: https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 9/10: https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:06:58 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:06:58 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 9/10...'}
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 9/10
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 9/10: https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:06:58 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 17:07:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 17:07:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:07:01 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:07:02 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 17:07:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 17:07:06 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:07:07 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s39045888252321...
+2025-10-24 17:07:08 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 0 - []
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 60
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/corporate/commercial-banking/trade-finance...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 50 more requests
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 17:07:24 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/corporate/commercial-banking/trade-finance
+2025-10-24 17:08:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:08:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:08:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 46% health score, FAIL status
+2025-10-24 17:08:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 9/10
+2025-10-24 17:08:38 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 9/10:
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 15
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 46%
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 9/10
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 9/10
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📄 Processing URL 10/10: https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🔍 Starting analysis for URL 10/10: https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:39 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:08:39 - services.real_time_audit_monitor - INFO - Updated progress for audit_86eff286-3d00-4368-81b3-fc8110b9411a: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 10/10...'}
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🚀 Initializing advanced analytics audit engine for URL 10/10
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎯 Processing URL 10/10: https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:39 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Initializing browser...
+2025-10-24 17:08:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Browser initialized successfully
+2025-10-24 17:08:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:41 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Navigating to page: https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:08:42 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Page navigation completed successfully
+2025-10-24 17:08:46 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Handling cookie consent...
+2025-10-24 17:08:46 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:08:47 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s3566909432990...
+2025-10-24 17:08:48 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Simulating user interactions...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Checking JavaScript objects...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Detection Results:
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - PageNames found: 0 - []
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   - Total network requests: 60
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Sample network requests:
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   1. document: https://www.citibank.ae/corporate/commercial-banking/working-capital-finance...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -   ... and 50 more requests
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis...
+2025-10-24 17:09:04 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Starting CTA tracking analysis for https://www.citibank.ae/corporate/commercial-banking/working-capital-finance
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - Adobe Analytics audit completed: 50% health score, FAIL status
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Advanced analytics audit engine completed for URL 10/10
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Results for URL 10/10:
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🆔 Audit data session ID: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📋 Scenario results count: 14
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 50%
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 17:10:15 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Successfully completed analysis for URL 10/10
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - ✅ Completed analysis for URL 10/10
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📊 Aggregating results from 10 URL analyses...
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 🎉 Audit completed successfully!
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO - 📈 Final Results Summary:
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🔢 URLs processed: 10
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    📊 Overall status: FAIL
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    🏥 Health score: 47%
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    ✅ Passed scenarios: 72
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    ❌ Failed scenarios: 15
+2025-10-24 17:10:16 - audit_audit_86eff286-3d00-4368-81b3-fc8110b9411a - INFO -    ⚠️ Warning scenarios: 64
+2025-10-24 17:10:16 - routers.base_routes - INFO - Background audit completed successfully for session: audit_86eff286-3d00-4368-81b3-fc8110b9411a
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/", "project_id": 598, "audit_session_id": "audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215"}
+2025-10-24 17:14:54 - services.comprehensive_audit_service - INFO - 🚀 Creating comprehensive audit for project 598, URL: https://www.citibank.ae/, depth: single
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🎯 Audit Configuration:
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    📍 Project ID: 598
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🌐 Base URL: https://www.citibank.ae/
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    📊 Audit Depth: single
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🆔 Session ID: audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🔍 Starting URL discovery for audit depth: single
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📍 Base URL: https://www.citibank.ae/
+2025-10-24 17:14:54 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - ✅ Single URL mode - skipping crawling, will process only base URL
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📊 Total URLs to process: 1
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📋 URL Discovery Summary:
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🔢 Total URLs to process: 1
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🎯 Processing mode: Single URL
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🔄 Starting analysis of 1 URLs...
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📄 Processing URL 1/1: https://www.citibank.ae/
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🔍 Starting analysis for URL 1/1: https://www.citibank.ae/
+2025-10-24 17:14:55 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215
+2025-10-24 17:14:55 - services.real_time_audit_monitor - INFO - Updated progress for audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 1/1...'}
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🚀 Initializing advanced analytics audit engine for URL 1/1
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🎯 Processing URL 1/1: https://www.citibank.ae/
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/
+2025-10-24 17:14:55 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Initializing browser...
+2025-10-24 17:14:56 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215
+2025-10-24 17:14:56 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:14:56 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:14:56 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-24 17:14:56 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:15:02 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Browser initialized successfully
+2025-10-24 17:15:02 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/
+2025-10-24 17:15:02 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Navigating to page: https://www.citibank.ae/
+2025-10-24 17:15:28 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Page navigation completed successfully
+2025-10-24 17:15:47 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Handling cookie consent...
+2025-10-24 17:15:47 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:15:49 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Simulating user interactions...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Checking JavaScript objects...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Detection Results:
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - Adobe Analytics beacons: 0 found
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - RSIDs found: 0 - []
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - PageNames found: 0 - []
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   - Total network requests: 73
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Sample network requests:
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   1. document: https://www.citibank.ae/...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -   ... and 63 more requests
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Starting CTA tracking analysis...
+2025-10-24 17:16:06 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Starting CTA tracking analysis for https://www.citibank.ae/
+2025-10-24 17:16:23 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s35259522574644?AQB=1&ndh=1...
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - CTA tracking analysis completed: 10 successful interactions
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - Adobe Analytics audit completed: 46% health score, FAIL status
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - ✅ Advanced analytics audit engine completed for URL 1/1
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📊 Results for URL 1/1:
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🆔 Audit data session ID: audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    📋 Scenario results count: 13
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🏥 Health score: 46%
+2025-10-24 17:18:52 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    📊 Overall status: FAIL
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🎉 Successfully completed analysis for URL 1/1
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - ✅ Completed analysis for URL 1/1
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📊 Aggregating results from 1 URL analyses...
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 🎉 Audit completed successfully!
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO - 📈 Final Results Summary:
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🔢 URLs processed: 1
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    📊 Overall status: FAIL
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    🏥 Health score: 46%
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    ✅ Passed scenarios: 6
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    ❌ Failed scenarios: 2
+2025-10-24 17:18:53 - audit_audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215 - INFO -    ⚠️ Warning scenarios: 5
+2025-10-24 17:18:53 - routers.base_routes - INFO - Background audit completed successfully for session: audit_b84c0fdd-efc0-4022-afdd-ffe95cc67215
+2025-10-24 17:28:30 - logging_config - INFO - ================================================================================
+2025-10-24 17:28:30 - logging_config - INFO - 🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED
+2025-10-24 17:28:30 - logging_config - INFO - ================================================================================
+2025-10-24 17:28:30 - logging_config - INFO - 📁 Log Directory: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs
+2025-10-24 17:28:30 - logging_config - INFO - 📊 System Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\system
+2025-10-24 17:28:30 - logging_config - INFO - 📋 Response Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\responses
+2025-10-24 17:28:30 - logging_config - INFO - 📅 Today's Logs: C:\Users\abhinavkrishna\Desktop\projects\quant\Acclerator-XDR-Web-App\backend\logs\responses\2025-10-24
+2025-10-24 17:28:30 - logging_config - INFO - 🔧 Log Features:
+2025-10-24 17:28:30 - logging_config - INFO -    - Console logging with colors
+2025-10-24 17:28:30 - logging_config - INFO -    - System log files with rotation
+2025-10-24 17:28:30 - logging_config - INFO -    - JSON structured logging
+2025-10-24 17:28:30 - logging_config - INFO -    - Error-specific logging
+2025-10-24 17:28:30 - logging_config - INFO -    - Performance logging
+2025-10-24 17:28:30 - logging_config - INFO -    - Adobe API request/response logging
+2025-10-24 17:28:30 - logging_config - INFO -    - Response logs in separate files by date
+2025-10-24 17:28:30 - logging_config - INFO - ================================================================================
+2025-10-24 17:28:30 - __main__ - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-24 17:28:30 - __main__ - INFO - 🚀 Starting Project Management API with all integrations...
+2025-10-24 17:28:30 - __main__ - INFO - 🖥️ Platform: Windows
+2025-10-24 17:28:30 - __main__ - INFO - 🐍 Python: 3.11.9
+2025-10-24 17:28:30 - __main__ - INFO - 🎨 Adobe AEP Integration: active
+2025-10-24 17:28:30 - __main__ - INFO - 📊 Analytics Service: active
+2025-10-24 17:28:30 - __main__ - INFO - ⚙️ Admin Panel: active
+2025-10-24 17:28:30 - __main__ - INFO - 🗄️ Database: active
+2025-10-24 17:28:30 - __main__ - INFO - �� Validation Fix: ✅ Active
+2025-10-24 17:28:30 - __main__ - INFO - 🧠 XRapper Analytics: active
+2025-10-24 17:28:30 - __main__ - INFO - 🖥️ Display: :99
+2025-10-24 17:28:30 - __main__ - INFO - 🌐 Server IP: None
+2025-10-24 17:28:30 - __main__ - INFO - 🔄 Event Loop Policy: WindowsProactorEventLoopPolicy
+2025-10-24 17:28:30 - __main__ - INFO - 🧪 Analytics: http://localhost:8000/api/v1/analytics/info
+2025-10-24 17:28:30 - __main__ - INFO - 🎯 Validation Test: http://localhost:8000/api/v1/analytics/validation-test
+2025-10-24 17:28:30 - __main__ - INFO - 🔍 Debug Validation: http://localhost:8000/api/v1/analytics/debug-validation
+2025-10-24 17:28:30 - __main__ - INFO - 🧠 XRapper Analytics Validation: /api/validation
+2025-10-24 17:28:30 - __main__ - INFO - 📊 Analytics Validation: /api/validation/validate-sync
+2025-10-24 17:28:30 - __main__ - INFO - 📋 Analytics Logs: /api/validation/logs
+2025-10-24 17:28:30 - __main__ - INFO - 📈 Analytics Results: /api/validation/results
+2025-10-24 17:28:30 - __main__ - INFO - 🌐 Server: http://localhost:8000
+2025-10-24 17:28:30 - __main__ - INFO - 📚 API Docs: http://localhost:8000/docs
+2025-10-24 17:28:30 - __main__ - INFO - ⚙️ Admin Panel: http://localhost:8000/admin
+2025-10-24 17:28:30 - __main__ - INFO - ℹ️  Reload disabled on Windows for Playwright compatibility
+2025-10-24 17:28:30 - main - INFO - ✅ Enhanced Analytics service with validation fix imported successfully
+2025-10-24 17:28:30 - main - INFO - ✅ Admin panel setup completed
+2025-10-24 17:28:31 - main - INFO - ✅ Base routers included successfully
+2025-10-24 17:28:31 - main - INFO - ✅ Adobe AEP Router included successfully
+2025-10-24 17:28:31 - main - INFO - ✅ XRapper Analytics Validation Router included successfully
+2025-10-24 17:28:31 - main - INFO - ⏭️ Skipping Celery Analytics Router (CELERY DISABLED)
+2025-10-24 17:28:31 - main - INFO - ✅ WebSocket Router included successfully
+2025-10-24 17:28:31 - main - INFO - ✅ Analytics endpoints with validation fix and debugging included successfully
+2025-10-24 17:28:31 - main - INFO - ✅ Adobe AEP Integration mounted successfully
+2025-10-24 17:28:50 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Starting analytics presence audit | Data: {"url": "https://www.citibank.ae/", "project_id": 598, "audit_session_id": "audit_d4408620-4cd4-40e5-b326-8dd659320dc6"}
+2025-10-24 17:28:51 - services.comprehensive_audit_service - INFO - 🚀 Creating comprehensive audit for project 598, URL: https://www.citibank.ae/, depth: single
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🎯 Audit Configuration:
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    📍 Project ID: 598
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🌐 Base URL: https://www.citibank.ae/
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    📊 Audit Depth: single
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🆔 Session ID: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🔍 Starting URL discovery for audit depth: single
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📍 Base URL: https://www.citibank.ae/
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - ✅ Single URL mode - skipping crawling, will process only base URL
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📊 Total URLs to process: 1
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📋 URL Discovery Summary:
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🔢 Total URLs to process: 1
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🎯 Processing mode: Single URL
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🔄 Starting analysis of 1 URLs...
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📄 Processing URL 1/1: https://www.citibank.ae/
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🔍 Starting analysis for URL 1/1: https://www.citibank.ae/
+2025-10-24 17:28:51 - services.real_time_audit_monitor - INFO - Started monitoring audit session: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:28:51 - services.real_time_audit_monitor - INFO - Updated progress for audit_d4408620-4cd4-40e5-b326-8dd659320dc6: {'status': 'RUNNING', 'progress_percentage': 0, 'current_activity': 'Starting audit engine for URL 1/1...'}
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🚀 Initializing advanced analytics audit engine for URL 1/1
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - ✅ Advanced analytics audit engine initialized successfully
+2025-10-24 17:28:51 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🎯 Processing URL 1/1: https://www.citibank.ae/
+2025-10-24 17:28:52 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Starting Adobe Analytics audit for https://www.citibank.ae/
+2025-10-24 17:28:52 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Initializing browser...
+2025-10-24 17:28:53 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:28:53 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:28:53 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:28:53 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-24 17:28:53 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:28:57 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Browser initialized successfully
+2025-10-24 17:28:57 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Starting Adobe Analytics detection for https://www.citibank.ae/
+2025-10-24 17:28:57 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Navigating to page: https://www.citibank.ae/
+2025-10-24 17:29:05 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Page navigation completed successfully
+2025-10-24 17:29:13 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Handling cookie consent...
+2025-10-24 17:29:14 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Adobe Launch script detected: https://assets.adobedtm.com/fa6de46d8f9c/9c25072caad1/launch-57554ce4f868.min.js
+2025-10-24 17:29:16 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Simulating user interactions...
+2025-10-24 17:29:16 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Adobe Analytics beacon detected: https://smetrics.citibank.ae/b/ss/citiaebhplgb-uae-prod/1/JS-2.23.0-LEWM/s32264884831325?AQB=1&ndh=1...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Checking JavaScript objects...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Detection Results:
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - Adobe Analytics beacons: 1 found
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - Adobe Analytics JS objects: s=True, AppMeasurement=True
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - Adobe Launch scripts: 1 found
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - Adobe DTM scripts: 0 found
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - RSIDs found: 1 - ['citiaebhplgb-uae-prod']
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - PageNames found: 1 - ['uae%3Apublic%3Aaem%3Ahome']
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   - Total network requests: 95
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Sample network requests:
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   1. document: https://www.citibank.ae/...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   2. script: https://rum.hlx.page/.rum/@adobe/helix-rum-js@%5E2/dist/rum-standalone.js...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   3. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-tagging.m...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   4. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-base.min....
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   5. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   6. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   7. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   8. font: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-site/reso...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   9. script: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   10. stylesheet: https://www.citibank.ae/etc.clientlibs/citi-cgcpc/clientlibs/clientlib-dependenc...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -   ... and 85 more requests
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Starting CTA tracking analysis...
+2025-10-24 17:29:32 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Starting CTA tracking analysis for https://www.citibank.ae/
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - CTA tracking analysis completed: 7 successful interactions
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - CTA tracking analysis completed: 7 successful interactions
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - Adobe Analytics audit completed: 53% health score, FAIL status
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - ✅ Advanced analytics audit engine completed for URL 1/1
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📊 Results for URL 1/1:
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🆔 Audit data session ID: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    📋 Scenario results count: 15
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🏥 Health score: 53%
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    📊 Overall status: FAIL
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🎉 Successfully completed analysis for URL 1/1
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - ✅ Completed analysis for URL 1/1
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📊 Aggregating results from 1 URL analyses...
+2025-10-24 17:32:42 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 💾 Saving final audit results to database...
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - ✅ Audit results saved to database successfully
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 🎉 Audit completed successfully!
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO - 📈 Final Results Summary:
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🔢 URLs processed: 1
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    📊 Overall status: FAIL
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    🏥 Health score: 53%
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    ✅ Passed scenarios: 8
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    ❌ Failed scenarios: 1
+2025-10-24 17:32:43 - audit_audit_d4408620-4cd4-40e5-b326-8dd659320dc6 - INFO -    ⚠️ Warning scenarios: 6
+2025-10-24 17:32:43 - routers.base_routes - INFO - Background audit completed successfully for session: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:32:43 - routers.base_routes - INFO - Audit audit_d4408620-4cd4-40e5-b326-8dd659320dc6 marked as completed with status: FAIL
+2025-10-24 17:32:44 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:32:44 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:32:44 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:44 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:44 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:45 - routers.websocket_routes - INFO - WebSocket connection accepted for audit session: audit_d4408620-4cd4-40e5-b326-8dd659320dc6
+2025-10-24 17:32:45 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-10-24 17:32:45 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:45 - routers.websocket_routes - WARNING - WebSocket authentication failed, continuing without auth: Cannot call "send" once a close message has been sent.
+2025-10-24 17:32:45 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

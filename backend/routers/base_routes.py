@@ -3,6 +3,9 @@ from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from database import get_db
+import asyncio
+import sys
+import os
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
@@ -1899,15 +1902,16 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         from database import get_db_session
         
         with get_db_session() as background_db:
+            # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
-                audit_depth=request.audit_depth,
+                audit_depth=request.audit_depth,  # 🚨 Pass original depth
                 audit_session_id=audit_session_id,
                 audit_id=audit_id
             )
-            print(f"++++++++++++++++++++++++++++++++++++++++++++++++++++++{result}")
+            
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
             return result
             
@@ -1932,6 +1936,7 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
                     
         except Exception as db_error:
             logger.error(f"Failed to update audit record: {db_error}")
+
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])
 async def get_analytics_audit_status(task_id: str):

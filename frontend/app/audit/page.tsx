@@ -14,7 +14,7 @@ export default function AuditPage() {
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
-  const [auditDepth, setAuditDepth] = useState<string>("0-10")
+  const [auditDepth, setAuditDepth] = useState<string>("10")
   const [currentAuditId, setCurrentAuditId] = useState<number | null>(null)
   const [currentAuditSessionId, setCurrentAuditSessionId] = useState<string | null>(null)
   const [projects, setProjects] = useState<any[]>([])

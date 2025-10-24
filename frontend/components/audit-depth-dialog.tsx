@@ -55,25 +55,25 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
             </div>
 
             <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="0-10" id="depth-0-10" />
-              <Label htmlFor="depth-0-10" className="flex-1 cursor-pointer">
-                <div className="font-medium">Quick Audit (0-10 pages)</div>
+              <RadioGroupItem value="10" id="depth-10" />
+              <Label htmlFor="depth-10" className="flex-1 cursor-pointer">
+                <div className="font-medium">Quick Audit (10 pages)</div>
                 <div className="text-sm text-gray-500">Fast scan of main pages</div>
               </Label>
             </div>
 
             <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="10-50" id="depth-10-50" />
-              <Label htmlFor="depth-10-50" className="flex-1 cursor-pointer">
-                <div className="font-medium">Standard Audit (10-50 pages)</div>
+              <RadioGroupItem value="50" id="depth-50" />
+              <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
+                <div className="font-medium">Standard Audit (50 pages)</div>
                 <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
               </Label>
             </div>
 
             <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="50+" id="depth-50-plus" />
-              <Label htmlFor="depth-50-plus" className="flex-1 cursor-pointer">
-                <div className="font-medium">Deep Audit (50+ pages)</div>
+              <RadioGroupItem value="100" id="depth-100" />
+              <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
+                <div className="font-medium">Deep Audit (100 pages)</div>
                 <div className="text-sm text-gray-500">Complete site-wide analysis</div>
               </Label>
             </div>

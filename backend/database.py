@@ -35,8 +35,8 @@ def create_connection_string():
         return "sqlite:///./projects.db"
     
     # Enforce password protection for MySQL
-    if not MYSQL_CONFIG['password']:
-        raise RuntimeError("Database password is required for MySQL connections. Set the DB_PASSWORD environment variable.")
+    #if not MYSQL_CONFIG['password']:
+    #    raise RuntimeError("Database password is required for MySQL connections. Set the DB_PASSWORD environment variable.")
     
     # URL encode the password to handle special characters safely
     encoded_password = urllib.parse.quote_plus(MYSQL_CONFIG['password']) if MYSQL_CONFIG['password'] else ''
