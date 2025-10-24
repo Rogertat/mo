@@ -1913,6 +1913,7 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
+        print(f"------------------------------------Background audit failed: {e}")
         # Update existing audit record to failed status using proper session management
         try:
             from models import AnalyticsPresenceAuditDB
