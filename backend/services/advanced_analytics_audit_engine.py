@@ -16,124 +16,6 @@ from services.audit_logger import AuditLogger
 
 logger = logging.getLogger(__name__)
 
-
-class BrowserContextPool:
-    """Pool manager for browser contexts to reuse across multiple audits"""
-    
-    def __init__(self, pool_size: int = 6):
-        self.pool_size = pool_size
-        self.contexts = []
-        self.browser = None
-        self.playwright = None
-        self.pool_initialized = False
-        self._lock = asyncio.Lock()
-    
-    async def initialize(self):
-        """Initialize the browser context pool"""
-        async with self._lock:
-            if self.pool_initialized:
-                return
-            
-            logger.info(f"Initializing browser context pool with {self.pool_size} contexts...")
-            self.playwright = await async_playwright().start()
-            self.browser = await self.playwright.chromium.launch(
-                headless=True,
-                args=[
-                    '--ignore-certificate-errors',
-                    '--ignore-certificate-errors-spki-list',
-                    '--disable-web-security',
-                    '--disable-features=IsolateOrigins,site-per-process',
-                ]
-            )
-            
-            # Create pool of contexts
-            for i in range(self.pool_size):
-                context = await self.browser.new_context(
-                    ignore_https_errors=True,
-                    user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                    viewport={'width': 1920, 'height': 1080}
-                )
-                self.contexts.append(context)
-            
-            self.pool_initialized = True
-            logger.info(f"Browser context pool initialized with {len(self.contexts)} contexts")
-    
-    async def get_context(self) -> BrowserContext:
-        """Get an available context from the pool"""
-        if not self.pool_initialized:
-            await self.initialize()
-        
-        if not self.contexts:
-            logger.warning("No contexts available in pool, creating additional context")
-            return await self.browser.new_context(
-                ignore_https_errors=True,
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                viewport={'width': 1920, 'height': 1080}
-            )
-        
-        # Return the first available context
-        context = self.contexts.pop(0)
-        return context
-    
-    async def return_context(self, context: BrowserContext):
-        """Return a context to the pool (clean pages but keep context alive)"""
-        try:
-            # Close all pages in the context to clean up
-            pages = context.pages
-            for page in pages:
-                try:
-                    await page.close()
-                except:
-                    pass
-            
-            # Add context back to pool if not at capacity
-            if len(self.contexts) < self.pool_size:
-                self.contexts.append(context)
-            else:
-                # Pool is full, close the context
-                await context.close()
-        except Exception as e:
-            logger.error(f"Error returning context to pool: {e}")
-    
-    async def shutdown(self):
-        """Shutdown the browser context pool"""
-        async with self._lock:
-            if not self.pool_initialized:
-                return
-            
-            logger.info("Shutting down browser context pool...")
-            
-            # Close all contexts
-            for context in self.contexts:
-                try:
-                    await context.close()
-                except:
-                    pass
-            
-            self.contexts.clear()
-            
-            # Close browser
-            if self.browser:
-                await self.browser.close()
-            
-            if self.playwright:
-                await self.playwright.stop()
-            
-            self.pool_initialized = False
-            logger.info("Browser context pool shutdown complete")
-
-
-# Global pool instance
-_global_browser_pool: Optional[BrowserContextPool] = None
-
-
-def get_browser_pool() -> BrowserContextPool:
-    """Get or create the global browser context pool"""
-    global _global_browser_pool
-    if _global_browser_pool is None:
-        _global_browser_pool = BrowserContextPool(pool_size=6)
-    return _global_browser_pool
-
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection"""
     
@@ -143,7 +25,6 @@ class AdvancedAnalyticsAuditEngine:
         self.browser = None
         self.context = None
         self.page = None
-        self.use_pool = True  # Flag to use browser pool
     
     async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
@@ -264,36 +145,28 @@ class AdvancedAnalyticsAuditEngine:
             await self._cleanup()
     
     async def _initialize_browser(self):
-        """Initialize Playwright browser (using pool for faster startup)"""
+        """Initialize Playwright browser"""
         self.audit_logger.info("Initializing browser...")
         
-        if self.use_pool:
-            # Use browser context pool for faster initialization
-            pool = get_browser_pool()
-            self.context = await pool.get_context()
-            self.page = await self.context.new_page()
-            self.audit_logger.info("Browser initialized from pool successfully")
-        else:
-            # Fallback to traditional initialization
-            playwright = await async_playwright().start()
-            self.browser = await playwright.chromium.launch(
-                headless=True,
-                args=[
-                    '--ignore-certificate-errors',
-                    '--ignore-certificate-errors-spki-list',
-                    '--disable-web-security',
-                    '--disable-features=IsolateOrigins,site-per-process',
-                ]
-            )
-            
-            self.context = await self.browser.new_context(
-                ignore_https_errors=True,
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                viewport={'width': 1920, 'height': 1080}
-            )
-            
-            self.page = await self.context.new_page()
-            self.audit_logger.info("Browser initialized successfully")
+        playwright = await async_playwright().start()
+        self.browser = await playwright.chromium.launch(
+            headless=True,
+            args=[
+                '--ignore-certificate-errors',
+                '--ignore-certificate-errors-spki-list',
+                '--disable-web-security',
+                '--disable-features=IsolateOrigins,site-per-process',
+            ]
+        )
+        
+        self.context = await self.browser.new_context(
+            ignore_https_errors=True,
+            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            viewport={'width': 1920, 'height': 1080}
+        )
+        
+        self.page = await self.context.new_page()
+        self.audit_logger.info("Browser initialized successfully")
     
     async def _detect_adobe_analytics(self, url: str) -> Dict[str, Any]:
         """Detect Adobe Analytics implementation using the analytics_code.py logic"""
@@ -381,13 +254,13 @@ class AdvancedAnalyticsAuditEngine:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
             self.audit_logger.info("Page navigation completed successfully")
             
-            # Wait for network to settle (balanced: 10s timeout for accuracy with speed)
+            # Wait for network to settle
             try:
-                await self.page.wait_for_load_state("networkidle", timeout=10000)
+                await self.page.wait_for_load_state("networkidle", timeout=15000)
             except:
                 pass
             
-            await asyncio.sleep(2)  # Reduced from 3s for faster analysis
+            await asyncio.sleep(3)
             
             # Try to accept cookies silently
             self.audit_logger.info("Handling cookie consent...")
@@ -409,23 +282,23 @@ class AdvancedAnalyticsAuditEngine:
                         button = self.page.locator(selector).first
                         if await button.is_visible(timeout=1000):
                             await button.click()
-                            await asyncio.sleep(1)  # Reduced from 2s
+                            await asyncio.sleep(2)
                             break
                     except:
                         continue
             except:
                 pass
             
-            # Simulate user interactions (optimized: minimal delays for faster analysis)
+            # Simulate user interactions
             self.audit_logger.info("Simulating user interactions...")
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
-            await asyncio.sleep(0.5)  # Minimal delay instead of 2s
+            await asyncio.sleep(2)
             
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
-            await asyncio.sleep(0.5)  # Minimal delay instead of 2s
+            await asyncio.sleep(2)
             
             await self.page.evaluate("window.scrollTo(0, 0)")
-            await asyncio.sleep(0.5)  # Minimal delay instead of 2s
+            await asyncio.sleep(2)
             
             try:
                 await self.page.mouse.move(100, 100)
@@ -433,7 +306,7 @@ class AdvancedAnalyticsAuditEngine:
             except:
                 pass
             
-            await asyncio.sleep(6)  # Balanced: reduced from 10 to 6 seconds (safer than 4s)
+            await asyncio.sleep(10)
             
             # Check JavaScript window object for Adobe Analytics
             self.audit_logger.info("Checking JavaScript objects...")
@@ -811,19 +684,12 @@ class AdvancedAnalyticsAuditEngine:
             return None
 
     async def _cleanup(self):
-        """Cleanup browser resources (return context to pool if using pool)"""
+        """Cleanup browser resources"""
         try:
             if self.page:
                 await self.page.close()
-            
-            if self.use_pool and self.context:
-                # Return context to pool for reuse
-                pool = get_browser_pool()
-                await pool.return_context(self.context)
-            elif self.context:
-                # Traditional cleanup for non-pooled contexts
+            if self.context:
                 await self.context.close()
-            
             if self.browser:
                 await self.browser.close()
         except Exception as e:

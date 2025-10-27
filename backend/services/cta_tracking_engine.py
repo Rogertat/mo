@@ -464,7 +464,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
     async with async_playwright() as p:
         # Launch browser with proxy and SSL bypass
         launch_options = {
-            'headless': False,
+            'headless': True,
             'args': [
                 '--ignore-certificate-errors',
                 '--ignore-certificate-errors-spki-list',
