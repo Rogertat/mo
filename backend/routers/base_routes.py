@@ -2275,4 +2275,51 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
         logger.error(f"Error retrieving audit status: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
 
+@router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
+def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
+    """Cancel a running audit by setting its status to CANCELLED"""
+    try:
+        from sqlmodel import select
+        
+        # Find the audit record
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        
+        if not audit:
+            raise HTTPException(status_code=404, detail="Audit not found")
+        
+        # Check if audit is already completed or cancelled
+        if audit.overall_status in ["COMPLETED", "CANCELLED", "FAILED"]:
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "already_completed",
+                "message": f"Audit is already {audit.overall_status.lower()}"
+            }
+        
+        # Set cancellation flag in ComprehensiveAuditService
+        from services.comprehensive_audit_service import ComprehensiveAuditService
+        ComprehensiveAuditService.cancel_audit(audit_session_id)
+        
+        # Update audit status to CANCELLED
+        audit.overall_status = "CANCELLED"
+        audit.recommendations = ["Audit was cancelled by user"]
+        db.add(audit)
+        db.commit()
+        
+        logger.info(f"Audit {audit_session_id} cancelled successfully")
+        
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "cancelled",
+            "message": "Audit cancelled successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error cancelling audit {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to cancel audit: {str(e)}")
+
 # WebSocket endpoint moved to websocket_routes.py to avoid duplication

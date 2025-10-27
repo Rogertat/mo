@@ -2,8 +2,20 @@
 
 import { useState, useEffect, useRef } from "react"
 import { Card } from "@/components/ui/card"
-import { CheckCircle, Loader2 } from "lucide-react"
+import { CheckCircle, Loader2, Square } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Button } from "@/components/ui/button"
+import { AuditApiService } from "@/lib/audit-api"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 interface AuditLoadingProps {
   depth?: string
@@ -17,10 +29,64 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   const [activity, setActivity] = useState<string>("Initializing...")
   const [totalUrls, setTotalUrls] = useState<number>(1)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
+  const [isCancelling, setIsCancelling] = useState<boolean>(false)
+  const [isCancelled, setIsCancelled] = useState<boolean>(false)
+  const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+
+  const handleCancelClick = () => {
+    if (!auditSessionId || isCancelling || isCancelled) return
+    setShowCancelDialog(true)
+  }
+
+  const handleCancelConfirm = async () => {
+    if (!auditSessionId || isCancelling || isCancelled) return
+
+    setShowCancelDialog(false)
+    setIsCancelling(true)
+    setActivity("Cancelling audit...")
+
+    try {
+      await AuditApiService.cancelAudit(auditSessionId)
+      setIsCancelled(true)
+      setActivity("Audit cancelled")
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] 🛑 Audit cancelled by user`])
+      
+      // Stop polling
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current)
+        pollingRef.current = null
+      }
+
+      // Notify parent component
+      if (typeof window !== 'undefined') {
+        if (window.parent) {
+          window.parent.postMessage({ 
+            type: 'audit_cancelled', 
+            auditSessionId: auditSessionId,
+            auditId: auditId 
+          }, '*')
+        }
+        window.dispatchEvent(new CustomEvent('auditCancelled', { 
+          detail: { 
+            auditSessionId: auditSessionId,
+            auditId: auditId 
+          } 
+        }))
+      }
+    } catch (error) {
+      console.error('Error cancelling audit:', error)
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${error}`])
+      setIsCancelling(false)
+    }
+  }
+
+  const handleCancelDialogClose = () => {
+    setShowCancelDialog(false)
+  }
 
   useEffect(() => {
     const isMultiUrl = depth !== "single"
@@ -289,6 +355,22 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
               <div className="h-3 rounded bg-blue-500 transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
           </div>
             <div className="text-right text-xs text-gray-500 font-medium">{Math.round(progress)}%</div>
+          
+          {/* Stop Audit Button */}
+          {!isCancelled && auditSessionId && (
+            <div className="flex justify-center mt-4">
+              <Button
+                onClick={handleCancelClick}
+                disabled={isCancelling}
+                variant="destructive"
+                size="sm"
+                className="flex items-center gap-2"
+              >
+                <Square className="h-4 w-4" />
+                {isCancelling ? "Cancelling..." : "Stop Audit"}
+              </Button>
+            </div>
+          )}
         </div>
 
         <div className="mt-6 border-t pt-6">
@@ -304,7 +386,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           </ScrollArea>
         </div>
 
-            {/* Completion chip shown when audit is actually completed */}
+            {/* Completion chip shown when audit is actually completed or cancelled */}
             {activity === "Completed" && (
           <div className="mt-8 text-center">
             <div className="inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
@@ -313,7 +395,40 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
             </div>
           </div>
         )}
+        
+        {/* Cancelled chip shown when audit is cancelled */}
+        {isCancelled && (
+          <div className="mt-8 text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-red-100 px-4 py-2 text-sm font-medium text-red-700">
+              <Square className="h-4 w-4" />
+              Audit Cancelled
+            </div>
+          </div>
+        )}
       </Card>
+
+      {/* Cancel Confirmation Dialog */}
+      <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop Audit</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to stop this audit? This action cannot be undone and any progress will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={handleCancelDialogClose}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction 
+              onClick={handleCancelConfirm}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              Stop Audit
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

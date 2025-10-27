@@ -36,10 +36,21 @@ export default function AuditPage() {
           if (!p?.id) return p
           const projAudits = await AuditApiService.getProjectAudits(p.id)
           const latest = Array.isArray(projAudits?.audits) && projAudits.audits.length > 0 ? projAudits.audits[0] : null
+          // Map database status to clean UI status
+          const getCleanStatus = (dbStatus: string) => {
+            if (!dbStatus) return 'Yet to start'
+            const status = dbStatus.toUpperCase()
+            if (status === 'PASS' || status === 'COMPLETED') return 'Completed'
+            if (status === 'CANCELLED') return 'Cancelled'
+            if (status === 'FAIL' || status === 'FAILED') return 'Failed'
+            if (status === 'RUNNING' || status === 'WARN' || status === 'WARNING') return 'Yet to start' // Treat running/warning as not started for UI
+            return 'Yet to start'
+          }
+
           return { 
             ...p, 
             latest_health_score: latest?.health_score ?? p.xdr_status,
-            latest_status: latest ? 'Completed' : 'Yet to start'
+            latest_status: latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
           }
         } catch {
           return { ...p }
@@ -164,7 +175,7 @@ export default function AuditPage() {
     }
   }, [view, currentAuditSessionId, currentAuditId])
   
-  // Listen for completion messages from audit loading component
+  // Listen for completion and cancellation messages from audit loading component
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data?.type === 'audit_completed' && event.data?.progress === 100) {
@@ -174,6 +185,14 @@ export default function AuditPage() {
           setCurrentAuditId(event.data.auditId)
         }
         setView("results")
+      } else if (event.data?.type === 'audit_cancelled') {
+        console.log('Received audit cancellation message, returning to dashboard')
+        setView("dashboard")
+        setSelectedProject(null)
+        setCurrentAuditId(null)
+        setCurrentAuditSessionId(null)
+        // Refresh projects to show updated status
+        loadProjects()
       }
     }
     
@@ -188,12 +207,26 @@ export default function AuditPage() {
       }
     }
     
+    const handleCancellationEvent = (event: CustomEvent) => {
+      if (event.detail?.auditSessionId) {
+        console.log('Received audit cancellation custom event, returning to dashboard')
+        setView("dashboard")
+        setSelectedProject(null)
+        setCurrentAuditId(null)
+        setCurrentAuditSessionId(null)
+        // Refresh projects to show updated status
+        loadProjects()
+      }
+    }
+    
     window.addEventListener('message', handleMessage)
     window.addEventListener('auditCompleted', handleCustomEvent as EventListener)
+    window.addEventListener('auditCancelled', handleCancellationEvent as EventListener)
     
     return () => {
       window.removeEventListener('message', handleMessage)
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
+      window.removeEventListener('auditCancelled', handleCancellationEvent as EventListener)
     }
   }, [currentAuditId])
 

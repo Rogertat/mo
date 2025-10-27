@@ -27,8 +27,28 @@ class ComprehensiveAuditService:
     # Configuration for parallel processing
     MAX_CONCURRENT_AUDITS = 10  # Default to 10 parallel audits
     
+    # Class-level dictionary to track cancellation flags
+    _cancellation_flags = {}
+    
     def __init__(self, db: Session):
         self.db = db
+    
+    @classmethod
+    def cancel_audit(cls, audit_session_id: str):
+        """Set cancellation flag for an audit session"""
+        cls._cancellation_flags[audit_session_id] = True
+        logger.info(f"Cancellation flag set for audit session: {audit_session_id}")
+    
+    @classmethod
+    def is_audit_cancelled(cls, audit_session_id: str) -> bool:
+        """Check if an audit session has been cancelled"""
+        return cls._cancellation_flags.get(audit_session_id, False)
+    
+    @classmethod
+    def clear_cancellation_flag(cls, audit_session_id: str):
+        """Clear cancellation flag for an audit session"""
+        cls._cancellation_flags.pop(audit_session_id, None)
+        logger.info(f"Cancellation flag cleared for audit session: {audit_session_id}")
     
     def _execute_with_retry(self, operation_func, max_retries: int = 3, retry_delay: float = 1.0):
         """
@@ -145,6 +165,25 @@ class ComprehensiveAuditService:
                 completed_count = 0
                 
                 for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                    # Check for cancellation before processing each batch
+                    if self.is_audit_cancelled(audit_session_id):
+                        audit_logger.info(f"🛑 Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        await websocket_manager.send_audit_status_update(audit_session_id, {
+                            "status": "CANCELLED",
+                            "progress_percentage": (completed_count / total_urls) * 100,
+                            "current_activity": "Audit cancelled by user",
+                            "url": url
+                        })
+                        # Clear the cancellation flag
+                        self.clear_cancellation_flag(audit_session_id)
+                        return {
+                            "audit_session_id": audit_session_id,
+                            "status": "CANCELLED",
+                            "message": "Audit was cancelled by user",
+                            "completed_urls": completed_count,
+                            "total_urls": total_urls
+                        }
+                    
                     batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
@@ -507,6 +546,17 @@ class ComprehensiveAuditService:
             Dict containing either success results or error information
         """
         try:
+            # Check for cancellation before processing this URL
+            if self.is_audit_cancelled(audit_session_id):
+                audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {url}")
+                return {
+                    "success": False,
+                    "url": url,
+                    "url_index": url_index,
+                    "error": "Audit cancelled by user",
+                    "cancelled": True
+                }
+            
             audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
             
             # Create a fresh database session for this parallel task

@@ -56,10 +56,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   const getStatusColor = (status: string) => {
+    // Only handle the 4 clean UI status values
     if (status === "Completed") return "bg-green-100 text-green-700"
-    if (status === "In Progress") return "bg-blue-100 text-blue-700"
+    if (status === "Cancelled") return "bg-orange-100 text-orange-700"
+    if (status === "Failed") return "bg-red-100 text-red-700"
     if (status === "Yet to start") return "bg-gray-100 text-gray-700"
-    return "bg-red-100 text-red-700"
+    return "bg-gray-100 text-gray-700" // Default fallback
   }
 
   const handleDownloadProjectReport = async (project: any) => {

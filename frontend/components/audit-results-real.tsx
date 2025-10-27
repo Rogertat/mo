@@ -445,6 +445,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // PRD-based scoring function with detailed interpretation
   const getScoreStatus = (score: number) => {
+    // Check for cancelled status first
+    if (auditData?.overall_status === "CANCELLED") {
+      return {
+        label: "Cancelled",
+        color: "text-orange-600",
+        bgColor: "bg-orange-100",
+        textColor: "text-orange-800",
+        description: "Audit was cancelled by user before completion"
+      }
+    }
+    
+    // Check for failed status
+    if (auditData?.overall_status === "FAIL" || auditData?.overall_status === "FAILED") {
+      return {
+        label: "Failed",
+        color: "text-red-600",
+        bgColor: "bg-red-100",
+        textColor: "text-red-800",
+        description: "Audit failed to complete successfully"
+      }
+    }
+    
     // Use PRD scoring ranges from requirements
     if (score >= 90) {
       return {
