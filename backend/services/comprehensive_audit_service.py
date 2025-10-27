@@ -3,6 +3,7 @@ Comprehensive Audit Service for storing real audit data
 Based on the audit results screenshot provided by the user
 """
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Dict, List, Any, Optional
@@ -22,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
+    
+    # Configuration for parallel processing
+    MAX_CONCURRENT_AUDITS = 5  # Default to 10 parallel audits
     
     def __init__(self, db: Session):
         self.db = db
@@ -76,20 +80,12 @@ class ComprehensiveAuditService:
         audit_logger = AuditLogger(audit_session_id, project_id)
         
         try:
-            # Log the audit depth received
-            logger.info(f"🎯 ComprehensiveAuditService received audit_depth: '{audit_depth}'")
-            logger.info(f"📊 Audit mode: {'Multi-URL' if audit_depth != 'single' else 'Single Page'}")
-            
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth)
-            logger.info(f"🔢 URL limit determined: {url_limit}")
             
             # Discover URLs if multi-URL audit
             urls_to_process = [url]  # Start with the single URL
             if audit_depth != "single":
-                logger.info(f"🔍 MULTI-URL AUDIT INITIATED")
-                logger.info(f"   📊 Depth: {audit_depth}")
-                logger.info(f"   🎯 Limit: {url_limit} URLs")
                 audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
@@ -99,10 +95,8 @@ class ComprehensiveAuditService:
                 })
                 
                 try:
-                    logger.info(f"🌐 Starting URL discovery for: {url}")
                     audit_logger.info(f"🌐 Crawling {url} to discover URLs...")
                     discovered_urls = await crawl_page(url)
-                    logger.info(f"✅ Discovered {len(discovered_urls)} total URLs")
                     audit_logger.info(f"✅ Discovered {len(discovered_urls)} URLs")
                     
                     # Limit to the requested depth
@@ -116,8 +110,6 @@ class ComprehensiveAuditService:
                     if url not in urls_to_process:
                         urls_to_process.insert(0, url)
                     
-                    logger.info(f"🎯 Will process {len(urls_to_process)} URLs")
-                    logger.info(f"📋 Sample URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:3]]}")
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
                     # Update progress
@@ -129,12 +121,8 @@ class ComprehensiveAuditService:
                         "total_urls": len(urls_to_process)
                     })
                 except Exception as crawl_error:
-                    logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Fallback to single URL.")
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [url]  # Fall back to single URL
-            else:
-                logger.info(f"📄 SINGLE-URL AUDIT MODE")
-                logger.info(f"   Will process only: {url}")
             
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -150,57 +138,86 @@ class ComprehensiveAuditService:
                 
                 all_scenario_results = []
                 all_technical_details = []
+                failed_urls = []
                 
-                # Process each URL
+                # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
-                logger.info(f"🔄 Starting to process {total_urls} URL(s)")
+                completed_count = 0
                 
-                for url_index, target_url in enumerate(urls_to_process, 1):
-                    if total_urls > 1:
-                        logger.info(f"📄 [{url_index}/{total_urls}] Processing multi-URL audit for: {target_url}")
-                    else:
-                        logger.info(f"📄 [{url_index}/{total_urls}] Processing single-URL audit for: {target_url}")
+                for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                    batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
+                    batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {target_url}")
+                    audit_logger.info(f"🚀 Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
                     
-                    # Update progress
-                    if total_urls > 1:
-                        progress = 10 + int((url_index / total_urls) * 80)  # 10-90% for URL processing
+                    # Create tasks for this batch
+                    tasks = [
+                        self._process_url_batch(
+                            url=target_url,
+                            url_index=batch_start + i + 1,
+                            total_urls=total_urls,
+                            project_id=project_id,
+                            audit_logger=audit_logger,
+                            audit_session_id=audit_session_id
+                        )
+                        for i, target_url in enumerate(batch_urls)
+                    ]
+                    
+                    # Run batch in parallel
+                    batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+                    
+                    # Process results and update progress
+                    for i, result in enumerate(batch_results):
+                        completed_count += 1
+                        target_url = batch_urls[i]
+                        
+                        if isinstance(result, Exception):
+                            # Handle unexpected exceptions
+                            error_msg = f"❌ Unexpected error processing URL {batch_start + i + 1}/{total_urls} ({target_url}): {str(result)}"
+                            audit_logger.error(error_msg)
+                            failed_urls.append({
+                                'url': target_url,
+                                'url_index': batch_start + i + 1,
+                                'error': str(result),
+                                'error_type': type(result).__name__
+                            })
+                        elif result.get('success', False):
+                            # Collect successful results
+                            all_scenario_results.extend(result.get('scenario_results', []))
+                            all_technical_details.append({
+                                'url': target_url,
+                                'details': result.get("technical_details", {})
+                            })
+                            
+                            # Send WebSocket updates for scenarios
+                            for scenario in result.get('scenario_results', []):
+                                await websocket_manager.send_scenario_update(audit_session_id, scenario)
+                        else:
+                            # Handle expected failures
+                            failed_urls.append({
+                                'url': target_url,
+                                'url_index': batch_start + i + 1,
+                                'error': result.get('error', 'Unknown error'),
+                                'error_type': result.get('error_type', 'Unknown')
+                            })
+                        
+                        # Send aggregated progress update
+                        progress = 10 + int((completed_count / total_urls) * 80)
                         await websocket_manager.send_audit_status_update(audit_session_id, {
                             "status": "RUNNING",
                             "progress_percentage": progress,
-                            "current_activity": f"Auditing page {url_index}/{total_urls}...",
+                            "current_activity": f"Completed {completed_count}/{total_urls} URLs...",
                             "url": target_url,
-                            "current_url_index": url_index,
+                            "current_url_index": batch_start + i + 1,
                             "total_urls": total_urls
                         })
                     
-                    # Create a fresh connection for the audit engine
-                    with DatabaseSessionManager() as audit_db:
-                        advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
-                        audit_data = await advanced_engine.run_comprehensive_audit(
-                            project_id, target_url, audit_logger, audit_depth="single"
-                        )
-                        
-                        # Collect results from this URL
-                        all_scenario_results.extend(audit_data.get('scenario_results', []))
-                        all_technical_details.append({
-                            'url': target_url,
-                            'details': audit_data.get("technical_details", {})
-                        })
-                        
-                        logger.info(f"✅ Completed URL {url_index}/{total_urls}")
-                        audit_logger.info(f"✅ Completed URL {url_index}/{total_urls}")
-                    
-                    # Send WebSocket updates for scenarios
-                    for scenario in audit_data.get('scenario_results', []):
-                        await websocket_manager.send_scenario_update(audit_session_id, scenario)
+                    audit_logger.info(f"✅ Completed batch: {len(batch_urls)} URLs processed")
                 
                 # Aggregate results from all URLs
-                logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
                 audit_logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
                 audit_data = self._aggregate_multi_url_results(
-                    all_scenario_results, all_technical_details, total_urls, audit_session_id
+                    all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
                 )
                 
                 audit_logger.info(f"✅ All analysis complete")
@@ -465,6 +482,69 @@ class ComprehensiveAuditService:
             audit_data = self._get_comprehensive_audit_data(url, audit_logger)
             audit_logger.info(f"📊 Mock data generated for URL {url_index}/{total_urls}")
             return audit_data
+    
+    async def _process_url_batch(
+        self, 
+        url: str, 
+        url_index: int, 
+        total_urls: int, 
+        project_id: int, 
+        audit_logger: AuditLogger,
+        audit_session_id: str
+    ) -> Dict[str, Any]:
+        """
+        Process a single URL and return results or error for parallel processing
+        
+        Args:
+            url: URL to process
+            url_index: Index of this URL (1-based)
+            total_urls: Total number of URLs being processed
+            project_id: Project ID
+            audit_logger: Logger instance
+            audit_session_id: Session ID for WebSocket updates
+            
+        Returns:
+            Dict containing either success results or error information
+        """
+        try:
+            audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
+            
+            # Create a fresh database session for this parallel task
+            with DatabaseSessionManager() as audit_db:
+                # Initialize advanced analytics audit engine
+                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
+                
+                # Run comprehensive audit for this URL
+                audit_data = await advanced_engine.run_comprehensive_audit(
+                    project_id, url, audit_logger, audit_depth="single"
+                )
+                
+                audit_logger.info(f"✅ Successfully completed URL {url_index}/{total_urls}")
+                
+                return {
+                    "success": True,
+                    "url": url,
+                    "url_index": url_index,
+                    "audit_data": audit_data,
+                    "scenario_results": audit_data.get('scenario_results', []),
+                    "technical_details": audit_data.get("technical_details", {})
+                }
+                
+        except Exception as e:
+            error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
+            audit_logger.error(error_msg)
+            logger.error(f"URL processing error: {str(e)}")
+            
+            return {
+                "success": False,
+                "url": url,
+                "url_index": url_index,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "scenario_results": [],
+                "technical_details": {}
+            }
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
@@ -831,7 +911,7 @@ class ComprehensiveAuditService:
         """Determine if we should crawl URLs or process single URL"""
         return audit_depth != "single"
     
-    def _aggregate_multi_url_results(self, all_scenario_results: List[Dict], all_technical_details: List[Dict], total_urls: int, audit_session_id: str) -> Dict[str, Any]:
+    def _aggregate_multi_url_results(self, all_scenario_results: List[Dict], all_technical_details: List[Dict], total_urls: int, audit_session_id: str, failed_urls: List[Dict] = None) -> Dict[str, Any]:
         """
         Aggregate results from multiple URLs into a single comprehensive audit result
         
@@ -840,6 +920,7 @@ class ComprehensiveAuditService:
             all_technical_details: List of technical details from all URLs
             total_urls: Total number of URLs processed
             audit_session_id: Session ID for the audit
+            failed_urls: List of failed URLs with error details (optional)
             
         Returns:
             Aggregated audit data
@@ -917,21 +998,37 @@ class ComprehensiveAuditService:
             "warning_scenarios": warning_scenarios
         }
         
+        # Handle failed URLs
+        failed_url_count = len(failed_urls) if failed_urls else 0
+        successful_urls = total_urls - failed_url_count
+        
         # Aggregate technical details
         technical_details = {
             "multi_url_analysis": True,
             "total_urls_analyzed": total_urls,
+            "successful_urls": successful_urls,
+            "failed_urls": failed_url_count,
             "per_url_details": all_technical_details
         }
+        
+        # Add failed URL details if any
+        if failed_urls:
+            technical_details["failed_url_details"] = failed_urls
         
         # Generate recommendations
         recommendations = []
         if failed_scenarios > 0:
-            recommendations.append(f"Found {failed_scenarios} critical issues across {total_urls} pages")
+            recommendations.append(f"Found {failed_scenarios} critical issues across {successful_urls} successfully analyzed pages")
         if warning_scenarios > 0:
-            recommendations.append(f"Found {warning_scenarios} warnings across {total_urls} pages")
+            recommendations.append(f"Found {warning_scenarios} warnings across {successful_urls} successfully analyzed pages")
         if health_score < 80:
             recommendations.append(f"Overall health score is {health_score}% - needs improvement")
+        
+        # Add failed URL recommendations
+        if failed_urls:
+            recommendations.append(f"Failed to analyze {failed_url_count} URLs - check network connectivity and URL accessibility")
+            for failed_url in failed_urls[:3]:  # Show first 3 failed URLs
+                recommendations.append(f"Failed URL: {failed_url['url']} - {failed_url['error']}")
         
         recommendations.extend([
             "Review analytics implementation consistency across all pages",
