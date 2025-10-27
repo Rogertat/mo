@@ -15,19 +15,23 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
+  const [totalUrls, setTotalUrls] = useState<number>(1)
+  const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    const isMultiUrl = depth !== "single"
     setLogs([
-      `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth} pages`,
+      `[${new Date().toLocaleTimeString()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
       `[${new Date().toLocaleTimeString()}] Initializing audit engine...`
     ])
     // Set initial progress to 0% and let logs determine progress
     setProgress(0)
     setActivity("Starting...")
+    console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
   }, [depth, auditSessionId])
 
   // Helper function to create delayed log update
@@ -192,6 +196,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         if (statusData.current_activity && logProgress < 100) {
           setActivity(statusData.current_activity)
         }
+        
+        // Handle multi-URL information from backend
+        if (statusData.total_urls) {
+          setTotalUrls(statusData.total_urls)
+        }
+        if (statusData.current_url_index) {
+          setCurrentUrlIndex(statusData.current_url_index)
+        }
       }
     } catch (error) {
       console.error('Error fetching status:', error)
@@ -258,7 +270,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         <div className="mb-8 text-center">
           <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
           <p className="text-gray-600">Please wait while we analyze your website...</p>
-          <p className="text-sm text-gray-500 mt-1">Audit Depth: {depth} pages</p>
+          <div className="mt-2 space-y-1">
+            <p className="text-sm text-gray-500">Audit Depth: {depth} pages</p>
+            {totalUrls > 1 && (
+              <p className="text-sm font-medium text-blue-600">
+                🔄 Multi-URL audit: Processing page {currentUrlIndex} of {totalUrls}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="space-y-2 mb-6">

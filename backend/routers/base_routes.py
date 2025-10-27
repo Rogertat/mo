@@ -1901,6 +1901,10 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         # Use proper database session management for background task
         from database import get_db_session
         
+        # Log audit depth for debugging
+        logger.info(f"🚀 Starting background audit with depth: {request.audit_depth}")
+        logger.info(f"📊 Multi-URL audit: {'Yes' if request.audit_depth != 'single' else 'No (single page)'}")
+        
         with get_db_session() as background_db:
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)

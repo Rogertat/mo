@@ -76,12 +76,20 @@ class ComprehensiveAuditService:
         audit_logger = AuditLogger(audit_session_id, project_id)
         
         try:
+            # Log the audit depth received
+            logger.info(f"🎯 ComprehensiveAuditService received audit_depth: '{audit_depth}'")
+            logger.info(f"📊 Audit mode: {'Multi-URL' if audit_depth != 'single' else 'Single Page'}")
+            
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth)
+            logger.info(f"🔢 URL limit determined: {url_limit}")
             
             # Discover URLs if multi-URL audit
             urls_to_process = [url]  # Start with the single URL
             if audit_depth != "single":
+                logger.info(f"🔍 MULTI-URL AUDIT INITIATED")
+                logger.info(f"   📊 Depth: {audit_depth}")
+                logger.info(f"   🎯 Limit: {url_limit} URLs")
                 audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
@@ -91,8 +99,10 @@ class ComprehensiveAuditService:
                 })
                 
                 try:
+                    logger.info(f"🌐 Starting URL discovery for: {url}")
                     audit_logger.info(f"🌐 Crawling {url} to discover URLs...")
                     discovered_urls = await crawl_page(url)
+                    logger.info(f"✅ Discovered {len(discovered_urls)} total URLs")
                     audit_logger.info(f"✅ Discovered {len(discovered_urls)} URLs")
                     
                     # Limit to the requested depth
@@ -106,6 +116,8 @@ class ComprehensiveAuditService:
                     if url not in urls_to_process:
                         urls_to_process.insert(0, url)
                     
+                    logger.info(f"🎯 Will process {len(urls_to_process)} URLs")
+                    logger.info(f"📋 Sample URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:3]]}")
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
                     # Update progress
@@ -117,8 +129,12 @@ class ComprehensiveAuditService:
                         "total_urls": len(urls_to_process)
                     })
                 except Exception as crawl_error:
+                    logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Fallback to single URL.")
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [url]  # Fall back to single URL
+            else:
+                logger.info(f"📄 SINGLE-URL AUDIT MODE")
+                logger.info(f"   Will process only: {url}")
             
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -137,7 +153,14 @@ class ComprehensiveAuditService:
                 
                 # Process each URL
                 total_urls = len(urls_to_process)
+                logger.info(f"🔄 Starting to process {total_urls} URL(s)")
+                
                 for url_index, target_url in enumerate(urls_to_process, 1):
+                    if total_urls > 1:
+                        logger.info(f"📄 [{url_index}/{total_urls}] Processing multi-URL audit for: {target_url}")
+                    else:
+                        logger.info(f"📄 [{url_index}/{total_urls}] Processing single-URL audit for: {target_url}")
+                    
                     audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {target_url}")
                     
                     # Update progress
@@ -166,6 +189,7 @@ class ComprehensiveAuditService:
                             'details': audit_data.get("technical_details", {})
                         })
                         
+                        logger.info(f"✅ Completed URL {url_index}/{total_urls}")
                         audit_logger.info(f"✅ Completed URL {url_index}/{total_urls}")
                     
                     # Send WebSocket updates for scenarios
@@ -173,6 +197,7 @@ class ComprehensiveAuditService:
                         await websocket_manager.send_scenario_update(audit_session_id, scenario)
                 
                 # Aggregate results from all URLs
+                logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
                 audit_logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
                 audit_data = self._aggregate_multi_url_results(
                     all_scenario_results, all_technical_details, total_urls, audit_session_id

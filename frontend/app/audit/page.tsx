@@ -86,6 +86,9 @@ export default function AuditPage() {
     setShowDepthDialog(false) // Close the depth dialog
 
     try {
+      console.log('🔍 Starting audit with depth:', depth)
+      console.log('📊 Multi-URL audit:', depth !== 'single' ? `Yes (${depth} pages)` : 'No (single page)')
+      
       // Run the actual audit
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedProject.id,
@@ -94,6 +97,8 @@ export default function AuditPage() {
         max_concurrent: 3,
         audit_depth: depth
       })
+      
+      console.log('✅ Audit started successfully with depth:', depth)
 
       if (result.audit_id) {
         setCurrentAuditId(result.audit_id)
