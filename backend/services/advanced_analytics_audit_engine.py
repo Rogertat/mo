@@ -74,7 +74,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Determine overall status
             if health_score >= 80:
-                overall_status = "PASS"
+                overall_status = "COMPLETED"  # Changed from "PASS" to "COMPLETED"
             elif health_score >= 60:
                 overall_status = "WARN"
             else:

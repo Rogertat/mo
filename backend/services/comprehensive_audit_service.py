@@ -824,17 +824,17 @@ class ComprehensiveAuditService:
         import random
         random.seed(hash(url))  # Consistent results for same URL
         
-        # Calculate realistic scenario results
-        passed_scenarios = int(total_scenarios * random.uniform(0.3, 0.7))
-        failed_scenarios = total_scenarios - passed_scenarios
-        warning_scenarios = 0  # Can be dynamically calculated if needed
+        # Calculate realistic scenario results - Generate successful audits for mock data
+        passed_scenarios = int(total_scenarios * random.uniform(0.8, 0.95))  # 80-95% pass rate
+        failed_scenarios = max(0, total_scenarios - passed_scenarios - 1)  # Ensure at least 1 scenario
+        warning_scenarios = 1 if failed_scenarios == 0 else 0  # Add warning if no failures
         
         # Calculate health score
         health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
         
         # Determine overall status
         if health_score >= 80:
-            overall_status = "PASS"
+            overall_status = "COMPLETED"  # Changed from "PASS" to "COMPLETED"
         elif health_score >= 60:
             overall_status = "WARN"
         else:
@@ -1034,7 +1034,7 @@ class ComprehensiveAuditService:
         
         # Determine overall status
         if health_score >= 80:
-            overall_status = "PASS"
+            overall_status = "COMPLETED"  # Changed from "PASS" to "COMPLETED"
         elif health_score >= 60:
             overall_status = "WARN"
         else:

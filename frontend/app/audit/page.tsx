@@ -40,10 +40,10 @@ export default function AuditPage() {
           const getCleanStatus = (dbStatus: string) => {
             if (!dbStatus) return 'Yet to start'
             const status = dbStatus.toUpperCase()
-            if (status === 'PASS' || status === 'COMPLETED') return 'Completed'
+            if (status === 'COMPLETED') return 'Completed'
             if (status === 'CANCELLED') return 'Cancelled'
             if (status === 'FAIL' || status === 'FAILED') return 'Failed'
-            if (status === 'RUNNING' || status === 'WARN' || status === 'WARNING') return 'Yet to start' // Treat running/warning as not started for UI
+            if (status === 'RUNNING' || status === 'WARN' || status === 'WARNING' || status === 'PASS') return 'Yet to start' // Treat running/warning/pass as not started for UI
             return 'Yet to start'
           }
 
