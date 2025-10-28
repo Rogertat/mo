@@ -445,6 +445,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // PRD-based scoring function with detailed interpretation
   const getScoreStatus = (score: number) => {
+    // Check for cancelled status first
+    if (auditData?.overall_status === "CANCELLED") {
+      return {
+        label: "Cancelled",
+        color: "text-orange-600",
+        bgColor: "bg-orange-100",
+        textColor: "text-orange-800",
+        description: "Audit was cancelled by user before completion"
+      }
+    }
+    
+    // Check for failed status
+    if (auditData?.overall_status === "FAIL" || auditData?.overall_status === "FAILED") {
+      return {
+        label: "Failed",
+        color: "text-red-600",
+        bgColor: "bg-red-100",
+        textColor: "text-red-800",
+        description: "Audit failed to complete successfully"
+      }
+    }
+    
     // Use PRD scoring ranges from requirements
     if (score >= 90) {
       return {
@@ -653,10 +675,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
     
     // ALWAYS extract from scenarios (not just as fallback)
+    // Filter out PASS scenarios - Only show FAIL and WARN (same as single URL behavior)
     if (scenarios && scenarios.length > 0) {
       console.log('📊 [Audit Results] Processing scenarios:', scenarios);
-      scenarios.forEach((scenario) => {
-        if (scenario.status !== 'PASS') {
+      scenarios
+        .filter(scenario => scenario.status !== 'PASS') // Filter out PASS scenarios
+        .forEach((scenario) => {
           const category = mapScenarioToCategory(
             scenario.scenario_title || '', 
             scenario.scenario_id || ''
@@ -681,8 +705,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
              recommendation: scenario.recommendation || '',
              scenarioId: scenario.scenario_id || ''
            });
-        }
-      });
+        });
     }
     
     // Remove duplicates based on issue text and category
