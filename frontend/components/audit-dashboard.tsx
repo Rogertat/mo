@@ -149,7 +149,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <div className="space-y-6">
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
@@ -196,7 +196,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </CardContent>
         </Card>
 
-        <Card>
+        {/* Audit Score - Commented out for future reuse */}
+        {/* <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-purple-100 rounded-lg">
@@ -210,11 +211,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               </div>
             </div>
           </CardContent>
-        </Card>
+        </Card> */}
       </div>
 
-      {/* Audit Insights */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      {/* Audit Insights - Commented out for future reuse */}
+      {/* <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         <Card>
           <CardHeader>
             <CardTitle className="text-lg">Top Issues</CardTitle>
@@ -289,7 +290,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
           </CardContent>
         </Card>
-      </div>
+      </div> */}
 
       {/* Projects Table */}
       <Card>

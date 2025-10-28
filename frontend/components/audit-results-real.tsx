@@ -915,10 +915,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 <span className="text-sm text-gray-600">Total Pages Scanned</span>
                 <span className="text-lg font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
                     </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              {/* Scanning Time - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Scanning Time</span>
                 <span className="text-lg font-bold text-gray-900">{auditMetrics.scanningTime}</span>
-                  </div>
+              </div> */}
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Total Issues Found</span>
                 <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
@@ -935,16 +936,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 <span className="text-sm text-gray-600">Failed Tags</span>
                 <span className="text-lg font-bold text-red-600">{auditMetrics.failedTags}</span>
                 </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              {/* Coverage Rate - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Coverage Rate</span>
                 <span className="text-lg font-bold text-green-600">{auditMetrics.coverageRate}%</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Tracking ID (RSID) - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
                 <span className="text-sm font-mono text-gray-900" title={auditMetrics.trackingIds}>
                   {auditMetrics.trackingIds.length > 30 ? `${auditMetrics.trackingIds.substring(0, 30)}...` : auditMetrics.trackingIds}
                 </span>
-                </div>
+              </div> */}
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Last Audit</span>
                 <span className="text-sm font-medium text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
@@ -952,7 +955,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </CardContent>
           </Card>
 
-          <Card>
+          {/* Performance Metrics - Commented out for future reuse */}
+          {/* <Card>
             <CardHeader>
               <CardTitle className="text-lg">Performance Metrics</CardTitle>
             </CardHeader>
@@ -988,7 +992,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 <Progress value={auditMetrics.errorRate} className="h-2" />
               </div>
             </CardContent>
-          </Card>
+          </Card> */}
               </div>
 
         {/* Right Column - Main Content */}
@@ -1045,7 +1049,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
           </CardHeader>
           <CardContent>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-gray-200">
@@ -1104,8 +1108,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           <div className="grid gap-8 lg:grid-cols-2">
               {/* Left Column */}
               <div className="space-y-6">
-                {/* Log Data Analysis */}
-        <Card>
+                {/* Log Data Analysis - Commented out for future reuse */}
+        {/* <Card>
           <CardHeader>
                     <div className="flex items-center gap-3">
                       <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100">
@@ -1115,17 +1119,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     </div>
           </CardHeader>
                   <CardContent className="space-y-4">
-                    {/* Dynamic metrics where available */}
-                    {/* Total Events Tracked (if available in technical_details) */}
-                    {(() => {
-                      const totalEvents = (auditData as any)?.technical_details?.total_events_tracked
-                      return (
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm text-gray-600">Total Events Tracked</span>
-                          <span className="font-semibold text-gray-900">{typeof totalEvents === 'number' ? totalEvents : 'N/A'}</span>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Total Events Tracked</span>
+                      <span className="font-semibold text-gray-900">{typeof (auditData as any)?.technical_details?.total_events_tracked === 'number' ? (auditData as any).technical_details.total_events_tracked : 'N/A'}</span>
                     </div>
-                      )
-                    })()}
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Data Quality Score</span>
                       <div className="flex items-center gap-2">
@@ -1148,152 +1145,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       </div>
             </div>
           </CardContent>
-        </Card>
+        </Card> */}
 
-                {/* Analytics Configuration */}
-          <Card>
-            <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100">
-                        <TrendingUp className="h-5 w-5 text-purple-600" />
-                      </div>
-                      <CardTitle>Analytics Configuration</CardTitle>
-                    </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                    {/* Analytics tool if derived from scenarios */}
-                    {(auditData as any)?.technical_details?.analytics_tool && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Analytics Tool</span>
-                        <Badge variant="outline">{(auditData as any).technical_details.analytics_tool}</Badge>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
-                      <span className="font-mono text-sm text-gray-900" title={auditMetrics.trackingIds}>
-                        {auditMetrics.trackingIds !== 'N/A' ? auditMetrics.trackingIds : 'Not Detected'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.tagsDetected > 0 ? 'Detected' : 'Not Found'}
-                        </span>
-                        {auditMetrics.tagsDetected > 0 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                      <XCircle className="h-4 w-4 text-red-600" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Data Layer</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.dataQuality >= 70 ? 'Configured' : 'Issues Found'}
-                        </span>
-                        {auditMetrics.dataQuality >= 70 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                          <AlertCircle className="h-4 w-4 text-yellow-600" />
-                    )}
-                  </div>
-                  </div>
-                    {(auditData as any)?.technical_details?.custom_events && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Custom Events</span>
-                        <span className="font-semibold text-gray-900">{(auditData as any).technical_details.custom_events}</span>
-                </div>
-                    )}
-            </CardContent>
-          </Card>
-
-                {/* Removed mock Issues Found block (details are shown in the table above) */}
-              </div>
-
-               {/* Right Column */}
-               <div className="space-y-6">
-
-                {/* Tag Integration Status */}
-                <Card>
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100">
-                        <Tag className="h-5 w-5 text-green-600" />
-        </div>
-                      <CardTitle>Tag Integration Status</CardTitle>
-      </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Tags</span>
-                      <span className="font-semibold text-gray-900">{auditMetrics.tagsDetected}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Active Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.activeTags}</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Failed Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.failedTags}</span>
-                        <XCircle className="h-4 w-4 text-red-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <Badge variant="outline">{auditMetrics.tagsDetected > 0 ? 'Detected' : 'Unknown'}</Badge>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* Tag Performance */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Category Scores</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const scores = (auditData as any)?.evidence_summary?.category_scores || {}
-                      const entries = Object.entries(scores)
-                      if (!entries.length) return <div className="text-sm text-gray-500">No category scores available.</div>
-                      return entries.map(([name, score]) => (
-                        <div key={name}>
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-sm text-gray-600">{name}</span>
-                            <span className="text-sm font-medium text-gray-900">{Number(score)}%</span>
-              </div>
-                          <Progress value={Number(score)} className="h-2" />
-            </div>
-                      ))
-                    })()}
-                  </CardContent>
-                </Card>
-
-                {/* Recommendations */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Recommendations</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                      auditData!.recommendations.map((rec, idx) => (
-                        <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                          <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                          <div className="text-sm text-blue-700">{rec}</div>
-              </div>
-                      ))
-                    ) : (
-                      <div className="text-sm text-gray-500">No recommendations available.</div>
-                    )}
-                  </CardContent>
-                </Card>
-
-                {/* Page Coverage */}
+                {/* Page Coverage - Moved from original position */}
                 <Card>
                   <CardHeader>
                     <CardTitle>Page Coverage</CardTitle>
@@ -1326,6 +1180,180 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     })()}
                   </CardContent>
                 </Card>
+
+
+                {/* Analytics Configuration - Commented out for future reuse */}
+          {/* <Card>
+            <CardHeader>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100">
+                        <TrendingUp className="h-5 w-5 text-purple-600" />
+                      </div>
+                      <CardTitle>Analytics Configuration</CardTitle>
+                    </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Analytics Tool</span>
+                      <Badge variant="outline">{(auditData as any).technical_details.analytics_tool}</Badge>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
+                      <span className="font-mono text-sm text-gray-900" title={auditMetrics.trackingIds}>
+                        {auditMetrics.trackingIds !== 'N/A' ? auditMetrics.trackingIds : 'Not Detected'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Tag Manager</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-gray-900">
+                          {auditMetrics.tagsDetected > 0 ? 'Detected' : 'Not Found'}
+                        </span>
+                        {auditMetrics.tagsDetected > 0 ? (
+                          <CheckCircle className="h-4 w-4 text-green-600" />
+                        ) : (
+                      <XCircle className="h-4 w-4 text-red-600" />
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Data Layer</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-gray-900">
+                          {auditMetrics.dataQuality >= 70 ? 'Configured' : 'Issues Found'}
+                        </span>
+                        {auditMetrics.dataQuality >= 70 ? (
+                          <CheckCircle className="h-4 w-4 text-green-600" />
+                        ) : (
+                          <AlertCircle className="h-4 w-4 text-yellow-600" />
+                    )}
+                  </div>
+                  </div>
+                    <div className="flex items-center justify-between">
+                        <span className="text-sm text-gray-600">Custom Events</span>
+                        <span className="font-semibold text-gray-900">{(auditData as any).technical_details.custom_events}</span>
+                </div>
+            </CardContent>
+          </Card> */}
+
+                {/* Removed mock Issues Found block (details are shown in the table above) */}
+              </div>
+
+               {/* Right Column */}
+               <div className="space-y-6">
+
+                {/* Tag Integration Status - Commented out for future reuse */}
+                {/* <Card>
+                  <CardHeader>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100">
+                        <Tag className="h-5 w-5 text-green-600" />
+        </div>
+                      <CardTitle>Tag Integration Status</CardTitle>
+      </div>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Total Tags</span>
+                      <span className="font-semibold text-gray-900">{auditMetrics.tagsDetected}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Active Tags</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-gray-900">{auditMetrics.activeTags}</span>
+                        <CheckCircle className="h-4 w-4 text-green-600" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Failed Tags</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-gray-900">{auditMetrics.failedTags}</span>
+                        <XCircle className="h-4 w-4 text-red-600" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Tag Manager</span>
+                      <Badge variant="outline">{auditMetrics.tagsDetected > 0 ? 'Detected' : 'Unknown'}</Badge>
+                    </div>
+                  </CardContent>
+                </Card> */}
+
+                {/* Recommendations - Moved to Tag Integration Status position */}
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Recommendations</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
+                      auditData!.recommendations.map((rec, idx) => (
+                        <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                          <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
+                          <div className="text-sm text-blue-700">{rec}</div>
+              </div>
+                      ))
+                    ) : (
+                      <div className="text-sm text-gray-500">No recommendations available.</div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Category Scores - Commented out for future reuse */}
+                {/* <Card>
+                  <CardHeader>
+                    <CardTitle>Category Scores</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {(() => {
+                      const scores = (auditData as any)?.evidence_summary?.category_scores || {}
+                      const entries = Object.entries(scores)
+                      if (!entries.length) return <div className="text-sm text-gray-500">No category scores available.</div>
+                      return entries.map(([name, score]) => (
+                        <div key={name}>
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-sm text-gray-600">{name}</span>
+                            <span className="text-sm font-medium text-gray-900">{Number(score)}%</span>
+              </div>
+                          <Progress value={Number(score)} className="h-2" />
+            </div>
+                      ))
+                    })()}
+                  </CardContent>
+                </Card> */}
+
+
+                {/* Page Coverage - Old position, commented out for future reuse */}
+                {/* <Card>
+                  <CardHeader>
+                    <CardTitle>Page Coverage</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {(() => {
+                      const total = Number(auditMetrics.totalPagesScanned || 0);
+                      const coveragePct = Number(auditMetrics.coverageRate || 0);
+                      const es: any = (auditData as any)?.evidence_summary || {};
+                      const pagesWithTags = typeof es.active_tags_pages === 'number'
+                        ? Number(es.active_tags_pages)
+                        : Math.round((total * coveragePct) / 100);
+                      return (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-600">Total Pages Scanned</span>
+                            <span className="font-semibold text-gray-900">{total}</span>
+            </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-600">Pages with Tags</span>
+                            <span className="font-semibold text-gray-900">{pagesWithTags}</span>
+              </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-600">Coverage Rate</span>
+                            <span className="font-semibold text-green-600">{coveragePct}%</span>
+              </div>
+                          <Progress value={coveragePct} className="mt-2" />
+                        </>
+                      );
+                    })()}
+                  </CardContent>
+                </Card> */}
               </div>
             </div>
           </div>
