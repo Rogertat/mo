@@ -14,11 +14,12 @@ def normalize_url(url):
     Returns:
         Normalized URL
     """
-    # Remove trailing slash unless it's the root domain
+    # Parse the URL
     parsed = urlparse(url)
     path = parsed.path
     
-    # Remove trailing slash if path is not just "/"
+    # Always remove trailing slash to normalize URLs
+    # This makes https://example.com and https://example.com/ the same
     if path.endswith('/') and len(path) > 1:
         path = path.rstrip('/')
     

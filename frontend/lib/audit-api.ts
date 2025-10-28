@@ -219,6 +219,15 @@ export class AuditApiService {
       throw e
     }
   }
+
+  // Cancel a running audit
+  static async cancelAudit(auditSessionId: string): Promise<{
+    audit_session_id: string;
+    status: string;
+    message: string;
+  }> {
+    return ApiClient.post<any>(`/analytics-presence-audit/${auditSessionId}/cancel`)
+  }
 }
 
 // Legacy audit API (for existing audit system)
@@ -313,6 +322,8 @@ export const getStatusColor = (status: string): string => {
     case 'fail':
     case 'failed':
       return 'bg-red-100 text-red-700'
+    case 'cancelled':
+      return 'bg-orange-100 text-orange-700'
     case 'in_progress':
     case 'running':
       return 'bg-blue-100 text-blue-700'
