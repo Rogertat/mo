@@ -55,8 +55,11 @@ class AdvancedAnalyticsAuditEngine:
             # Run form tracking analysis
             form_results = await self._run_form_tracking_analysis(url)
             
+            # Run scroll depth analysis
+            scroll_results = await self._run_scroll_depth_analysis(url)
+            
             # Generate scenario results based on detection and CTA results
-            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results)
+            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results, scroll_results)
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
@@ -149,6 +152,15 @@ class AdvancedAnalyticsAuditEngine:
                     "tracking_beacons_captured": form_results['tracking_beacons_captured'],
                     "success_rate": (form_results['passed_scenarios'] / form_results['total_scenarios'] * 100) if form_results['total_scenarios'] > 0 else 0,
                     "all_scenarios": form_results['form_scenarios']  # Include all scenarios for CSV export
+                }
+            
+            # Add scroll depth technical details
+            if scroll_results:
+                technical_details["scroll_depth_analysis"] = {
+                    "result": scroll_results.get('result'),
+                    "scroll_events_count": scroll_results.get('scroll_events_count', 0),
+                    "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                    "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
@@ -482,7 +494,7 @@ class AdvancedAnalyticsAuditEngine:
         
         return analysis
     
-    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
         
@@ -591,6 +603,21 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": [],
                 "details": "CTA tracking analysis was not performed",
                 "recommendation": "Enable CTA tracking analysis"
+            })
+        
+        # Scroll Depth Tracking
+        if scroll_results:
+            scenarios.append({
+                "scenario_id": "scroll_depth_tracking",
+                "scenario_title": "Scroll Depth Tracking",
+                "status": "PASS" if scroll_results.get('result') == 'PASS' else "FAIL",
+                "evidence": [
+                    f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
+                    f"Adobe Analytics: {scroll_results.get('adobe_analytics_scroll_count', 0)}",
+                    f"WebSDK: {scroll_results.get('websdk_scroll_count', 0)}",
+                ],
+                "details": "Scroll depth analysis completed",
+                "recommendation": "Scroll tracking is working properly" if scroll_results.get('result') == 'PASS' else "Implement or fix scroll depth tracking"
             })
         
         return scenarios
@@ -755,6 +782,42 @@ class AdvancedAnalyticsAuditEngine:
         except Exception as e:
             self.audit_logger.error(f"Form tracking analysis failed: {str(e)}")
             logger.error(f"Form tracking analysis failed: {str(e)}")
+            return None
+
+    async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict[str, Any]]:
+        """Run scroll depth analysis using the scroll depth analyzer on the existing page"""
+        try:
+            self.audit_logger.info("Starting scroll depth analysis...")
+            from .scroll_depth_analyzer import run_scroll_depth_analysis
+
+            # Ensure URL has protocol
+            if not url.startswith(('http://', 'https://')):
+                url = f"https://{url}"
+
+            # Navigate page to URL if not already there (aligns with analyzer expectations)
+            try:
+                current_url = self.page.url
+            except Exception:
+                current_url = ''
+            normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
+            normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
+            if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
+                self.audit_logger.info(f"Navigating to URL for scroll analysis: {url}")
+                await self.page.goto(url, wait_until="load", timeout=60000)
+                try:
+                    await self.page.wait_for_load_state("networkidle", timeout=10000)
+                except Exception:
+                    pass
+                await asyncio.sleep(2)
+
+            results = await run_scroll_depth_analysis(self.page, url, self.audit_logger)
+            self.audit_logger.info(
+                f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
+            )
+            return results
+        except Exception as e:
+            self.audit_logger.error(f"Scroll depth analysis failed: {str(e)}")
+            logger.error(f"Scroll depth analysis failed: {str(e)}")
             return None
 
     async def _cleanup(self):
