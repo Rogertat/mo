@@ -610,6 +610,15 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
+    # Strip http:// and https:// from domain URL if present
+    domain_url = project.project_domain_url
+    if domain_url:
+        domain_url = domain_url.strip()
+        if domain_url.startswith('http://'):
+            domain_url = domain_url[7:]  # Remove 'http://'
+        elif domain_url.startswith('https://'):
+            domain_url = domain_url[8:]  # Remove 'https://'
+    
     db_project = ProjectDB(
         title=project.title,
         owner=project.owner,
@@ -620,7 +629,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_description=project.project_description,
         project_industry=project.project_industry,
         project_platform=project.project_platform,
-        project_domain_url=project.project_domain_url,
+        project_domain_url=domain_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
         tag_management_type=project.tag_management_type,
@@ -674,7 +683,16 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
     for update_field, db_field in field_mappings:
         update_value = getattr(project_update, update_field)
         if update_value is not None:
-            setattr(db_project, db_field, update_value)
+            # Strip http:// and https:// from domain URL if present
+            if db_field == 'project_domain_url':
+                domain_url = update_value.strip()
+                if domain_url.startswith('http://'):
+                    domain_url = domain_url[7:]  # Remove 'http://'
+                elif domain_url.startswith('https://'):
+                    domain_url = domain_url[8:]  # Remove 'https://'
+                setattr(db_project, db_field, domain_url)
+            else:
+                setattr(db_project, db_field, update_value)
 
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
