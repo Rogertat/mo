@@ -1,0 +1,333 @@
+import { ApiClient, API_CONFIG } from './api-config'
+
+// Types for audit data
+export interface AuditRequest {
+  project_id: number
+  url: string
+  enable_proxy_rotation?: boolean
+  max_concurrent?: number
+  audit_depth?: string
+}
+
+export interface AuditResponse {
+  audit_session_id: string
+  status: string
+  message: string
+  audit_id?: number
+}
+
+export interface AnalyticsPresenceAudit {
+  id: number
+  audit_session_id: string
+  url: string
+  overall_status: string
+  status?: string  // Technical status (RUNNING, FAILED, etc.)
+  health_score: number
+  total_scenarios: number
+  passed_scenarios: number
+  failed_scenarios: number
+  warning_scenarios: number
+  info_scenarios?: number
+  created_date: string
+  recommendations: string[]
+  evidence_summary?: {
+    total_pages_scanned: number
+    scanning_time: string
+    total_issues_found: number
+    tags_detected: number
+    active_tags: number
+    failed_tags: number
+    coverage_rate: number
+    data_quality: number
+    tag_load_speed: number
+    error_rate: number
+    category_scores?: Record<string, number>
+  }
+  technical_details?: {
+    issues_by_category?: Record<string, number>
+    tag_performance?: any
+    key_issues?: any[]
+    category_breakdown?: Record<string, {
+      total: number
+      passed: number
+      weight: number
+    }>
+    score_interpretation?: {
+      status: string
+      label: string
+      description: string
+      score: number
+    }
+    rsids?: string[]
+  }
+  // Additional fields from comprehensive validator
+  all_issues?: Array<{
+    category: string
+    type: string
+    severity: string
+    issue: string
+    evidence: string[]
+    recommendation: string
+  }>
+  category_validation?: any
+  validation_summary?: {
+    total_checks: number
+    passed_checks: number
+    failed_checks: number
+    warning_checks: number
+  }
+  status_label?: string
+  status_description?: string
+}
+
+export interface AnalyticsPresenceScenario {
+  id: number
+  scenario_id: string
+  scenario_title: string
+  status: string
+  evidence: string[]
+  details: string
+  recommendation: string
+  category?: string
+}
+
+export interface AuditSummary {
+  total_audits: number
+  successful_audits: number
+  failed_audits: number
+  average_health_score: number
+  most_common_issues: string[]
+  recent_audits: AnalyticsPresenceAudit[]
+}
+
+// Alias for backward compatibility
+export type AnalyticsPresenceAuditSummary = AuditSummary
+
+export interface ProjectAudits {
+  project_id: number
+  project_name: string
+  count: number
+  audits: AnalyticsPresenceAudit[]
+}
+
+// Audit API service
+export class AuditApiService {
+  // Run analytics presence audit
+  static async runAnalyticsPresenceAudit(request: AuditRequest): Promise<AuditResponse> {
+    return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', request)
+  }
+
+  // Get audit by session ID
+  static async getAuditBySessionId(sessionId: string): Promise<AnalyticsPresenceAudit> {
+    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/${sessionId}`)
+  }
+
+  // Get audit by ID
+  static async getAuditById(auditId: number): Promise<AnalyticsPresenceAudit> {
+    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/by-id/${auditId}`)
+  }
+
+  // Get all audits with filtering
+  static async getAudits(params?: {
+    project_id?: number
+    limit?: number
+    offset?: number
+  }): Promise<AnalyticsPresenceAudit[]> {
+    return ApiClient.get<AnalyticsPresenceAudit[]>('/analytics-presence-audit', params)
+  }
+
+  // Get audits for a specific project
+  static async getProjectAudits(projectId: number): Promise<ProjectAudits> {
+    return ApiClient.get<ProjectAudits>(`/projects/${projectId}/analytics-presence-audits`)
+  }
+
+  // Get scenarios for a specific audit
+  static async getAuditScenarios(auditId: number): Promise<AnalyticsPresenceScenario[]> {
+    return ApiClient.get<AnalyticsPresenceScenario[]>(`/analytics-presence-audit/${auditId}/scenarios`)
+  }
+
+  // Get audit summary
+  static async getAuditSummary(): Promise<AuditSummary> {
+    return ApiClient.get<AuditSummary>('/analytics-presence-audit/summary')
+  }
+
+  // Delete audit
+  static async deleteAudit(auditId: number): Promise<{ message: string }> {
+    return ApiClient.delete<{ message: string }>(`/analytics-presence-audit/${auditId}`)
+  }
+
+  // Get projects for audit
+  static async getProjects(): Promise<any[]> {
+    try {
+      console.log('Fetching projects from:', `${API_CONFIG.BASE_URL}/projects`)
+      const response = await ApiClient.get<any>('/projects')
+      console.log('Projects response:', response)
+      
+      // Handle the response structure - it returns {count: number, projects: any[]}
+      if (response && typeof response === 'object' && 'projects' in response) {
+        return response.projects || []
+      } else if (Array.isArray(response)) {
+        return response
+      } else {
+        console.error('Unexpected projects response format:', response)
+        return []
+      }
+    } catch (error) {
+      console.error('Error fetching projects:', error)
+      throw error
+    }
+  }
+
+  // Get project by ID
+  static async getProject(projectId: number): Promise<any> {
+    return ApiClient.get<any>(`/projects/${projectId}`)
+  }
+
+  // Get audit logs for a specific audit session
+  static async getAuditLogs(auditSessionId: string): Promise<{ 
+    audit_session_id: string; 
+    logs: any[]; 
+    count: number 
+  }> {
+    return ApiClient.get<any>(`/analytics-presence-audit/${auditSessionId}/logs`)
+  }
+
+  // Get real-time audit status
+  static async getAuditStatus(auditSessionId: string): Promise<{
+    status: string;
+    progress_percentage: number;
+    current_activity: string;
+    health_score?: number;
+    total_scenarios?: number;
+    passed_scenarios?: number;
+    failed_scenarios?: number;
+    warning_scenarios?: number;
+  }> {
+    try {
+      return await ApiClient.get<any>(`/analytics-presence-audit/${auditSessionId}/status`)
+    } catch (e: any) {
+      // If the backend instance does not expose /status, return a soft stub
+      const isApiError = e && typeof e === 'object' && 'status' in e
+      const statusCode = isApiError ? (e as any).status : 0
+      if (statusCode === 404) {
+        return {
+          status: 'RUNNING',
+          progress_percentage: 0,
+          current_activity: 'Waiting for audit status...'
+        }
+      }
+      throw e
+    }
+  }
+
+  // Cancel a running audit
+  static async cancelAudit(auditSessionId: string): Promise<{
+    audit_session_id: string;
+    status: string;
+    message: string;
+  }> {
+    return ApiClient.post<any>(`/analytics-presence-audit/${auditSessionId}/cancel`)
+  }
+}
+
+// Legacy audit API (for existing audit system)
+export interface LegacyAuditRequest {
+  project_id: number
+  url: string
+  depth?: string
+}
+
+export interface LegacyAuditResponse {
+  audit_id: string
+  status: string
+  message: string
+}
+
+export interface LegacyAuditResult {
+  id: string
+  project_id: number
+  url: string
+  overall_score: number
+  total_pages: number
+  total_issues: number
+  total_tags: number
+  created_date: string
+  status: string
+  details: {
+    pages: Array<{
+      url: string
+      score: number
+      tags_found: number
+      issues: number
+      status: string
+    }>
+    issues: Array<{
+      type: string
+      message: string
+      severity: string
+      page: string
+    }>
+    recommendations: string[]
+  }
+}
+
+export class LegacyAuditApiService {
+  // Run legacy audit
+  static async runLegacyAudit(request: LegacyAuditRequest): Promise<LegacyAuditResponse> {
+    return ApiClient.post<LegacyAuditResponse>('/audit/run', request)
+  }
+
+  // Get legacy audit results
+  static async getLegacyAuditResults(auditId: string): Promise<LegacyAuditResult> {
+    return ApiClient.get<LegacyAuditResult>(`/audit/results/${auditId}`)
+  }
+
+  // Get legacy audit logs
+  static async getLegacyAuditLogs(auditId: string): Promise<any[]> {
+    return ApiClient.get<any[]>(`/audit/logs/${auditId}`)
+  }
+}
+
+// Utility functions
+export const formatAuditDate = (dateString: string): string => {
+  return new Date(dateString).toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+export const getHealthScoreColor = (score: number): string => {
+  if (score >= 80) return 'text-green-600'
+  if (score >= 60) return 'text-yellow-600'
+  return 'text-red-600'
+}
+
+export const getHealthScoreBadge = (score: number): string => {
+  if (score >= 80) return 'Good'
+  if (score >= 60) return 'Moderate'
+  return 'Poor'
+}
+
+export const getStatusColor = (status: string): string => {
+  switch (status.toLowerCase()) {
+    case 'pass':
+    case 'completed':
+      return 'bg-green-100 text-green-700'
+    case 'warn':
+    case 'warning':
+      return 'bg-yellow-100 text-yellow-700'
+    case 'fail':
+    case 'failed':
+      return 'bg-red-100 text-red-700'
+    case 'cancelled':
+      return 'bg-orange-100 text-orange-700'
+    case 'in_progress':
+    case 'running':
+      return 'bg-blue-100 text-blue-700'
+    default:
+      return 'bg-gray-100 text-gray-700'
+  }
+}

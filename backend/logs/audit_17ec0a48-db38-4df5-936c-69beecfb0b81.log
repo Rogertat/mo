@@ -1,0 +1,28 @@
+2025-10-14 17:56:23,812 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Starting analytics presence audit | Data: {"url": "https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard", "project_id": 592, "audit_session_id": "17ec0a48-db38-4df5-936c-69beecfb0b81"}
+2025-10-14 17:56:25,195 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Starting advanced analytics audit engine...
+2025-10-14 17:56:25,206 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Using audit session ID: 17ec0a48-db38-4df5-936c-69beecfb0b81
+2025-10-14 17:56:25,219 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Audit depth: 0-10
+2025-10-14 17:56:25,233 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Starting advanced analytics audit for URL: https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard
+2025-10-14 17:56:25,245 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Audit depth selected: 0-10
+2025-10-14 17:56:25,253 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-14 17:56:25,269 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Target pages to scan: 10
+2025-10-14 17:56:25,280 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-14 17:56:26,035 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Attempting to use proxy: http://142.111.48.253:7030 | Data: {"progress_percentage": 6, "current_activity": "Configuring proxy (attempt 1)"}
+2025-10-14 17:56:27,020 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Browser launched successfully with proxy | Data: {"progress_percentage": 6, "current_activity": "Proxy configured"}
+2025-10-14 17:56:27,030 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-14 17:56:27,202 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-14 17:56:27,453 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-14 17:56:27,463 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Preflight: checking proxy connectivity to https://httpbin.org/ip | Data: {"progress_percentage": 8, "current_activity": "Preflight connectivity (attempt 1)"}
+2025-10-14 17:56:32,038 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Navigating to https://www1.citibank.com.hk/english/credit-cards/prestige-card?lid=HKENCBGCCMITLPrestigeCard | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-14 17:56:32,045 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-14 17:56:43,320 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - page.goto completed successfully, page loaded | Data: {"progress_percentage": 15, "current_activity": "Processing initial page"}
+2025-10-14 17:56:58,331 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Page reached networkidle state | Data: {"progress_percentage": 16, "current_activity": "Waiting for complete page load"}
+2025-10-14 17:57:03,485 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Page height after loading: 8148px | Data: {"progress_percentage": 17, "current_activity": "Verifying page completeness"}
+2025-10-14 17:57:09,694 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - ERROR - Error during advanced audit: Unable to retrieve content because the page is navigating and changing the content.
+2025-10-14 17:57:09,705 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Browser closed after error | Data: {"progress_percentage": 98, "current_activity": "Finalizing after error"}
+2025-10-14 17:57:09,710 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-14 17:57:09,718 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Advanced analytics audit engine completed successfully
+2025-10-14 17:57:09,724 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Audit data session ID: 17ec0a48-db38-4df5-936c-69beecfb0b81
+2025-10-14 17:57:09,729 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Scenario results count: 0
+2025-10-14 17:57:09,744 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - Extracted 0 issues from audit_data
+2025-10-14 17:57:09,769 - audit_17ec0a48-db38-4df5-936c-69beecfb0b81 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 10, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 45.96963}

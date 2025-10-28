@@ -1,0 +1,8 @@
+2025-10-11 17:33:06,941 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - Starting analytics presence audit | Data: {"url": "www.hlb.com.my", "project_id": 587, "audit_session_id": "c08954db-bb17-42c5-bc90-ef1a8967eb98"}
+2025-10-11 17:33:06,969 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 142)
+2025-10-11 17:33:06,975 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - Falling back to legacy real audit engine
+2025-10-11 17:33:06,983 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - Starting comprehensive audit for URL: www.hlb.com.my
+2025-10-11 17:33:09,903 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - Navigating to www.hlb.com.my
+2025-10-11 17:33:10,015 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:33:10,021 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - Legacy real audit engine completed successfully
+2025-10-11 17:33:10,035 - audit_c08954db-bb17-42c5-bc90-ef1a8967eb98 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 86, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 3.104211}

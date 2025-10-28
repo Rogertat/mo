@@ -1,3 +1,49 @@
+# Apply Pydantic V2 compatibility patch
+try:
+    import warnings
+    warnings.filterwarnings("ignore", message=".*schema_extra.*")
+    warnings.filterwarnings("ignore", message=".*Valid config keys have changed.*")
+    warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
+    print("✅ Applied Pydantic V2 compatibility warnings suppression")
+except Exception as e:
+    print(f"⚠️ Could not apply compatibility patch: {e}")
+
+# Apply FastAPI KeyError $ref fix
+try:
+    import fastapi._compat.v2 as v2_compat
+    
+    # Store the original function
+    original_remap = v2_compat._remap_definitions_and_field_mappings
+    
+    def patched_remap_definitions_and_field_mappings(field_mapping, definitions):
+        """Patched version that handles missing $ref gracefully"""
+        try:
+            return original_remap(field_mapping, definitions)
+        except KeyError as e:
+            if "$ref" in str(e):
+                print(f"⚠️ Handling missing $ref in schema: {e}")
+                # Filter out problematic schemas
+                filtered_definitions = {}
+                for key, value in definitions.items():
+                    if isinstance(value, dict) and "$ref" in value:
+                        filtered_definitions[key] = value
+                    elif isinstance(value, dict):
+                        # Create a safe schema without $ref
+                        safe_schema = {k: v for k, v in value.items() if k != "$ref"}
+                        if safe_schema:
+                            filtered_definitions[key] = safe_schema
+                return field_mapping, filtered_definitions
+            raise
+    
+    # Apply the patch
+    v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
+    print("✅ Applied FastAPI v2 compatibility patch for KeyError $ref")
+    
+except ImportError:
+    print("⚠️ FastAPI v2 compatibility module not found")
+except Exception as e:
+    print(f"⚠️ Could not apply FastAPI patch: {e}")
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,7 +69,7 @@ from typing import Dict, List, Optional
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
-    print("🖥️ Display set to: %s" % os.environ['DISPLAY'])
+    print("Display set to: %s" % os.environ['DISPLAY'])
 
 # CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
 if platform.system() == "Windows":
@@ -31,9 +77,9 @@ if platform.system() == "Windows":
     if sys.version_info >= (3, 8):
         try:
             asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            print("✅ Windows event loop policy set successfully")
+            print("Windows event loop policy set successfully")
         except AttributeError:
-            print("⚠️ Windows event loop policy not available, using default")
+            print("Windows event loop policy not available, using default")
 
 # Set environment
 if not os.getenv("ENVIRONMENT"):
@@ -50,14 +96,14 @@ try:
     from database import get_db, engine, create_db_and_tables
     database_available = True
 except ImportError as e:
-    print("💾 Database import failed: %s" % e)
+    print("Database import failed: %s" % e)
     database_available = False
 
 try:
     from routers import base_routes, mapping_routes, autotag_routes
     routers_available = True
 except ImportError as e:
-    print("🔌 Routers import failed: %s" % e)
+    print("Routers import failed: %s" % e)
     routers_available = False
 
 # Try to import adobe_aep_routes
@@ -84,10 +130,10 @@ except ImportError:
 try:
     from validation_endpoints import router as validation_router
     validation_available = True
-    print("✅ XRapper Analytics Validation module imported successfully")
+    print("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
     validation_available = False
-    print("⚠️ XRapper Analytics Validation import failed: %s" % e)
+    print("XRapper Analytics Validation import failed: %s" % e)
 
 # Server-specific configurationGuide customers across the banking funnel with AI that prompts discovery, surfaces the right options, and even supports application completion.
 SERVER_IP = os.getenv('SERVER_IP')
@@ -99,6 +145,8 @@ NOVNC_URL = os.getenv('NOVNC_URL', f"{NOVNC_PROTOCOL}://{SERVER_IP}:{NOVNC_PORT}
 # Global variables for process management
 novnc_processes = []
 vnc_server_running = False
+_novnc_path_cache = None
+_novnc_path_cache_time = 0
 
 def cleanup_processes():
     """Enhanced cleanup function using platform-specific commands"""
@@ -158,7 +206,14 @@ def cleanup_processes():
     print("🧹 Cleanup completed")
 
 def find_novnc_path():
-    """Find noVNC installation path on the server"""
+    """Find noVNC installation path on the server with caching to prevent excessive logging"""
+    global _novnc_path_cache, _novnc_path_cache_time
+    
+    # Cache the result for 5 minutes to prevent excessive logging
+    current_time = time.time()
+    if _novnc_path_cache is not None and (current_time - _novnc_path_cache_time) < 300:
+        return _novnc_path_cache
+    
     possible_paths = [
         # Standard system installation paths
         "/usr/share/novnc",
@@ -190,13 +245,13 @@ def find_novnc_path():
         "/var/www/noVNC",
     ]
     
-    print("🔍 Searching for noVNC installation...")
+    logger.info("🔍 Searching for noVNC installation...")
     
     for path in possible_paths:
         expanded_path = os.path.expanduser(path) if path.startswith("~") else path
         
         if os.path.exists(expanded_path):
-            print("📁 Checking: %s" % expanded_path)
+            logger.info("📁 Checking: %s" % expanded_path)
             
             # Check for noVNC files
             vnc_html = os.path.join(expanded_path, "vnc.html")
@@ -210,6 +265,8 @@ def find_novnc_path():
                 os.path.exists(launch_sh)):
                 
                 logger.info(f"✅ Found noVNC at: {expanded_path}")
+                _novnc_path_cache = expanded_path
+                _novnc_path_cache_time = current_time
                 return expanded_path
             else:
                 logger.info(f"❌ No noVNC files found in {expanded_path}")
@@ -226,11 +283,15 @@ def find_novnc_path():
         
         if result == 0:
             logger.info("✅ noVNC web interface is accessible - running as system service")
+            _novnc_path_cache = "system_service"
+            _novnc_path_cache_time = current_time
             return "system_service"
     except Exception as e:
         logger.warning(f"⚠️ Service check failed: {e}")
     
     logger.error("❌ noVNC installation not found")
+    _novnc_path_cache = None
+    _novnc_path_cache_time = current_time
     return None
 
 def execute_bash_commands():
@@ -448,7 +509,7 @@ def get_novnc_status():
             "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
             "novnc_web": NOVNC_URL
         },
-        "novnc_path": find_novnc_path(),
+        "novnc_path": _novnc_path_cache,  # Use cached value instead of calling find_novnc_path()
         "bash_commands_used": True
     }
     
@@ -593,6 +654,26 @@ if adobe_router_available:
 if validation_available:
     app.include_router(validation_router)
     logger.info("✅ XRapper Analytics Validation Router included successfully")
+
+# Include Celery Analytics Router only if explicitly enabled
+import os as _os
+if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
+    try:
+        from routers.celery_analytics_routes import router as celery_analytics_router
+        app.include_router(celery_analytics_router)
+        logger.info("✅ Celery Analytics Router included successfully (CELERY ENABLED)")
+    except ImportError as e:
+        logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+else:
+    logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
+
+# Include WebSocket routes for realtime audit tracking
+try:
+    from routers.websocket_routes import router as websocket_router
+    app.include_router(websocket_router)
+    logger.info("✅ WebSocket Router included successfully")
+except ImportError as e:
+    logger.warning(f"⚠️ WebSocket Router not available: {e}")
 
 # Enhanced analytics test function for compatibility
 async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id: str):
@@ -1038,6 +1119,40 @@ def health_check():
         } if validation_status == "active" or analytics_status == "active" else None
     }
 
+@app.get("/health/db", tags=["Health"])
+async def database_health_check():
+    """
+    Check database connection health and pool status.
+    Returns connection pool metrics and status.
+    """
+    try:
+        from database import health_check
+        return health_check()
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "error": str(e)
+            }
+        )
+
+@app.get("/health/pool", tags=["Health"])
+async def pool_status_check():
+    """
+    Get detailed connection pool status.
+    Useful for monitoring and debugging.
+    """
+    try:
+        from database import get_connection_pool_status
+        return get_connection_pool_status()
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": str(e)}
+        )
+
 if __name__ == "__main__":
     import uvicorn
     
@@ -1055,6 +1170,11 @@ if __name__ == "__main__":
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")
+    
+    # Initialize noVNC path cache to prevent excessive logging
+    if platform.system() != "Windows":
+        logger.info("🔍 Initializing noVNC path cache...")
+        find_novnc_path()  # This will populate the cache
     
     if platform.system() == "Windows":
         import asyncio

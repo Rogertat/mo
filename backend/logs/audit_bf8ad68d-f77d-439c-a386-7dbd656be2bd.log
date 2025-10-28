@@ -1,0 +1,15 @@
+2025-10-11 17:56:44,709 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Starting analytics presence audit | Data: {"url": "www.hlb.com.my", "project_id": 587, "audit_session_id": "bf8ad68d-f77d-439c-a386-7dbd656be2bd"}
+2025-10-11 17:56:44,723 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Starting advanced analytics audit engine...
+2025-10-11 17:56:44,734 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Using audit session ID: bf8ad68d-f77d-439c-a386-7dbd656be2bd
+2025-10-11 17:56:44,741 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Starting advanced analytics audit for URL: www.hlb.com.my
+2025-10-11 17:56:48,946 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Navigating to www.hlb.com.my
+2025-10-11 17:56:49,089 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Error during advanced audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:56:49,096 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Advanced analytics audit engine completed successfully
+2025-10-11 17:56:49,103 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Audit data session ID: bf8ad68d-f77d-439c-a386-7dbd656be2bd
+2025-10-11 17:56:49,111 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Advanced analytics audit engine failed: cannot access local variable 'audit' where it is not associated with a value
+2025-10-11 17:56:49,120 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Falling back to legacy real audit engine
+2025-10-11 17:56:49,129 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Starting comprehensive audit for URL: www.hlb.com.my
+2025-10-11 17:56:51,770 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Navigating to www.hlb.com.my
+2025-10-11 17:56:51,930 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - ERROR - Error during audit: Protocol error (Page.navigate): Cannot navigate to invalid URL
+2025-10-11 17:56:51,937 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - Legacy real audit engine completed successfully
+2025-10-11 17:56:51,948 - audit_bf8ad68d-f77d-439c-a386-7dbd656be2bd - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 86, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 7.243055}

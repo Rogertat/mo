@@ -1,0 +1,180 @@
+2025-10-11 12:19:54,540 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Starting analytics presence audit | Data: {"url": "https://www.axisbank.com", "project_id": 586, "audit_session_id": "da07729a-4291-4579-ace7-4e425e8fd29b"}
+2025-10-11 12:19:55,013 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Starting real audit engine...
+2025-10-11 12:19:55,022 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Using audit session ID: da07729a-4291-4579-ace7-4e425e8fd29b
+2025-10-11 12:19:55,025 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Starting comprehensive audit for URL: https://www.axisbank.com
+2025-10-11 12:19:58,302 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Navigating to https://www.axisbank.com
+2025-10-11 12:20:05,138 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Direct AppMeasurement.js embedded in page
+2025-10-11 12:20:05,317 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_1: FAIL
+2025-10-11 12:20:05,324 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Adobe Launch container via <script> tag
+2025-10-11 12:20:05,403 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_2: FAIL
+2025-10-11 12:20:05,407 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Legacy DTM (Dynamic Tag Manager)
+2025-10-11 12:20:05,662 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_3: FAIL
+2025-10-11 12:20:05,669 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single-page application (SPA) with Launch library
+2025-10-11 12:20:05,740 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_4: FAIL
+2025-10-11 12:20:05,749 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple container environments (Dev / QA / Prod)
+2025-10-11 12:20:05,823 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_5: FAIL
+2025-10-11 12:20:05,828 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Server-side AppMeasurement (Edge Network or Web SDK)
+2025-10-11 12:20:05,904 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_6: FAIL
+2025-10-11 12:20:05,910 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Each page should report a meaningful pageName that identifies the page for analytics reporting.
+2025-10-11 12:20:06,100 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_7: FAIL
+2025-10-11 12:20:06,105 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Duplicate analytics libraries
+2025-10-11 12:20:06,165 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_8: FAIL
+2025-10-11 12:20:06,183 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Error Page identification
+2025-10-11 12:20:06,202 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_9: WARN
+2025-10-11 12:20:06,207 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Different RSID for SPA route changes
+2025-10-11 12:20:06,337 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_10: WARN
+2025-10-11 12:20:06,342 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Page should send analytics to correct report suite(s). Multiple report suites can be used for cross-domain or multi-environment reporting.
+2025-10-11 12:20:06,358 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_11: WARN
+2025-10-11 12:20:06,362 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple page load calls
+2025-10-11 12:20:06,375 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_12: WARN
+2025-10-11 12:20:06,380 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: SPA virtual page views
+2025-10-11 12:20:06,393 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_13: WARN
+2025-10-11 12:20:06,402 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form or CTA events firing page calls
+2025-10-11 12:20:06,412 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_14: WARN
+2025-10-11 12:20:06,420 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Conditional firing issues
+2025-10-11 12:20:06,434 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_15: WARN
+2025-10-11 12:20:06,439 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Simple CTA button
+2025-10-11 12:20:18,589 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_16: PASS
+2025-10-11 12:20:18,594 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple buttons firing same event
+2025-10-11 12:20:29,086 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_17: PASS
+2025-10-11 12:20:29,099 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Buttons with dynamic IDs
+2025-10-11 12:20:39,208 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_18: PASS
+2025-10-11 12:20:39,226 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multi-step forms / wizards
+2025-10-11 12:20:51,005 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_19: PASS
+2025-10-11 12:20:51,028 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Retry / double-click prevention
+2025-10-11 12:21:01,770 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_20: PASS
+2025-10-11 12:21:01,776 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Analytics not fired
+2025-10-11 12:21:12,959 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_21: PASS
+2025-10-11 12:21:12,976 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Standard page scroll
+2025-10-11 12:21:15,314 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_22: WARN
+2025-10-11 12:21:15,320 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: SPA virtual page
+2025-10-11 12:21:17,538 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_23: WARN
+2025-10-11 12:21:17,553 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple scroll listeners
+2025-10-11 12:21:19,664 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_24: PASS
+2025-10-11 12:21:19,682 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Scroll not firing
+2025-10-11 12:21:21,893 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_25: WARN
+2025-10-11 12:21:21,903 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Standard video play
+2025-10-11 12:21:22,090 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_26: INFO
+2025-10-11 12:21:22,107 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple videos on page
+2025-10-11 12:21:22,137 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_27: INFO
+2025-10-11 12:21:22,143 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Analytics not fired
+2025-10-11 12:21:22,185 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_28: INFO
+2025-10-11 12:21:22,191 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form load event fires
+2025-10-11 12:21:22,220 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_29: INFO
+2025-10-11 12:21:22,262 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form ID tracked
+2025-10-11 12:21:22,539 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_30: INFO
+2025-10-11 12:21:22,551 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Initial focus / ready state
+2025-10-11 12:21:22,678 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_31: INFO
+2025-10-11 12:21:22,687 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: No event on invisible form
+2025-10-11 12:21:22,742 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_32: INFO
+2025-10-11 12:21:22,752 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form start event fires
+2025-10-11 12:21:22,820 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_33: INFO
+2025-10-11 12:21:22,826 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Unique form ID with interaction
+2025-10-11 12:21:22,937 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_34: INFO
+2025-10-11 12:21:22,942 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: No duplicate interaction events
+2025-10-11 12:21:23,009 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_35: INFO
+2025-10-11 12:21:23,017 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Field validation error
+2025-10-11 12:21:23,052 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_36: INFO
+2025-10-11 12:21:23,059 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Required field missing
+2025-10-11 12:21:23,084 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_37: INFO
+2025-10-11 12:21:23,091 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multi-step form errors
+2025-10-11 12:21:23,470 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_38: INFO
+2025-10-11 12:21:23,482 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Error during autofill
+2025-10-11 12:21:23,521 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_39: INFO
+2025-10-11 12:21:23,564 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Error-free submission
+2025-10-11 12:21:23,676 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_40: INFO
+2025-10-11 12:21:23,697 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form drop event fires
+2025-10-11 12:21:23,734 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_41: INFO
+2025-10-11 12:21:23,742 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple forms on page
+2025-10-11 12:21:23,770 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_42: INFO
+2025-10-11 12:21:23,776 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Partial completion
+2025-10-11 12:21:23,800 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_43: INFO
+2025-10-11 12:21:23,806 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Drop on multi-step forms
+2025-10-11 12:21:23,836 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_44: INFO
+2025-10-11 12:21:23,877 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form completion event fires
+2025-10-11 12:21:24,093 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_45: INFO
+2025-10-11 12:21:24,102 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multiple forms on page
+2025-10-11 12:21:24,127 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_46: INFO
+2025-10-11 12:21:24,138 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Form step completion (multi-step)
+2025-10-11 12:21:24,162 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_47: INFO
+2025-10-11 12:21:24,172 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Error-free submission verified
+2025-10-11 12:21:24,202 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_48: INFO
+2025-10-11 12:21:24,209 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Search event fires
+2025-10-11 12:21:24,234 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_49: PASS
+2025-10-11 12:21:24,240 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Keyword captured
+2025-10-11 12:21:24,260 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_50: PASS
+2025-10-11 12:21:24,270 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:21:24,430 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_51: PASS
+2025-10-11 12:21:24,439 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Autocomplete / suggestion selection
+2025-10-11 12:21:24,457 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_52: PASS
+2025-10-11 12:21:24,464 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Results > 0
+2025-10-11 12:21:24,483 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_53: PASS
+2025-10-11 12:21:24,491 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Search event fires
+2025-10-11 12:21:24,508 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_54: PASS
+2025-10-11 12:21:24,514 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Keyword captured
+2025-10-11 12:21:24,531 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_55: PASS
+2025-10-11 12:21:24,538 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:21:24,555 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_56: PASS
+2025-10-11 12:21:24,560 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Download event fires
+2025-10-11 12:21:26,308 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_57: WARN
+2025-10-11 12:21:26,325 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: File name captured
+2025-10-11 12:21:27,641 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_58: WARN
+2025-10-11 12:21:27,652 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:21:29,025 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_59: WARN
+2025-10-11 12:21:29,030 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Blocked/failed downloads
+2025-10-11 12:21:30,306 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_60: WARN
+2025-10-11 12:21:30,314 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Exit link event fires
+2025-10-11 12:21:30,332 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_61: PASS
+2025-10-11 12:21:30,338 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Link URL captured
+2025-10-11 12:21:30,354 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_62: PASS
+2025-10-11 12:21:30,358 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Link text captured
+2025-10-11 12:21:30,373 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_63: PASS
+2025-10-11 12:21:30,378 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:21:30,393 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_64: PASS
+2025-10-11 12:21:30,400 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Internal link click event fires
+2025-10-11 12:21:32,058 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_65: WARN
+2025-10-11 12:21:32,075 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Link URL captured
+2025-10-11 12:21:33,638 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_66: WARN
+2025-10-11 12:21:33,654 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Link text captured
+2025-10-11 12:21:35,200 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_67: WARN
+2025-10-11 12:21:35,216 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Link category / type tracked
+2025-10-11 12:21:36,828 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_68: WARN
+2025-10-11 12:21:36,834 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:21:38,466 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_69: WARN
+2025-10-11 12:21:38,471 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Prevented clicks
+2025-10-11 12:21:40,104 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_70: WARN
+2025-10-11 12:21:40,110 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Trigger a custom link event when a user clicks a non-navigation link
+2025-10-11 12:21:40,125 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_71: PASS
+2025-10-11 12:21:40,133 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Event triggered when a user clicks a downloadable file link
+2025-10-11 12:21:40,151 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_72: PASS
+2025-10-11 12:21:40,156 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Calculator load event fires
+2025-10-11 12:21:40,189 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_73: INFO
+2025-10-11 12:21:40,196 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Calculator ID tracked
+2025-10-11 12:21:40,233 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_74: INFO
+2025-10-11 12:21:40,238 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per load
+2025-10-11 12:21:40,266 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_75: INFO
+2025-10-11 12:21:40,270 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Calculator interaction event fires
+2025-10-11 12:21:40,300 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_76: INFO
+2025-10-11 12:21:40,305 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Multi-step calculation tracked
+2025-10-11 12:21:40,334 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_77: INFO
+2025-10-11 12:21:40,338 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Error event fires
+2025-10-11 12:21:40,368 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_78: INFO
+2025-10-11 12:21:40,371 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Step tracking for multi-step calculators
+2025-10-11 12:21:40,402 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_79: INFO
+2025-10-11 12:21:40,407 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Value captured
+2025-10-11 12:21:40,436 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_80: INFO
+2025-10-11 12:21:40,441 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:21:40,473 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_81: INFO
+2025-10-11 12:21:40,480 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Interaction on conditional fields
+2025-10-11 12:21:40,506 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_82: INFO
+2025-10-11 12:21:40,514 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Calculator completion event fires
+2025-10-11 12:21:40,538 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_83: INFO
+2025-10-11 12:21:40,546 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Completion only on valid input
+2025-10-11 12:21:40,573 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_84: INFO
+2025-10-11 12:21:40,580 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Step-wise completion (multi-step)
+2025-10-11 12:21:40,607 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_85: INFO
+2025-10-11 12:21:40,616 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Analyzing scenario: Single event per completion
+2025-10-11 12:21:40,644 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Scenario scenario_86: INFO
+2025-10-11 12:21:40,817 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Real audit engine completed successfully
+2025-10-11 12:21:40,821 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - Audit data session ID: da07729a-4291-4579-ace7-4e425e8fd29b
+2025-10-11 12:21:40,930 - audit_da07729a-4291-4579-ace7-4e425e8fd29b - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 24, "total_scenarios": 86, "passed_scenarios": 21, "failed_scenarios": 8, "warning_scenarios": 20, "duration_seconds": 106.628217}

@@ -713,12 +713,14 @@ class ExactValidationService:
         if data_layer and excel_layer:
             # Full validation with database config
             print("✅ INFO: Running full validation with database config")
+            print(f"🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
             print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
             print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
             self._run_exact_validation(web_data_layers, data_layer, excel_layer)
         else:
             # Basic validation without database config
             print("⚠️ WARNING: Missing database config, running basic validation")
+            print(f"🔍 DEBUG [ENV]: Environment check - Running BASIC validation")
             data_layer_status = self._get_data_layer_status(data_layer)
             excel_layer_status = self._get_excel_layer_status(excel_layer)
             print(f"🔍 data_layer is {data_layer_status}")
@@ -893,10 +895,17 @@ class ExactValidationService:
             print("📋 STEP 4: Generating summary...")
             results = self._generate_exact_summary(total_pages, scanned_pages)
             print(f"✅ VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
+            print(f"🔍 DEBUG [ENV]: validate_data returning: {results}")
             return results
 
         except Exception as e:
             print("❌ VALIDATION ERROR: %s" % str(e))
+            print(f"🔍 DEBUG [ENV]: Validation failed, falling back to default summary")
+            print(f"🔍 DEBUG [ENV]: negative_log before fallback: {len(self.negative_log)} items")
+            print(f"🔍 DEBUG [ENV]: Exception type: {type(e).__name__}")
+            print(f"🔍 DEBUG [ENV]: Exception traceback:")
+            import traceback
+            traceback.print_exc()
             logging.error("Error in validation: %s", e)
             # Return default validation results instead of raising error
             return self._generate_default_summary(total_pages, scanned_pages)
@@ -966,7 +975,7 @@ class ExactValidationService:
         if "internalcampaign" in str(data_layer).lower():
             for xdr_data_vaue in data_layer:
                 if xdr_data_vaue["event"] == "internalCampaignClick":
-                    xdr_cta_dimension = xdr_data_vaue.get("cta", xdr_data_vaue.get("internalCampaign", {}))
+                    xdr_cta_dimension = xdr_data_vaue.get("internalCampaign", xdr_data_vaue.get("cta", {}))
                     for internal_click in value["internal_campaign_clicks"]:
                         if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
                             if all(str(k).lower() in str(internal_click["data"]["internalCampaign"]).lower() for k in xdr_cta_dimension.keys() if k != "href"):
@@ -1128,6 +1137,9 @@ class ExactValidationService:
         """Generate exact summary like original"""
         
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
+        print(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
+        print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
+        print(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
         
         # Clean up previous files right before generating new ones (prevents race conditions)
         self._cleanup_previous_results()
@@ -1177,13 +1189,15 @@ class ExactValidationService:
 
         print("SUCCESS: Summary report saved to summary_report.json")
 
-        return {
+        result = {
             "total_pages": total_pages,
             "scanned_pages": scanned_pages,
             "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
             "passed_pages": passed_pages if len(self.negative_log) != 0 else total_pages,
             "issues_count": len(self.negative_log)
         }
+        print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {result}")
+        return result
 
 # Global log capture instance
 log_capture = LogCapture()

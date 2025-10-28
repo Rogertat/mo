@@ -1,5 +1,5 @@
-import Login from '@/components/login';
+import NewLogin from '@/components/new-login';
 
 export default function LoginPage() {
-  return <Login />;
+  return <NewLogin />;
 }

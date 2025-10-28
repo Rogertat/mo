@@ -15,8 +15,8 @@ const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
     name: 'Local Development'
   },
   development: {
-    apiUrl: 'https://devxelera-api.xerago.com/api',
-    pythonApiUrl: 'https://devxelera-api.xerago.com',
+    apiUrl: 'https://tagkpidev.xerago.com/api',
+    pythonApiUrl: 'https://tagkpidev.xerago.com',
     name: 'Development'
   },
   test: {
@@ -48,7 +48,7 @@ const detectEnvironment = (): Environment => {
     
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
       return 'local';
-    } else if (hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
+    } else if (hostname.includes('tagkpidev') || hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
       return 'development';
     } else if (hostname.includes('testxelera') || hostname.includes('test-xelera')) {
       return 'test';
@@ -129,15 +129,7 @@ const getApiConfig = () => ({
 });
 
 // Export API_CONFIG as a getter to ensure it's always fresh
-export const API_CONFIG = typeof window !== 'undefined' ? getApiConfig() : {
-  BASE_URL: 'http://localhost:8000/api',
-  PYTHON_API_URL: 'http://localhost:8000',
-  ENVIRONMENT: 'local' as Environment,
-  TIMEOUT: 10000,
-  HEADERS: {
-    'Content-Type': 'application/json',
-  }
-};
+export const API_CONFIG = getApiConfig();
 
 // Export environment info for debugging
 export const getEnvironmentInfo = () => {
@@ -188,20 +180,22 @@ export class ApiClient {
       throw new ApiError('API calls are not available on the server side', 0);
     }
     
-    const url = `${API_CONFIG.BASE_URL}${endpoint}`;
+    // Get fresh config for each request
+    const config = getApiConfig();
+    const url = `${config.BASE_URL}${endpoint}`;
     
-    console.log(`🌐 Making API request to: ${url} (${API_CONFIG.ENVIRONMENT} environment)`);
+    console.log(`🌐 Making API request to: ${url} (${config.ENVIRONMENT} environment)`);
     
-    const config: RequestInit = {
+    const requestConfig: RequestInit = {
       headers: {
-        ...API_CONFIG.HEADERS,
+        ...config.HEADERS,
         ...options.headers,
       },
       ...options,
     };
 
     try {
-      const response = await fetch(url, config);
+      const response = await fetch(url, requestConfig);
       
       console.log(`📡 API Response: ${response.status} ${response.statusText}`);
       

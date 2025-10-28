@@ -1,0 +1,34 @@
+2025-10-14 14:46:55,449 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Starting analytics presence audit | Data: {"url": "www.citibank.ae", "project_id": 588, "audit_session_id": "7b93f064-ccb3-4e7d-ae9a-98d5c5da9630"}
+2025-10-14 14:46:55,491 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Starting advanced analytics audit engine...
+2025-10-14 14:46:55,504 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Using audit session ID: 7b93f064-ccb3-4e7d-ae9a-98d5c5da9630
+2025-10-14 14:46:55,518 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Audit depth: 0-10
+2025-10-14 14:46:55,544 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - URL normalized to: https://www.citibank.ae
+2025-10-14 14:46:55,586 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Starting advanced analytics audit for URL: https://www.citibank.ae
+2025-10-14 14:46:55,605 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Audit depth selected: 0-10
+2025-10-14 14:46:55,609 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Audit initialized | Data: {"progress_percentage": 1, "current_activity": "Initializing"}
+2025-10-14 14:46:55,615 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Target pages to scan: 10
+2025-10-14 14:46:55,620 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Launching Playwright browser... | Data: {"progress_percentage": 3, "current_activity": "Launching browser"}
+2025-10-14 14:46:56,953 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Attempting to use proxy: http://142.111.48.253:7030 | Data: {"progress_percentage": 6, "current_activity": "Configuring proxy"}
+2025-10-14 14:46:58,154 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Browser launched successfully with proxy | Data: {"progress_percentage": 6, "current_activity": "Proxy configured"}
+2025-10-14 14:46:58,160 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Browser launched successfully | Data: {"progress_percentage": 5, "current_activity": "Creating browser context"}
+2025-10-14 14:46:58,370 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Browser page created successfully | Data: {"progress_percentage": 7, "current_activity": "Configuring listeners"}
+2025-10-14 14:46:58,571 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Event listeners configured successfully | Data: {"progress_percentage": 9, "current_activity": "Navigating to initial page"}
+2025-10-14 14:46:58,574 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Navigating to https://www.citibank.ae | Data: {"progress_percentage": 10, "current_activity": "Loading initial page"}
+2025-10-14 14:46:58,579 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - About to call page.goto with timeout=60000 (attempt 1)
+2025-10-14 14:47:00,209 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - WARNING - Navigation attempt 1 failed: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/ | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 1)"}
+2025-10-14 14:47:00,385 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Switched to new proxy: http://23.95.150.145:6114 | Data: {"progress_percentage": 13, "current_activity": "Switching proxy"}
+2025-10-14 14:47:02,420 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - About to call page.goto with timeout=60000 (attempt 2)
+2025-10-14 14:47:04,023 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - WARNING - Navigation attempt 2 failed: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/ | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 2)"}
+2025-10-14 14:47:04,030 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - WARNING - No different proxy available, trying without proxy as last resort
+2025-10-14 14:47:04,235 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Switched to no proxy mode | Data: {"progress_percentage": 13, "current_activity": "Switching to no proxy"}
+2025-10-14 14:47:06,260 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - About to call page.goto with timeout=60000 (attempt 3)
+2025-10-14 14:47:08,290 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - WARNING - Navigation attempt 3 failed: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/ | Data: {"progress_percentage": 12, "current_activity": "Retrying navigation (attempt 3)"}
+2025-10-14 14:47:08,296 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - ERROR - Failed to load page after 3 attempts: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/ | Data: {"progress_percentage": 15, "current_activity": "Page load failed"}
+2025-10-14 14:47:08,391 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - ERROR - Error during advanced audit: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.citibank.ae/
+2025-10-14 14:47:08,403 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Browser closed after error | Data: {"progress_percentage": 98, "current_activity": "Finalizing after error"}
+2025-10-14 14:47:08,407 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Audit run completed | Data: {"progress_percentage": 100, "current_activity": "Completed"}
+2025-10-14 14:47:08,411 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Advanced analytics audit engine completed successfully
+2025-10-14 14:47:08,416 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Audit data session ID: 7b93f064-ccb3-4e7d-ae9a-98d5c5da9630
+2025-10-14 14:47:08,420 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Scenario results count: 0
+2025-10-14 14:47:08,426 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - Extracted 0 issues from audit_data
+2025-10-14 14:47:08,444 - audit_7b93f064-ccb3-4e7d-ae9a-98d5c5da9630 - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 10, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 13.02355}

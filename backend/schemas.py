@@ -58,11 +58,11 @@ class MapGoalIndustryResponse(MapGoalIndustryBase):
 
 class GoalIndustryMappingRequest(BaseModel):
     """Request model for adding industries to goals"""
-    goal_ids: List[int] = Field(..., description="List of goal IDs", min_items=1)
-    industry_ids: List[int] = Field(..., description="List of industry IDs", min_items=1)
+    goal_ids: List[int] = Field(..., description="List of goal IDs", min_length=1)
+    industry_ids: List[int] = Field(..., description="List of industry IDs", min_length=1)
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "goal_ids": [1, 2, 3],
                 "industry_ids": [1, 2]
@@ -176,6 +176,7 @@ class ProjectBase(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    tag_management_type: Optional[str] = "Manual"
     is_active: Optional[bool] = None
 
 class ProjectCreate(ProjectBase):
@@ -196,6 +197,7 @@ class ProjectUpdate(BaseModel):
     project_domain_url: Optional[str] = None
     project_environment: Optional[str] = None
     project_analytics_tool: Optional[str] = None
+    tag_management_type: Optional[str] = None
     is_active: Optional[bool] = None
     xdr_excel_json: Optional[Dict] = None
     datalayer_json: Optional[Dict] = None
@@ -489,11 +491,11 @@ class ProjectCompleteDetailsCreate(BaseModel):
     project_title: str
     project_platform: Optional[str] = None
     project_domain: Optional[str] = None
-    goals: List[GoalDetailsCreate] = Field(..., min_items=1, description="List of goals (at least one required)")
+    goals: List[GoalDetailsCreate] = Field(..., min_length=1, description="List of goals (at least one required)")
     project_details: Optional[Dict[str, Any]] = None
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_title": "Test Implementation",
                 "project_platform": "web",
@@ -595,7 +597,7 @@ class KpiRelationshipRequest(BaseModel):
     is_active: Optional[bool] = Field(default=True, description="Filter for active status")
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "kpi_ids": [1, 2, 3],
                 "is_active": True
@@ -680,7 +682,7 @@ class ProjectStatusUpdate(BaseModel):
     is_active: bool = Field(..., description="Active status - if false, will reset/clear project data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "is_active": False  # Changed from false to False
             }
@@ -696,7 +698,7 @@ class XrapperUpdateRequest(BaseModel):
     datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_title": "xera bank punjab",
                 "events": [
@@ -743,7 +745,7 @@ class AutotagCompletionResponse(BaseModel):
     
     class Config:
         from_attributes = True
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "id": 1,
                 "status": "completed",
@@ -776,7 +778,7 @@ class XrapperUpdateResponse(BaseModel):
     project_id: int = Field(..., description="Updated project ID")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "status": "success",
                 "message": "Xrapper updated successfully",
@@ -791,7 +793,7 @@ class XrapperGetResponse(BaseModel):
     datalayer_json: Optional[Dict] = Field(None, description="Data layer JSON data")
     
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "project_id": 1,
                 "website_url": "https://xerabank.xerago.com/",
@@ -812,3 +814,185 @@ class XrapperGetResponse(BaseModel):
                 }
             }
         }
+
+# Audit Pydantic models
+class AuditBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    project_name: Optional[str] = Field(None, max_length=255, description="Project name")
+    analytics_tool: Optional[str] = Field(None, max_length=100, description="Analytics tool used")
+    platform: Optional[str] = Field(None, max_length=100, description="Platform (Web, Mobile, etc.)")
+    audit_date: Optional[datetime] = Field(None, description="Date when audit was performed")
+    tag_health: Optional[str] = Field(None, max_length=50, description="Tag health status")
+    status: Optional[str] = Field("pending", max_length=50, description="Audit status")
+
+class AuditCreate(AuditBase):
+    pass
+
+class AuditUpdate(BaseModel):
+    project_id: Optional[int] = None
+    project_name: Optional[str] = Field(None, max_length=255)
+    analytics_tool: Optional[str] = Field(None, max_length=100)
+    platform: Optional[str] = Field(None, max_length=100)
+    audit_date: Optional[datetime] = None
+    tag_health: Optional[str] = Field(None, max_length=50)
+    status: Optional[str] = Field(None, max_length=50)
+
+class Audit(AuditBase):
+    id: int
+    created_date: datetime
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
+# AuditLog Pydantic models
+class AuditLogBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    project_name: Optional[str] = Field(None, max_length=255, description="Project name")
+    tag_detected: Optional[str] = Field(None, max_length=1000, description="Tags detected during audit")
+    issues_found: Optional[str] = Field(None, max_length=1000, description="Issues found during audit")
+    score: Optional[float] = Field(None, ge=0, le=100, description="Audit score (0-100)")
+    full_analysis: Optional[Dict] = Field(None, description="Full analysis results in JSON format")
+
+class AuditLogCreate(AuditLogBase):
+    pass
+
+class AuditLogUpdate(BaseModel):
+    project_id: Optional[int] = None
+    project_name: Optional[str] = Field(None, max_length=255)
+    tag_detected: Optional[str] = Field(None, max_length=1000)
+    issues_found: Optional[str] = Field(None, max_length=1000)
+    score: Optional[float] = Field(None, ge=0, le=100)
+    full_analysis: Optional[Dict] = None
+
+class AuditLog(AuditLogBase):
+    id: int
+    created_date: datetime
+    updated_date: Optional[datetime] = None
+    
+    class Config:
+        from_attributes = True
+
+# Analytics Presence Audit Pydantic models
+class AnalyticsPresenceScenarioBase(BaseModel):
+    scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
+    scenario_title: str = Field(..., max_length=255, description="Human-readable scenario title")
+    status: str = Field(..., max_length=20, description="Scenario status (PASS, WARN, FAIL, INFO, UNKNOWN)")
+    evidence: Optional[List[str]] = Field(None, description="List of evidence items found")
+    details: Optional[str] = Field(None, max_length=1000, description="Detailed description of findings")
+    recommendation: Optional[str] = Field(None, max_length=1000, description="Recommendation for improvement")
+
+class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
+    audit_id: int = Field(..., description="Parent audit ID")
+
+class AnalyticsPresenceScenarioUpdate(BaseModel):
+    scenario_id: Optional[str] = Field(None, max_length=100)
+    scenario_title: Optional[str] = Field(None, max_length=255)
+    status: Optional[str] = Field(None, max_length=20)
+    evidence: Optional[List[str]] = None
+    details: Optional[str] = Field(None, max_length=1000)
+    recommendation: Optional[str] = Field(None, max_length=1000)
+
+class AnalyticsPresenceScenario(AnalyticsPresenceScenarioBase):
+    id: int
+    audit_id: int
+    created_date: datetime
+    
+    class Config:
+        from_attributes = True
+
+class AnalyticsPresenceAuditBase(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    audit_session_id: str = Field(..., max_length=255, description="Unique audit session identifier")
+    url: str = Field(..., max_length=500, description="URL that was audited")
+    overall_status: str = Field(..., max_length=20, description="Overall audit status (PASS, WARN, FAIL, UNKNOWN)")
+    health_score: int = Field(0, ge=0, le=100, description="Health score (0-100)")
+    total_scenarios: int = Field(0, ge=0, description="Total number of scenarios tested")
+    passed_scenarios: int = Field(0, ge=0, description="Number of scenarios that passed")
+    failed_scenarios: int = Field(0, ge=0, description="Number of scenarios that failed")
+    warning_scenarios: int = Field(0, ge=0, description="Number of scenarios with warnings")
+    evidence_summary: Optional[Dict] = Field(None, description="Summary of evidence found")
+    recommendations: Optional[List[str]] = Field(None, description="List of recommendations")
+    technical_details: Optional[Dict] = Field(None, description="Technical details and metadata")
+
+class AnalyticsPresenceAuditCreate(AnalyticsPresenceAuditBase):
+    pass
+
+class AnalyticsPresenceAuditUpdate(BaseModel):
+    project_id: Optional[int] = None
+    audit_session_id: Optional[str] = Field(None, max_length=255)
+    url: Optional[str] = Field(None, max_length=500)
+    overall_status: Optional[str] = Field(None, max_length=20)
+    health_score: Optional[int] = Field(None, ge=0, le=100)
+    total_scenarios: Optional[int] = Field(None, ge=0)
+    passed_scenarios: Optional[int] = Field(None, ge=0)
+    failed_scenarios: Optional[int] = Field(None, ge=0)
+    warning_scenarios: Optional[int] = Field(None, ge=0)
+    evidence_summary: Optional[Dict] = None
+    recommendations: Optional[List[str]] = None
+    technical_details: Optional[Dict] = None
+
+class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
+    id: int
+    created_date: datetime
+    scenario_results: Optional[List[AnalyticsPresenceScenario]] = None
+    
+    class Config:
+        from_attributes = True
+
+# Request/Response models for API endpoints
+class AnalyticsPresenceAuditRequest(BaseModel):
+    project_id: int = Field(..., description="Project ID to audit")
+    url: str = Field(..., max_length=500, description="URL to audit")
+    enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
+    max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
+    audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")
+
+class AnalyticsPresenceAuditResponse(BaseModel):
+    audit_session_id: str = Field(..., description="Unique audit session identifier")
+    status: str = Field(..., description="Audit status (started, completed, failed)")
+    message: str = Field(..., description="Status message")
+    audit_id: Optional[int] = Field(None, description="Database audit ID if completed")
+    task_id: Optional[str] = Field(None, description="Celery task ID for status polling")
+
+class AnalyticsPresenceAuditSummary(BaseModel):
+    total_audits: int = Field(..., description="Total number of audits performed")
+    successful_audits: int = Field(..., description="Number of successful audits")
+    failed_audits: int = Field(..., description="Number of failed audits")
+    average_health_score: float = Field(..., description="Average health score across all audits")
+    most_common_issues: List[str] = Field(..., description="Most common issues found")
+    recent_audits: List[AnalyticsPresenceAudit] = Field(..., description="Recent audit results")
+
+# CTA Tracking Pydantic models
+class CtaTrackingResults(BaseModel):
+    """CTA tracking analysis results"""
+    total_interactions: int = Field(..., description="Total number of button interactions tested")
+    successful_interactions: int = Field(..., description="Number of successful interactions")
+    failed_interactions: int = Field(..., description="Number of failed interactions")
+    tracking_calls_with_link_params: int = Field(..., description="Number of tracking calls with link parameters")
+    navigation_events: int = Field(..., description="Number of navigation events")
+    popup_events: int = Field(..., description="Number of popup events")
+    timeout_events: int = Field(..., description="Number of timeout events")
+    success_rate: float = Field(..., description="Success rate percentage")
+    link_tracking_rate: float = Field(..., description="Link tracking rate percentage")
+
+class CtaTrackingScenario(BaseModel):
+    """CTA tracking scenario result"""
+    scenario_id: str = Field(..., description="Scenario identifier")
+    scenario_title: str = Field(..., description="Scenario title")
+    status: str = Field(..., description="Scenario status (PASS, WARN, FAIL)")
+    evidence: List[str] = Field(..., description="Evidence items")
+    details: str = Field(..., description="Detailed description")
+    recommendation: str = Field(..., description="Recommendation for improvement")
+
+class CtaTrackingAnalysis(BaseModel):
+    """Complete CTA tracking analysis"""
+    cta_tracking_results: CtaTrackingResults = Field(..., description="CTA tracking results")
+    cta_scenarios: List[CtaTrackingScenario] = Field(..., description="CTA tracking scenarios")
+    total_interactions: int = Field(..., description="Total interactions")
+    successful_interactions: int = Field(..., description="Successful interactions")
+    failed_interactions: int = Field(..., description="Failed interactions")
+    tracking_calls_with_link_params: int = Field(..., description="Tracking calls with link params")
+    navigation_events: int = Field(..., description="Navigation events")
+    popup_events: int = Field(..., description="Popup events")
+    timeout_events: int = Field(..., description="Timeout events")

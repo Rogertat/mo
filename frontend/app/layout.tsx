@@ -5,6 +5,7 @@ import "./globals.css"
 import { Toaster } from "@/components/ui/toaster"
 import { QueryProvider } from "@/components/query-provider"
 import { LayoutWrapper } from "@/components/layout-wrapper"
+import AuthGuard from "@/components/AuthGuard"
 
 const inter = Inter({ subsets: ["latin"] })
 
@@ -17,9 +18,11 @@ export default function RootLayout({ children }: RootLayoutProps) {
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
         <QueryProvider>
-          <LayoutWrapper>
-            {children}
-          </LayoutWrapper>
+          <AuthGuard>
+            <LayoutWrapper>
+              {children}
+            </LayoutWrapper>
+          </AuthGuard>
           <Toaster />
         </QueryProvider>
       </body>
@@ -28,8 +31,8 @@ export default function RootLayout({ children }: RootLayoutProps) {
 }
 
 export const metadata: Metadata = {
-  title: "Quantix - Analytics Tag Manager",
-  description: "Quantix - Web analytics and tag management platform",
+  title: "TagKPI - Analytics Tag Manager",
+  description: "TagKPI - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

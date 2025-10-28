@@ -112,7 +112,7 @@ async def validate_synchronous(request: ValidationRequest):
         if not request.project_id and not request.website_url:
             print("Fetching configuration from API...")
             try:
-                response = requests.get("https://devxelera-api.xerago.com/api/xrapper", timeout=30)
+                response = requests.get("/api/xrapper", timeout=30)
                 
                 if response.status_code != 200:
                     raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")
@@ -186,6 +186,9 @@ async def validate_synchronous(request: ValidationRequest):
         
         failed_pages = validation_results.get("failed_pages", 0)
         passed_pages = validation_results.get("passed_pages", 0)
+        
+        print(f"🔍 DEBUG [ENV]: Final validation results: failed_pages={failed_pages}, passed_pages={passed_pages}")
+        print(f"🔍 DEBUG [ENV]: validation_results keys: {list(validation_results.keys())}")
         
         # Fetch the project to get structured data for the response
         project_title = f"Project {project_id}"

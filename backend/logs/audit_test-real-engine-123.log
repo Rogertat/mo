@@ -1,0 +1,180 @@
+2025-10-11 12:13:54,754 - audit_test-real-engine-123 - INFO - Starting comprehensive audit for URL: https://example.com
+2025-10-11 12:14:00,886 - audit_test-real-engine-123 - INFO - Navigating to https://example.com
+2025-10-11 12:14:08,017 - audit_test-real-engine-123 - INFO - Analyzing scenario: Direct AppMeasurement.js embedded in page
+2025-10-11 12:14:08,102 - audit_test-real-engine-123 - INFO - Scenario scenario_1: FAIL
+2025-10-11 12:14:08,107 - audit_test-real-engine-123 - INFO - Analyzing scenario: Adobe Launch container via script tag
+2025-10-11 12:14:08,157 - audit_test-real-engine-123 - INFO - Scenario scenario_2: FAIL
+2025-10-11 12:14:30,796 - audit_test-real-engine-123 - INFO - Starting comprehensive audit for URL: https://example.com
+2025-10-11 12:14:33,484 - audit_test-real-engine-123 - INFO - Navigating to https://example.com
+2025-10-11 12:14:38,039 - audit_test-real-engine-123 - INFO - Analyzing scenario: Direct AppMeasurement.js embedded in page
+2025-10-11 12:14:38,126 - audit_test-real-engine-123 - INFO - Scenario scenario_1: FAIL
+2025-10-11 12:14:38,129 - audit_test-real-engine-123 - INFO - Analyzing scenario: Adobe Launch container via <script> tag
+2025-10-11 12:14:38,179 - audit_test-real-engine-123 - INFO - Scenario scenario_2: FAIL
+2025-10-11 12:14:38,182 - audit_test-real-engine-123 - INFO - Analyzing scenario: Legacy DTM (Dynamic Tag Manager)
+2025-10-11 12:14:38,230 - audit_test-real-engine-123 - INFO - Scenario scenario_3: FAIL
+2025-10-11 12:14:38,233 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single-page application (SPA) with Launch library
+2025-10-11 12:14:38,278 - audit_test-real-engine-123 - INFO - Scenario scenario_4: FAIL
+2025-10-11 12:14:38,283 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple container environments (Dev / QA / Prod)
+2025-10-11 12:14:38,347 - audit_test-real-engine-123 - INFO - Scenario scenario_5: FAIL
+2025-10-11 12:14:38,354 - audit_test-real-engine-123 - INFO - Analyzing scenario: Server-side AppMeasurement (Edge Network or Web SDK)
+2025-10-11 12:14:38,446 - audit_test-real-engine-123 - INFO - Scenario scenario_6: FAIL
+2025-10-11 12:14:38,516 - audit_test-real-engine-123 - INFO - Analyzing scenario: Each page should report a meaningful pageName that identifies the page for analytics reporting.
+2025-10-11 12:14:38,663 - audit_test-real-engine-123 - INFO - Scenario scenario_7: FAIL
+2025-10-11 12:14:38,670 - audit_test-real-engine-123 - INFO - Analyzing scenario: Duplicate analytics libraries
+2025-10-11 12:14:38,748 - audit_test-real-engine-123 - INFO - Scenario scenario_8: FAIL
+2025-10-11 12:14:38,757 - audit_test-real-engine-123 - INFO - Analyzing scenario: Error Page identification
+2025-10-11 12:14:38,778 - audit_test-real-engine-123 - INFO - Scenario scenario_9: WARN
+2025-10-11 12:14:38,784 - audit_test-real-engine-123 - INFO - Analyzing scenario: Different RSID for SPA route changes
+2025-10-11 12:14:38,811 - audit_test-real-engine-123 - INFO - Scenario scenario_10: WARN
+2025-10-11 12:14:38,816 - audit_test-real-engine-123 - INFO - Analyzing scenario: Page should send analytics to correct report suite(s). Multiple report suites can be used for cross-domain or multi-environment reporting.
+2025-10-11 12:14:38,845 - audit_test-real-engine-123 - INFO - Scenario scenario_11: WARN
+2025-10-11 12:14:38,851 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple page load calls
+2025-10-11 12:14:38,878 - audit_test-real-engine-123 - INFO - Scenario scenario_12: WARN
+2025-10-11 12:14:38,883 - audit_test-real-engine-123 - INFO - Analyzing scenario: SPA virtual page views
+2025-10-11 12:14:38,922 - audit_test-real-engine-123 - INFO - Scenario scenario_13: WARN
+2025-10-11 12:14:38,928 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form or CTA events firing page calls
+2025-10-11 12:14:38,977 - audit_test-real-engine-123 - INFO - Scenario scenario_14: WARN
+2025-10-11 12:14:38,983 - audit_test-real-engine-123 - INFO - Analyzing scenario: Conditional firing issues
+2025-10-11 12:14:39,028 - audit_test-real-engine-123 - INFO - Scenario scenario_15: WARN
+2025-10-11 12:14:39,033 - audit_test-real-engine-123 - INFO - Analyzing scenario: Simple CTA button
+2025-10-11 12:14:39,077 - audit_test-real-engine-123 - INFO - Scenario scenario_16: WARN
+2025-10-11 12:14:39,082 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple buttons firing same event
+2025-10-11 12:14:39,127 - audit_test-real-engine-123 - INFO - Scenario scenario_17: WARN
+2025-10-11 12:14:39,132 - audit_test-real-engine-123 - INFO - Analyzing scenario: Buttons with dynamic IDs
+2025-10-11 12:14:39,177 - audit_test-real-engine-123 - INFO - Scenario scenario_18: WARN
+2025-10-11 12:14:39,183 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multi-step forms / wizards
+2025-10-11 12:14:39,233 - audit_test-real-engine-123 - INFO - Scenario scenario_19: WARN
+2025-10-11 12:14:39,243 - audit_test-real-engine-123 - INFO - Analyzing scenario: Retry / double-click prevention
+2025-10-11 12:14:39,312 - audit_test-real-engine-123 - INFO - Scenario scenario_20: WARN
+2025-10-11 12:14:39,318 - audit_test-real-engine-123 - INFO - Analyzing scenario: Analytics not fired
+2025-10-11 12:14:39,354 - audit_test-real-engine-123 - INFO - Scenario scenario_21: WARN
+2025-10-11 12:14:39,361 - audit_test-real-engine-123 - INFO - Analyzing scenario: Standard page scroll
+2025-10-11 12:14:41,478 - audit_test-real-engine-123 - INFO - Scenario scenario_22: WARN
+2025-10-11 12:14:41,482 - audit_test-real-engine-123 - INFO - Analyzing scenario: SPA virtual page
+2025-10-11 12:14:43,575 - audit_test-real-engine-123 - INFO - Scenario scenario_23: WARN
+2025-10-11 12:14:43,580 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple scroll listeners
+2025-10-11 12:14:45,664 - audit_test-real-engine-123 - INFO - Scenario scenario_24: WARN
+2025-10-11 12:14:45,678 - audit_test-real-engine-123 - INFO - Analyzing scenario: Scroll not firing
+2025-10-11 12:14:47,799 - audit_test-real-engine-123 - INFO - Scenario scenario_25: WARN
+2025-10-11 12:14:47,806 - audit_test-real-engine-123 - INFO - Analyzing scenario: Standard video play
+2025-10-11 12:14:47,816 - audit_test-real-engine-123 - INFO - Scenario scenario_26: INFO
+2025-10-11 12:14:47,823 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple videos on page
+2025-10-11 12:14:47,833 - audit_test-real-engine-123 - INFO - Scenario scenario_27: INFO
+2025-10-11 12:14:47,839 - audit_test-real-engine-123 - INFO - Analyzing scenario: Analytics not fired
+2025-10-11 12:14:47,847 - audit_test-real-engine-123 - INFO - Scenario scenario_28: INFO
+2025-10-11 12:14:47,853 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form load event fires
+2025-10-11 12:14:47,866 - audit_test-real-engine-123 - INFO - Scenario scenario_29: INFO
+2025-10-11 12:14:47,872 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form ID tracked
+2025-10-11 12:14:47,884 - audit_test-real-engine-123 - INFO - Scenario scenario_30: INFO
+2025-10-11 12:14:47,891 - audit_test-real-engine-123 - INFO - Analyzing scenario: Initial focus / ready state
+2025-10-11 12:14:47,904 - audit_test-real-engine-123 - INFO - Scenario scenario_31: INFO
+2025-10-11 12:14:47,908 - audit_test-real-engine-123 - INFO - Analyzing scenario: No event on invisible form
+2025-10-11 12:14:47,920 - audit_test-real-engine-123 - INFO - Scenario scenario_32: INFO
+2025-10-11 12:14:47,925 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form start event fires
+2025-10-11 12:14:47,939 - audit_test-real-engine-123 - INFO - Scenario scenario_33: INFO
+2025-10-11 12:14:47,943 - audit_test-real-engine-123 - INFO - Analyzing scenario: Unique form ID with interaction
+2025-10-11 12:14:47,956 - audit_test-real-engine-123 - INFO - Scenario scenario_34: INFO
+2025-10-11 12:14:47,960 - audit_test-real-engine-123 - INFO - Analyzing scenario: No duplicate interaction events
+2025-10-11 12:14:47,975 - audit_test-real-engine-123 - INFO - Scenario scenario_35: INFO
+2025-10-11 12:14:47,979 - audit_test-real-engine-123 - INFO - Analyzing scenario: Field validation error
+2025-10-11 12:14:47,995 - audit_test-real-engine-123 - INFO - Scenario scenario_36: INFO
+2025-10-11 12:14:48,000 - audit_test-real-engine-123 - INFO - Analyzing scenario: Required field missing
+2025-10-11 12:14:48,014 - audit_test-real-engine-123 - INFO - Scenario scenario_37: INFO
+2025-10-11 12:14:48,021 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multi-step form errors
+2025-10-11 12:14:48,038 - audit_test-real-engine-123 - INFO - Scenario scenario_38: INFO
+2025-10-11 12:14:48,043 - audit_test-real-engine-123 - INFO - Analyzing scenario: Error during autofill
+2025-10-11 12:14:48,060 - audit_test-real-engine-123 - INFO - Scenario scenario_39: INFO
+2025-10-11 12:14:48,064 - audit_test-real-engine-123 - INFO - Analyzing scenario: Error-free submission
+2025-10-11 12:14:48,083 - audit_test-real-engine-123 - INFO - Scenario scenario_40: INFO
+2025-10-11 12:14:48,091 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form drop event fires
+2025-10-11 12:14:48,108 - audit_test-real-engine-123 - INFO - Scenario scenario_41: INFO
+2025-10-11 12:14:48,113 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple forms on page
+2025-10-11 12:14:48,127 - audit_test-real-engine-123 - INFO - Scenario scenario_42: INFO
+2025-10-11 12:14:48,131 - audit_test-real-engine-123 - INFO - Analyzing scenario: Partial completion
+2025-10-11 12:14:48,147 - audit_test-real-engine-123 - INFO - Scenario scenario_43: INFO
+2025-10-11 12:14:48,153 - audit_test-real-engine-123 - INFO - Analyzing scenario: Drop on multi-step forms
+2025-10-11 12:14:48,166 - audit_test-real-engine-123 - INFO - Scenario scenario_44: INFO
+2025-10-11 12:14:48,174 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form completion event fires
+2025-10-11 12:14:48,193 - audit_test-real-engine-123 - INFO - Scenario scenario_45: INFO
+2025-10-11 12:14:48,197 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multiple forms on page
+2025-10-11 12:14:48,212 - audit_test-real-engine-123 - INFO - Scenario scenario_46: INFO
+2025-10-11 12:14:48,216 - audit_test-real-engine-123 - INFO - Analyzing scenario: Form step completion (multi-step)
+2025-10-11 12:14:48,233 - audit_test-real-engine-123 - INFO - Scenario scenario_47: INFO
+2025-10-11 12:14:48,241 - audit_test-real-engine-123 - INFO - Analyzing scenario: Error-free submission verified
+2025-10-11 12:14:48,257 - audit_test-real-engine-123 - INFO - Scenario scenario_48: INFO
+2025-10-11 12:14:48,260 - audit_test-real-engine-123 - INFO - Analyzing scenario: Search event fires
+2025-10-11 12:14:48,274 - audit_test-real-engine-123 - INFO - Scenario scenario_49: WARN
+2025-10-11 12:14:48,278 - audit_test-real-engine-123 - INFO - Analyzing scenario: Keyword captured
+2025-10-11 12:14:48,292 - audit_test-real-engine-123 - INFO - Scenario scenario_50: WARN
+2025-10-11 12:14:48,296 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:14:48,312 - audit_test-real-engine-123 - INFO - Scenario scenario_51: WARN
+2025-10-11 12:14:48,318 - audit_test-real-engine-123 - INFO - Analyzing scenario: Autocomplete / suggestion selection
+2025-10-11 12:14:48,330 - audit_test-real-engine-123 - INFO - Scenario scenario_52: WARN
+2025-10-11 12:14:48,336 - audit_test-real-engine-123 - INFO - Analyzing scenario: Results > 0
+2025-10-11 12:14:48,348 - audit_test-real-engine-123 - INFO - Scenario scenario_53: WARN
+2025-10-11 12:14:48,355 - audit_test-real-engine-123 - INFO - Analyzing scenario: Search event fires
+2025-10-11 12:14:48,365 - audit_test-real-engine-123 - INFO - Scenario scenario_54: WARN
+2025-10-11 12:14:48,373 - audit_test-real-engine-123 - INFO - Analyzing scenario: Keyword captured
+2025-10-11 12:14:48,385 - audit_test-real-engine-123 - INFO - Scenario scenario_55: WARN
+2025-10-11 12:14:48,393 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:14:48,408 - audit_test-real-engine-123 - INFO - Scenario scenario_56: WARN
+2025-10-11 12:14:48,413 - audit_test-real-engine-123 - INFO - Analyzing scenario: Download event fires
+2025-10-11 12:14:48,428 - audit_test-real-engine-123 - INFO - Scenario scenario_57: INFO
+2025-10-11 12:14:48,432 - audit_test-real-engine-123 - INFO - Analyzing scenario: File name captured
+2025-10-11 12:14:48,449 - audit_test-real-engine-123 - INFO - Scenario scenario_58: INFO
+2025-10-11 12:14:48,457 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:14:48,476 - audit_test-real-engine-123 - INFO - Scenario scenario_59: INFO
+2025-10-11 12:14:48,480 - audit_test-real-engine-123 - INFO - Analyzing scenario: Blocked/failed downloads
+2025-10-11 12:14:48,496 - audit_test-real-engine-123 - INFO - Scenario scenario_60: INFO
+2025-10-11 12:14:48,499 - audit_test-real-engine-123 - INFO - Analyzing scenario: Exit link event fires
+2025-10-11 12:14:48,514 - audit_test-real-engine-123 - INFO - Scenario scenario_61: WARN
+2025-10-11 12:14:48,519 - audit_test-real-engine-123 - INFO - Analyzing scenario: Link URL captured
+2025-10-11 12:14:48,531 - audit_test-real-engine-123 - INFO - Scenario scenario_62: WARN
+2025-10-11 12:14:48,537 - audit_test-real-engine-123 - INFO - Analyzing scenario: Link text captured
+2025-10-11 12:14:48,549 - audit_test-real-engine-123 - INFO - Scenario scenario_63: WARN
+2025-10-11 12:14:48,557 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:14:48,570 - audit_test-real-engine-123 - INFO - Scenario scenario_64: WARN
+2025-10-11 12:14:48,575 - audit_test-real-engine-123 - INFO - Analyzing scenario: Internal link click event fires
+2025-10-11 12:14:48,728 - audit_test-real-engine-123 - INFO - Scenario scenario_65: WARN
+2025-10-11 12:14:48,733 - audit_test-real-engine-123 - INFO - Analyzing scenario: Link URL captured
+2025-10-11 12:14:48,813 - audit_test-real-engine-123 - INFO - Scenario scenario_66: WARN
+2025-10-11 12:14:48,819 - audit_test-real-engine-123 - INFO - Analyzing scenario: Link text captured
+2025-10-11 12:14:48,898 - audit_test-real-engine-123 - INFO - Scenario scenario_67: WARN
+2025-10-11 12:14:48,905 - audit_test-real-engine-123 - INFO - Analyzing scenario: Link category / type tracked
+2025-10-11 12:14:48,982 - audit_test-real-engine-123 - INFO - Scenario scenario_68: WARN
+2025-10-11 12:14:48,989 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per click
+2025-10-11 12:14:49,063 - audit_test-real-engine-123 - INFO - Scenario scenario_69: WARN
+2025-10-11 12:14:49,069 - audit_test-real-engine-123 - INFO - Analyzing scenario: Prevented clicks
+2025-10-11 12:14:49,142 - audit_test-real-engine-123 - INFO - Scenario scenario_70: WARN
+2025-10-11 12:14:49,147 - audit_test-real-engine-123 - INFO - Analyzing scenario: Trigger a custom link event when a user clicks a non-navigation link
+2025-10-11 12:14:49,159 - audit_test-real-engine-123 - INFO - Scenario scenario_71: WARN
+2025-10-11 12:14:49,164 - audit_test-real-engine-123 - INFO - Analyzing scenario: Event triggered when a user clicks a downloadable file link
+2025-10-11 12:14:49,176 - audit_test-real-engine-123 - INFO - Scenario scenario_72: WARN
+2025-10-11 12:14:49,180 - audit_test-real-engine-123 - INFO - Analyzing scenario: Calculator load event fires
+2025-10-11 12:14:49,195 - audit_test-real-engine-123 - INFO - Scenario scenario_73: INFO
+2025-10-11 12:14:49,201 - audit_test-real-engine-123 - INFO - Analyzing scenario: Calculator ID tracked
+2025-10-11 12:14:49,214 - audit_test-real-engine-123 - INFO - Scenario scenario_74: INFO
+2025-10-11 12:14:49,220 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per load
+2025-10-11 12:14:49,233 - audit_test-real-engine-123 - INFO - Scenario scenario_75: INFO
+2025-10-11 12:14:49,241 - audit_test-real-engine-123 - INFO - Analyzing scenario: Calculator interaction event fires
+2025-10-11 12:14:49,257 - audit_test-real-engine-123 - INFO - Scenario scenario_76: INFO
+2025-10-11 12:14:49,262 - audit_test-real-engine-123 - INFO - Analyzing scenario: Multi-step calculation tracked
+2025-10-11 12:14:49,278 - audit_test-real-engine-123 - INFO - Scenario scenario_77: INFO
+2025-10-11 12:14:49,282 - audit_test-real-engine-123 - INFO - Analyzing scenario: Error event fires
+2025-10-11 12:14:49,298 - audit_test-real-engine-123 - INFO - Scenario scenario_78: INFO
+2025-10-11 12:14:49,305 - audit_test-real-engine-123 - INFO - Analyzing scenario: Step tracking for multi-step calculators
+2025-10-11 12:14:49,319 - audit_test-real-engine-123 - INFO - Scenario scenario_79: INFO
+2025-10-11 12:14:49,324 - audit_test-real-engine-123 - INFO - Analyzing scenario: Value captured
+2025-10-11 12:14:49,339 - audit_test-real-engine-123 - INFO - Scenario scenario_80: INFO
+2025-10-11 12:14:49,343 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per action
+2025-10-11 12:14:49,357 - audit_test-real-engine-123 - INFO - Scenario scenario_81: INFO
+2025-10-11 12:14:49,361 - audit_test-real-engine-123 - INFO - Analyzing scenario: Interaction on conditional fields
+2025-10-11 12:14:49,376 - audit_test-real-engine-123 - INFO - Scenario scenario_82: INFO
+2025-10-11 12:14:49,380 - audit_test-real-engine-123 - INFO - Analyzing scenario: Calculator completion event fires
+2025-10-11 12:14:49,396 - audit_test-real-engine-123 - INFO - Scenario scenario_83: INFO
+2025-10-11 12:14:49,402 - audit_test-real-engine-123 - INFO - Analyzing scenario: Completion only on valid input
+2025-10-11 12:14:49,415 - audit_test-real-engine-123 - INFO - Scenario scenario_84: INFO
+2025-10-11 12:14:49,422 - audit_test-real-engine-123 - INFO - Analyzing scenario: Step-wise completion (multi-step)
+2025-10-11 12:14:49,438 - audit_test-real-engine-123 - INFO - Scenario scenario_85: INFO
+2025-10-11 12:14:49,443 - audit_test-real-engine-123 - INFO - Analyzing scenario: Single event per completion
+2025-10-11 12:14:49,457 - audit_test-real-engine-123 - INFO - Scenario scenario_86: INFO

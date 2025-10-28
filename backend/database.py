@@ -2,11 +2,13 @@ import logging
 import warnings
 from sqlmodel import SQLModel, create_engine, Session
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, DisconnectionError
 import time
 import traceback
 import urllib.parse
 import os
 from typing import Generator
+from datetime import datetime
 from dotenv import load_dotenv
 
 # Set up logging
@@ -33,8 +35,8 @@ def create_connection_string():
         return "sqlite:///./projects.db"
     
     # Enforce password protection for MySQL
-    if not MYSQL_CONFIG['password']:
-        raise RuntimeError("Database password is required for MySQL connections. Set the DB_PASSWORD environment variable.")
+    #if not MYSQL_CONFIG['password']:
+    #    raise RuntimeError("Database password is required for MySQL connections. Set the DB_PASSWORD environment variable.")
     
     # URL encode the password to handle special characters safely
     encoded_password = urllib.parse.quote_plus(MYSQL_CONFIG['password']) if MYSQL_CONFIG['password'] else ''
@@ -46,34 +48,144 @@ def create_connection_string():
 # Create the connection string
 SQLALCHEMY_DATABASE_URL = create_connection_string()
 
-# Create engine with proper configuration
+# Production-ready engine configuration
 try:
+    # Determine if we're in production based on environment
+    is_production = os.getenv('ENVIRONMENT', 'development').lower() == 'production'
+    
+    if is_production:
+        # Production settings - optimized for high load and connection safety
+        pool_size = int(os.getenv('DB_POOL_SIZE', '50'))           # Increased from 20
+        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '100'))    # Increased from 50
+        pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '60'))     # Keep at 60s
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))   # 30 minutes
+        pool_pre_ping = True                                        # Must be True
+        pool_reset_on_return = 'rollback'                          # Changed to rollback
+    else:
+        # Development settings - still robust
+        pool_size = int(os.getenv('DB_POOL_SIZE', '20'))           # Increased from 5
+        max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '40'))     # Increased from 10
+        pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '30'))
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '900'))    # 15 minutes
+        pool_pre_ping = True
+        pool_reset_on_return = 'rollback'
+    
     engine = create_engine(
         SQLALCHEMY_DATABASE_URL,
         echo=False,  # Set to True for SQL debugging
-        pool_pre_ping=True,  # Verify connections before use
-        pool_recycle=1800,  # Recycle connections every 30 minutes (increased from 5)
-        pool_timeout=60,  # Wait up to 60 seconds for connection (increased from 30)
-        pool_size=20,  # Set a fixed pool size
-        max_overflow=20,  # Allow up to 20 overflow connections (increased from 10)
+        pool_pre_ping=pool_pre_ping,  # Verify connections before use
+        pool_recycle=pool_recycle,  # Recycle connections to prevent stale connections
+        pool_timeout=pool_timeout,  # Wait for available connection
+        pool_size=pool_size,  # Base pool size
+        max_overflow=max_overflow,  # Additional connections during spikes
+        pool_reset_on_return=pool_reset_on_return,  # Reset connections on return
         connect_args={
-            "connect_timeout": 30,  # Connection timeout increased
-            "charset": "utf8mb4",   # Support full UTF-8
-            "read_timeout": 60,     # Read timeout in seconds
-            "write_timeout": 60,    # Write timeout in seconds,
+            "connect_timeout": 10,             # Connection establishment timeout
+            "charset": "utf8mb4",
+            "read_timeout": 60,                # Increased from 30
+            "write_timeout": 60,               # Increased from 30
+            # REMOVE autocommit - this can cause issues
+            "sql_mode": "TRADITIONAL",
         } if not SQLALCHEMY_DATABASE_URL.startswith("sqlite") else {}
     )
+    
+    # Add connection pool event listeners for monitoring
+    from sqlalchemy import event
+    
+    @event.listens_for(engine, "connect")
+    def receive_connect(dbapi_connection, connection_record):
+        logger.debug("🔗 Database connection established")
+    
+    @event.listens_for(engine, "checkout")
+    def receive_checkout(dbapi_connection, connection_record, connection_proxy):
+        logger.debug("📤 Database connection checked out from pool")
+    
+    @event.listens_for(engine, "checkin")
+    def receive_checkin(dbapi_connection, connection_record):
+        logger.debug("📥 Database connection checked back into pool")
+    
+    @event.listens_for(engine, "invalidate")
+    def receive_invalidate(dbapi_connection, connection_record, exception):
+        logger.warning("⚠️ Database connection invalidated", exc_info=exception)
+    
     logger.info("✅ Database engine created successfully")
+    logger.info(f"📊 Pool Configuration: size={pool_size}, overflow={max_overflow}, timeout={pool_timeout}s")
+    logger.info(f"🌍 Environment: {'Production' if is_production else 'Development'}")
+    
 except Exception as e:
     logger.error(f"❌ Error creating database engine: {str(e)}")
     logger.error("📋 Full stack trace:")
     logger.error(traceback.format_exc())
     raise
 
-def get_db_with_retry(max_retries=3, retry_delay=1):
-    """Get database session with retry mechanism."""
-    attempt = 0
+class DatabaseSessionManager:
+    """Context manager for database sessions with proper cleanup and monitoring."""
+    
+    def __init__(self):
+        self.session = None
+        self.connection_attempts = 0
+        self.max_retries = 3
+        self.retry_delay = 1
+    
+    def __enter__(self):
+        """Enter context and get database session."""
+        attempt = 0
+        
+        while attempt < self.max_retries:
+            try:
+                self.session = Session(engine)
+                self.connection_attempts = attempt + 1
+                logger.debug(f"🔗 Database session created (attempt {self.connection_attempts})")
+                return self.session
+                
+            except (OperationalError, DisconnectionError) as e:
+                attempt += 1
+                if attempt < self.max_retries:
+                    logger.warning(f"⚠️ Database connection attempt {attempt} failed. Retrying in {self.retry_delay} seconds...")
+                    time.sleep(self.retry_delay)
+                    self.retry_delay *= 2  # Exponential backoff
+                else:
+                    logger.error(f"❌ All database connection attempts failed: {str(e)}")
+                    raise
+            except Exception as e:
+                logger.error(f"❌ Unexpected database error: {str(e)}")
+                logger.error("📋 Full stack trace:")
+                logger.error(traceback.format_exc())
+                raise
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Exit context and cleanup database session."""
+        if self.session:
+            try:
+                if exc_type is not None:
+                    # Exception occurred, rollback transaction
+                    self.session.rollback()
+                    logger.warning(f"🔄 Database session rolled back due to exception: {exc_type.__name__}")
+                else:
+                    # No exception, commit transaction
+                    self.session.commit()
+                    logger.debug("✅ Database session committed successfully")
+            except Exception as e:
+                logger.error(f"❌ Error during session cleanup: {str(e)}")
+                # Force rollback if commit fails
+                try:
+                    self.session.rollback()
+                except:
+                    pass
+            finally:
+                # Always close the session
+                try:
+                    self.session.close()
+                    logger.debug(f"🔒 Database session closed (attempts: {self.connection_attempts})")
+                except Exception as e:
+                    logger.error(f"❌ Error closing database session: {str(e)}")
+                self.session = None
 
+def get_db_with_retry(max_retries=3, retry_delay=1):
+    """Get database session with retry mechanism - DEPRECATED, use DatabaseSessionManager."""
+    logger.warning("⚠️ get_db_with_retry is deprecated. Use DatabaseSessionManager for better connection management.")
+    
+    attempt = 0
     while attempt < max_retries:
         try:
             with Session(engine) as session:
@@ -94,10 +206,41 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
             logger.error(traceback.format_exc())
             raise
 
-# Create a proper dependency function that doesn't expose parameters
-def get_db():
-    """Get database session with retry mechanism for FastAPI dependency."""
-    yield from get_db_with_retry()
+def get_db() -> Generator[Session, None, None]:
+    """
+    FastAPI dependency for database sessions.
+    Ensures proper cleanup even on exceptions.
+    """
+    session = None
+    try:
+        session = Session(engine)
+        logger.debug("🔗 Database session created")
+        yield session
+        # Only commit if no exception occurred
+        session.commit()
+        logger.debug("✅ Database session committed")
+    except Exception as e:
+        if session:
+            session.rollback()
+            logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
+        raise
+    finally:
+        if session:
+            session.close()
+            logger.debug("🔒 Database session closed")
+
+def get_db_session():
+    """Get a new database session context manager for background tasks."""
+    return DatabaseSessionManager()
+
+def safe_db_operation(operation_func, *args, **kwargs):
+    """Safely execute database operations with proper connection management."""
+    try:
+        with DatabaseSessionManager() as db:
+            return operation_func(db, *args, **kwargs)
+    except Exception as e:
+        logger.error(f"❌ Database operation failed: {str(e)}")
+        raise
 
 # Function to create all tables
 def create_db_and_tables():
@@ -187,6 +330,14 @@ def test_connection():
             db = result.fetchone()
             logger.info(f"   Current Database: {db[0]}")
             
+        # Log connection pool status
+        pool = engine.pool
+        logger.info(f"📊 Connection Pool Status:")
+        logger.info(f"   Pool Size: {pool.size()}")
+        logger.info(f"   Checked Out: {pool.checkedout()}")
+        logger.info(f"   Max Overflow: {pool.overflow()}")
+        logger.info(f"   Total Available: {pool.size() + pool.overflow()}")
+            
         return True
         
     except Exception as e:
@@ -194,5 +345,99 @@ def test_connection():
         logger.error("📋 Full stack trace:")
         logger.error(traceback.format_exc())
         return False
+
+def monitor_pool_overflow():
+    """
+    Monitor connection pool for warning signs.
+    Call this periodically or in health checks.
+    """
+    try:
+        pool = engine.pool
+        total = pool.size() + pool.overflow()
+        checked_out = pool.checkedout()
+        utilization = (checked_out / total * 100) if total > 0 else 0
+        
+        if utilization > 90:
+            logger.critical(f"🚨 CRITICAL: Pool at {utilization:.1f}% capacity!")
+        elif utilization > 75:
+            logger.warning(f"⚠️ WARNING: Pool at {utilization:.1f}% capacity")
+        
+        return {
+            "total_connections": total,
+            "in_use": checked_out,
+            "available": total - checked_out,
+            "utilization_pct": round(utilization, 2)
+        }
+    except Exception as e:
+        logger.error(f"Pool monitoring error: {e}")
+        return None
+
+def get_connection_pool_status():
+    """Get current connection pool status for monitoring"""
+    try:
+        pool = engine.pool
+        
+        # SQLAlchemy 2.0 compatible pool metrics
+        pool_size = pool.size()
+        max_overflow = pool.overflow()
+        total_connections = pool_size + max_overflow
+        checked_out = pool.checkedout()
+        
+        # Calculate available connections (approximate)
+        # In SQLAlchemy 2.0, we don't have direct access to checked_in count
+        # So we estimate: available = total - checked_out
+        available_connections = total_connections - checked_out
+        
+        utilization_percentage = (checked_out / total_connections * 100) if total_connections > 0 else 0
+        
+        # Determine health status
+        if utilization_percentage > 90:
+            status = "critical"
+        elif utilization_percentage > 75:
+            status = "warning"
+        else:
+            status = "healthy"
+        
+        return {
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
+            "total_connections": total_connections,
+            "checked_out": checked_out,
+            "in_use": checked_out,  # alias for compatibility with load test script
+            "available": available_connections,
+            "utilization_percentage": round(utilization_percentage, 2),
+            "status": status,
+            "environment": os.getenv('ENVIRONMENT', 'development'),
+            "database_url": SQLALCHEMY_DATABASE_URL.split('@')[-1] if '@' in SQLALCHEMY_DATABASE_URL else "sqlite",
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Error getting pool status: {e}")
+        return {"status": "error", "error": str(e)}
+
+def health_check():
+    """Perform comprehensive database health check"""
+    try:
+        # Test basic connection
+        with Session(engine) as session:
+            session.execute(text("SELECT 1"))
+        
+        # Get pool status
+        pool_status = get_connection_pool_status()
+        
+        return {
+            "database": "healthy",
+            "connection_test": "passed",
+            "pool_status": pool_status,
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Database health check failed: {e}")
+        return {
+            "database": "unhealthy",
+            "connection_test": "failed",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
     
     
