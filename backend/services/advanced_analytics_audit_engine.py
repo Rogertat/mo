@@ -52,8 +52,11 @@ class AdvancedAnalyticsAuditEngine:
             # Run CTA tracking analysis
             cta_results = await self._run_cta_tracking_analysis(url)
             
+            # Run form tracking analysis
+            form_results = await self._run_form_tracking_analysis(url)
+            
             # Generate scenario results based on detection and CTA results
-            scenario_results = self._generate_scenario_results(detection_results, cta_results)
+            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results)
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
@@ -62,6 +65,11 @@ class AdvancedAnalyticsAuditEngine:
                     if scenario['status'] in ['FAIL', 'WARN'] and not scenario.get('csv_only', False)
                 ]
                 scenario_results.extend(ui_cta_scenarios)
+            
+            # Add form tracking scenarios
+            if form_results:
+                # Include all form tracking scenarios
+                scenario_results.extend(form_results.get('form_scenarios', []))
             
             # Calculate overall results
             total_scenarios = len(scenario_results)
@@ -95,6 +103,16 @@ class AdvancedAnalyticsAuditEngine:
                     "cta_timeout_events": cta_results['timeout_events']
                 })
             
+            # Add form tracking data to evidence summary
+            if form_results:
+                evidence_summary.update({
+                    "form_total_scenarios": form_results['total_scenarios'],
+                    "form_passed_scenarios": form_results['passed_scenarios'],
+                    "form_failed_scenarios": form_results['failed_scenarios'],
+                    "forms_found": form_results['forms_found'],
+                    "tracking_beacons_captured": form_results['tracking_beacons_captured']
+                })
+            
             # Generate recommendations
             recommendations = self._generate_recommendations(detection_results, health_score)
             
@@ -119,6 +137,18 @@ class AdvancedAnalyticsAuditEngine:
                     "success_rate": (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0,
                     "link_tracking_rate": (cta_results['tracking_calls_with_link_params'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0,
                     "all_scenarios": cta_results['cta_scenarios']  # Include all scenarios for CSV export
+                }
+            
+            # Add form tracking technical details
+            if form_results:
+                technical_details["form_tracking_analysis"] = {
+                    "total_scenarios": form_results['total_scenarios'],
+                    "passed_scenarios": form_results['passed_scenarios'],
+                    "failed_scenarios": form_results['failed_scenarios'],
+                    "forms_found": form_results['forms_found'],
+                    "tracking_beacons_captured": form_results['tracking_beacons_captured'],
+                    "success_rate": (form_results['passed_scenarios'] / form_results['total_scenarios'] * 100) if form_results['total_scenarios'] > 0 else 0,
+                    "all_scenarios": form_results['form_scenarios']  # Include all scenarios for CSV export
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
@@ -452,7 +482,7 @@ class AdvancedAnalyticsAuditEngine:
         
         return analysis
     
-    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
         
@@ -681,6 +711,50 @@ class AdvancedAnalyticsAuditEngine:
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {str(e)}")
             logger.error(f"CTA tracking analysis failed: {str(e)}")
+            return None
+    
+    async def _run_form_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:
+        """Run form tracking analysis using the form tracking engine"""
+        try:
+            self.audit_logger.info("Starting form tracking analysis...")
+            
+            # Import form tracking engine
+            from .form_tracking_engine import run_form_tracking_analysis
+            
+            # Ensure URL has protocol
+            if not url.startswith(('http://', 'https://')):
+                url = f"https://{url}"
+            
+            # Navigate page to URL if not already there
+            current_url = self.page.url
+            # Normalize URLs for comparison
+            normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
+            normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
+            
+            if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
+                self.audit_logger.info(f"Navigating to URL: {url}")
+                await self.page.goto(url, wait_until="load", timeout=60000)
+                # Wait for page to be fully loaded
+                try:
+                    await self.page.wait_for_load_state("networkidle", timeout=10000)
+                except:
+                    pass
+                await asyncio.sleep(2)
+            else:
+                self.audit_logger.info(f"Page already at target URL: {current_url}")
+                # Small delay to ensure page is fully settled
+                await asyncio.sleep(1)
+            
+            # Run form tracking analysis using existing page
+            form_results = await run_form_tracking_analysis(url, self.page, self.audit_logger)
+            
+            self.audit_logger.info(f"Form tracking analysis completed: {form_results['passed_scenarios']}/{form_results['total_scenarios']} scenarios passed")
+            
+            return form_results
+            
+        except Exception as e:
+            self.audit_logger.error(f"Form tracking analysis failed: {str(e)}")
+            logger.error(f"Form tracking analysis failed: {str(e)}")
             return None
 
     async def _cleanup(self):
