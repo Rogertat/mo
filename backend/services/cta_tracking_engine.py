@@ -638,7 +638,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 # ============================================================================
 # MAIN ORCHESTRATOR
 # ============================================================================
-async def run_parallel_analysis(url: str, proxies: List[Dict]):
+async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id: str = None):
     """
     Main orchestrator that spawns workers and collects results
     """
@@ -646,6 +646,13 @@ async def run_parallel_analysis(url: str, proxies: List[Dict]):
     print(f"PARALLEL ANALYSIS - {NUM_WORKERS} Workers")
     print(f"URL: {url}")
     print(f"{'='*80}\n")
+    
+    # Check for cancellation before starting
+    if audit_session_id:
+        from .comprehensive_audit_service import ComprehensiveAuditService
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            print(f"🛑 CTA analysis cancelled before starting: {audit_session_id}")
+            return []
     
     # Create work queue with iterations 0-9
     work_queue = asyncio.Queue()
@@ -748,7 +755,7 @@ async def run_parallel_analysis(url: str, proxies: List[Dict]):
 # ============================================================================
 # INTEGRATION FUNCTION FOR AUDIT ENGINE
 # ============================================================================
-async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, Any]:
+async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_id: str = None) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
     Returns structured data compatible with audit engine
@@ -765,7 +772,7 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, An
             url = "https://" + url
         
         # Run parallel analysis
-        results = await run_parallel_analysis(url, proxies)
+        results = await run_parallel_analysis(url, proxies, audit_session_id)
         
         # Convert to audit engine format
         cta_scenarios = _generate_cta_scenarios(results)

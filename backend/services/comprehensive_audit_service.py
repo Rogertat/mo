@@ -50,6 +50,24 @@ class ComprehensiveAuditService:
         cls._cancellation_flags.pop(audit_session_id, None)
         logger.info(f"Cancellation flag cleared for audit session: {audit_session_id}")
     
+    def _create_cancelled_result(self, url: str) -> Dict[str, Any]:
+        """Create a cancelled audit result"""
+        return {
+            "audit_session_id": None,
+            "url": url,
+            "overall_status": "CANCELLED",
+            "health_score": 0,
+            "total_scenarios": 0,
+            "passed_scenarios": 0,
+            "failed_scenarios": 0,
+            "warning_scenarios": 0,
+            "scenario_results": [],
+            "evidence_summary": {},
+            "technical_details": {},
+            "recommendations": ["Audit was cancelled by user"],
+            "cancelled": True
+        }
+    
     def _execute_with_retry(self, operation_func, max_retries: int = 3, retry_delay: float = 1.0):
         """
         Execute database operations with retry logic for MySQL connection issues
@@ -98,6 +116,11 @@ class ComprehensiveAuditService:
         if not audit_session_id:
             audit_session_id = str(uuid.uuid4())
         audit_logger = AuditLogger(audit_session_id, project_id)
+        
+        # Check for cancellation before starting
+        if self.is_audit_cancelled(audit_session_id):
+            audit_logger.info(f"🛑 Comprehensive audit cancelled before starting: {audit_session_id}")
+            return self._create_cancelled_result(url)
         
         try:
             # Get the URL limit based on audit depth
@@ -503,6 +526,11 @@ class ComprehensiveAuditService:
             "completed_urls": 0
         })
         
+        # Check for cancellation before starting advanced analytics engine
+        if self.is_audit_cancelled(audit_session_id):
+            audit_logger.info(f"🛑 Single URL processing cancelled before advanced engine: {audit_session_id}")
+            return self._create_cancelled_result(url)
+        
         # Use advanced analytics audit engine for actual website analysis
         try:
             audit_logger.info(f"🚀 Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
@@ -511,7 +539,12 @@ class ComprehensiveAuditService:
             audit_logger.info("✅ Advanced analytics audit engine initialized successfully")
             audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
             
-            audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single")
+            # Check for cancellation before calling advanced engine
+            if self.is_audit_cancelled(audit_session_id):
+                audit_logger.info(f"🛑 Single URL processing cancelled before calling advanced engine: {audit_session_id}")
+                return self._create_cancelled_result(url)
+            
+            audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id)
             
             audit_logger.info(f"✅ Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
@@ -603,7 +636,7 @@ class ComprehensiveAuditService:
                 
                 # Run comprehensive audit for this URL
                 audit_data = await advanced_engine.run_comprehensive_audit(
-                    project_id, url, audit_logger, audit_depth="single"
+                    project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
                 )
                 
                 audit_logger.info(f"✅ Successfully completed URL {url_index}/{total_urls}")

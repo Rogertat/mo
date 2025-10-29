@@ -1916,6 +1916,12 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
 async def run_audit_background(db: Session, request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""
     try:
+        # Check for cancellation before starting
+        from services.comprehensive_audit_service import ComprehensiveAuditService
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            logger.info(f"🛑 Background audit cancelled before starting: {audit_session_id}")
+            return
+        
         # Use proper database session management for background task
         from database import get_db_session
         
@@ -1924,6 +1930,11 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         logger.info(f"📊 Multi-URL audit: {'Yes' if request.audit_depth != 'single' else 'No (single page)'}")
         
         with get_db_session() as background_db:
+            # Check for cancellation before creating service
+            if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+                logger.info(f"🛑 Background audit cancelled before service creation: {audit_session_id}")
+                return
+            
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
             result = await service.create_comprehensive_audit(

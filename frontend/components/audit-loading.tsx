@@ -43,14 +43,23 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   }
 
   const handleCancelConfirm = async () => {
-    if (!auditSessionId || isCancelling || isCancelled) return
+    if (!auditSessionId || isCancelling || isCancelled) {
+      console.log('❌ Cannot cancel audit: missing session ID or already cancelling/cancelled')
+      return
+    }
 
     setShowCancelDialog(false)
     setIsCancelling(true)
     setActivity("Cancelling audit...")
 
     try {
-      await AuditApiService.cancelAudit(auditSessionId)
+      console.log('🛑 Attempting to cancel audit with session ID:', auditSessionId)
+      console.log('🛑 Audit session ID type:', typeof auditSessionId)
+      console.log('🛑 Audit session ID length:', auditSessionId.length)
+      
+      const cancelResponse = await AuditApiService.cancelAudit(auditSessionId)
+      console.log('✅ Cancel audit response:', cancelResponse)
+      
       setIsCancelled(true)
       setActivity("Audit cancelled")
       setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] 🛑 Audit cancelled by user`])
@@ -78,9 +87,19 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         }))
       }
     } catch (error) {
-      console.error('Error cancelling audit:', error)
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${error}`])
+      console.error('❌ Error cancelling audit:', error)
+      console.error('❌ Error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+        auditSessionId
+      })
+      
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred'
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${errorMessage}`])
       setIsCancelling(false)
+      
+      // Show error to user
+      alert(`Failed to cancel audit: ${errorMessage}`)
     }
   }
 

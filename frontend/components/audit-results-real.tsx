@@ -456,8 +456,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }
     }
     
-    // Check for failed status
-    if (auditData?.overall_status === "FAIL" || auditData?.overall_status === "FAILED") {
+    // Check for completed status - use same logic as audit page
+    const status = auditData?.overall_status?.toUpperCase()
+    if (status === 'COMPLETED' || 
+        status === 'PASS' || status === 'WARN' || status === 'FAIL' || 
+        status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || 
+        status === 'FAIR' || status === 'CRITICAL' || status === 'FAILED') {
+      return {
+        label: "Completed",
+        color: "text-green-600",
+        bgColor: "bg-green-100",
+        textColor: "text-green-800",
+        description: "Audit completed successfully"
+      }
+    }
+    
+    // Check for technical failure (only if status is explicitly "TECHNICAL_FAILURE" or similar)
+    if (auditData?.overall_status === "TECHNICAL_FAILURE" || auditData?.overall_status === "ERROR") {
       return {
         label: "Failed",
         color: "text-red-600",
