@@ -253,6 +253,58 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }
 
+  // Helper function to extract source_url from a scenario
+  const getSourceUrlForScenario = (scenario: AnalyticsPresenceScenario, index: number): string => {
+    // Get scenario URL mapping from technical_details (preferred method)
+    const technicalDetails = (auditData as any)?.technical_details || {};
+    const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
+    
+    // Build lookup maps from technical_details mapping
+    const mappingByPosition = new Map<number, string>();
+    const mappingByScenarioId = new Map<string, string>();
+    
+    scenarioUrlMapping.forEach((mapping: any) => {
+      if (mapping.position !== undefined && mapping.source_url) {
+        mappingByPosition.set(mapping.position, mapping.source_url);
+      }
+      if (mapping.scenario_id && mapping.source_url) {
+        if (!mappingByScenarioId.has(mapping.scenario_id)) {
+          mappingByScenarioId.set(mapping.scenario_id, mapping.source_url);
+        }
+      }
+    });
+    
+    // Extract source_url from evidence array (fallback method)
+    const extractSourceUrlFromEvidence = (): string | null => {
+      if (scenario.evidence && Array.isArray(scenario.evidence)) {
+        for (const item of scenario.evidence) {
+          if (typeof item === 'string' && item.includes('__METADATA_SOURCE_URL__:')) {
+            // Match from __METADATA_SOURCE_URL__: until __ (non-greedy)
+            const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
+            if (match && match[1]) {
+              return match[1];
+            }
+            // Fallback: if format is corrupted, try to extract anything after the marker
+            const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
+            if (altMatch && altMatch[1]) {
+              // Remove trailing __ if present
+              return altMatch[1].replace(/__$/, '');
+            }
+          }
+        }
+      }
+      return null;
+    };
+    
+    // Try multiple methods to get source_url (in priority order)
+    return mappingByPosition.get(index) || 
+           mappingByScenarioId.get(scenario.scenario_id || '') ||
+           extractSourceUrlFromEvidence() ||
+           (scenario as any).source_url || 
+           auditData?.url || 
+           '/';
+  };
+
   const handleDownloadReport = () => {
   try { console.log('[CSV] Download started'); } catch {}
     // Generate comprehensive CSV report with page-based, issues-based, and found code
@@ -268,7 +320,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     csvData.push(`Status:,${q(auditData?.status_label || 'Unknown')}`);
     csvData.push(`Status Description:,${q(auditData?.status_description || 'N/A')}`);
     csvData.push("");
-    
+
     // === SUMMARY SECTION ===
     csvData.push("=== AUDIT SUMMARY ===");
     csvData.push("Metric,Value");
@@ -292,7 +344,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     csvData.push(`Tag Load Speed,${auditMetrics.tagLoadSpeed}s`);
     csvData.push(`Error Rate,${auditMetrics.errorRate}%`);
     csvData.push("");
-    
+
     // === CATEGORY BREAKDOWN ===
     csvData.push("=== CATEGORY SCORES ===");
     csvData.push("Category,Score (%)");
@@ -301,12 +353,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       csvData.push(`${category},${score}`);
     });
     csvData.push("");
-    
+
     // === PAGE-BASED REPORT ===
     csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
     csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
-    scenarios.forEach(scenario => {
-      const srcUrl = (scenario as any).source_url || auditData?.url || '/';
+    scenarios.forEach((scenario, index) => {
+      const srcUrl = getSourceUrlForScenario(scenario, index);
       const scenarioId = q(scenario.scenario_id || 'N/A');
       const scenarioTitle = q(scenario.scenario_title || '');
       const status = q(scenario.status || 'UNKNOWN');
@@ -730,8 +782,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Group by URL first, then category
   const urlGroups = React.useMemo(() => {
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
-    (scenarios || []).forEach((s) => {
-      const url = (s as any).source_url || auditData?.url || '/';
+    
+    (scenarios || []).forEach((s, index) => {
+      const url = getSourceUrlForScenario(s, index);
       if (!byUrl[url]) byUrl[url] = [];
       byUrl[url].push(s);
     });
