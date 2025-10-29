@@ -1983,8 +1983,8 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
 async def get_analytics_audit_status(task_id: str):
     """Get the status of an analytics audit task - Celery integration removed"""
     # Since Celery is removed, return a simple status response
-    return {
-        "task_id": task_id,
+        return {
+            "task_id": task_id,
         "status": "NOT_APPLICABLE",
         "message": "Celery integration removed - use WebSocket for real-time updates",
         "progress_percentage": 0,

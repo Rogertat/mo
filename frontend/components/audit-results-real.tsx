@@ -319,17 +319,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     // === ISSUES-BASED REPORT === (Category-level)
     csvData.push("=== ISSUES-BASED REPORT ===");
-    csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
+     csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
     categoryIssues.forEach((issue: any) => {
-      const category = q(issue.tag || 'Other');
-      const description = q(issue.issue || '');
-      const status = q(issue.status || 'Issue');
-      const page = q(issue.page || '/');
-      const evidence = q(((issue as any).evidence || []).join('; '));
-      const recommendation = q(((issue as any).recommendation || ''));
-      const scenarioId = q((issue as any).scenarioId || 'N/A');
-      csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
-    });
+       const category = q(issue.tag || 'Other');
+       const description = q(issue.issue || '');
+       const status = q(issue.status || 'Issue');
+       const page = q(issue.page || '/');
+       const evidence = q(((issue as any).evidence || []).join('; '));
+       const recommendation = q(((issue as any).recommendation || ''));
+       const scenarioId = q((issue as any).scenarioId || 'N/A');
+       csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
+     });
     csvData.push("");
     
     // === FOUND CODE / EVIDENCE DETAILS ===
@@ -743,12 +743,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       const byCat: Record<string, { iterations: Array<{
         scenario_id?: string;
         scenario_title?: string;
-        status: string;
+      status: string;
         source_url?: string;
         details?: string;
         ui_details?: string;
-        evidence?: string[];
-        recommendation?: string;
+      evidence?: string[];
+      recommendation?: string;
       }> }> = {};
 
       list.forEach((s) => {
@@ -779,8 +779,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 ui_details: text,
                 evidence: Array.isArray(s.evidence) ? s.evidence : [],
                 recommendation: s.recommendation,
-              });
-            });
+         });
+      });
             return; // done handling this aggregated scenario
           }
         }
@@ -818,7 +818,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     : 'Analytics issues detected';
 
         return {
-          category,
+            category, 
           displayTitle,
           groupStatus: worst,
           iterations: data.iterations,
@@ -1159,7 +1159,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
                 {/* URL header */}
                 <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => toggleUrl(ug.url)}
@@ -1176,8 +1176,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     </button>
                     <a
                       href={ug.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                               target="_blank" 
+                               rel="noopener noreferrer"
                       className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
                     >
                       {ug.url}
@@ -1204,7 +1204,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <div className="flex items-center gap-3">
                               <Badge variant="outline" className="font-normal">
                                 {cat.category}
-                              </Badge>
+                        </Badge>
                               <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
                                 {cat.groupStatus}
                               </span>
@@ -1216,7 +1216,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     })}
                   </div>
                 )}
-              </div>
+            </div>
             ))}
           </CardContent>
         </Card>
