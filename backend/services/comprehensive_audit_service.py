@@ -25,7 +25,7 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 10  # Default to 10 parallel audits
+    MAX_CONCURRENT_AUDITS = 5  # Default to 10 parallel audits
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -134,13 +134,14 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
-                    # Update progress
+                    # Update progress - still 0% since no URLs completed yet
                     await websocket_manager.send_audit_status_update(audit_session_id, {
                         "status": "RUNNING",
-                        "progress_percentage": 5,
+                        "progress_percentage": 0,
                         "current_activity": f"Discovered {len(urls_to_process)} URLs, starting audit...",
                         "url": url,
-                        "total_urls": len(urls_to_process)
+                        "total_urls": len(urls_to_process),
+                        "completed_urls": 0
                     })
                 except Exception as crawl_error:
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
@@ -149,9 +150,11 @@ class ComprehensiveAuditService:
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
                 "status": "RUNNING",
-                "progress_percentage": 10 if audit_depth != "single" else 0,
+                "progress_percentage": 0,
                 "current_activity": f"Starting audit engine... ({len(urls_to_process)} URL{'s' if len(urls_to_process) > 1 else ''} to process)",
-                "url": url
+                "url": url,
+                "total_urls": len(urls_to_process),
+                "completed_urls": 0
             })
             
             # Use advanced analytics audit engine for actual website analysis
@@ -165,16 +168,24 @@ class ComprehensiveAuditService:
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
                 completed_count = 0
+                completed_urls = set()  # Track which specific URLs have been completed
                 
                 for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
                         audit_logger.info(f"🛑 Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        # Validate progress calculation for cancellation
+                        if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
+                            progress = int((len(completed_urls) / total_urls) * 100)
+                        else:
+                            progress = 0
                         await websocket_manager.send_audit_status_update(audit_session_id, {
                             "status": "CANCELLED",
-                            "progress_percentage": (completed_count / total_urls) * 100,
+                            "progress_percentage": progress,
                             "current_activity": "Audit cancelled by user",
-                            "url": url
+                            "url": url,
+                            "total_urls": total_urls,
+                            "completed_urls": completed_count
                         })
                         # Clear the cancellation flag
                         self.clear_cancellation_flag(audit_session_id)
@@ -182,7 +193,7 @@ class ComprehensiveAuditService:
                             "audit_session_id": audit_session_id,
                             "status": "CANCELLED",
                             "message": "Audit was cancelled by user",
-                            "completed_urls": completed_count,
+                            "completed_urls": len(completed_urls),
                             "total_urls": total_urls
                         }
                     
@@ -209,16 +220,16 @@ class ComprehensiveAuditService:
                     
                     # Process results and update progress
                     for i, result in enumerate(batch_results):
-                        completed_count += 1
                         target_url = batch_urls[i]
+                        url_index = batch_start + i + 1
                         
                         if isinstance(result, Exception):
                             # Handle unexpected exceptions
-                            error_msg = f"❌ Unexpected error processing URL {batch_start + i + 1}/{total_urls} ({target_url}): {str(result)}"
+                            error_msg = f"❌ Unexpected error processing URL {url_index}/{total_urls} ({target_url}): {str(result)}"
                             audit_logger.error(error_msg)
                             failed_urls.append({
                                 'url': target_url,
-                                'url_index': batch_start + i + 1,
+                                'url_index': url_index,
                                 'error': str(result),
                                 'error_type': type(result).__name__
                             })
@@ -237,20 +248,28 @@ class ComprehensiveAuditService:
                             # Handle expected failures
                             failed_urls.append({
                                 'url': target_url,
-                                'url_index': batch_start + i + 1,
+                                'url_index': url_index,
                                 'error': result.get('error', 'Unknown error'),
                                 'error_type': result.get('error_type', 'Unknown')
                             })
                         
-                        # Send aggregated progress update
-                        progress = 10 + int((completed_count / total_urls) * 80)
+                        # Mark this URL as completed (whether successful or failed)
+                        completed_urls.add(url_index)
+                        completed_count = len(completed_urls)
+                        
+                        # Send aggregated progress update - simple URL-based progress with validation
+                        if total_urls > 0 and completed_count >= 0 and completed_count <= total_urls:
+                            progress = int((completed_count / total_urls) * 100)
+                        else:
+                            progress = 0
                         await websocket_manager.send_audit_status_update(audit_session_id, {
                             "status": "RUNNING",
                             "progress_percentage": progress,
                             "current_activity": f"Completed {completed_count}/{total_urls} URLs...",
                             "url": target_url,
-                            "current_url_index": batch_start + i + 1,
-                            "total_urls": total_urls
+                            "current_url_index": url_index,
+                            "total_urls": total_urls,
+                            "completed_urls": completed_count
                         })
                     
                     audit_logger.info(f"✅ Completed batch: {len(batch_urls)} URLs processed")
@@ -417,6 +436,8 @@ class ComprehensiveAuditService:
                 "progress_percentage": 100,
                 "current_activity": "Audit completed successfully - results saved",
                 "url": url,
+                "total_urls": total_urls,
+                "completed_urls": total_urls,
                 "final_results": {
                     "overall_status": audit_data.get('overall_status', 'UNKNOWN'),
                     "health_score": audit_data.get('health_score', 0),
@@ -478,7 +499,8 @@ class ComprehensiveAuditService:
             "current_activity": f"Starting audit engine for URL {url_index}/{total_urls}...",
             "url": url,
             "url_index": url_index,
-            "total_urls": total_urls
+            "total_urls": total_urls,
+            "completed_urls": 0
         })
         
         # Use advanced analytics audit engine for actual website analysis
@@ -502,6 +524,17 @@ class ComprehensiveAuditService:
             for scenario in audit_data.get('scenario_results', []):
                 await websocket_manager.send_scenario_update(audit_session_id, scenario)
             
+            # Send completion progress update for single URL
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "RUNNING",
+                "progress_percentage": 100,  # Single URL completed = 100%
+                "current_activity": f"Completed URL {url_index}/{total_urls}",
+                "url": url,
+                "url_index": url_index,
+                "total_urls": total_urls,
+                "completed_urls": 1
+            })
+            
             audit_logger.info(f"🎉 Successfully completed analysis for URL {url_index}/{total_urls}")
             return audit_data
             
@@ -509,14 +542,15 @@ class ComprehensiveAuditService:
             audit_logger.error(f"❌ Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
             audit_logger.info(f"🔄 Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
             
-            # Send WebSocket error update
+            # Send WebSocket error update - still count as completed URL (with error)
             await websocket_manager.send_audit_status_update(audit_session_id, {
-                "status": "ERROR",
-                "progress_percentage": 0,
-                "current_activity": f"Adobe Analytics audit failed for URL {url_index}/{total_urls}: {str(e)}",
+                "status": "RUNNING",
+                "progress_percentage": 100,  # Single URL completed (with error) = 100%
+                "current_activity": f"Completed URL {url_index}/{total_urls} (with fallback data)",
                 "url": url,
                 "url_index": url_index,
-                "total_urls": total_urls
+                "total_urls": total_urls,
+                "completed_urls": 1
             })
             
             # Use mock data for Adobe Analytics

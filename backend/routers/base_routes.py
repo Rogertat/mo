@@ -2280,12 +2280,18 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                 real_time_status["failed_scenarios"] = audit.failed_scenarios
                 real_time_status["warning_scenarios"] = audit.warning_scenarios
                 
-                # Check for completion - be more inclusive of completion statuses
-                if audit.overall_status in ["PASS", "WARN", "FAIL", "COMPLETED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]:
+                # Check for completion - if audit has any business result, it's completed
+                # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
+                if audit.overall_status in ["PASS", "WARN", "FAIL", "FAILED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "COMPLETED"]:
+                    # Audit is completed - set status to COMPLETED regardless of business result
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100
                     real_time_status["current_activity"] = "Audit completed"
-                    logger.info(f"Audit {audit_session_id} marked as completed with status: {audit.overall_status}")
+                    logger.info(f"Audit {audit_session_id} completed with business result: {audit.overall_status}")
+                else:
+                    # Still running - keep current progress
+                    real_time_status["status"] = "RUNNING"
+                    logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
         
         return real_time_status
         

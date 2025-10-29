@@ -24,6 +24,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   const [loadingSummary, setLoadingSummary] = useState(true)
   const [errorSummary, setErrorSummary] = useState<string | null>(null)
+  const [platformFilter, setPlatformFilter] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>("all-status")
 
   useEffect(() => {
     loadSummary()
@@ -62,6 +64,26 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (status === "Failed") return "bg-red-100 text-red-700"
     if (status === "Yet to start") return "bg-gray-100 text-gray-700"
     return "bg-gray-100 text-gray-700" // Default fallback
+  }
+
+  // Filter projects based on selected filters
+  const getFilteredProjects = () => {
+    return projects.filter(project => {
+      // Platform filter
+      const platformMatch = platformFilter === "all" || 
+        (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
+        (platformFilter === "mobile" && project.project_platform === "Mobile")
+      
+      // Status filter
+      const projectStatus = project.latest_status || 'Yet to start'
+      const statusMatch = statusFilter === "all-status" ||
+        (statusFilter === "completed" && projectStatus === "Completed") ||
+        (statusFilter === "in-progress" && (projectStatus === "Running" || projectStatus === "WARN" || projectStatus === "PASS")) ||
+        (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
+        (statusFilter === "action-needed" && (projectStatus === "Failed" || projectStatus === "Cancelled"))
+      
+      return platformMatch && statusMatch
+    })
   }
 
   const handleDownloadProjectReport = async (project: any) => {
@@ -301,7 +323,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <CardDescription>Detailed audit results for all your websites</CardDescription>
             </div>
             <div className="flex gap-2">
-              <Select defaultValue="all">
+              <Select value={platformFilter} onValueChange={setPlatformFilter}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Platform" />
                 </SelectTrigger>
@@ -311,7 +333,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="mobile">Mobile</SelectItem>
                 </SelectContent>
               </Select>
-              <Select defaultValue="all-status">
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Status" />
                 </SelectTrigger>
@@ -340,8 +362,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               </TableRow>
             </TableHeader>
             <TableBody>
-              {projects.length > 0 ? (
-                projects.map((project) => (
+              {(() => {
+                const filteredProjects = getFilteredProjects()
+                return filteredProjects.length > 0 ? (
+                  filteredProjects.map((project) => (
                   <TableRow key={project.id || project.title}>
                     <TableCell className="font-medium">{project.title || project.project_name}</TableCell>
                     <TableCell>{project.project_analytics_tool || 'Not specified'}</TableCell>
@@ -386,8 +410,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         <Button 
                           size="sm" 
                           variant="outline"
-                          className="w-[120px] justify-center"
+                          className={`w-[120px] justify-center ${
+                            project.latest_status === 'Yet to start' 
+                              ? 'opacity-50 cursor-not-allowed' 
+                              : 'hover:bg-gray-50'
+                          }`}
+                          disabled={project.latest_status === 'Yet to start'}
                           onClick={() => handleDownloadProjectReport(project)}
+                          title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
                         >
                           <FileDown className="h-4 w-4 mr-1" />
                           Download
@@ -395,18 +425,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
-              ) : (
+                  ))
+                ) : (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8">
                     <div className="flex flex-col items-center gap-2">
                       <Search className="h-8 w-8 text-gray-400" />
-                      <p className="text-gray-500">No projects found</p>
-                      <p className="text-sm text-gray-400">Projects will appear here once they are loaded</p>
+                      <p className="text-gray-500">
+                        {projects.length === 0 
+                          ? "No projects found" 
+                          : "No projects match the selected filters"
+                        }
+                      </p>
+                      <p className="text-sm text-gray-400">
+                        {projects.length === 0 
+                          ? "Projects will appear here once they are loaded" 
+                          : "Try adjusting your filter criteria"
+                        }
+                      </p>
                     </div>
                   </TableCell>
                 </TableRow>
-              )}
+                )
+              })()}
             </TableBody>
           </Table>
         </CardContent>

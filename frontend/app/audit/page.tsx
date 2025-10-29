@@ -42,8 +42,12 @@ export default function AuditPage() {
             const status = dbStatus.toUpperCase()
             if (status === 'COMPLETED') return 'Completed'
             if (status === 'CANCELLED') return 'Cancelled'
-            if (status === 'FAIL' || status === 'FAILED') return 'Failed'
-            if (status === 'RUNNING' || status === 'WARN' || status === 'WARNING' || status === 'PASS') return 'Yet to start' // Treat running/warning/pass as not started for UI
+            // Business results (FAIL, FAILED, WARN, PASS, etc.) mean audit completed successfully
+            if (status === 'FAIL' || status === 'FAILED' || status === 'WARN' || status === 'PASS' || 
+                status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
+              return 'Completed'
+            }
+            if (status === 'RUNNING') return 'Yet to start' // Only RUNNING means not started
             return 'Yet to start'
           }
 
