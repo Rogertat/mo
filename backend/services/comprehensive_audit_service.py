@@ -325,10 +325,23 @@ class ComprehensiveAuditService:
                     "warning_scenarios": warning_scenarios_calc
                 }
 
+                # Build scenario-to-URL mapping for frontend display
+                scenario_url_mapping = []
+                for idx, scenario in enumerate(all_scenario_results):
+                    source_url = scenario.get('source_url', '')
+                    if source_url:
+                        scenario_url_mapping.append({
+                            "scenario_id": scenario.get('scenario_id', ''),
+                            "source_url": source_url,
+                            "url_index": scenario.get('url_index', 0),
+                            "position": idx  # Position in all_scenario_results array
+                        })
+                
                 technical_details_calc = {
                     "multi_url_analysis": True,
                     "total_urls_analyzed": total_urls,
-                    "per_url_details": all_technical_details
+                    "per_url_details": all_technical_details,
+                    "scenario_url_mapping": scenario_url_mapping  # Map scenarios to their source URLs
                 }
                 if failed_urls:
                     technical_details_calc["failed_url_details"] = failed_urls
@@ -360,12 +373,8 @@ class ComprehensiveAuditService:
                 recommendations.extend(list(engine_recommendations_set))
                 
                 # Add summary recommendations based on counts
-                if failed_scenarios_calc > 0:
-                    recommendations.append(f"Address {failed_scenarios_calc} failed scenario(s) to improve analytics implementation")
-                if warning_scenarios_calc > 0:
-                    recommendations.append(f"Review {warning_scenarios_calc} warning scenario(s) for optimization opportunities")
-                if health_score_calc < 80:
-                    recommendations.append(f"Overall analytics health score is {health_score_calc}% - needs improvement")
+                if health_score_calc < 50:
+                    recommendations.append(f"Overall analytics health score is {health_score_calc}% - We recommend new analytics implementation")
                 
                 # Add failed URL recommendations if any
                 if failed_urls:
@@ -476,25 +485,35 @@ class ComprehensiveAuditService:
                     logger.warning("No scenario results found in audit_data!")
                     logger.info(f"Available keys: {list(audit_data.keys())}")
                 
-                for scenario_data in scenario_results:
+                for idx, scenario_data in enumerate(scenario_results):
                     # Truncate fields to fit database constraints
                     details = scenario_data.get("details", "")
                     recommendation = scenario_data.get("recommendation", "")
-                    evidence = scenario_data.get("evidence", [])
+                    evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
+                    source_url = scenario_data.get("source_url", "")
+                    
+                    # Store source_url in evidence array as metadata (for retrieval without DB changes)
+                    # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
+                    truncated_evidence = []
+                    if source_url:
+                        # Add source URL as metadata marker in evidence (escape any special characters in URL)
+                        # URL is safe to include as-is since we control the format
+                        metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
+                        truncated_evidence.append(metadata_marker)
+                    
+                    # Add regular evidence items
+                    if evidence and isinstance(evidence, list):
+                        for item in evidence:
+                            if isinstance(item, str) and len(item) > 2000:
+                                truncated_evidence.append(item[:1997] + "...")
+                            else:
+                                truncated_evidence.append(item)
                     
                     # Truncate details and recommendation to 1000 characters
                     if len(details) > 1000:
                         details = details[:997] + "..."
                     if len(recommendation) > 1000:
                         recommendation = recommendation[:997] + "..."
-                    
-                    # Truncate evidence items if they're too long
-                    truncated_evidence = []
-                    for item in evidence:
-                        if isinstance(item, str) and len(item) > 2000:
-                            truncated_evidence.append(item[:1997] + "...")
-                        else:
-                            truncated_evidence.append(item)
                     
                     scenario = AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
@@ -1114,7 +1133,7 @@ class ComprehensiveAuditService:
         if audit_depth == "single":
             return 1
         elif audit_depth == "10":
-            return 10
+            return 3
         elif audit_depth == "50":
             return 50
         elif audit_depth == "100":
