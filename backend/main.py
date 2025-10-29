@@ -657,15 +657,18 @@ if validation_available:
 
 # Include Celery Analytics Router only if explicitly enabled
 import os as _os
-if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
-    try:
-        from routers.celery_analytics_routes import router as celery_analytics_router
-        app.include_router(celery_analytics_router)
-        logger.info("✅ Celery Analytics Router included successfully (CELERY ENABLED)")
-    except ImportError as e:
-        logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
-else:
-    logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
+# Celery integration removed - no longer needed
+# if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
+#     try:
+#         from routers.celery_analytics_routes import router as celery_analytics_router
+#         app.include_router(celery_analytics_router)
+#         logger.info("✅ Celery Analytics Router included successfully (CELERY ENABLED)")
+#     except ImportError as e:
+#         logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+# else:
+#     logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
+
+logger.info("⏭️ Celery integration removed - using direct async processing")
 
 # Include WebSocket routes for realtime audit tracking
 try:
