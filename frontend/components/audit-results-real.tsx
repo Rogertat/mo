@@ -297,15 +297,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // === PAGE-BASED REPORT ===
     csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
     csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
-    const pageUrl = auditData?.url || '/';
     scenarios.forEach(scenario => {
+      const srcUrl = (scenario as any).source_url || auditData?.url || '/';
       const scenarioId = q(scenario.scenario_id || 'N/A');
       const scenarioTitle = q(scenario.scenario_title || '');
       const status = q(scenario.status || 'UNKNOWN');
       const details = q(scenario.details || '');
       const recommendation = q(scenario.recommendation || '');
       const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
-      csvData.push(`${q(pageUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
+      csvData.push(`${q(srcUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
     });
     csvData.push("");
     
@@ -686,25 +686,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             scenario.scenario_id || ''
           );
           
-          const issue = scenario.details || scenario.scenario_title || 'Issue detected';
+          const uiDetails = (scenario as any).ui_details;
+          const fullDetails = scenario.details;
+          const issue = uiDetails || fullDetails || scenario.scenario_title || 'Issue detected';
+          
           console.log('📊 [Audit Results] Adding issue from scenario:', { 
             category, 
-            issue, 
+            issue,
+            hasUiDetails: !!uiDetails,
+            uiDetails: uiDetails,
+            fullDetails: fullDetails?.substring(0, 100),
             severity: scenario.status,
             scenarioTitle: scenario.scenario_title,
             scenarioId: scenario.scenario_id
           });
           
-           issues.push({
-             tag: category,
-             issue: issue,
-             severity: scenario.status === 'FAIL' ? 'High' : scenario.status === 'WARN' ? 'Medium' : 'Low',
-             page: auditData.url || '/',
-             status: 'Issue',
-             evidence: Array.isArray(scenario.evidence) ? scenario.evidence : [],
-             recommendation: scenario.recommendation || '',
-             scenarioId: scenario.scenario_id || ''
-           });
+          issues.push({
+            tag: category,
+            issue: issue,
+            severity: scenario.status === 'FAIL' ? 'High' : scenario.status === 'WARN' ? 'Medium' : 'Low',
+            page: (scenario as any).source_url || auditData.url || '/',
+            status: 'Issue',
+            evidence: Array.isArray(scenario.evidence) ? scenario.evidence : [],
+            recommendation: scenario.recommendation || '',
+            scenarioId: scenario.scenario_id || ''
+          });
         });
     }
     

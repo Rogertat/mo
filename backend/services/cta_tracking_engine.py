@@ -860,15 +860,18 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         ]
         
         # Determine result and status
+        ui_details = ""  # Simple UI-friendly details
+        
         if worker_result.success:
             # Tracking call was fired
             if worker_result.tracking_calls == 1:
                 result_text = "✓ Single tracking call fired"
                 status = "PASS"
+                # No ui_details needed for PASS (not shown in UI)
             else:
                 result_text = f"⚠️ {worker_result.tracking_calls} tracking calls fired (DUPLICATE CALLS DETECTED)"
                 status = "WARN"
-            
+                ui_details = "Button Click - Duplicate calls detected"  # Simple for UI
             details_parts.append(f"Result: {result_text}")
             details_parts.append("")
             details_parts.append("Checking tracking call payload...")
@@ -880,6 +883,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 details_parts.append("  ❌ ERROR - Link tracking NOT found!")
                 details_parts.append("     Expected one of: lnk_o, lnk_d, or lnk_e")
                 status = "FAIL"  # Override to FAIL if no link tracking
+                ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
             recommendation = "Button click tracking is working properly" if status == "PASS" else "Fix link tracking implementation"
             
@@ -887,6 +891,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             # No tracking call fired
             result_text = "❌ No tracking call fired for this interaction"
             status = "FAIL"
+            ui_details = "Button Click - No tracking call fired"  # Simple for UI
             
             details_parts.append(f"Result: {result_text}")
             
@@ -896,7 +901,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             recommendation = "Fix button click tracking implementation"
         
         # Create single comprehensive scenario per interaction
-        scenarios.append({
+        scenario_dict = {
             "scenario_id": f"{interaction_id}",
             "scenario_title": f"Button Click - Interaction {i+1}",
             "status": status,
@@ -906,9 +911,15 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 f"Tracking calls: {worker_result.tracking_calls}",
                 f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
             ],
-            "details": "\n".join(details_parts),
+            "details": "\n".join(details_parts),  # Full details for CSV
             "recommendation": recommendation
-        })
+        }
+        
+        # Add simplified UI details for FAIL/WARN scenarios only
+        if ui_details and status in ["FAIL", "WARN"]:
+            scenario_dict["ui_details"] = ui_details
+        
+        scenarios.append(scenario_dict)
     
     return scenarios
 

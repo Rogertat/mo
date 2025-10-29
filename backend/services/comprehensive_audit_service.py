@@ -123,7 +123,7 @@ class ComprehensiveAuditService:
                     
                     # Limit to the requested depth
                     if len(discovered_urls) > url_limit:
-                        urls_to_process = discovered_urls[:url_limit]
+                        urls_to_process = discovered_urls[:url_limit-1] # -1 because the original URL is also included
                         audit_logger.info(f"📊 Limited to {url_limit} URLs as per audit depth")
                     else:
                         urls_to_process = discovered_urls
@@ -574,12 +574,18 @@ class ComprehensiveAuditService:
                 
                 audit_logger.info(f"✅ Successfully completed URL {url_index}/{total_urls}")
                 
+                # Add URL context to scenario results for per-URL aggregation
+                scenario_results = audit_data.get('scenario_results', [])
+                for scenario in scenario_results:
+                    scenario['source_url'] = url
+                    scenario['url_index'] = url_index
+                
                 return {
                     "success": True,
                     "url": url,
                     "url_index": url_index,
                     "audit_data": audit_data,
-                    "scenario_results": audit_data.get('scenario_results', []),
+                    "scenario_results": scenario_results,
                     "technical_details": audit_data.get("technical_details", {})
                 }
                 
@@ -979,49 +985,87 @@ class ComprehensiveAuditService:
         """
         from collections import Counter
         
-        # Group scenarios by scenario_id to aggregate
+        # Group scenarios by (category, source_url) to aggregate per-URL
         scenario_groups = {}
         for scenario in all_scenario_results:
-            scenario_id = scenario.get('scenario_id')
-            if scenario_id not in scenario_groups:
-                scenario_groups[scenario_id] = {
-                    'scenario_id': scenario_id,
+            # Use category if available, otherwise infer from scenario_title or use scenario_id
+            category = scenario.get('category')
+            if not category:
+                # Try to infer category from scenario_title
+                scenario_title = scenario.get('scenario_title', '').lower()
+                if 'button' in scenario_title or 'click' in scenario_title or 'cta' in scenario_title:
+                    category = 'Button Click Tracking'
+                elif 'form' in scenario_title:
+                    category = 'Form Tracking'
+                elif 'scroll' in scenario_title:
+                    category = 'Scroll Depth'
+                else:
+                    category = scenario.get('scenario_id', '')
+            
+            source_url = scenario.get('source_url', '')
+            url_index = scenario.get('url_index', 0)
+            
+            # Create composite key: (category, source_url)
+            group_key = (category, source_url)
+            
+            if group_key not in scenario_groups:
+                scenario_groups[group_key] = {
+                    'scenario_id': scenario.get('scenario_id'),
                     'scenario_title': scenario.get('scenario_title', ''),
+                    'category': category,
+                    'source_url': source_url,
+                    'url_index': url_index,
                     'statuses': [],
                     'evidence': [],
-                    'details': []
+                    'details': [],
+                    'ui_details': scenario.get('ui_details')  # Preserve ui_details from first scenario
                 }
             
-            scenario_groups[scenario_id]['statuses'].append(scenario.get('status'))
-            scenario_groups[scenario_id]['evidence'].extend(scenario.get('evidence', []))
+            scenario_groups[group_key]['statuses'].append(scenario.get('status'))
+            scenario_groups[group_key]['evidence'].extend(scenario.get('evidence', []))
             
-            # Add URL context to details
-            details_with_url = f"[URL {len(scenario_groups[scenario_id]['details']) + 1}] {scenario.get('details', '')}"
-            scenario_groups[scenario_id]['details'].append(details_with_url)
+            # Use ui_details if available for simplified UI display, otherwise use full details
+            scenario_details = scenario.get('ui_details') or scenario.get('details', '')
+            
+            # Add individual interaction details
+            details_with_url = f"  • Interaction: {scenario_details}"
+            scenario_groups[group_key]['details'].append(details_with_url)
         
         # Determine overall status for each scenario group (worst status wins)
         status_priority = {'FAIL': 3, 'WARN': 2, 'PASS': 1}
         aggregated_scenarios = []
         
-        for scenario_id, data in scenario_groups.items():
+        for group_key, data in scenario_groups.items():
+            category, source_url = group_key
             statuses = data['statuses']
+            num_interactions = len(statuses)
+            
             # Get the worst status
             overall_status = max(statuses, key=lambda s: status_priority.get(s, 0))
             
             # Aggregate details
-            aggregated_details = "\n".join(data['details'][:5])  # Limit to first 5 URLs
+            aggregated_details = "\n".join(data['details'])
             
             # Deduplicate evidence
             unique_evidence = list(set([str(e) for e in data['evidence']]))[:10]  # Limit to 10 unique items
             
-            aggregated_scenarios.append({
-                'scenario_id': scenario_id,
-                'scenario_title': f"{data['scenario_title']} (across {len(statuses)} pages)",
+            # Create aggregated scenario per-URL
+            aggregated_scenario = {
+                'scenario_id': data['scenario_id'],
+                'scenario_title': data['scenario_title'],
+                'category': category,
+                'source_url': source_url,
                 'status': overall_status,
                 'evidence': unique_evidence,
-                'details': f"Aggregated from {len(statuses)} page(s). {aggregated_details}",
-                'recommendation': f"Review this scenario across all {len(statuses)} analyzed pages"
-            })
+                'details': f"Aggregated {num_interactions} interaction(s) on this page:\n{aggregated_details}",
+                'recommendation': f"Review {data['scenario_title']} on {source_url}"
+            }
+            
+            # Preserve ui_details if available
+            if data.get('ui_details') and overall_status in ['FAIL', 'WARN']:
+                aggregated_scenario['ui_details'] = data['ui_details']
+            
+            aggregated_scenarios.append(aggregated_scenario)
         
         # Count overall metrics
         total_scenarios = len(aggregated_scenarios)
