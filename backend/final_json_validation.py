@@ -155,4 +155,4 @@ grouped_output = dict(grouped_data)
 with open("E:\\Xerago programmes\\xdr_json\\xdr_json\\Error_log1.json", "w", encoding="utf-8") as f:
     json.dump(grouped_output, f, indent=2, ensure_ascii=False)
 
-print("✅ Grouped data saved to Error_log1.json")
+print(" Grouped data saved to Error_log1.json")

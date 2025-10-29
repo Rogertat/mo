@@ -161,7 +161,7 @@ export class ValidationApi {
   static async validateSync(payload: ValidationRequest): Promise<ValidationResponse> {
     console.log(`🔍 Calling Python validation API (${API_CONFIG.ENVIRONMENT}) with payload:`, payload);
     const response = await PythonApiClient.post<ValidationResponse>('/api/validation/validate-sync', payload);
-    console.log('✅ Python validation response:', response);
+    console.log(' Python validation response:', response);
     return response;
   }
 
@@ -193,7 +193,7 @@ export class ValidationApi {
   static async clearLogs(): Promise<{ status: string; message: string }> {
     console.log(`🧹 Clearing logs via Python API (${API_CONFIG.ENVIRONMENT})`);
     const response = await PythonApiClient.delete<{ status: string; message: string }>('/api/validation/logs');
-    console.log('✅ Python clear logs response:', response);
+    console.log(' Python clear logs response:', response);
     return response;
   }
 
@@ -213,7 +213,7 @@ export class ValidationApi {
     if (!response.ok) {
       throw new Error(`Failed to download file from ${API_CONFIG.ENVIRONMENT} environment: ${response.statusText}`);
     }
-    console.log(`✅ File ${filename} downloaded successfully from ${API_CONFIG.ENVIRONMENT}`);
+    console.log(` File ${filename} downloaded successfully from ${API_CONFIG.ENVIRONMENT}`);
     return response.blob();
   }
 
@@ -222,7 +222,7 @@ export class ValidationApi {
     try {
       console.log(`🔗 Testing connection to Python validation service (${API_CONFIG.ENVIRONMENT})...`);
       const health = await this.healthCheck();
-      console.log(`✅ Python validation service is reachable in ${API_CONFIG.ENVIRONMENT}:`, health);
+      console.log(` Python validation service is reachable in ${API_CONFIG.ENVIRONMENT}:`, health);
       return true;
     } catch (error) {
       console.error(`❌ Python validation service is not reachable in ${API_CONFIG.ENVIRONMENT}:`, error);

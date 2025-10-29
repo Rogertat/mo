@@ -226,7 +226,10 @@ export class AuditApiService {
     status: string;
     message: string;
   }> {
-    return ApiClient.post<any>(`/analytics-presence-audit/${auditSessionId}/cancel`)
+    console.log('🛑 Calling cancel audit API for session:', auditSessionId)
+    const endpoint = `/analytics-presence-audit/${auditSessionId}/cancel`
+    console.log('🛑 Cancel audit endpoint:', endpoint)
+    return ApiClient.post<any>(endpoint)
   }
 }
 

@@ -500,11 +500,11 @@ class AdobePropertyService:
             property_token = response_data.get("data", {}).get("attributes", {}).get("token")
             created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
             
-            # ✅ LOG CREATION FOR NEW PROPERTY
+            #  LOG CREATION FOR NEW PROPERTY
             logger.info("=" * 80)
             logger.info("🎉 CREATE NEW PROPERTY - LOG CREATION SUCCESS")
             logger.info("=" * 80)
-            logger.info(f"✅ Property ID: {property_id}")
+            logger.info(f" Property ID: {property_id}")
             logger.info(f"📝 Property Name: {property_name}")
             logger.info(f"🌐 Domain: {domain}")
             logger.info(f"📱 Platform: {platform}")
@@ -571,11 +571,11 @@ class AdobePropertyService:
             property_token = response_data.get("data", {}).get("attributes", {}).get("token")
             created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
             
-            # ✅ LOG CREATION FOR NEW PROPERTY (Dynamic)
+            #  LOG CREATION FOR NEW PROPERTY (Dynamic)
             logger.info("=" * 80)
             logger.info("🎉 CREATE NEW PROPERTY (DYNAMIC) - LOG CREATION SUCCESS")
             logger.info("=" * 80)
-            logger.info(f"✅ Property ID: {property_id}")
+            logger.info(f" Property ID: {property_id}")
             logger.info(f"📝 Property Name: {property_name}")
             logger.info(f"🌐 Domain: {domain}")
             logger.info(f"📱 Platform: {platform}")
@@ -723,7 +723,7 @@ class AdobeExtensionService:
                     version = response_data.get("data", {}).get("attributes", {}).get("version")
                     created_at = response_data.get("data", {}).get("attributes", {}).get("created_at")
                     
-                    # ✅ LOG CREATION FOR EXTENSIONS
+                    #  LOG CREATION FOR EXTENSIONS
                     AdobeExtensionService._log_extension_creation(
                         extension_type, extension_id, display_name or template.name, 
                         version, created_at, property_id, template.extension_package_id
@@ -760,7 +760,7 @@ class AdobeExtensionService:
             logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("📊 Ext 2: Adobe DataLayer API Configuration - LOG CREATION FOR EXT 2 CONFIG")
             logger.info("=" * 80)
-            logger.info(f"✅ Extension ID: {extension_id}")
+            logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
             logger.info("🏷️ Extension Type: Adobe Client Data Layer")
             logger.info(f"📦 Package ID: {package_id}")
@@ -775,7 +775,7 @@ class AdobeExtensionService:
             logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("🔌 Ext 3: Common Analytics Plugins - LOG CREATION FOR EXT 3 CONFIG")
             logger.info("=" * 80)
-            logger.info(f"✅ Extension ID: {extension_id}")
+            logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
             logger.info("🏷️ Extension Type: Common Analytics Plugins")
             logger.info(f"📦 Package ID: {package_id}")
@@ -790,7 +790,7 @@ class AdobeExtensionService:
             logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info("📈 Ext 1: Adobe Analytics API Configuration - LOG CREATION FOR EXT 1 CONFIG")
             logger.info("=" * 80)
-            logger.info(f"✅ Extension ID: {extension_id}")
+            logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
             logger.info("🏷️ Extension Type: Adobe Analytics")
             logger.info(f"📦 Package ID: {package_id}")
@@ -805,7 +805,7 @@ class AdobeExtensionService:
             logger.info(EXTENSION_CREATION_SUCCESS)
             logger.info(f"🔧 Extension: {display_name} - LOG CREATION SUCCESS")
             logger.info("=" * 80)
-            logger.info(f"✅ Extension ID: {extension_id}")
+            logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
             logger.info(f"🏷️ Extension Type: {extension_type}")
             logger.info(f"📦 Package ID: {package_id}")
@@ -833,7 +833,7 @@ class AdobeExtensionService:
             results.append(result)
             
             if result.success:
-                logger.info(f"✅ Extension {i} created successfully: {result.extension_id}")
+                logger.info(f" Extension {i} created successfully: {result.extension_id}")
             else:
                 logger.error(f"❌ Extension {i} failed: {result.error_message}")
             
@@ -845,12 +845,12 @@ class AdobeExtensionService:
         logger.info("=" * 80)
         logger.info("📊 BATCH EXTENSION CREATION SUMMARY")
         logger.info("=" * 80)
-        logger.info(f"✅ Successful: {len(successful)}")
+        logger.info(f" Successful: {len(successful)}")
         logger.info(f"❌ Failed: {len(failed)}")
         logger.info(f"📈 Success Rate: {(len(successful)/len(extension_types)*100):.1f}%")
         
         if successful:
-            logger.info("✅ Successfully created extensions:")
+            logger.info(" Successfully created extensions:")
             for result in successful:
                 logger.info(f"   - {result.extension_name} ({result.extension_id})")
         
@@ -934,7 +934,7 @@ class AdobeRuleService:
                 if response.status_code in [200, 201]:
                     rule_data = response.json()
                     rule_id = rule_data.get("data", {}).get("id")
-                    logger.info(f"✅ Rule created successfully: {rule_id}")
+                    logger.info(f" Rule created successfully: {rule_id}")
                     return rule_data
                 else:
                     error_msg = f"Failed to create rule: {response.text}"
@@ -989,7 +989,7 @@ class AdobeRuleService:
                 if response.status_code in [200, 201]:
                     rule_data = response.json()
                     rule_id = rule_data.get("data", {}).get("id")
-                    logger.info(f"✅ Rule created successfully: {rule_id}")
+                    logger.info(f" Rule created successfully: {rule_id}")
                     return rule_data
                 else:
                     error_msg = f"Failed to create rule: {response.text}"
@@ -1168,9 +1168,9 @@ class AdobeWorkflowService:
             logger.info("🎉" * 20)
             logger.info("🎉 ADOBE AEP WORKFLOW COMPLETED SUCCESSFULLY")
             logger.info("🎉" * 20)
-            logger.info(f"✅ Property ID: {property_id}")
-            logger.info(f"✅ Extensions Created: {summary['extensions_successful']}/{summary['extensions_requested']}")
-            logger.info(f"✅ Overall Success: {overall_success}")
+            logger.info(f" Property ID: {property_id}")
+            logger.info(f" Extensions Created: {summary['extensions_successful']}/{summary['extensions_requested']}")
+            logger.info(f" Overall Success: {overall_success}")
             logger.info(f"💬 Message: {message}")
             logger.info("🎉" * 20)
             
@@ -2148,7 +2148,7 @@ class AdobeDataElementService:
         logger.info("=" * 80)
         logger.info("🔧 CREATE NEW DATA ELEMENT - LOG CREATION SUCCESS")
         logger.info("=" * 80)
-        logger.info(f"✅ Data Element ID: {data_element_id}")
+        logger.info(f" Data Element ID: {data_element_id}")
         logger.info(f"📝 Data Element Name: {data_element_name}")
         logger.info(f"🔧 Delegate Descriptor: {delegate_descriptor_id}")
         logger.info(f"⚙️ Settings: {settings}")

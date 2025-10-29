@@ -24,6 +24,9 @@ interface AuditLoadingProps {
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
+  // Format a date/time in UTC consistently across browsers
+  const fmtUtc = (d?: string | number | Date) =>
+    new Date(d ?? Date.now()).toLocaleTimeString('en-US', { hour12: true, timeZone: 'UTC' })
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
@@ -43,17 +46,26 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   }
 
   const handleCancelConfirm = async () => {
-    if (!auditSessionId || isCancelling || isCancelled) return
+    if (!auditSessionId || isCancelling || isCancelled) {
+      console.log('❌ Cannot cancel audit: missing session ID or already cancelling/cancelled')
+      return
+    }
 
     setShowCancelDialog(false)
     setIsCancelling(true)
     setActivity("Cancelling audit...")
 
     try {
-      await AuditApiService.cancelAudit(auditSessionId)
+      console.log(' Attempting to cancel audit with session ID:', auditSessionId)
+      console.log(' Audit session ID type:', typeof auditSessionId)
+      console.log(' Audit session ID length:', auditSessionId.length)
+      
+      const cancelResponse = await AuditApiService.cancelAudit(auditSessionId)
+      console.log(' Cancel audit response:', cancelResponse)
+      
       setIsCancelled(true)
       setActivity("Audit cancelled")
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] 🛑 Audit cancelled by user`])
+      setLogs(prev => [...prev, `[${fmtUtc()}] 🛑 Audit cancelled by user`])
       
       // Stop polling
       if (pollingRef.current) {
@@ -78,9 +90,19 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         }))
       }
     } catch (error) {
-      console.error('Error cancelling audit:', error)
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${error}`])
+      console.error('❌ Error cancelling audit:', error)
+      console.error('❌ Error details:', {
+        message: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+        auditSessionId
+      })
+      
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred'
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${errorMessage}`])
       setIsCancelling(false)
+      
+      // Show error to user
+      alert(`Failed to cancel audit: ${errorMessage}`)
     }
   }
 
@@ -91,8 +113,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   useEffect(() => {
     const isMultiUrl = depth !== "single"
     setLogs([
-      `[${new Date().toLocaleTimeString()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
-      `[${new Date().toLocaleTimeString()}] Initializing audit engine...`
+      `[${fmtUtc()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
+      `[${fmtUtc()}] Initializing audit engine...`
     ])
     // Set initial progress to 0% and let logs determine progress
     setProgress(0)
@@ -126,7 +148,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         if (serverLogs.length > lastLogIndexRef.current) {
           const delta = serverLogs.slice(lastLogIndexRef.current)
           const formatted = delta.map((log: any) => {
-            const timestamp = log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString()
+            const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
             return `[${timestamp}] ${log.message}`
           })
           addLogsWithDelay(formatted)
@@ -134,7 +156,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           
               // Update progress based on new logs
               const allFormattedLogs = serverLogs.map((log: any) => {
-                const timestamp = log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString()
+                const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
                 return `[${timestamp}] ${log.message}`
               })
               const newProgress = calculateProgressFromLogs(allFormattedLogs)
@@ -145,18 +167,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                 setProgress(newProgress)
               }
           
-          // Update activity based on new progress
+          // Update activity based on new progress - URL-based messages
           if (newProgress > currentProgressRef.current) {
             if (newProgress === 0) {
-              setActivity("Starting Adobe Analytics audit...")
-            } else if (newProgress === 20) {
-              setActivity("Initializing browser...")
-            } else if (newProgress === 40) {
-              setActivity("Browser ready...")
-            } else if (newProgress === 60) {
-              setActivity("Loading page...")
-            } else if (newProgress === 80) {
-              setActivity("Analyzing Adobe Analytics...")
+              setActivity("Starting audit...")
+            } else if (newProgress < 100) {
+              setActivity(`Processing URLs... ${newProgress}% complete`)
             } else if (newProgress === 100) {
               setActivity("Finalizing results...")
               // Don't trigger completion here - wait for explicit status from backend
@@ -172,7 +188,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   const calculateProgressFromLogs = (logs: string[]) => {
     let progress = 0
     
-    // Check for multi-URL audit progress first
+    // Check for URL-based progress (both single and multi-URL audits)
     for (const log of logs) {
       const logLower = log.toLowerCase()
       
@@ -181,33 +197,38 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       if (urlProgressMatch) {
         const completed = parseInt(urlProgressMatch[1])
         const total = parseInt(urlProgressMatch[2])
-        if (total > 0) {
-          // Use the same formula as backend: 10 + (completed / total) * 80
-          progress = Math.max(progress, 10 + Math.round((completed / total) * 80))
+        if (total > 0 && completed >= 0 && completed <= total) {
+          // Simple URL-based progress: (completed / total) * 100
+          const calculatedProgress = Math.round((completed / total) * 100)
+          progress = Math.max(progress, Math.min(100, Math.max(0, calculatedProgress)))
         }
       }
       
-      // Single URL phases (fallback for single URL audits)
-      // Phase 1: Initialization (0-20%)
-      if ((logLower.includes('starting adobe analytics audit') || logLower.includes('initializing browser')) && progress < 20) {
-        progress = 20
+      // Single URL progress: Look for "Successfully completed URL X/Y" pattern
+      // Note: "URL 5/11" means "5th URL out of 11 total has completed", so we need to track completed URLs
+      const singleUrlProgressMatch = logLower.match(/successfully completed url (\d+)\/(\d+)/i)
+      if (singleUrlProgressMatch) {
+        const completedUrlIndex = parseInt(singleUrlProgressMatch[1])  // e.g., 5 for "URL 5/11"
+        const total = parseInt(singleUrlProgressMatch[2])              // e.g., 11 for "URL 5/11"
+        
+        // We need to track which URLs have been completed to get accurate count
+        // For now, let's use a simple approach: assume each log entry means 1 more URL completed
+        // This is not perfect but will work for the current implementation
+        if (total > 0) {
+          // Count how many "Successfully completed URL" entries we have
+          const completedUrls = logs.filter(log => 
+            log.toLowerCase().includes('successfully completed url')
+          ).length
+          
+          const calculatedProgress = Math.round((completedUrls / total) * 100)
+          progress = Math.max(progress, Math.min(100, Math.max(0, calculatedProgress)))
+        }
       }
-      // Phase 2: Browser Launch (20-40%)
-      else if (logLower.includes('browser initialized successfully') && progress < 40) {
-        progress = 40
-      }
-      // Phase 3: Page Loading (40-60%)
-      else if (logLower.includes('navigating to page') && progress < 60) {
-        progress = 60
-      }
-      // Phase 4: Adobe Analytics Detection (60-80%)
-      else if ((logLower.includes('starting adobe analytics detection') || logLower.includes('checking javascript objects')) && progress < 80) {
-        progress = 80
-      }
-      // Phase 5: Completion (80-100%) - Only when audit is truly completed
-      else if ((logLower.includes('adobe analytics audit completed') || 
-                logLower.includes('adobe analytics detected') ||
-                logLower.includes('adobe launch detected')) && progress < 100) {
+      
+      // Fallback: Look for completion indicators (only for actual audit completion)
+      if ((logLower.includes('audit completed successfully') || 
+           logLower.includes('all urls processed') ||
+           logLower.includes('audit finished')) && progress < 100) {
         progress = 100
       }
     }
@@ -254,19 +275,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           currentProgressRef.current = logProgress
           setProgress(logProgress)
           
-          // Update activity based on current progress
+          // Update activity based on current progress - URL-based messages
           if (logProgress === 0) {
-            setActivity("Starting...")
-          } else if (logProgress === 20) {
-            setActivity("Initializing audit engine...")
-          } else if (logProgress === 40) {
-            setActivity("Launching browser...")
-          } else if (logProgress === 60) {
-            setActivity("Loading page...")
-          } else if (logProgress === 80) {
-            setActivity("Running audit logic...")
+            setActivity("Starting audit...")
+          } else if (logProgress < 100) {
+            setActivity(`Processing URLs... ${logProgress}% complete`)
           } else if (logProgress === 100) {
-            setActivity("Finalizing...")
+            setActivity("Finalizing results...")
           }
         }
         

@@ -192,8 +192,8 @@ export function AutoTagConfigureForm({
         if (projectDomain && fetchedProject?.platform) {
           const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
           setPropertyName(generatedPropertyName)
-          console.log('✅ Domain extracted from project:', projectDomain)
-          console.log('✅ Property name auto-generated:', generatedPropertyName)
+          console.log(' Domain extracted from project:', projectDomain)
+          console.log(' Property name auto-generated:', generatedPropertyName)
         } else {
           console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
         }
@@ -294,7 +294,7 @@ export function AutoTagConfigureForm({
       sessionStorage.setItem('autotag_organization_id', organizationId);
       sessionStorage.setItem('autotag_company_id', companyId);
 
-      console.log('✅ Session data stored:', autotagSessionData);
+      console.log(' Session data stored:', autotagSessionData);
 
       // Update project status to indicate Auto-Tag configuration is complete
       try {
@@ -331,63 +331,63 @@ export function AutoTagConfigureForm({
   const handleClientIdBlur = () => {
     if (clientId.trim()) {
       sessionStorage.setItem('autotag_step1_clientId', clientId.trim());
-      console.log('✅ Client ID saved to session:', clientId.trim());
+      console.log(' Client ID saved to session:', clientId.trim());
     }
   };
 
   const handleClientSecretBlur = () => {
     if (clientSecret.trim()) {
       sessionStorage.setItem('autotag_step1_clientSecret', clientSecret.trim());
-      console.log('✅ Client Secret saved to session');
+      console.log(' Client Secret saved to session');
     }
   };
 
   const handleScopeBlur = () => {
     if (scope.trim()) {
       sessionStorage.setItem('autotag_step1_scope', scope.trim());
-      console.log('✅ Scope saved to session:', scope.trim());
+      console.log(' Scope saved to session:', scope.trim());
     }
   };
 
   const handleOrganizationIdBlur = () => {
     if (organizationId.trim()) {
       sessionStorage.setItem('autotag_step1_organizationId', organizationId.trim());
-      console.log('✅ Organization ID saved to session:', organizationId.trim());
+      console.log(' Organization ID saved to session:', organizationId.trim());
     }
   };
 
   const handleCompanyIdBlur = () => {
     if (companyId.trim()) {
       sessionStorage.setItem('autotag_step1_companyId', companyId.trim());
-      console.log('✅ Company ID saved to session:', companyId.trim());
+      console.log(' Company ID saved to session:', companyId.trim());
     }
   };
 
   const handleReportSuiteDevBlur = () => {
     if (reportSuiteName1.trim()) {
       sessionStorage.setItem('autotag_report_suite_dev', reportSuiteName1.trim());
-      console.log('✅ Development Report Suite saved to session:', reportSuiteName1.trim());
+      console.log(' Development Report Suite saved to session:', reportSuiteName1.trim());
     }
   };
 
   const handleReportSuiteStagingBlur = () => {
     if (reportSuiteName2.trim()) {
       sessionStorage.setItem('autotag_report_suite_staging', reportSuiteName2.trim());
-      console.log('✅ Staging Report Suite saved to session:', reportSuiteName2.trim());
+      console.log(' Staging Report Suite saved to session:', reportSuiteName2.trim());
     }
   };
 
   const handleReportSuiteProdBlur = () => {
     if (reportSuiteName3.trim()) {
       sessionStorage.setItem('autotag_report_suite_prod', reportSuiteName3.trim());
-      console.log('✅ Production Report Suite saved to session:', reportSuiteName3.trim());
+      console.log(' Production Report Suite saved to session:', reportSuiteName3.trim());
     }
   };
 
   const handlePropertyNameBlur = () => {
     if (propertyName.trim()) {
       sessionStorage.setItem('autotag_property_name', propertyName.trim());
-      console.log('✅ Property Name saved to session:', propertyName.trim());
+      console.log(' Property Name saved to session:', propertyName.trim());
     }
   };
 
@@ -518,7 +518,7 @@ export function AutoTagConfigureForm({
       });
       
       const result = await processApiResponse(response);
-      console.log('✅ Configuration saved:', result);
+      console.log(' Configuration saved:', result);
       
       // Store session data and update state
       storeSuccessSessionData(autoTagSchemaDetails, result.id);
@@ -567,7 +567,7 @@ export function AutoTagConfigureForm({
         xdr_config: { ...xdrConfig, project_details: null }
       });
 
-      console.log('✅ Config files updated:', configUpdateResult);
+      console.log(' Config files updated:', configUpdateResult);
 
       // Step 5: Trigger dynamic implementation
       const dynamicResult = await triggerDynamicImplementation({
@@ -829,7 +829,7 @@ export function AutoTagConfigureForm({
                 <div className="flex items-center space-x-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                   <p className="text-sm text-green-700 font-medium">
-                    ✅ Configuration saved successfully! You can now implement Deploy.
+                     Configuration saved successfully! You can now implement Deploy.
                   </p>
                 </div>
               </CardContent>

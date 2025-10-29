@@ -152,7 +152,7 @@ export function EnvironmentDebug() {
                 <div className="text-red-600">❌ {backendHealth.error}</div>
               ) : (
                 <div className="text-green-600">
-                  ✅ Backend Health: {backendHealth.status}
+                   Backend Health: {backendHealth.status}
                   <br />
                   Service: {backendHealth.service}
                   <br />

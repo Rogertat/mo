@@ -85,7 +85,7 @@ def check_dependencies():
         import uvicorn
         import fastapi
         import sqlmodel
-        logger.info("✅ Required dependencies found")
+        logger.info(" Required dependencies found")
         return True
     except ImportError as e:
         logger.error(f"❌ Missing dependency: {e}")
@@ -157,13 +157,13 @@ def main():
         logger.info(f"   ⚙️ Admin: http://localhost:{port}/admin")
     
     logger.info("\n🔍 Services:")
-    logger.info("   ✅ Python Validation Service")
-    logger.info("   ✅ Analytics Testing")
-    logger.info("   ✅ Adobe AEP Integration")
-    logger.info("   ✅ Project Management API")
+    logger.info("    Python Validation Service")
+    logger.info("    Analytics Testing")
+    logger.info("    Adobe AEP Integration")
+    logger.info("    Project Management API")
     
     if args.check_only:
-        logger.info("\n✅ Configuration check complete!")
+        logger.info("\n Configuration check complete!")
         return
     
     logger.info("\n" + "=" * 60)

@@ -1916,6 +1916,12 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
 async def run_audit_background(db: Session, request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""
     try:
+        # Check for cancellation before starting
+        from services.comprehensive_audit_service import ComprehensiveAuditService
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            logger.info(f"🛑 Background audit cancelled before starting: {audit_session_id}")
+            return
+        
         # Use proper database session management for background task
         from database import get_db_session
         
@@ -1924,6 +1930,11 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         logger.info(f"📊 Multi-URL audit: {'Yes' if request.audit_depth != 'single' else 'No (single page)'}")
         
         with get_db_session() as background_db:
+            # Check for cancellation before creating service
+            if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+                logger.info(f"🛑 Background audit cancelled before service creation: {audit_session_id}")
+                return
+            
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
             result = await service.create_comprehensive_audit(
@@ -1951,10 +1962,18 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
                 )
                 audit_record = error_db.exec(statement).first()
                 if audit_record:
-                    audit_record.overall_status = "FAILED"
-                    audit_record.recommendations = ["Audit failed to complete"]
-                    # Session will be committed and closed automatically by context manager
-                    logger.info(f"Updated audit record to failed for session: {audit_session_id}")
+                    # Only mark as failed if not already completed/successfully processed
+                    # Don't overwrite recommendations if audit already has real results
+                    if audit_record.overall_status not in ("COMPLETED", "PASS", "WARN", "FAIL"):
+                        audit_record.overall_status = "FAILED"
+                        # Only set failure recommendation if recommendations are still placeholder
+                        if not audit_record.recommendations or audit_record.recommendations == ["Audit in progress..."]:
+                            audit_record.recommendations = ["Audit failed to complete"]
+                        error_db.commit()
+                        logger.info(f"Updated audit record to failed for session: {audit_session_id}")
+                    else:
+                        # Audit was already completed - log the exception but don't overwrite results
+                        logger.warning(f"Audit {audit_session_id} already completed but exception occurred: {e}")
                     
         except Exception as db_error:
             logger.error(f"Failed to update audit record: {db_error}")
@@ -1962,25 +1981,17 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])
 async def get_analytics_audit_status(task_id: str):
-    """Get the status of an analytics audit task"""
-    try:
-        from services.celery_tasks import get_task_status
-        
-        # Get task status using Celery
-        status_result = get_task_status.delay(task_id).get(timeout=5)
-        
-        return {
-            "task_id": task_id,
-            "status": status_result.get('status', 'UNKNOWN'),
-            "progress_percentage": status_result.get('progress_percentage', 0),
-            "current_activity": status_result.get('current_activity', 'Processing'),
-            "result": status_result.get('result'),
-            "error": status_result.get('error')
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting task status for {task_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to get task status: {str(e)}")
+    """Get the status of an analytics audit task - Celery integration removed"""
+    # Since Celery is removed, return a simple status response
+    return {
+        "task_id": task_id,
+        "status": "NOT_APPLICABLE",
+        "message": "Celery integration removed - use WebSocket for real-time updates",
+        "progress_percentage": 0,
+        "current_activity": "Use WebSocket connection for real-time audit status",
+        "result": None,
+        "error": None
+    }
 
 @router.get("/api/analytics-presence-audit/core-logics", response_model=Dict, tags=["AnalyticsPresenceAudit"])
 def get_core_audit_logics():
@@ -2048,6 +2059,7 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
     """Get analytics presence audit results by session ID"""
     from services.analytics_presence_service import AnalyticsPresenceService
+    from models import AnalyticsPresenceAuditDB
     
     service = AnalyticsPresenceService(db)
     audit = service.get_audit_by_session_id(audit_session_id)
@@ -2055,7 +2067,23 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    return audit
+    # Convert to response model - normalize recommendations like the ID endpoint does
+    return AnalyticsPresenceAudit(
+        id=audit.id,
+        project_id=audit.project_id,
+        url=audit.url,
+        audit_session_id=audit.audit_session_id,
+        overall_status=audit.overall_status,
+        health_score=audit.health_score,
+        total_scenarios=audit.total_scenarios,
+        passed_scenarios=audit.passed_scenarios,
+        failed_scenarios=audit.failed_scenarios,
+        warning_scenarios=audit.warning_scenarios,
+        evidence_summary=audit.evidence_summary or {},
+        recommendations=audit.recommendations or [],  # Normalize: ensure it's always an array
+        technical_details=audit.technical_details or {},
+        created_date=audit.created_date.isoformat()
+    )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db)):
@@ -2280,12 +2308,18 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                 real_time_status["failed_scenarios"] = audit.failed_scenarios
                 real_time_status["warning_scenarios"] = audit.warning_scenarios
                 
-                # Check for completion - be more inclusive of completion statuses
-                if audit.overall_status in ["PASS", "WARN", "FAIL", "COMPLETED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]:
+                # Check for completion - if audit has any business result, it's completed
+                # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
+                if audit.overall_status in ["PASS", "WARN", "FAIL", "FAILED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "COMPLETED"]:
+                    # Audit is completed - set status to COMPLETED regardless of business result
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100
                     real_time_status["current_activity"] = "Audit completed"
-                    logger.info(f"Audit {audit_session_id} marked as completed with status: {audit.overall_status}")
+                    logger.info(f"Audit {audit_session_id} completed with business result: {audit.overall_status}")
+                else:
+                    # Still running - keep current progress
+                    real_time_status["status"] = "RUNNING"
+                    logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
         
         return real_time_status
         

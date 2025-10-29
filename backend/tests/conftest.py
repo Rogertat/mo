@@ -1,0 +1,239 @@
+"""
+Shared pytest fixtures for all tests
+"""
+import pytest
+from unittest.mock import Mock, MagicMock
+from datetime import datetime
+import sys
+import os
+
+# Add parent directory to path to allow imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@pytest.fixture
+def mock_db_session():
+    """Create a mock database session"""
+    session = Mock()
+    session.commit = Mock()
+    session.rollback = Mock()
+    session.close = Mock()
+    session.add = Mock()
+    session.delete = Mock()
+    session.refresh = Mock()
+    session.execute = Mock()
+    return session
+
+
+@pytest.fixture
+def sample_user_data():
+    """Sample user data for testing"""
+    return {
+        "name": "Test User",
+        "email": "test@example.com",
+        "role": "admin",
+        "password": "password123"
+    }
+
+
+@pytest.fixture
+def sample_project_data():
+    """Sample project data for testing"""
+    return {
+        "title": "Test Project",
+        "owner": "Test Owner",
+        "project_name": "Test Project Name",
+        "project_domain_url": "https://example.com",
+        "project_industry": "Technology",
+        "project_platform": "Web",
+        "project_analytics_tool": "Adobe Analytics"
+    }
+
+
+@pytest.fixture
+def sample_industry_data():
+    """Sample industry data for testing"""
+    return {
+        "name": "Technology",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def sample_autotag_data():
+    """Sample autotag configuration data"""
+    return {
+        "project_id": 1,
+        "property_id": "PR123",
+        "company_id": "CO123",
+        "name": "Auto-Tag Configuration",
+        "ims": "IMS123",
+        "client_id": "client123",
+        "client_secret": "secret123",
+        "scopes": "read write",
+        "report_suite_dev": "dev123",
+        "report_suite_staging": "staging123",
+        "report_suite_prod": "prod123"
+    }
+
+
+@pytest.fixture
+def mock_token_storage():
+    """Mock token storage for testing"""
+    from datetime import datetime, timedelta
+    
+    return {
+        "access_token": "test_token_123",
+        "token_type": "Bearer",
+        "expires_in": 3600,
+        "expires_at": datetime.now() + timedelta(hours=1)
+    }
+
+
+@pytest.fixture
+def mock_expired_token_storage():
+    """Mock expired token storage for testing"""
+    from datetime import datetime, timedelta
+    
+    return {
+        "access_token": "expired_token_123",
+        "token_type": "Bearer",
+        "expires_in": 3600,
+        "expires_at": datetime.now() - timedelta(hours=1)
+    }
+
+
+@pytest.fixture
+def sample_event_data():
+    """Sample event data for testing"""
+    return {
+        "name": "event1",
+        "is_active": True,
+        "Context": "Global",
+        "Adobe_Analytics_Name": "event1",
+        "Type": "Custom",
+        "visibility": "Global",
+        "description": "Test event"
+    }
+
+
+@pytest.fixture
+def sample_property_data():
+    """Sample property data for testing"""
+    return {
+        "name": "Page Name",
+        "is_active": True,
+        "Context": "Page",
+        "Adobe_Analytics_Name": "pagename",
+        "Status": "Enabled",
+        "Platforms": "Web"
+    }
+
+
+@pytest.fixture
+def sample_evar_data():
+    """Sample eVar data for testing"""
+    return {
+        "name": "eVar1",
+        "is_active": True,
+        "Context": "Page",
+        "Adobe_Analytics_Name": "evar1",
+        "Status": "Enabled",
+        "Platforms": "Web"
+    }
+
+
+@pytest.fixture
+def sample_dimension_data():
+    """Sample dimension data for testing"""
+    return {
+        "name": "Country",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def sample_metric_data():
+    """Sample metric data for testing"""
+    return {
+        "name": "Page Views",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def sample_goal_data():
+    """Sample goal data for testing"""
+    return {
+        "name": "Increase Sales",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def sample_kpi_data():
+    """Sample KPI data for testing"""
+    return {
+        "name": "Conversion Rate",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def sample_kpi_category_data():
+    """Sample KPI category data for testing"""
+    return {
+        "name": "Conversion",
+        "is_active": True
+    }
+
+
+@pytest.fixture
+def mock_httpx_client():
+    """Mock httpx client for testing HTTP requests"""
+    return Mock()
+
+
+@pytest.fixture
+def mock_logger():
+    """Mock logger for testing"""
+    return Mock()
+
+
+@pytest.fixture
+def sample_file_data():
+    """Sample file data for testing"""
+    return b"Sample file content for testing"
+
+
+@pytest.fixture(scope="session")
+def test_database_url():
+    """Get test database URL"""
+    return "sqlite:///./test_projects.db"
+
+
+@pytest.fixture
+def mock_app():
+    """Mock FastAPI app"""
+    from fastapi import FastAPI
+    
+    return Mock(spec=FastAPI)
+
+
+@pytest.fixture
+def mock_request():
+    """Mock HTTP request"""
+    request = Mock()
+    request.method = "GET"
+    request.url.path = "/api/test"
+    return request
+
+
+@pytest.fixture
+def mock_response():
+    """Mock HTTP response"""
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {"message": "success"}
+    return response
+

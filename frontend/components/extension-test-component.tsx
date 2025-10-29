@@ -143,7 +143,7 @@ export function ExtensionTestComponent({
       const response = await startBackgroundExtensionCreation(formData as BackgroundExtensionRequest);
       setCurrentTaskId(response.task_id);
       
-      console.log("✅ Background task started:", response.task_id);
+      console.log(" Background task started:", response.task_id);
       
       // Start polling for progress
       const finalProgress = await pollExtensionProgress(
@@ -248,7 +248,7 @@ export function ExtensionTestComponent({
         }
       );
       
-      setSuccess('✅ Individual extension testing completed! Check console for details.');
+      setSuccess(' Individual extension testing completed! Check console for details.');
       
     } catch (err) {
       console.error("💥 Individual extension testing failed:", err);

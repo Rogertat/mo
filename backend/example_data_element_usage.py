@@ -209,7 +209,7 @@ def example_2_single_data_element_autotag():
             data_element, 
             AUTOTAG_CONFIG_ID
         )
-        print(f"✅ Data Element Created: {result['data_element_id']}")
+        print(f" Data Element Created: {result['data_element_id']}")
         print(f"📝 Name: {result['data_element_name']}")
         print(f"🔗 Extension ID: {result['extension_id']}")
     except Exception as e:
@@ -239,7 +239,7 @@ def example_3_single_data_element_dynamic():
     
     try:
         result = client.create_single_data_element_dynamic(PROPERTY_ID, data_element)
-        print(f"✅ Data Element Created: {result['data_element_id']}")
+        print(f" Data Element Created: {result['data_element_id']}")
         print(f"📝 Name: {result['data_element_name']}")
         print(f"🔗 Extension ID: {result['extension_id']}")
     except Exception as e:
@@ -282,7 +282,7 @@ def example_4_adobe_format():
             adobe_format_payload, 
             AUTOTAG_CONFIG_ID
         )
-        print(f"✅ Data Element Created: {result['data_element_id']}")
+        print(f" Data Element Created: {result['data_element_id']}")
         print(f"📝 Name: {result['data_element_name']}")
         print(f"🔗 Extension ID: {result['extension_id']}")
     except Exception as e:
@@ -354,7 +354,7 @@ def example_5_bulk_creation():
         print(f"   - Failed: {result['failed']}")
         print(f"   - Success Rate: {(result['successful']/result['total_requested']*100):.1f}%")
         
-        print("\n✅ Successfully Created:")
+        print("\n Successfully Created:")
         for r in result['results']:
             if r['success']:
                 print(f"   - {r['data_element_name']} ({r['data_element_id']})")
@@ -386,7 +386,7 @@ def example_6_template_based_creation():
             custom_name="Custom Form Name from Template",
             custom_settings='{"path":"custom.form.name"}'
         )
-        print(f"✅ Template Data Element 1: {result1['data_element_id']}")
+        print(f" Template Data Element 1: {result1['data_element_id']}")
     except Exception as e:
         print(f"❌ Error creating from template 1: {e}")
     
@@ -399,7 +399,7 @@ def example_6_template_based_creation():
             AUTOTAG_CONFIG_ID,
             custom_name="Custom Page URL from Template"
         )
-        print(f"✅ Template Data Element 2: {result2['data_element_id']}")
+        print(f" Template Data Element 2: {result2['data_element_id']}")
     except Exception as e:
         print(f"❌ Error creating from template 2: {e}")
 
@@ -413,7 +413,7 @@ def main():
     
     # Update these variables with your actual values
     print("⚠️  UPDATE CONFIGURATION:")
-    print(f"   - BEARER_TOKEN: {'✅ Set' if BEARER_TOKEN != 'your_bearer_token_here' else '❌ Not Set'}")
+    print(f"   - BEARER_TOKEN: {' Set' if BEARER_TOKEN != 'your_bearer_token_here' else '❌ Not Set'}")
     print(f"   - API_KEY: {API_KEY}")
     print(f"   - IMS_ORG: {IMS_ORG}")
     print(f"   - PROPERTY_ID: {PROPERTY_ID}")

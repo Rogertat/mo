@@ -253,7 +253,7 @@ async def adobe_oauth_proxy(oauth_data: OAuthRequest):
             
             if response.status_code == 200:
                 oauth_response = response.json()
-                logger.info("✅ Adobe OAuth successful")
+                logger.info(" Adobe OAuth successful")
                 return {
                     "access_token": oauth_response.get("access_token"),
                     "token_type": oauth_response.get("token_type", "Bearer"),
@@ -309,7 +309,7 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
             if response.status_code in [200, 201]:
                 property_response = response.json()
                 property_id = property_response.get("data", {}).get("id")
-                logger.info(f"✅ Property created successfully: {property_id}")
+                logger.info(f" Property created successfully: {property_id}")
                 return property_response
             else:
                 error_text = response.text
@@ -395,7 +395,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
             if response.status_code in [200, 201]:
                 extension_response = response.json()
                 extension_id = extension_response.get("data", {}).get("id")
-                logger.info(f"✅ Extension created successfully: {extension_id}")
+                logger.info(f" Extension created successfully: {extension_id}")
                 
                 # Find and update the autotag configuration with this property ID
                 if extension_id:
@@ -418,7 +418,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                             autotag_config.analytics_extension_id = extension_id
                             db.add(autotag_config)
                             db.commit()
-                            logger.info("✅ Successfully stored extension ID in database")
+                            logger.info(" Successfully stored extension ID in database")
                     except Exception as db_error:
                         logger.error(f"Error updating autotag config with extension ID: {str(db_error)}")
                 
@@ -521,7 +521,7 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 db.commit()
                 db.refresh(existing_config)
                 
-                logger.info(f"✅ Updated autotag configuration with property ID: {property_id}")
+                logger.info(f" Updated autotag configuration with property ID: {property_id}")
                 
                 # Create a response with all available fields
                 response_data = {
@@ -568,7 +568,7 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
                 db.commit()
                 db.refresh(new_config)
                 
-                logger.info(f"✅ Created new autotag configuration with property ID: {property_id}")
+                logger.info(f" Created new autotag configuration with property ID: {property_id}")
                 
                 # Create response with all the data
                 response_data = {
@@ -636,8 +636,8 @@ def create_autotag_with_property_update(
             db.commit()
             db.refresh(existing_autotag)
             
-            logger.info(f"✅ Autotag configuration updated with ID: {existing_autotag.id}")
-            logger.info(f"✅ Property ID updated: {existing_autotag.property_id}")
+            logger.info(f" Autotag configuration updated with ID: {existing_autotag.id}")
+            logger.info(f" Property ID updated: {existing_autotag.property_id}")
             
             return existing_autotag
         else:
@@ -648,8 +648,8 @@ def create_autotag_with_property_update(
             db.commit()
             db.refresh(db_autotag)
             
-            logger.info(f"✅ New autotag configuration created with ID: {db_autotag.id}")
-            logger.info(f"✅ Property ID saved: {db_autotag.property_id}")
+            logger.info(f" New autotag configuration created with ID: {db_autotag.id}")
+            logger.info(f" Property ID saved: {db_autotag.property_id}")
             
             return db_autotag
         
@@ -1296,7 +1296,7 @@ async def create_all_extensions_comprehensive(
             
             if result["success"]:
                 successful_extensions += 1
-                logger.info(f"✅ SUCCESS: {extension_type}")
+                logger.info(f" SUCCESS: {extension_type}")
                 logger.info(f"🆔 Extension ID: {result['extension_id']}")
                 
                 results.append(ExtensionResult(
@@ -1512,7 +1512,7 @@ async def create_single_extension(
         if response.status_code == 201:
             response_data = response.json()
             extension_id = response_data["data"]["id"]
-            logger.info(f"✅ SUCCESS: {extension_type}")
+            logger.info(f" SUCCESS: {extension_type}")
             logger.info(f"🆔 Extension ID: {extension_id}")
             return {
                 "success": True,
@@ -1991,7 +1991,7 @@ SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
         with open(config_file_path, 'w', encoding='utf-8') as file:
             file.write(config_content)
         
-        logger.info(f"✅ Config file updated directly: {config_file_path}")
+        logger.info(f" Config file updated directly: {config_file_path}")
         
         return {
             "success": True,
@@ -2240,7 +2240,7 @@ async def execute_autotag_implementation_with_db_update(
 
         # Progress and results are now managed entirely by the database
         # The execute_implementation function updates the database directly
-        logger.info(f"✅ Implementation {implementation_id} completed successfully for config {config_id}")
+        logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
         
     except Exception as e:
         # Update the database record with the error
@@ -2322,7 +2322,7 @@ async def save_autotag_configuration(
         db.commit()
         db.refresh(autotag_config)
         
-        logger.info(f"✅ Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
+        logger.info(f" Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
         
         return {
             "id": autotag_config.id,
@@ -2411,7 +2411,7 @@ async def trigger_autotag_implementation(
             config_id
         )
         
-        logger.info(f"✅ Autotag implementation triggered for config {config_id} with ID {implementation_id}")
+        logger.info(f" Autotag implementation triggered for config {config_id} with ID {implementation_id}")
         
         return {
             "implementation_id": implementation_id,
@@ -2614,7 +2614,7 @@ async def extract_and_store_script_data(
         db.commit()
         db.refresh(autotag)
         
-        logger.info(f"✅ Script data extracted and stored for autotag {autotag_id}")
+        logger.info(f" Script data extracted and stored for autotag {autotag_id}")
         
         return {
             "success": True,
@@ -2748,7 +2748,7 @@ async def poll_implementation_status_with_script_extraction(
                         db.commit()
                         db.refresh(config)
                         
-                        logger.info(f"✅ Script data extracted for implementation {implementation_id}")
+                        logger.info(f" Script data extracted for implementation {implementation_id}")
                         
             except Exception as extract_error:
                 logger.warning(f"⚠️ Could not extract script data: {str(extract_error)}")
@@ -2777,7 +2777,7 @@ async def poll_implementation_status_with_script_extraction(
                 dev_script_sources = config.environment_details["script_sources"].get("development", [])
                 if dev_script_sources:
                     script_sources = dev_script_sources
-                    logger.info(f"✅ Using stored script_sources from environment_details: {len(script_sources)} sources")
+                    logger.info(f" Using stored script_sources from environment_details: {len(script_sources)} sources")
             
             # Second priority: Extract from head_tag_scripts
             if not script_sources:
@@ -2794,7 +2794,7 @@ async def poll_implementation_status_with_script_extraction(
                             "license_path": minified_url.replace(".min.js", ".js"),
                             "debug": minified_url.replace(".min.js", ".js")
                         })
-                        logger.info(f"✅ Extracted script_sources from head_tag_scripts: {minified_url}")
+                        logger.info(f" Extracted script_sources from head_tag_scripts: {minified_url}")
             
             # Third priority: Check environment details for development environment
             if not script_sources and config.environment_details and "development" in config.environment_details:
@@ -2807,13 +2807,13 @@ async def poll_implementation_status_with_script_extraction(
                         "license_path": library_url.replace(".min.js", ".js"),
                         "debug": library_url.replace(".min.js", ".js")
                     })
-                    logger.info(f"✅ Extracted script_sources from environment library_url: {library_url}")
+                    logger.info(f" Extracted script_sources from environment library_url: {library_url}")
             
             if script_sources:
                 response["meta"] = {
                     "script_sources": script_sources
                 }
-                logger.info(f"✅ Added meta.script_sources to response with {len(script_sources)} sources")
+                logger.info(f" Added meta.script_sources to response with {len(script_sources)} sources")
             else:
                 logger.warning("⚠️ No script sources found to add to meta field")
         

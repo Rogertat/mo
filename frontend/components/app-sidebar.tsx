@@ -73,18 +73,18 @@ export function AppSidebar() {
   // Check if sidebar is collapsed
   const collapsed = state === "collapsed"
 
-  // Handle navigation item click - auto expand/collapse based on item
+  // Handle navigation item click - only expand if collapsed, don't auto-close
   const handleNavItemClick = (item: typeof menuItems[0]) => {
     // Skip sidebar behavior for external links (Settings)
     if (item.url.startsWith('http')) {
       return
     }
 
-    if (item.url === "/" && collapsed) {
+    // Only expand if sidebar is collapsed, don't close it when navigating
+    if (collapsed) {
       setOpen(true)
-    } else if (!collapsed) {
-      setOpen(false)
     }
+    // Removed the auto-close behavior - sidebar should stay open during navigation
   }
 
   // Get user data from localStorage

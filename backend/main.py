@@ -4,7 +4,7 @@ try:
     warnings.filterwarnings("ignore", message=".*schema_extra.*")
     warnings.filterwarnings("ignore", message=".*Valid config keys have changed.*")
     warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
-    print("✅ Applied Pydantic V2 compatibility warnings suppression")
+    print(" Applied Pydantic V2 compatibility warnings suppression")
 except Exception as e:
     print(f"⚠️ Could not apply compatibility patch: {e}")
 
@@ -37,7 +37,7 @@ try:
     
     # Apply the patch
     v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
-    print("✅ Applied FastAPI v2 compatibility patch for KeyError $ref")
+    print(" Applied FastAPI v2 compatibility patch for KeyError $ref")
     
 except ImportError:
     print("⚠️ FastAPI v2 compatibility module not found")
@@ -181,7 +181,7 @@ def cleanup_processes():
                 result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
                 
             if result.returncode == 0:
-                print("✅ Executed: %s" % cmd)
+                print(" Executed: %s" % cmd)
             else:
                 print("⚠️ Command returned non-zero: %s" % cmd)
         except subprocess.TimeoutExpired:
@@ -264,7 +264,7 @@ def find_novnc_path():
                 os.path.exists(websockify) or 
                 os.path.exists(launch_sh)):
                 
-                logger.info(f"✅ Found noVNC at: {expanded_path}")
+                logger.info(f" Found noVNC at: {expanded_path}")
                 _novnc_path_cache = expanded_path
                 _novnc_path_cache_time = current_time
                 return expanded_path
@@ -282,7 +282,7 @@ def find_novnc_path():
         sock.close()
         
         if result == 0:
-            logger.info("✅ noVNC web interface is accessible - running as system service")
+            logger.info(" noVNC web interface is accessible - running as system service")
             _novnc_path_cache = "system_service"
             _novnc_path_cache_time = current_time
             return "system_service"
@@ -376,7 +376,7 @@ def setup_novnc():
             result = subprocess.run(["xdpyinfo", "-display", ":99"], 
                                   capture_output=True, timeout=10)
             if result.returncode == 0:
-                logger.info("✅ Virtual display :99 is available")
+                logger.info(" Virtual display :99 is available")
             else:
                 logger.error("❌ Virtual display :99 is not responding")
                 return False
@@ -386,7 +386,7 @@ def setup_novnc():
         # Check VNC server
         vnc_accessible = check_port_accessible('localhost', VNC_PORT)
         if vnc_accessible:
-            logger.info(f"✅ VNC server accessible on port {VNC_PORT}")
+            logger.info(f" VNC server accessible on port {VNC_PORT}")
             vnc_server_running = True
         else:
             logger.error(f"❌ VNC server not accessible on port {VNC_PORT}")
@@ -394,7 +394,7 @@ def setup_novnc():
         # Check noVNC web interface
         novnc_accessible = check_port_accessible('localhost', NOVNC_PORT)
         if novnc_accessible:
-            logger.info(f"✅ noVNC web interface accessible on port {NOVNC_PORT}")
+            logger.info(f" noVNC web interface accessible on port {NOVNC_PORT}")
             logger.info(f"🔗 Access via: {NOVNC_URL}")
         else:
             logger.error(f"❌ noVNC web interface not accessible on port {NOVNC_PORT}")
@@ -402,7 +402,7 @@ def setup_novnc():
         # Final status
         success = vnc_accessible  # At minimum, VNC should be accessible
         if success:
-            logger.info("✅ noVNC environment setup completed successfully!")
+            logger.info(" noVNC environment setup completed successfully!")
             logger.info(f"🖥️ VNC Server: {SERVER_IP}:{VNC_PORT}")
             logger.info(f"🖥️ noVNC Interface: {NOVNC_URL}")
         else:
@@ -540,7 +540,7 @@ try:
             enhanced_analytics_test_with_validation_fix
         )
         enhanced_features_available = True
-        logger.info("✅ Enhanced Analytics service with validation fix imported successfully")
+        logger.info(" Enhanced Analytics service with validation fix imported successfully")
     except ImportError:
         # Define enhanced request model for compatibility
         class EnhancedAnalyticsTestRequest(BaseModel):
@@ -605,26 +605,26 @@ app.add_middleware(
 #         if database_available:
 #             logger.info( "🗄️ Creating database tables...")
 #             create_db_and_tables()
-#             logger.info( "✅ Database tables created successfully!")
+#             logger.info( " Database tables created successfully!")
             
 #             if routers_available:
 #                 logger.info( "🔌 Initializing sample data...")
 #                 db = next(get_db())
 #                 base_routes.init_sample_data(db)
-#                 logger.info( "✅ Sample data initialized successfully!")
+#                 logger.info( " Sample data initialized successfully!")
         
 #         # Setup noVNC using Linux commands
 #         if platform.system() != "Windows":
 #             logger.info( "🔧 Setting up noVNC environment using Linux commands...")
 #             setup_success = setup_novnc()
 #             if setup_success:
-#                 logger.info( "✅ noVNC setup completed successfully with Linux commands")
+#                 logger.info( " noVNC setup completed successfully with Linux commands")
 #             else:
 #                 logger.warning( "⚠️ noVNC setup failed, analytics may run in headless mode only")
         
 #         # Initialize XRapper Analytics Validation
 #         if validation_available:
-#             logger.info( "✅ XRapper Analytics Validation service initialized")
+#             logger.info( " XRapper Analytics Validation service initialized")
         
 #     except Exception as e:
 #         logger.error( f"❌ Error during startup: {str(e)}")
@@ -637,41 +637,44 @@ app.add_middleware(
 # Setup admin if available
 if admin_available:
     admin = setup_admin(app)
-    logger.info("✅ Admin panel setup completed")
+    logger.info(" Admin panel setup completed")
 
 # Include routers if available
 if routers_available:
     app.include_router(base_routes.router)
     app.include_router(mapping_routes.router)
     app.include_router(autotag_routes.router)
-    logger.info("✅ Base routers included successfully")
+    logger.info(" Base routers included successfully")
 
 if adobe_router_available:
     app.include_router(adobe_aep_routes.router)
-    logger.info("✅ Adobe AEP Router included successfully")
+    logger.info(" Adobe AEP Router included successfully")
 
 # Include XRapper Analytics Validation Router
 if validation_available:
     app.include_router(validation_router)
-    logger.info("✅ XRapper Analytics Validation Router included successfully")
+    logger.info(" XRapper Analytics Validation Router included successfully")
 
 # Include Celery Analytics Router only if explicitly enabled
 import os as _os
-if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
-    try:
-        from routers.celery_analytics_routes import router as celery_analytics_router
-        app.include_router(celery_analytics_router)
-        logger.info("✅ Celery Analytics Router included successfully (CELERY ENABLED)")
-    except ImportError as e:
-        logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
-else:
-    logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
+# Celery integration removed - no longer needed
+# if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
+#     try:
+#         from routers.celery_analytics_routes import router as celery_analytics_router
+#         app.include_router(celery_analytics_router)
+#         logger.info(" Celery Analytics Router included successfully (CELERY ENABLED)")
+#     except ImportError as e:
+#         logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
+# else:
+#     logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
+
+logger.info("⏭️ Celery integration removed - using direct async processing")
 
 # Include WebSocket routes for realtime audit tracking
 try:
     from routers.websocket_routes import router as websocket_router
     app.include_router(websocket_router)
-    logger.info("✅ WebSocket Router included successfully")
+    logger.info(" WebSocket Router included successfully")
 except ImportError as e:
     logger.warning(f"⚠️ WebSocket Router not available: {e}")
 
@@ -751,17 +754,17 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
             xdr_path = os.path.join(config_path, "xdr.json")
             
             if os.path.exists(xdr_output_path) and os.path.exists(xdr_path):
-                add_job_log(job_id, "INFO", f"✅ Found config files at: {config_path}")
+                add_job_log(job_id, "INFO", f" Found config files at: {config_path}")
                 config_found = True
                 
                 try:
                     with open(xdr_output_path, "r", encoding="utf-8") as f:
                         xdr_output = json.load(f)
-                    add_job_log(job_id, "INFO", f"✅ Loaded xdr_output.json: {len(xdr_output)} items")
+                    add_job_log(job_id, "INFO", f" Loaded xdr_output.json: {len(xdr_output)} items")
                     
                     with open(xdr_path, "r", encoding="utf-8") as f:
                         xdr_data = json.load(f)
-                    add_job_log(job_id, "INFO", f"✅ Loaded xdr.json: {len(xdr_data)} items")
+                    add_job_log(job_id, "INFO", f" Loaded xdr.json: {len(xdr_data)} items")
                     
                     break
                     
@@ -927,7 +930,7 @@ if analytics_available:
         """🔄 Stream logs in real-time using Server-Sent Events (SSE)"""
         return await stream_job_logs(job_id)
 
-    logger.info("✅ Analytics endpoints with validation fix and debugging included successfully")
+    logger.info(" Analytics endpoints with validation fix and debugging included successfully")
 
 # Enhanced noVNC Management Endpoints with Linux Commands
 if platform.system() != "Windows":
@@ -1022,14 +1025,14 @@ if platform.system() != "Windows":
             }
         }
 
-    logger.info("✅ Enhanced noVNC management endpoints with Linux commands included successfully")
+    logger.info(" Enhanced noVNC management endpoints with Linux commands included successfully")
 
 # Try to mount Adobe AEP app
 try:
     from app import app as adobe_app
     app.mount("/adobe", adobe_app)
     adobe_status = "active"
-    logger.info("✅ Adobe AEP Integration mounted successfully")
+    logger.info(" Adobe AEP Integration mounted successfully")
 except ImportError as e:
     adobe_status = "disabled"
     logger.warning(f"⚠️ Adobe AEP Integration disabled: {str(e)}")
@@ -1166,7 +1169,7 @@ if __name__ == "__main__":
     logger.info( f"📊 Analytics Service: {analytics_status}")
     logger.info( f"⚙️ Admin Panel: {admin_status}")
     logger.info( f"🗄️ Database: {database_status}")
-    logger.info( f"�� Validation Fix: {'✅ Active' if enhanced_features_available else '⚠️ Partial'}")
+    logger.info( f"�� Validation Fix: {' Active' if enhanced_features_available else '⚠️ Partial'}")
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")

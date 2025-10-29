@@ -638,7 +638,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 # ============================================================================
 # MAIN ORCHESTRATOR
 # ============================================================================
-async def run_parallel_analysis(url: str, proxies: List[Dict]):
+async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id: str = None):
     """
     Main orchestrator that spawns workers and collects results
     """
@@ -646,6 +646,13 @@ async def run_parallel_analysis(url: str, proxies: List[Dict]):
     print(f"PARALLEL ANALYSIS - {NUM_WORKERS} Workers")
     print(f"URL: {url}")
     print(f"{'='*80}\n")
+    
+    # Check for cancellation before starting
+    if audit_session_id:
+        from .comprehensive_audit_service import ComprehensiveAuditService
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            print(f"🛑 CTA analysis cancelled before starting: {audit_session_id}")
+            return []
     
     # Create work queue with iterations 0-9
     work_queue = asyncio.Queue()
@@ -748,7 +755,7 @@ async def run_parallel_analysis(url: str, proxies: List[Dict]):
 # ============================================================================
 # INTEGRATION FUNCTION FOR AUDIT ENGINE
 # ============================================================================
-async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, Any]:
+async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_id: str = None) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
     Returns structured data compatible with audit engine
@@ -765,7 +772,7 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None) -> Dict[str, An
             url = "https://" + url
         
         # Run parallel analysis
-        results = await run_parallel_analysis(url, proxies)
+        results = await run_parallel_analysis(url, proxies, audit_session_id)
         
         # Convert to audit engine format
         cta_scenarios = _generate_cta_scenarios(results)
@@ -860,33 +867,37 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         ]
         
         # Determine result and status
+        ui_details = ""  # Simple UI-friendly details
+        
         if worker_result.success:
             # Tracking call was fired
             if worker_result.tracking_calls == 1:
                 result_text = "✓ Single tracking call fired"
                 status = "PASS"
+                # No ui_details needed for PASS (not shown in UI)
             else:
-                result_text = f"⚠️ {worker_result.tracking_calls} tracking calls fired (DUPLICATE CALLS DETECTED)"
+                result_text = f"Duplicate calls detected"
                 status = "WARN"
-            
+                ui_details = "Button Click - Duplicate calls detected"  # Simple for UI
             details_parts.append(f"Result: {result_text}")
             details_parts.append("")
-            details_parts.append("Checking tracking call payload...")
             
             # Check link tracking
             if worker_result.has_link_tracking:
                 details_parts.append(f"  ✓ Link tracking found - {worker_result.link_type or 'Unknown'}")
             else:
-                details_parts.append("  ❌ ERROR - Link tracking NOT found!")
-                details_parts.append("     Expected one of: lnk_o, lnk_d, or lnk_e")
+                details_parts.append("Link tracking NOT found!")
+                details_parts.append("Expected one of: lnk_o, lnk_d, or lnk_e")
                 status = "FAIL"  # Override to FAIL if no link tracking
+                ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
             recommendation = "Button click tracking is working properly" if status == "PASS" else "Fix link tracking implementation"
             
         else:
             # No tracking call fired
-            result_text = "❌ No tracking call fired for this interaction"
+            result_text = "No tracking call fired for button interaction"
             status = "FAIL"
+            ui_details = "Button Click - No tracking call fired"  # Simple for UI
             
             details_parts.append(f"Result: {result_text}")
             
@@ -896,7 +907,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             recommendation = "Fix button click tracking implementation"
         
         # Create single comprehensive scenario per interaction
-        scenarios.append({
+        scenario_dict = {
             "scenario_id": f"{interaction_id}",
             "scenario_title": f"Button Click - Interaction {i+1}",
             "status": status,
@@ -906,9 +917,15 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 f"Tracking calls: {worker_result.tracking_calls}",
                 f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
             ],
-            "details": "\n".join(details_parts),
+            "details": "\n".join(details_parts),  # Full details for CSV
             "recommendation": recommendation
-        })
+        }
+        
+        # Add simplified UI details for FAIL/WARN scenarios only
+        if ui_details and status in ["FAIL", "WARN"]:
+            scenario_dict["ui_details"] = ui_details
+        
+        scenarios.append(scenario_dict)
     
     return scenarios
 

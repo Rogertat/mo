@@ -24,6 +24,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   const [loadingSummary, setLoadingSummary] = useState(true)
   const [errorSummary, setErrorSummary] = useState<string | null>(null)
+  const [platformFilter, setPlatformFilter] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>("all-status")
 
   useEffect(() => {
     loadSummary()
@@ -64,6 +66,26 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return "bg-gray-100 text-gray-700" // Default fallback
   }
 
+  // Filter projects based on selected filters
+  const getFilteredProjects = () => {
+    return projects.filter(project => {
+      // Platform filter
+      const platformMatch = platformFilter === "all" || 
+        (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
+        (platformFilter === "mobile" && project.project_platform === "Mobile")
+      
+      // Status filter
+      const projectStatus = project.latest_status || 'Yet to start'
+      const statusMatch = statusFilter === "all-status" ||
+        (statusFilter === "completed" && projectStatus === "Completed") ||
+        (statusFilter === "in-progress" && (projectStatus === "Running" || projectStatus === "WARN" || projectStatus === "PASS")) ||
+        (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
+        (statusFilter === "action-needed" && (projectStatus === "Failed" || projectStatus === "Cancelled"))
+      
+      return platformMatch && statusMatch
+    })
+  }
+
   const handleDownloadProjectReport = async (project: any) => {
     try {
       // Get project audits
@@ -80,55 +102,114 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // Get scenarios for the latest audit
       const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
 
-      // Create project report data
-      const reportData = {
-        project_info: {
-          project_id: project.id,
-          project_name: project.title || project.project_name,
-          project_url: project.project_domain_url || project.project_url,
-          created_date: project.created_date,
-          analytics_tool: project.analytics_tool,
-          platform: project.platform
-        },
-        audit_summary: {
-          total_audits: projectAudits.count,
-          latest_audit: {
-            audit_id: latestAudit.id,
-            audit_session_id: latestAudit.audit_session_id,
-            url: latestAudit.url,
-            overall_status: latestAudit.overall_status,
-            health_score: latestAudit.health_score,
-            created_date: latestAudit.created_date
-          }
-        },
-        latest_audit_details: {
-          evidence_summary: latestAudit.evidence_summary,
-          technical_details: latestAudit.technical_details,
-          recommendations: latestAudit.recommendations,
-          scenarios: scenarios.map((scenario: AnalyticsPresenceScenario) => ({
-            scenario_id: scenario.scenario_id,
-            scenario_title: scenario.scenario_title,
-            status: scenario.status,
-            evidence: scenario.evidence,
-            details: scenario.details,
-            recommendation: scenario.recommendation
-          }))
-        },
-        generated_at: new Date().toISOString(),
-        generated_by: "Quantix Analytics Audit System"
+      // Generate CSV report using the same logic as Result page
+      const timestamp = new Date().toISOString().split("T")[0];
+      const csvData: string[] = [];
+      
+      // Helper function for CSV escaping
+      const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      
+      // Header Section
+      csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
+      csvData.push(`Generated:,${q(new Date().toLocaleString())}`);
+      csvData.push(`URL:,${q(latestAudit.url || 'N/A')}`);
+      csvData.push(`Health Score:,${latestAudit.health_score ?? 0}/100`);
+      csvData.push(`Status:,${q(latestAudit.overall_status || 'Unknown')}`);
+      csvData.push(`Status Description:,${q(latestAudit.recommendations?.[0] || 'N/A')}`);
+      csvData.push("");
+      
+      // === SUMMARY SECTION ===
+      csvData.push("=== AUDIT SUMMARY ===");
+      csvData.push("Metric,Value");
+      csvData.push(`Total Scenarios,${latestAudit.total_scenarios || 0}`);
+      csvData.push(`Passed Scenarios,${latestAudit.passed_scenarios || 0}`);
+      csvData.push(`Failed Scenarios,${latestAudit.failed_scenarios || 0}`);
+      csvData.push(`Warning Scenarios,${latestAudit.warning_scenarios || 0}`);
+      csvData.push(`Total Pages Scanned,1`); // Single page audit
+      csvData.push(`Scanning Time,N/A`);
+      csvData.push(`Total Issues Found,${scenarios.length}`);
+      csvData.push(`Tracking IDs (RSID),${q('N/A')}`);
+      csvData.push(`Tags Detected,${q(latestAudit.evidence_summary?.tags_detected || 'N/A')}`);
+      csvData.push("");
+      
+      // === PAGE-BASED REPORT ===
+      csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
+      csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
+      scenarios.forEach(scenario => {
+        const srcUrl = latestAudit.url || '/';
+        const scenarioId = q(scenario.scenario_id || 'N/A');
+        const scenarioTitle = q(scenario.scenario_title || '');
+        const status = q(scenario.status || 'UNKNOWN');
+        const details = q(scenario.details || '');
+        const recommendation = q(scenario.recommendation || '');
+        const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
+        csvData.push(`${q(srcUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
+      });
+      csvData.push("");
+      
+      // === FOUND CODE / EVIDENCE DETAILS ===
+      csvData.push("=== FOUND CODE AND EVIDENCE DETAILS ===");
+      csvData.push("Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence");
+      scenarios.forEach(scenario => {
+        const scenarioId = q(scenario.scenario_id || 'N/A');
+        const scenarioTitle = q(scenario.scenario_title || '');
+        const status = q(scenario.status || 'UNKNOWN');
+        if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
+          scenario.evidence.forEach((ev) => {
+            const evidenceType = ev.includes('http') ? 'URL' : 
+                                ev.includes('script') ? 'Script' :
+                                ev.includes('AppMeasurement') ? 'Analytics Code' :
+                                ev.includes('RSID') ? 'RSID' :
+                                ev.includes('form') ? 'Form Element' :
+                                'Other';
+            const foundCode = q(ev);
+            csvData.push(`${scenarioId},${scenarioTitle},${status},${q(evidenceType)},${foundCode}`);
+          });
+        } else {
+          csvData.push(`${scenarioId},${scenarioTitle},${status},${q('No Evidence')},${q('N/A')}`);
+        }
+      });
+      csvData.push("");
+      
+      // === RECOMMENDATIONS ===
+      csvData.push("=== RECOMMENDATIONS ===");
+      csvData.push("Priority,Recommendation");
+      if (latestAudit.recommendations && latestAudit.recommendations.length > 0) {
+        latestAudit.recommendations.forEach((rec, index) => {
+          csvData.push(`${q(`High`)},"${q(rec)}"`);
+        });
+      } else {
+        csvData.push(`${q('N/A')},${q('No specific recommendations available')}`);
       }
+      
+      // Create and download CSV file
+      const csvContent = csvData.join("\r\n");
+      const BOM = "\uFEFF"; // UTF-8 BOM for Excel compatibility
+      
+      // Prepare filename
+      let host = 'site';
+      try {
+        if (latestAudit.url) {
+          const raw = latestAudit.url.startsWith('http') ? latestAudit.url : `https://${latestAudit.url}`;
+          host = new URL(raw).hostname;
+        }
+      } catch (_) { host = 'site'; }
+      const safeHost = host.replace(/[^a-z0-9.-]/gi, '-');
+      const filename = `quantix-audit-${safeHost}-${timestamp}.csv`;
 
-      // Create and download JSON file
-      const dataStr = JSON.stringify(reportData, null, 2)
-      const dataBlob = new Blob([dataStr], { type: 'application/json' })
-      const url = URL.createObjectURL(dataBlob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `project-audit-report-${project.id}-${new Date().toISOString().split('T')[0]}.json`
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      URL.revokeObjectURL(url)
+      // Create and download
+      const blob = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      
+      console.log("CSV report downloaded successfully");
     } catch (error) {
       console.error("Error downloading project report:", error)
       alert("Failed to download project report")
@@ -301,7 +382,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <CardDescription>Detailed audit results for all your websites</CardDescription>
             </div>
             <div className="flex gap-2">
-              <Select defaultValue="all">
+              <Select value={platformFilter} onValueChange={setPlatformFilter}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Platform" />
                 </SelectTrigger>
@@ -311,7 +392,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="mobile">Mobile</SelectItem>
                 </SelectContent>
               </Select>
-              <Select defaultValue="all-status">
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Status" />
                 </SelectTrigger>
@@ -340,8 +421,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               </TableRow>
             </TableHeader>
             <TableBody>
-              {projects.length > 0 ? (
-                projects.map((project) => (
+              {(() => {
+                const filteredProjects = getFilteredProjects()
+                return filteredProjects.length > 0 ? (
+                  filteredProjects.map((project) => (
                   <TableRow key={project.id || project.title}>
                     <TableCell className="font-medium">{project.title || project.project_name}</TableCell>
                     <TableCell>{project.project_analytics_tool || 'Not specified'}</TableCell>
@@ -386,8 +469,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         <Button 
                           size="sm" 
                           variant="outline"
-                          className="w-[120px] justify-center"
+                          className={`w-[120px] justify-center ${
+                            project.latest_status === 'Yet to start' 
+                              ? 'opacity-50 cursor-not-allowed' 
+                              : 'hover:bg-gray-50'
+                          }`}
+                          disabled={project.latest_status === 'Yet to start'}
                           onClick={() => handleDownloadProjectReport(project)}
+                          title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
                         >
                           <FileDown className="h-4 w-4 mr-1" />
                           Download
@@ -401,12 +490,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <TableCell colSpan={7} className="text-center py-8">
                     <div className="flex flex-col items-center gap-2">
                       <Search className="h-8 w-8 text-gray-400" />
-                      <p className="text-gray-500">No projects found</p>
-                      <p className="text-sm text-gray-400">Projects will appear here once they are loaded</p>
+                      <p className="text-gray-500">
+                        {projects.length === 0 
+                          ? "No projects found" 
+                          : "No projects match the selected filters"
+                        }
+                      </p>
+                      <p className="text-sm text-gray-400">
+                        {projects.length === 0 
+                          ? "Projects will appear here once they are loaded" 
+                          : "Try adjusting your filter criteria"
+                        }
+                      </p>
                     </div>
                   </TableCell>
                 </TableRow>
-              )}
+                )
+              })()}
             </TableBody>
           </Table>
         </CardContent>
