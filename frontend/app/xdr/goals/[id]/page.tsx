@@ -1452,7 +1452,7 @@ export default function GoalDefinition() {
       const result = await saveProjectCompleteDetailsAction(projectId, payload);
       if (result.success) {
         console.log(
-          "✅ Project complete details saved, updating XDR status..."
+          " Project complete details saved, updating XDR status..."
         );
 
         // Update project status to indicate XDR goals are saved
@@ -1460,7 +1460,7 @@ export default function GoalDefinition() {
           xdr_status: 100,
         });
         if (statusResult.success) {
-          console.log("✅ XDR status updated successfully");
+          console.log(" XDR status updated successfully");
         } else {
           console.error(
             "❌ Failed to update XDR status:",
@@ -1470,7 +1470,7 @@ export default function GoalDefinition() {
 
         setIsGoalSaved(true); // ENABLE AUTO-TAG BUTTON ON SUCCESS
         toast({
-          title: "✅ Goals Saved Successfully!",
+          title: " Goals Saved Successfully!",
           description:
             "Your goal definitions have been saved and are ready for use. You can now proceed to generate your XDR documents.",
           variant: "default",
@@ -2026,7 +2026,7 @@ export default function GoalDefinition() {
         tagxpert_status: 25,
       });
       if (statusResult.success) {
-        console.log("✅ TagXpert status updated successfully");
+        console.log(" TagXpert status updated successfully");
       } else {
         console.error(
           "❌ Failed to update TagXpert status:",
@@ -2067,7 +2067,7 @@ export default function GoalDefinition() {
           JSON.stringify(fullDetails)
         );
         console.log(
-          "✅ Project complete details stored in session:",
+          " Project complete details stored in session:",
           fullDetails
         );
       } else {

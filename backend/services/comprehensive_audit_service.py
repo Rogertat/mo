@@ -142,7 +142,7 @@ class ComprehensiveAuditService:
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"🌐 Crawling {crawl_url} to discover URLs...")
                     discovered_urls = await crawl_page(crawl_url)
-                    audit_logger.info(f"✅ Discovered {len(discovered_urls)} URLs")
+                    audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
                     
                     # Limit to the requested depth
                     if len(discovered_urls) > url_limit:
@@ -264,6 +264,12 @@ class ComprehensiveAuditService:
                                 'details': result.get("technical_details", {})
                             })
                             
+                            # Collect recommendations from engine results if available
+                            engine_recommendations = result.get('recommendations', [])
+                            if engine_recommendations and isinstance(engine_recommendations, list):
+                                # Store engine recommendations in technical details for later aggregation
+                                all_technical_details[-1]['engine_recommendations'] = engine_recommendations
+                            
                             # Send WebSocket updates for scenarios
                             for scenario in result.get('scenario_results', []):
                                 await websocket_manager.send_scenario_update(audit_session_id, scenario)
@@ -295,15 +301,101 @@ class ComprehensiveAuditService:
                             "completed_urls": completed_count
                         })
                     
-                    audit_logger.info(f"✅ Completed batch: {len(batch_urls)} URLs processed")
+                    audit_logger.info(f" Completed batch: {len(batch_urls)} URLs processed")
                 
-                # Aggregate results from all URLs
-                audit_logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
-                audit_data = self._aggregate_multi_url_results(
-                    all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
-                )
+                # Compose flat single-URL-like result across all URLs (no grouping) for ALL depths
+                total_scenarios_calc = len(all_scenario_results)
+                passed_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'PASS'])
+                failed_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'FAIL'])
+                warning_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'WARN'])
+
+                health_score_calc = int((passed_scenarios_calc / total_scenarios_calc) * 100) if total_scenarios_calc > 0 else 0
+                if health_score_calc >= 80:
+                    overall_status_calc = "PASS"
+                elif health_score_calc >= 60:
+                    overall_status_calc = "WARN"
+                else:
+                    overall_status_calc = "FAIL"
+
+                evidence_summary_calc = {
+                    "total_pages_scanned": total_urls,
+                    "total_scenarios": total_scenarios_calc,
+                    "passed_scenarios": passed_scenarios_calc,
+                    "failed_scenarios": failed_scenarios_calc,
+                    "warning_scenarios": warning_scenarios_calc
+                }
+
+                technical_details_calc = {
+                    "multi_url_analysis": True,
+                    "total_urls_analyzed": total_urls,
+                    "per_url_details": all_technical_details
+                }
+                if failed_urls:
+                    technical_details_calc["failed_url_details"] = failed_urls
+
+                # Generate recommendations from scenario results
+                recommendations = []
                 
-                audit_logger.info(f"✅ All analysis complete")
+                # Collect unique recommendations from FAIL and WARN scenarios
+                scenario_recommendations = set()
+                for scenario in all_scenario_results:
+                    status = scenario.get('status', '')
+                    if status in ('FAIL', 'WARN'):
+                        rec = scenario.get('recommendation', '').strip()
+                        if rec and rec not in ('Continue monitoring for consistency', ''):
+                            scenario_recommendations.add(rec)
+                
+                # Also collect engine-level recommendations from technical details
+                engine_recommendations_set = set()
+                for tech_detail in all_technical_details:
+                    engine_recs = tech_detail.get('engine_recommendations', [])
+                    if engine_recs and isinstance(engine_recs, list):
+                        for rec in engine_recs:
+                            if rec and isinstance(rec, str) and rec.strip():
+                                engine_recommendations_set.add(rec.strip())
+                
+                # Add scenario-based recommendations first (more specific)
+                recommendations.extend(list(scenario_recommendations))
+                # Add engine-level recommendations (more general guidance)
+                recommendations.extend(list(engine_recommendations_set))
+                
+                # Add summary recommendations based on counts
+                if failed_scenarios_calc > 0:
+                    recommendations.append(f"Address {failed_scenarios_calc} failed scenario(s) to improve analytics implementation")
+                if warning_scenarios_calc > 0:
+                    recommendations.append(f"Review {warning_scenarios_calc} warning scenario(s) for optimization opportunities")
+                if health_score_calc < 80:
+                    recommendations.append(f"Overall analytics health score is {health_score_calc}% - needs improvement")
+                
+                # Add failed URL recommendations if any
+                if failed_urls:
+                    failed_url_count = len(failed_urls)
+                    recommendations.append(f"Failed to analyze {failed_url_count} URL(s) - check network connectivity and URL accessibility")
+                
+                # Remove duplicates while preserving order
+                seen = set()
+                unique_recommendations = []
+                for rec in recommendations:
+                    if rec and rec not in seen:
+                        seen.add(rec)
+                        unique_recommendations.append(rec)
+                recommendations = unique_recommendations
+
+                audit_data = {
+                    "audit_session_id": audit_session_id,
+                    "overall_status": overall_status_calc,
+                    "health_score": health_score_calc,
+                    "total_scenarios": total_scenarios_calc,
+                    "passed_scenarios": passed_scenarios_calc,
+                    "failed_scenarios": failed_scenarios_calc,
+                    "warning_scenarios": warning_scenarios_calc,
+                    "evidence_summary": evidence_summary_calc,
+                    "recommendations": recommendations,
+                    "technical_details": technical_details_calc,
+                    "scenario_results": all_scenario_results
+                }
+                
+                audit_logger.info(f" All analysis complete")
                 audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
                 audit_logger.info(f"Total scenario results: {len(audit_data.get('scenario_results', []))}")
                 
@@ -477,7 +569,7 @@ class ComprehensiveAuditService:
             audit_logger.info(f"   🔍 URL processed: {url}")
             audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
             audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"   ✅ Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
+            audit_logger.info(f"    Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
             audit_logger.info(f"   ❌ Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
             audit_logger.info(f"   ⚠️ Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
             
@@ -536,7 +628,7 @@ class ComprehensiveAuditService:
             audit_logger.info(f"🚀 Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
             from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
             advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-            audit_logger.info("✅ Advanced analytics audit engine initialized successfully")
+            audit_logger.info(" Advanced analytics audit engine initialized successfully")
             audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
             
             # Check for cancellation before calling advanced engine
@@ -546,7 +638,7 @@ class ComprehensiveAuditService:
             
             audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id)
             
-            audit_logger.info(f"✅ Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
             audit_logger.info(f"   🆔 Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
             audit_logger.info(f"   📋 Scenario results count: {len(audit_data.get('scenario_results', []))}")
@@ -639,7 +731,7 @@ class ComprehensiveAuditService:
                     project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
                 )
                 
-                audit_logger.info(f"✅ Successfully completed URL {url_index}/{total_urls}")
+                audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
                 
                 # Add URL context to scenario results for per-URL aggregation
                 scenario_results = audit_data.get('scenario_results', [])
@@ -1036,182 +1128,6 @@ class ComprehensiveAuditService:
         """Determine if we should crawl URLs or process single URL"""
         return audit_depth != "single"
     
-    def _aggregate_multi_url_results(self, all_scenario_results: List[Dict], all_technical_details: List[Dict], total_urls: int, audit_session_id: str, failed_urls: List[Dict] = None) -> Dict[str, Any]:
-        """
-        Aggregate results from multiple URLs into a single comprehensive audit result
-        
-        Args:
-            all_scenario_results: List of all scenario results from all URLs
-            all_technical_details: List of technical details from all URLs
-            total_urls: Total number of URLs processed
-            audit_session_id: Session ID for the audit
-            failed_urls: List of failed URLs with error details (optional)
-            
-        Returns:
-            Aggregated audit data
-        """
-        from collections import Counter
-        
-        # Group scenarios by (category, source_url) to aggregate per-URL
-        scenario_groups = {}
-        for scenario in all_scenario_results:
-            # Use category if available, otherwise infer from scenario_title or use scenario_id
-            category = scenario.get('category')
-            if not category:
-                # Try to infer category from scenario_title
-                scenario_title = scenario.get('scenario_title', '').lower()
-                if 'button' in scenario_title or 'click' in scenario_title or 'cta' in scenario_title:
-                    category = 'Button Click Tracking'
-                elif 'form' in scenario_title:
-                    category = 'Form Tracking'
-                elif 'scroll' in scenario_title:
-                    category = 'Scroll Depth'
-                else:
-                    category = scenario.get('scenario_id', '')
-            
-            source_url = scenario.get('source_url', '')
-            url_index = scenario.get('url_index', 0)
-            
-            # Create composite key: (category, source_url)
-            group_key = (category, source_url)
-            
-            if group_key not in scenario_groups:
-                scenario_groups[group_key] = {
-                    'scenario_id': scenario.get('scenario_id'),
-                    'scenario_title': scenario.get('scenario_title', ''),
-                    'category': category,
-                    'source_url': source_url,
-                    'url_index': url_index,
-                    'statuses': [],
-                    'evidence': [],
-                    'details': [],
-                    'ui_details': scenario.get('ui_details')  # Preserve ui_details from first scenario
-                }
-            
-            scenario_groups[group_key]['statuses'].append(scenario.get('status'))
-            scenario_groups[group_key]['evidence'].extend(scenario.get('evidence', []))
-            
-            # Use ui_details if available for simplified UI display, otherwise use full details
-            scenario_details = scenario.get('ui_details') or scenario.get('details', '')
-            
-            # Add individual interaction details
-            details_with_url = f"  • Interaction: {scenario_details}"
-            scenario_groups[group_key]['details'].append(details_with_url)
-        
-        # Determine overall status for each scenario group (worst status wins)
-        status_priority = {'FAIL': 3, 'WARN': 2, 'PASS': 1}
-        aggregated_scenarios = []
-        
-        for group_key, data in scenario_groups.items():
-            category, source_url = group_key
-            statuses = data['statuses']
-            num_interactions = len(statuses)
-            
-            # Get the worst status
-            overall_status = max(statuses, key=lambda s: status_priority.get(s, 0))
-            
-            # Aggregate details
-            aggregated_details = "\n".join(data['details'])
-            
-            # Deduplicate evidence
-            unique_evidence = list(set([str(e) for e in data['evidence']]))[:10]  # Limit to 10 unique items
-            
-            # Create aggregated scenario per-URL
-            aggregated_scenario = {
-                'scenario_id': data['scenario_id'],
-                'scenario_title': data['scenario_title'],
-                'category': category,
-                'source_url': source_url,
-                'status': overall_status,
-                'evidence': unique_evidence,
-                'details': f"Aggregated {num_interactions} interaction(s) on this page:\n{aggregated_details}",
-                'recommendation': f"Review {data['scenario_title']} on {source_url}"
-            }
-            
-            # Preserve ui_details if available
-            if data.get('ui_details') and overall_status in ['FAIL', 'WARN']:
-                aggregated_scenario['ui_details'] = data['ui_details']
-            
-            aggregated_scenarios.append(aggregated_scenario)
-        
-        # Count overall metrics
-        total_scenarios = len(aggregated_scenarios)
-        passed_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'PASS'])
-        failed_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'FAIL'])
-        warning_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'WARN'])
-        
-        # Calculate health score
-        health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
-        
-        # Determine overall status
-        if health_score >= 80:
-            overall_status = "COMPLETED"  # Changed from "PASS" to "COMPLETED"
-        elif health_score >= 60:
-            overall_status = "WARN"
-        else:
-            overall_status = "FAIL"
-        
-        # Aggregate evidence summary
-        evidence_summary = {
-            "total_pages_scanned": total_urls,
-            "total_issues_found": failed_scenarios,
-            "total_scenarios": total_scenarios,
-            "passed_scenarios": passed_scenarios,
-            "failed_scenarios": failed_scenarios,
-            "warning_scenarios": warning_scenarios
-        }
-        
-        # Handle failed URLs
-        failed_url_count = len(failed_urls) if failed_urls else 0
-        successful_urls = total_urls - failed_url_count
-        
-        # Aggregate technical details
-        technical_details = {
-            "multi_url_analysis": True,
-            "total_urls_analyzed": total_urls,
-            "successful_urls": successful_urls,
-            "failed_urls": failed_url_count,
-            "per_url_details": all_technical_details
-        }
-        
-        # Add failed URL details if any
-        if failed_urls:
-            technical_details["failed_url_details"] = failed_urls
-        
-        # Generate recommendations
-        recommendations = []
-        if failed_scenarios > 0:
-            recommendations.append(f"Found {failed_scenarios} critical issues across {successful_urls} successfully analyzed pages")
-        if warning_scenarios > 0:
-            recommendations.append(f"Found {warning_scenarios} warnings across {successful_urls} successfully analyzed pages")
-        if health_score < 80:
-            recommendations.append(f"Overall health score is {health_score}% - needs improvement")
-        
-        # Add failed URL recommendations
-        if failed_urls:
-            recommendations.append(f"Failed to analyze {failed_url_count} URLs - check network connectivity and URL accessibility")
-            for failed_url in failed_urls[:3]:  # Show first 3 failed URLs
-                recommendations.append(f"Failed URL: {failed_url['url']} - {failed_url['error']}")
-        
-        recommendations.extend([
-            "Review analytics implementation consistency across all pages",
-            "Ensure Adobe Analytics is properly configured on all pages",
-            "Check for missing tags or tracking parameters"
-        ])
-        
-        return {
-            "audit_session_id": audit_session_id,
-            "overall_status": overall_status,
-            "health_score": health_score,
-            "total_scenarios": total_scenarios,
-            "passed_scenarios": passed_scenarios,
-            "failed_scenarios": failed_scenarios,
-            "warning_scenarios": warning_scenarios,
-            "evidence_summary": evidence_summary,
-            "recommendations": recommendations,
-            "technical_details": technical_details,
-            "scenario_results": aggregated_scenarios
-        }
     
     def _get_comprehensive_audit_data(self) -> Dict[str, Any]:
         """

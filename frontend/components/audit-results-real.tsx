@@ -198,7 +198,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       const audit = await AuditApiService.getAuditById(id)
       
       if (audit) {
-        setAuditData(audit)
+        // Normalize recommendations to ensure it's always an array
+        setAuditData({
+          ...audit,
+          recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
+        })
         
         if (audit.id) {
           const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
@@ -222,7 +226,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       setLoading(true)
       const audit = await AuditApiService.getAuditBySessionId(sessionId)
       if (audit && audit.id) {
-        setAuditData(audit)
+        // Normalize recommendations to ensure it's always an array
+        setAuditData({
+          ...audit,
+          recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
+        })
         const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
         setScenarios(scenariosData)
         setLoading(false)
@@ -1137,14 +1145,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
         </div>
 
-        {/* Per-URL Analysis */}
+        {/* Issue List */}
         <Card>
           <CardHeader>
-            <CardTitle>Per-URL Analysis</CardTitle>
+            <CardTitle>ISSUE LIST</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {urlGroups.length === 0 && (
-              <div className="text-sm text-gray-500">No issues found across URLs.</div>
+              <div className="text-sm text-gray-500">Issues found across URLs.</div>
             )}
 
             {urlGroups.map((ug, uIdx) => (
@@ -1257,7 +1265,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </Card> */}
 
                 {/* Page Coverage - Moved from original position */}
-                <Card>
+                {/* <Card>
                   <CardHeader>
                     <CardTitle>Page Coverage</CardTitle>
                   </CardHeader>
@@ -1288,7 +1296,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       );
                     })()}
                   </CardContent>
-                </Card>
+                </Card> */}
 
 
                 {/* Analytics Configuration - Commented out for future reuse */}

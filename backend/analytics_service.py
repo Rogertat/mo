@@ -116,7 +116,7 @@ class AnalyticsTestError(Exception):
 try:
     from xrapper_module import xrapper
     XRAPPER_AVAILABLE = True
-    logger.info("✅ xrapper_module imported successfully")
+    logger.info(" xrapper_module imported successfully")
 except ImportError:
     XRAPPER_AVAILABLE = False
     logger.warning("⚠️ xrapper_module not available")
@@ -124,7 +124,7 @@ except ImportError:
 try:
     from playwright.async_api import async_playwright
     PLAYWRIGHT_AVAILABLE = True
-    logger.info("✅ playwright imported successfully")
+    logger.info(" playwright imported successfully")
 except ImportError:
     PLAYWRIGHT_AVAILABLE = False
     logger.warning("⚠️ playwright not available")
@@ -629,7 +629,7 @@ class AsyncAnalyticsCollector:
                 timeout=timeout
             )
             if self.debug_mode and self.job_id:
-                add_job_log(self.job_id, "INFO", "✅ Analytics objects detected")
+                add_job_log(self.job_id, "INFO", " Analytics objects detected")
             return True
         except Exception:
             if self.debug_mode and self.job_id:
@@ -731,7 +731,7 @@ class AsyncAnalyticsCollector:
             await playwright_instance.stop()
             
             if self.job_id:
-                add_job_log(self.job_id, "INFO", f"✅ Completed testing page {idx}/{total_pages}")
+                add_job_log(self.job_id, "INFO", f" Completed testing page {idx}/{total_pages}")
                 
         except Exception as exc:
             if self.job_id:
@@ -800,7 +800,7 @@ class AsyncAnalyticsCollector:
         if use_gui and platform.system() == "Linux":
             if check_display_availability():
                 if self.job_id:
-                    add_job_log(self.job_id, "INFO", "✅ GUI mode available - Display :99 ready")
+                    add_job_log(self.job_id, "INFO", " GUI mode available - Display :99 ready")
                 os.environ["DISPLAY"] = ":99"
             else:
                 if self.job_id:
@@ -865,7 +865,7 @@ class ConfigurationManager:
         valid_path = self._find_valid_config_path(possible_paths)
         
         if valid_path:
-            logger.info(f"✅ Found config files in: {valid_path}")
+            logger.info(f" Found config files in: {valid_path}")
             return valid_path
         
         logger.warning(f"⚠️ Config files not found, using script directory: {script_dir}")
@@ -905,7 +905,7 @@ class ConfigurationManager:
             self._ensure_config_files_exist()
             self._load_xdr_output_file()
             self._load_xdr_config_file()
-            logger.info(f"✅ Configuration files loaded successfully from: {self.config_path}")
+            logger.info(f" Configuration files loaded successfully from: {self.config_path}")
             
         except FileNotFoundError as exc:
             self._handle_file_not_found_error(exc)
@@ -934,14 +934,14 @@ class ConfigurationManager:
         xdr_output_path = os.path.join(self.config_path, XDR_OUTPUT_FILE)
         with open(xdr_output_path, "r", encoding="utf-8") as f:
             self.xdr_coredbs = json.load(f)
-        logger.info(f"✅ Loaded {XDR_OUTPUT_FILE}: {len(self.xdr_coredbs)} items")
+        logger.info(f" Loaded {XDR_OUTPUT_FILE}: {len(self.xdr_coredbs)} items")
     
     def _load_xdr_config_file(self):
         """Load XDR config file"""
         xdr_path = os.path.join(self.config_path, XDR_CONFIG_FILE)
         with open(xdr_path, "r", encoding="utf-8") as f:
             self.xdr_datas_layer = json.load(f)
-        logger.info(f"✅ Loaded {XDR_CONFIG_FILE}: {len(self.xdr_datas_layer)} items")
+        logger.info(f" Loaded {XDR_CONFIG_FILE}: {len(self.xdr_datas_layer)} items")
     
     def _handle_file_not_found_error(self, exc: FileNotFoundError):
         """Handle file not found error"""
@@ -1081,7 +1081,7 @@ class AnalyticsValidator:
         for item in negative_log:
             grouped_data[item['url']].append({'issue': item['issue']})
         
-        logger.info(f"✅ Validation completed: {len(grouped_data)} pages with issues")
+        logger.info(f" Validation completed: {len(grouped_data)} pages with issues")
         return dict(grouped_data)
     
     def _validate_single_page(self, url: str, value: Dict) -> List[Dict]:
@@ -1156,12 +1156,12 @@ class AnalyticsTestRunner:
         if not PLAYWRIGHT_AVAILABLE:
             raise PlaywrightNotAvailableError(PLAYWRIGHT_NOT_AVAILABLE)
         
-        add_job_log(self.job_id, "INFO", "✅ Playwright available")
+        add_job_log(self.job_id, "INFO", " Playwright available")
         
         if not XRAPPER_AVAILABLE:
             add_job_log(self.job_id, "WARNING", "Xrapper module not available, using built-in AsyncXrapper")
         else:
-            add_job_log(self.job_id, "INFO", "✅ Xrapper module available")
+            add_job_log(self.job_id, "INFO", " Xrapper module available")
     
     def _setup_windows_environment(self):
         """Setup Windows-specific environment"""
@@ -1170,7 +1170,7 @@ class AnalyticsTestRunner:
             add_job_log(self.job_id, "INFO", f"Current event loop policy: {current_policy.__class__.__name__}")
             
             if setup_windows_event_loop():
-                add_job_log(self.job_id, "INFO", "✅ Switched to Windows ProactorEventLoopPolicy")
+                add_job_log(self.job_id, "INFO", " Switched to Windows ProactorEventLoopPolicy")
             else:
                 add_job_log(self.job_id, "WARNING", "Could not set Windows event loop policy")
     
@@ -1180,7 +1180,7 @@ class AnalyticsTestRunner:
         try:
             from playwright.async_api import async_playwright
             # This would need to be async to properly test
-            add_job_log(self.job_id, "INFO", "✅ Playwright initialization successful")
+            add_job_log(self.job_id, "INFO", " Playwright initialization successful")
         except Exception as exc:
             add_job_log(self.job_id, "ERROR", f"Playwright initialization failed: {str(exc)}")
             if "NotImplementedError" in str(exc):
@@ -1221,7 +1221,7 @@ class AnalyticsTestRunner:
             
             # Validate URLs
             validate_urls(base_url, entry_url)
-            add_job_log(self.job_id, "INFO", "✅ URLs validated successfully")
+            add_job_log(self.job_id, "INFO", " URLs validated successfully")
             
             # Test Playwright
             self._test_playwright_initialization()
@@ -1238,7 +1238,7 @@ class AnalyticsTestRunner:
             add_job_log(self.job_id, "INFO", "Starting data collection process...")
             
             raw_data = await collector.collect_analytics_data(base_url, entry_url, headless)
-            add_job_log(self.job_id, "INFO", f"✅ Data collection completed. Found {len(raw_data)} pages")
+            add_job_log(self.job_id, "INFO", f" Data collection completed. Found {len(raw_data)} pages")
             
             # Validate data
             validation_errors = await self._validate_data(raw_data)
@@ -1278,7 +1278,7 @@ class AnalyticsTestRunner:
         
         try:
             validator = AnalyticsValidator()
-            add_job_log(self.job_id, "INFO", f"✅ Validator created with config path: {validator.config_manager.config_path}")
+            add_job_log(self.job_id, "INFO", f" Validator created with config path: {validator.config_manager.config_path}")
             
             validation_errors = validator.validate_analytics_data(raw_data)
             
@@ -1287,7 +1287,7 @@ class AnalyticsTestRunner:
                 add_job_log(self.job_id, "WARNING", f"Validation failed: {error_info['issue']}")
                 add_job_log(self.job_id, "INFO", "Proceeding with collected data...")
             else:
-                add_job_log(self.job_id, "INFO", "✅ Data validation completed successfully")
+                add_job_log(self.job_id, "INFO", " Data validation completed successfully")
             
             return validation_errors
             

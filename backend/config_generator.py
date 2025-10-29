@@ -87,7 +87,7 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_data, indent=4, default=str)}
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write(config_content)
     
-    print(f"✅ Configuration file generated: {output_file}")
+    print(f" Configuration file generated: {output_file}")
 
 def update_config_from_frontend_data(project_complete_details: Dict[str, Any], autotag_form_data: Dict[str, Any]):
     """
@@ -96,11 +96,11 @@ def update_config_from_frontend_data(project_complete_details: Dict[str, Any], a
     try:
         # Extract and restructure project complete details
         project_data = extract_project_complete_details(project_complete_details)
-        print("✅ Project complete details extracted and restructured")
+        print(" Project complete details extracted and restructured")
         
         # Extract autotag form data
         autotag_data = extract_autotag_form_data(autotag_form_data)
-        print("✅ Autotag form data extracted")
+        print(" Autotag form data extracted")
         
         # Generate the config file
         generate_config_file(project_data, autotag_data)

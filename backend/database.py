@@ -108,7 +108,7 @@ try:
     def receive_invalidate(dbapi_connection, connection_record, exception):
         logger.warning("⚠️ Database connection invalidated", exc_info=exception)
     
-    logger.info("✅ Database engine created successfully")
+    logger.info(" Database engine created successfully")
     logger.info(f"📊 Pool Configuration: size={pool_size}, overflow={max_overflow}, timeout={pool_timeout}s")
     logger.info(f"🌍 Environment: {'Production' if is_production else 'Development'}")
     
@@ -164,7 +164,7 @@ class DatabaseSessionManager:
                 else:
                     # No exception, commit transaction
                     self.session.commit()
-                    logger.debug("✅ Database session committed successfully")
+                    logger.debug(" Database session committed successfully")
             except Exception as e:
                 logger.error(f"❌ Error during session cleanup: {str(e)}")
                 # Force rollback if commit fails
@@ -218,7 +218,7 @@ def get_db() -> Generator[Session, None, None]:
         yield session
         # Only commit if no exception occurred
         session.commit()
-        logger.debug("✅ Database session committed")
+        logger.debug(" Database session committed")
     except Exception as e:
         if session:
             session.rollback()
@@ -261,18 +261,18 @@ def create_db_and_tables():
         conn_test_start = time.time()
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-            logger.info(f"✅ Database server connection successful! (Took {time.time() - conn_test_start:.2f}s)")
+            logger.info(f" Database server connection successful! (Took {time.time() - conn_test_start:.2f}s)")
         
         # Dynamically import and create tables
         import_models_start = time.time()
         logger.info("🔍 Importing database models...")
         import models
-        logger.info(f"✅ Database models imported. (Took {time.time() - import_models_start:.2f}s)")
+        logger.info(f" Database models imported. (Took {time.time() - import_models_start:.2f}s)")
         
         create_tables_start = time.time()
         logger.info("🏗️ Creating database tables...")
         SQLModel.metadata.create_all(engine)
-        logger.info(f"✅ All tables created successfully! (Took {time.time() - create_tables_start:.2f}s)")
+        logger.info(f" All tables created successfully! (Took {time.time() - create_tables_start:.2f}s)")
         
         # Verify table creation
         verify_tables_start = time.time()
@@ -282,10 +282,10 @@ def create_db_and_tables():
             
             logger.info(f"📊 Database tables created: {len(tables)}")
             logger.info(f"Tables found: {', '.join(tables)}")
-            logger.info(f"✅ Table verification completed. (Took {time.time() - verify_tables_start:.2f}s)")
+            logger.info(f" Table verification completed. (Took {time.time() - verify_tables_start:.2f}s)")
         
         end_time = time.time()
-        logger.info(f"✅ Database initialization completed successfully in {end_time - start_time:.2f} seconds!")
+        logger.info(f" Database initialization completed successfully in {end_time - start_time:.2f} seconds!")
         return True
     
     except Exception as e:
@@ -323,7 +323,7 @@ def test_connection():
         with engine.connect() as connection:
             result = connection.execute(text("SELECT VERSION()"))
             version = result.fetchone()
-            logger.info("✅ Connection successful!")
+            logger.info(" Connection successful!")
             logger.info(f"   MySQL Version: {version[0]}")
             
             result = connection.execute(text("SELECT DATABASE()"))

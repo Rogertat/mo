@@ -56,12 +56,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     setActivity("Cancelling audit...")
 
     try {
-      console.log('🛑 Attempting to cancel audit with session ID:', auditSessionId)
-      console.log('🛑 Audit session ID type:', typeof auditSessionId)
-      console.log('🛑 Audit session ID length:', auditSessionId.length)
+      console.log(' Attempting to cancel audit with session ID:', auditSessionId)
+      console.log(' Audit session ID type:', typeof auditSessionId)
+      console.log(' Audit session ID length:', auditSessionId.length)
       
       const cancelResponse = await AuditApiService.cancelAudit(auditSessionId)
-      console.log('✅ Cancel audit response:', cancelResponse)
+      console.log(' Cancel audit response:', cancelResponse)
       
       setIsCancelled(true)
       setActivity("Audit cancelled")

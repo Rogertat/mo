@@ -361,7 +361,7 @@ async def _perform_auto_validation(project_id, website_url, db_connected):
         
         # Run validation
         await validate_synchronous(validation_request)
-        print("✅ AUTO-VALIDATION: Validation completed successfully")
+        print(" AUTO-VALIDATION: Validation completed successfully")
         
         # Add small delay to ensure files are fully written to disk
         import asyncio

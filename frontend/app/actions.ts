@@ -129,7 +129,7 @@ class SecureIdGenerator {
   // Generate secure numeric ID
   static generateNumericId(): number {
     const timestamp = Date.now();
-    // ✅ SECURE: Use cryptographically secure random component
+    //  SECURE: Use cryptographically secure random component
     const randomComponent = this.secureRandomInt(0, 1000);
     return timestamp * 1000 + randomComponent;
   }
@@ -190,7 +190,7 @@ export async function getProjects(): Promise<Project[]> {
     })));
     
     const transformedProjects = apiProjects.map(transformApiProject)
-    console.log('✅ Transformed projects:', transformedProjects.map(p => ({ 
+    console.log(' Transformed projects:', transformedProjects.map(p => ({ 
       id: p.id, 
       name: p.name, 
       stage: p.stage, 
@@ -265,7 +265,7 @@ export async function addUser(userData: {
     // This would need to be implemented with your API
     // For now, return mock response with SECURE ID generation
     const newUser: User = {
-      id: SecureIdGenerator.generateUUID(), // ✅ SECURE: Cryptographically secure UUID
+      id: SecureIdGenerator.generateUUID(), //  SECURE: Cryptographically secure UUID
       name: userData.name.trim(),
       email: userData.email.trim().toLowerCase(),
       role: userData.role as UserRole,
@@ -276,7 +276,7 @@ export async function addUser(userData: {
     };
     
     // Log for security auditing (without sensitive data)
-    console.log('✅ User created with secure ID:', {
+    console.log(' User created with secure ID:', {
       id: newUser.id,
       isSecureId: SecureIdGenerator.isSecureId(newUser.id),
       email: userData.email.substring(0, 3) + '***' // Partial email for logging
@@ -307,7 +307,7 @@ export async function addUserWithNumericId(userData: {
 }) {
   try {
     const newUser: User = {
-      id: SecureIdGenerator.generateNumericId(), // ✅ SECURE: Timestamp-based numeric ID
+      id: SecureIdGenerator.generateNumericId(), //  SECURE: Timestamp-based numeric ID
       ...userData,
       role: userData.role as UserRole,
       status: userData.status as "active" | "inactive",
@@ -535,7 +535,7 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectSta
   
   // If both are complete, project is complete
   if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log('✅ Both complete -> Complete stage');
+    console.log(' Both complete -> Complete stage');
     return "Complete"
   }
   // If XDR is complete but Auto-Tag is not complete, we're in Deploy stage
@@ -553,12 +553,12 @@ function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): Pr
   
   // If both are complete, project is validated
   if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log('✅ Both complete -> Validated status');
+    console.log(' Both complete -> Validated status');
     return "Validated"
   }
   // If XDR is complete but Auto-Tag is in progress, show completed for XDR
   if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('✅ XDR complete, Auto-Tag in progress -> Completed status');
+    console.log(' XDR complete, Auto-Tag in progress -> Completed status');
     return "Completed"
   }
   // If XDR is in progress, show in progress
@@ -793,7 +793,7 @@ async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xd
   }
 
   const result = await response.json();
-  console.log('✅ Fallback status update successful:', result);
+  console.log(' Fallback status update successful:', result);
   
   broadcastStatusUpdate(projectId, statusUpdate);
   return { success: true, data: result };
@@ -817,7 +817,7 @@ export async function updateProjectStatus(projectId: number, statusUpdate: { xdr
     const { ApiClient } = await import('@/lib/api-config');
     const result = await ApiClient.put(`/projects/${projectId}/status`, statusUpdate);
     
-    console.log('✅ Status update successful:', result);
+    console.log(' Status update successful:', result);
     broadcastStatusUpdate(projectId, statusUpdate);
     
     return { success: true, data: result };
@@ -859,9 +859,9 @@ export function auditIdGeneration(): {
   // This would ideally scan the codebase for Math.random() usage
   // For now, we provide a manual audit result
   
-  recommendedActions.push("✅ User ID generation updated to use cryptographically secure UUIDs");
-  recommendedActions.push("✅ SecureIdGenerator class implemented with multiple secure methods");
-  recommendedActions.push("✅ ID validation functions added for security auditing");
+  recommendedActions.push(" User ID generation updated to use cryptographically secure UUIDs");
+  recommendedActions.push(" SecureIdGenerator class implemented with multiple secure methods");
+  recommendedActions.push(" ID validation functions added for security auditing");
   recommendedActions.push("📋 Review other areas of the codebase for Math.random() usage");
   recommendedActions.push("📋 Consider implementing server-side ID generation for additional security");
   

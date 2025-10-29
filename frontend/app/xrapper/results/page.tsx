@@ -120,7 +120,7 @@ export default function XrapperResultsPage() {
     console.log('⏰ Setting timeout for logs completion, totalDelay:', totalDelay)
     setTimeout(() => {
       if (!isAborted) {
-        console.log('✅ addLogsWithDelay: Logs display completed')
+        console.log(' addLogsWithDelay: Logs display completed')
         // Don't interfere with the main flow - results will be fetched by the main completion handler
       }
     }, totalDelay + 500) // Add extra buffer
@@ -129,7 +129,7 @@ export default function XrapperResultsPage() {
   // Helper function to check if validation is complete
   const isValidationComplete = (logLines: string[]) => {
     const completionLine = logLines.find(line =>
-      /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully|✅ Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
+      /SUCCESS: Analytics testing job completed successfully|SUCCESS: Both scripts completed successfully|validation completed successfully|Data validation completed successfully| Data validation completed successfully|Data collection completed|Validator created with config path|Processing collected data|Starting data validation against expected configuration/i.test(line)
     )
     
     const hasSubstantialLogs = logLines.length > 15
@@ -162,11 +162,11 @@ export default function XrapperResultsPage() {
         setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
         
-        console.log('✅ Validation completed, waiting for logs to finish before fetching results')
+        console.log(' Validation completed, waiting for logs to finish before fetching results')
         
         // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {
-          console.log('✅ Setting logsDisplayCompleted to true')
+          console.log(' Setting logsDisplayCompleted to true')
           setLogsDisplayCompleted(true)
           // Add a small delay to ensure logs are fully displayed before fetching results
           setTimeout(() => {

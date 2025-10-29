@@ -225,30 +225,30 @@ export default function AutoTagProcessPage() {
 
           // Simulate property creation
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Property configuration ready (simulated)");
+          addLog("SUCCESS", " Property configuration ready (simulated)");
 
           // Simulate extension creation process
           addLog("INFO", "🔧 Simulating extension creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Adobe Analytics Extension created (simulated)");
+          addLog("SUCCESS", " Adobe Analytics Extension created (simulated)");
           addLog(
             "SUCCESS",
-            "✅ Common Analytics Plugins Extension created (simulated)"
+            " Common Analytics Plugins Extension created (simulated)"
           );
           addLog(
             "SUCCESS",
-            "✅ Adobe Client Data Layer Extension created (simulated)"
+            " Adobe Client Data Layer Extension created (simulated)"
           );
 
           // Simulate data elements creation
           addLog("INFO", "📊 Simulating data elements creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Data elements created (simulated)");
+          addLog("SUCCESS", " Data elements created (simulated)");
 
           // Simulate rules creation
           addLog("INFO", "📋 Simulating rules creation...");
           await new Promise((resolve) => setTimeout(resolve, 3000));
-          addLog("SUCCESS", "✅ Rules created (simulated)");
+          addLog("SUCCESS", " Rules created (simulated)");
 
           // Mark process as completed
           addLog(

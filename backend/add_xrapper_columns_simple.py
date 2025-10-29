@@ -36,7 +36,7 @@ def add_xrapper_columns():
             if 'xdr_excel_json' not in existing_columns:
                 connection.execute(text("ALTER TABLE projects ADD COLUMN xdr_excel_json JSON"))
                 connection.commit()
-                logger.info("✅ Added xdr_excel_json column (JSON type)")
+                logger.info(" Added xdr_excel_json column (JSON type)")
             else:
                 logger.info("- xdr_excel_json column already exists")
             
@@ -44,7 +44,7 @@ def add_xrapper_columns():
             if 'datalayer_json' not in existing_columns:
                 connection.execute(text("ALTER TABLE projects ADD COLUMN datalayer_json JSON"))
                 connection.commit()
-                logger.info("✅ Added datalayer_json column (JSON type)")
+                logger.info("Added datalayer_json column (JSON type)")
             else:
                 logger.info("- datalayer_json column already exists")
             
@@ -66,7 +66,7 @@ def add_xrapper_columns():
 if __name__ == "__main__":
     success = add_xrapper_columns()
     if success:
-        logger.info("\n✅ Migration completed successfully!")
+        logger.info("\n Migration completed successfully!")
         logger.info("🚀 You can now use the xrapper API!")
     else:
         logger.error("\n❌ Migration failed!") 

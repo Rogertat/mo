@@ -113,7 +113,7 @@ const logProjectsData = (projects: Project[], label: string) => {
 
 const logEligibleProjects = (projects: Project[]) => {
   console.log(
-    "✅ Updated Deploy eligible projects:",
+    " Updated Deploy eligible projects:",
     projects.map((p) => ({
       id: p.id,
       name: p.name,
@@ -369,7 +369,7 @@ export default function AutoTagPage() {
         JSON.stringify(fullDetails)
       );
       console.log(
-        "✅ Project complete details stored in session:",
+        " Project complete details stored in session:",
         fullDetails
       );
       // Set the selected project and open the modal

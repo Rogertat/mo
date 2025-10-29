@@ -99,7 +99,7 @@ class ComprehensiveAuditService:
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"🌐 Crawling {crawl_url} to discover URLs...")
                     discovered_urls = await crawl_page(crawl_url)
-                    audit_logger.info(f"✅ Discovered {len(discovered_urls)} URLs")
+                    audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
                     
                     # Limit to the requested depth
                     if len(discovered_urls) > url_limit:
@@ -214,7 +214,7 @@ class ComprehensiveAuditService:
                             "total_urls": total_urls
                         })
                     
-                    audit_logger.info(f"✅ Completed batch: {len(batch_urls)} URLs processed")
+                    audit_logger.info(f" Completed batch: {len(batch_urls)} URLs processed")
                 
                 # Aggregate results from all URLs
                 audit_logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
@@ -222,7 +222,7 @@ class ComprehensiveAuditService:
                     all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
                 )
                 
-                audit_logger.info(f"✅ All analysis complete")
+                audit_logger.info(f" All analysis complete")
                 audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
                 audit_logger.info(f"Total scenario results: {len(audit_data.get('scenario_results', []))}")
                 
@@ -394,7 +394,7 @@ class ComprehensiveAuditService:
             audit_logger.info(f"   🔍 URL processed: {url}")
             audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
             audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"   ✅ Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
+            audit_logger.info(f"    Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
             audit_logger.info(f"   ❌ Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
             audit_logger.info(f"   ⚠️ Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
             
@@ -447,12 +447,12 @@ class ComprehensiveAuditService:
             audit_logger.info(f"🚀 Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
             from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
             advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-            audit_logger.info("✅ Advanced analytics audit engine initialized successfully")
+            audit_logger.info(" Advanced analytics audit engine initialized successfully")
             audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
             
             audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single")
             
-            audit_logger.info(f"✅ Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
             audit_logger.info(f"   🆔 Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
             audit_logger.info(f"   📋 Scenario results count: {len(audit_data.get('scenario_results', []))}")
@@ -522,7 +522,7 @@ class ComprehensiveAuditService:
                     project_id, url, audit_logger, audit_depth="single"
                 )
                 
-                audit_logger.info(f"✅ Successfully completed URL {url_index}/{total_urls}")
+                audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
                 
                 return {
                     "success": True,

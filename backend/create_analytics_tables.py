@@ -29,7 +29,7 @@ def create_analytics_tables():
         # Create all tables defined in models
         SQLModel.metadata.create_all(engine)
         
-        logger.info("✅ Analytics presence audit tables created successfully!")
+        logger.info(" Analytics presence audit tables created successfully!")
         
         # Verify tables exist
         with Session(engine) as session:
@@ -57,7 +57,7 @@ def create_analytics_tables():
             logger.info(f"📊 analytics_presence_scenarios table exists: {scenarios_table_exists}")
             
             if audits_table_exists and scenarios_table_exists:
-                logger.info("✅ All analytics tables verified successfully!")
+                logger.info(" All analytics tables verified successfully!")
                 return True
             else:
                 logger.error("❌ Some analytics tables are missing!")
@@ -72,7 +72,7 @@ def check_database_connection():
     try:
         with Session(engine) as session:
             result = session.execute(text("SELECT 1"))
-            logger.info("✅ Database connection successful!")
+            logger.info(" Database connection successful!")
             return True
     except Exception as e:
         logger.error(f"❌ Database connection failed: {str(e)}")

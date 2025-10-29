@@ -86,7 +86,7 @@ def create_analytics_presence_audit_tables():
                             raise
             
             connection.commit()
-            logger.info("✅ Analytics presence audit tables created successfully!")
+            logger.info(" Analytics presence audit tables created successfully!")
             
     except Exception as e:
         logger.error(f"❌ Error creating tables: {e}")
@@ -109,7 +109,7 @@ def verify_tables_created():
             tables = [row[0] for row in result.fetchall()]
             
             if 'analytics_presence_audits' in tables and 'analytics_presence_scenarios' in tables:
-                logger.info("✅ Tables verified successfully!")
+                logger.info(" Tables verified successfully!")
                 logger.info(f"Created tables: {', '.join(tables)}")
                 return True
             else:

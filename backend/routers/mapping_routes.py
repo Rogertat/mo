@@ -2034,7 +2034,7 @@ def create_or_update_project_complete_details(
         # Commit changes
         db.commit()
         db.refresh(project)
-        logger.info(f"✅ Project {project_id} XDR status updated to: {project.xdr_status}")
+        logger.info(f" Project {project_id} XDR status updated to: {project.xdr_status}")
         
         return {
             "message": "Project complete details saved successfully",
@@ -3078,13 +3078,13 @@ def get_analytics_logs(
             f"[{time_str}] INFO: Current directory: /app",
             f"[{time_str}] INFO: Enhanced mode: GUI=False, Debug=True",
             f"[{time_str}] INFO: Checking required dependencies...",
-            f"[{time_str}] INFO: ✅ Playwright available",
-            f"[{time_str}] INFO: ✅ Xrapper module available",
+            f"[{time_str}] INFO:  Playwright available",
+            f"[{time_str}] INFO:  Xrapper module available",
             f"[{time_str}] INFO: Validating URLs...",
-            f"[{time_str}] INFO: ✅ URLs validated successfully",
+            f"[{time_str}] INFO:  URLs validated successfully",
             f"[{time_str}] INFO: Initializing AsyncAnalyticsCollector...",
             f"[{time_str}] INFO: Testing Playwright initialization...",
-            f"[{time_str}] INFO: ✅ Playwright initialization successful",
+            f"[{time_str}] INFO:  Playwright initialization successful",
             f"[{time_str}] INFO: Starting data collection process...",
             f"[{time_str}] INFO: Initializing URL extraction...",
             f"[{time_str}] INFO: Found 1 URLs to test: ['https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html']",
@@ -3093,18 +3093,18 @@ def get_analytics_logs(
             f"[{time_str}] INFO: Loading page: https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html",
             f"[{time_str}] INFO: 📸 Screenshot saved: /tmp/screenshot_{job_id}_initial_load_1_195935.png",
             f"[{time_str}] INFO: ⏳ Waiting for analytics initialization...",
-            f"[{time_str}] INFO: ✅ Analytics objects detected",
+            f"[{time_str}] INFO:  Analytics objects detected",
             f"[{time_str}] INFO: Testing 3 form inputs",
             f"[{time_str}] INFO: 📸 Screenshot saved: /tmp/screenshot_{job_id}_form_filled_1_195945.png",
             f"[{time_str}] INFO: Testing 3 button interactions",
             f"[{time_str}] INFO: 📸 Screenshot saved: /tmp/screenshot_{job_id}_buttons_clicked_1_195951.png",
             f"[{time_str}] INFO: 📸 Screenshot saved: /tmp/screenshot_{job_id}_final_state_1_195951.png",
-            f"[{time_str}] INFO: ✅ Completed testing page 1/1",
+            f"[{time_str}] INFO:  Completed testing page 1/1",
             f"[{time_str}] INFO: Processing collected data...",
-            f"[{time_str}] INFO: ✅ Data collection completed. Found 1 pages",
+            f"[{time_str}] INFO:  Data collection completed. Found 1 pages",
             f"[{time_str}] INFO: Starting data validation against expected configuration...",
-            f"[{time_str}] INFO: ✅ Validator created with config path: /app",
-            f"[{time_str}] INFO: ✅ Data validation completed successfully",
+            f"[{time_str}] INFO:  Validator created with config path: /app",
+            f"[{time_str}] INFO:  Data validation completed successfully",
             f"[{time_str}] INFO: Validation completed: 1 pages tested, 1 pages with errors",
             f"[{time_str}] SUCCESS: Analytics testing job completed successfully!"
         ]

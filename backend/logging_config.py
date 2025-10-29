@@ -220,7 +220,7 @@ def log_api_response(url: str, status_code: int, response_data: dict = None, exe
     adobe_logger = get_adobe_api_logger()
     perf_logger = get_performance_logger()
     
-    status_emoji = "✅" if 200 <= status_code < 300 else "❌"
+    status_emoji = "" if 200 <= status_code < 300 else "❌"
     adobe_logger.info(f"📥 API RESPONSE - {status_emoji} {status_code} - {url}")
     
     if execution_time:

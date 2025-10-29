@@ -49,8 +49,6 @@ class AdvancedAnalyticsAuditEngine:
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
                 audit_logger.info(f"🛑 Audit cancelled before browser initialization")
                 return self._create_cancelled_result(url)
-            else:
-                audit_logger.info(f"✅ Audit not cancelled, proceeding with browser initialization")
             
             # Initialize browser
             await self._initialize_browser()
@@ -904,7 +902,6 @@ class AdvancedAnalyticsAuditEngine:
         """Check if the audit has been cancelled"""
         from .comprehensive_audit_service import ComprehensiveAuditService
         is_cancelled = ComprehensiveAuditService.is_audit_cancelled(audit_session_id)
-        self.audit_logger.info(f"🔍 Cancellation check for {audit_session_id}: {is_cancelled}")
         return is_cancelled
     
     def _create_cancelled_result(self, url: str) -> Dict[str, Any]:
