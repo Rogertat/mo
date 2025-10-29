@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search } from "lucide-react"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle } from "lucide-react"
 import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
 import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
 
@@ -230,16 +230,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <div className="space-y-6">
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
-              <div className="p-3 bg-blue-100 rounded-lg">
-                <Globe className="h-6 w-6 text-blue-600" />
+              <div className="p-3 bg-green-100 rounded-lg">
+                <CheckCircle className="h-6 w-6 text-green-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Websites Audited</p>
-                <p className="text-2xl font-bold text-gray-900">{projects.length}</p>
+                <p className="text-sm text-gray-600">Completed</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {projects.filter(project => project.latest_status === 'Completed').length}
+                </p>
               </div>
             </div>
           </CardContent>
@@ -248,13 +250,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <Card>
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
-              <div className="p-3 bg-green-100 rounded-lg">
-                <Tag className="h-6 w-6 text-green-600" />
+              <div className="p-3 bg-gray-100 rounded-lg">
+                <Clock className="h-6 w-6 text-gray-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Tags Detected</p>
+                <p className="text-sm text-gray-600">Yet to start</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {loadingSummary ? "..." : (summary?.total_audits || 0)}
+                  {projects.filter(project => project.latest_status === 'Yet to start').length}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-orange-100 rounded-lg">
+                <XCircle className="h-6 w-6 text-orange-600" />
+              </div>
+              <div>
+                <p className="text-sm text-gray-600">Cancelled</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  {projects.filter(project => project.latest_status === 'Cancelled').length}
                 </p>
               </div>
             </div>
@@ -268,9 +286,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <AlertTriangle className="h-6 w-6 text-red-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Issues Found</p>
+                <p className="text-sm text-gray-600">Action needed</p>
                 <p className="text-2xl font-bold text-gray-900">
-                  {loadingSummary ? "..." : (summary?.failed_audits || 0)}
+                  {projects.filter(project => 
+                    project.latest_status === 'Completed' && 
+                    project.latest_health_score < 60
+                  ).length}
                 </p>
               </div>
             </div>
