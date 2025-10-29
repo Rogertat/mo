@@ -309,19 +309,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     });
     csvData.push("");
     
-    // === ISSUES-BASED REPORT ===
+    // === ISSUES-BASED REPORT === (Category-level)
     csvData.push("=== ISSUES-BASED REPORT ===");
-     csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
-     realIssues.forEach(issue => {
-       const category = q(issue.tag || 'Other');
-       const description = q(issue.issue || '');
-       const status = q(issue.status || 'Issue');
-       const page = q(issue.page || '/');
-       const evidence = q(((issue as any).evidence || []).join('; '));
-       const recommendation = q(((issue as any).recommendation || ''));
-       const scenarioId = q((issue as any).scenarioId || 'N/A');
-       csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
-     });
+    csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
+    categoryIssues.forEach((issue: any) => {
+      const category = q(issue.tag || 'Other');
+      const description = q(issue.issue || '');
+      const status = q(issue.status || 'Issue');
+      const page = q(issue.page || '/');
+      const evidence = q(((issue as any).evidence || []).join('; '));
+      const recommendation = q(((issue as any).recommendation || ''));
+      const scenarioId = q((issue as any).scenarioId || 'N/A');
+      csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
+    });
     csvData.push("");
     
     // === FOUND CODE / EVIDENCE DETAILS ===
@@ -627,123 +627,215 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return 'Analytical code presence';
   };
 
-  // Extract real issues from audit data
-  const realIssues = React.useMemo(() => {
-    if (!auditData) {
-      return []
-    }
-    
-    console.log('📊 [Audit Results] Processing audit data:', {
-      hasAllIssues: !!(auditData as any).all_issues,
-      allIssuesCount: ((auditData as any).all_issues || []).length,
-      hasScenarios: !!scenarios,
-      scenariosCount: scenarios?.length || 0,
-      auditDataKeys: Object.keys(auditData)
-    });
-    
-    const issues: Array<{
-      tag: string;
-      issue: string;
-      severity: string;
-      page: string;
+  // NEW: Build category groups with iterations and groupStatus
+  const categoryGroups = React.useMemo(() => {
+    const byCategory: Record<string, { iterations: Array<{
+      scenario_id?: string;
+      scenario_title?: string;
       status: string;
+      source_url?: string;
+      details?: string;
+      ui_details?: string;
       evidence?: string[];
       recommendation?: string;
-      scenarioId?: string;
-    }> = [];
-    
-    // Extract issues from all_issues array (from comprehensive validator)
-    const allIssues = (auditData as any).all_issues || [];
-    if (allIssues && allIssues.length > 0) {
-      console.log('📊 [Audit Results] Processing all_issues:', allIssues);
-      allIssues.forEach((issueData: any) => {
-        const category = issueData.category || 'Other';
-        const issue = issueData.issue || issueData.type || 'No description';
-        console.log('📊 [Audit Results] Adding issue from all_issues:', { category, issue, severity: issueData.severity });
-        
-         issues.push({
-           tag: category,
-           issue: issue,
-           severity: issueData.severity === 'FAIL' ? 'High' : issueData.severity === 'WARN' ? 'Medium' : 'Low',
-           page: auditData.url || '/',
-           status: 'Issue',
-           evidence: issueData.evidence || [],
-           recommendation: issueData.recommendation || '',
-           scenarioId: issueData.type || ''
-         });
-      });
-    }
-    
-    // ALWAYS extract from scenarios (not just as fallback)
-    // Filter out PASS scenarios - Only show FAIL and WARN (same as single URL behavior)
-    if (scenarios && scenarios.length > 0) {
-      console.log('📊 [Audit Results] Processing scenarios:', scenarios);
-      scenarios
-        .filter(scenario => scenario.status !== 'PASS') // Filter out PASS scenarios
-        .forEach((scenario) => {
-          const category = mapScenarioToCategory(
-            scenario.scenario_title || '', 
-            scenario.scenario_id || ''
-          );
-          
-          const uiDetails = (scenario as any).ui_details;
-          const fullDetails = scenario.details;
-          const issue = uiDetails || fullDetails || scenario.scenario_title || 'Issue detected';
-          
-          console.log('📊 [Audit Results] Adding issue from scenario:', { 
-            category, 
-            issue,
-            hasUiDetails: !!uiDetails,
-            uiDetails: uiDetails,
-            fullDetails: fullDetails?.substring(0, 100),
-            severity: scenario.status,
-            scenarioTitle: scenario.scenario_title,
-            scenarioId: scenario.scenario_id
-          });
-          
-          issues.push({
-            tag: category,
-            issue: issue,
-            severity: scenario.status === 'FAIL' ? 'High' : scenario.status === 'WARN' ? 'Medium' : 'Low',
-            page: (scenario as any).source_url || auditData.url || '/',
-            status: 'Issue',
-            evidence: Array.isArray(scenario.evidence) ? scenario.evidence : [],
-            recommendation: scenario.recommendation || '',
-            scenarioId: scenario.scenario_id || ''
-          });
-        });
-    }
-    
-    // Remove duplicates based on issue text and category
-    const uniqueIssues = issues.filter((issue, index, self) => 
-      index === self.findIndex((t) => (
-        t.issue === issue.issue && t.tag === issue.tag
-      ))
-    );
-    
-    console.log('📊 [Audit Results] Final unique issues:', uniqueIssues);
-    console.log('📊 [Audit Results] Issues by category:', uniqueIssues.reduce((acc: any, issue) => {
-      acc[issue.tag] = (acc[issue.tag] || 0) + 1;
-      return acc;
-    }, {}));
-    
-    // Return unique issues (no mock fallback)
-    return uniqueIssues
-  }, [auditData, scenarios]);
+    }> }> = {};
 
-  // Update issue categories dynamically based on real issues
+    (scenarios || []).forEach((s) => {
+      const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
+      if (!byCategory[cat]) byCategory[cat] = { iterations: [] };
+      byCategory[cat].iterations.push({
+        scenario_id: s.scenario_id,
+        scenario_title: s.scenario_title,
+        status: s.status,
+        source_url: (s as any).source_url,
+        details: s.details,
+        ui_details: (s as any).ui_details,
+        evidence: Array.isArray(s.evidence) ? s.evidence : [],
+        recommendation: s.recommendation,
+      });
+    });
+
+    const statusPriority: Record<string, number> = { FAIL: 3, WARN: 2, PASS: 1 };
+
+    const groups = Object.entries(byCategory).map(([category, data]) => {
+      const statuses = data.iterations.map(i => i.status || 'UNKNOWN');
+      const worst = statuses.reduce((acc, s) => {
+        return (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc;
+      }, 'PASS');
+
+      const displayTitle =
+        category === 'Button Click Tracking'
+          ? 'Button Click Analytics not tracked properly'
+          : category === 'Form Tracking'
+            ? 'Form Analytics not tracked properly'
+            : category === 'Scroll Depth'
+              ? 'Scroll Depth tracking not configured properly'
+              : category === '404 Error Tagging'
+                ? '404 Error page tagging not configured properly'
+                : category === 'Multiple Report Suite'
+                  ? 'Multiple report suite configuration issues'
+                  : 'Analytics issues detected';
+
+      return {
+        category,
+        iterations: data.iterations,
+        groupStatus: worst,
+        displayTitle,
+      };
+    });
+
+    return groups;
+  }, [scenarios, mapScenarioToCategory]);
+
+  // NEW: Category-level issues for UI, include only categories that are not fully PASS
+  const categoryIssues = React.useMemo(() => {
+    return categoryGroups
+      .filter(g => g.groupStatus !== 'PASS')
+      .map(g => ({
+        tag: g.category,
+        issue: g.displayTitle,
+        severity: g.groupStatus === 'FAIL' ? 'High' : g.groupStatus === 'WARN' ? 'Medium' : 'Low',
+        page: '',
+        status: 'Issue',
+        evidence: Array.from(new Set(g.iterations.flatMap(i => i.evidence || []))).slice(0, 10),
+        recommendation: '',
+        scenarioId: g.category,
+        iterations: g.iterations,
+      }));
+  }, [categoryGroups]);
+
+  // Group by URL first, then category
+  const urlGroups = React.useMemo(() => {
+    const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
+    (scenarios || []).forEach((s) => {
+      const url = (s as any).source_url || auditData?.url || '/';
+      if (!byUrl[url]) byUrl[url] = [];
+      byUrl[url].push(s);
+    });
+
+    const statusPriority: Record<string, number> = { FAIL: 3, WARN: 2, PASS: 1 };
+
+    const groups = Object.entries(byUrl).map(([url, list]) => {
+      // Build category groups for a single URL
+      const byCat: Record<string, { iterations: Array<{
+        scenario_id?: string;
+        scenario_title?: string;
+        status: string;
+        source_url?: string;
+        details?: string;
+        ui_details?: string;
+        evidence?: string[];
+        recommendation?: string;
+      }> }> = {};
+
+      list.forEach((s) => {
+        const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
+        if (!byCat[cat]) byCat[cat] = { iterations: [] };
+
+        const urlForScenario = (s as any).source_url || url;
+        const isTargetCategory = cat === 'Button Click Tracking' || cat === 'Scroll Depth';
+        const detailsText = (s.details || '').toString();
+        const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
+
+        if (isTargetCategory && looksAggregated) {
+          // Expand aggregated block: each “• Interaction:” becomes one iteration row
+          const lines = detailsText
+            .split('\n')
+            .map(l => l.trim())
+            .filter(l => l.startsWith('• Interaction:'));
+
+          if (lines.length > 0) {
+            lines.forEach((line, idx) => {
+              const text = line.replace(/^•\s*Interaction:\s*/i, '').trim();
+              byCat[cat].iterations.push({
+                scenario_id: `${s.scenario_id || cat}_iter_${idx + 1}`,
+                scenario_title: s.scenario_title,
+                status: s.status,
+                source_url: urlForScenario,
+                details: text,
+                ui_details: text,
+                evidence: Array.isArray(s.evidence) ? s.evidence : [],
+                recommendation: s.recommendation,
+              });
+            });
+            return; // done handling this aggregated scenario
+          }
+        }
+
+        // Default: push scenario as-is
+        byCat[cat].iterations.push({
+          scenario_id: s.scenario_id,
+          scenario_title: s.scenario_title,
+          status: s.status,
+          source_url: urlForScenario,
+          details: s.details,
+          ui_details: (s as any).ui_details,
+          evidence: Array.isArray(s.evidence) ? s.evidence : [],
+          recommendation: s.recommendation,
+        });
+      });
+
+      const categories = Object.entries(byCat).map(([category, data]) => {
+        const statuses = data.iterations.map(i => i.status || 'UNKNOWN');
+        const worst = statuses.reduce((acc, s) =>
+          (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
+        , 'PASS');
+
+        const displayTitle =
+          category === 'Button Click Tracking'
+            ? 'Button Click Analytics not tracked properly'
+            : category === 'Form Tracking'
+              ? 'Form Analytics not tracked properly'
+              : category === 'Scroll Depth'
+                ? 'Scroll Depth tracking not configured properly'
+                : category === '404 Error Tagging'
+                  ? '404 Error page tagging not configured properly'
+                  : category === 'Multiple Report Suite'
+                    ? 'Multiple report suite configuration issues'
+                    : 'Analytics issues detected';
+
+        return {
+          category,
+          displayTitle,
+          groupStatus: worst,
+          iterations: data.iterations,
+        };
+      });
+
+      // Only show categories that are not fully PASS for the URL box
+      const failingCategories = categories.filter(c => c.groupStatus !== 'PASS');
+
+      return {
+        url,
+        categories: failingCategories,
+        allCategories: categories,
+      };
+    });
+
+    return groups;
+  }, [scenarios, auditData, mapScenarioToCategory]);
+
+  // Expand URL boxes
+  const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
+
+  const toggleUrl = (url: string) => {
+    const next = new Set(expandedUrls);
+    if (next.has(url)) next.delete(url);
+    else next.add(url);
+    setExpandedUrls(next);
+  };
+
+  // Update issue categories dynamically based on categoryIssues
   const dynamicIssueCategories = React.useMemo(() => {
     const categoryCounts: Record<string, number> = {};
-    
-    realIssues.forEach(issue => {
+    categoryIssues.forEach(issue => {
       categoryCounts[issue.tag] = (categoryCounts[issue.tag] || 0) + 1;
     });
-    
     return issueCategories.map(cat => ({
       ...cat,
       count: categoryCounts[cat.name] || 0
     }));
-  }, [realIssues]);
+  }, [categoryIssues]);
 
   // Extract tracking IDs (RSIDs) from scenarios
   const trackingIds = React.useMemo(() => {
@@ -794,7 +886,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return {
       totalPagesScanned: evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: realIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
@@ -804,10 +896,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       errorRate: evidenceSummary.error_rate || 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, realIssues, trackingIds]);
+  }, [auditData, categoryIssues, trackingIds]);
 
   const filteredIssues =
-    selectedCategory === "All" ? realIssues : realIssues.filter((issue) => issue.tag === selectedCategory)
+    selectedCategory === "All" ? categoryIssues : categoryIssues.filter((issue) => issue.tag === selectedCategory)
 
   if (loading) {
     return (
@@ -1030,83 +1122,79 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
         </div>
 
-        {/* Detailed Issues List */}
+        {/* Per-URL Analysis */}
         <Card>
           <CardHeader>
-            <div className="flex items-center justify-between">
-                <CardTitle>Detailed Issues List</CardTitle>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-gray-600">Filter by:</span>
-                <select 
-                  value={selectedCategory} 
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                    className="rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-green-500 focus:outline-none focus:ring-1 focus:ring-green-500"
-                  >
-                    <option value="All">All Categories ({realIssues.length})</option>
-                    {dynamicIssueCategories
-                      .filter(cat => cat.count > 0)
-                      .map((cat) => (
-                        <option key={cat.name} value={cat.name}>
-                          {cat.name} ({cat.count})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <CardTitle>Per-URL Analysis</CardTitle>
           </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto max-h-96 overflow-y-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-200">
-                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Tag</th>
-                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Issue</th>
-                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Page</th>
-                       <th className="pb-3 text-left text-sm font-medium text-gray-600">Status</th>
-                  </tr>
-                </thead>
-                  <tbody className="divide-y divide-gray-100">
-                     {filteredIssues.map((issue, idx) => (
-                       <tr key={idx} className="hover:bg-gray-50">
-                         <td className="py-3">
-                           <Badge variant="outline" className="font-normal">
-                             {issue.tag}
-                        </Badge>
-                      </td>
-                         <td className="py-3 text-sm text-gray-900">{issue.issue}</td>
-                         <td className="py-3 font-mono text-sm text-gray-600">
-                           {issue.page ? (
-                             <a 
-                               href={issue.page} 
-                               target="_blank" 
-                               rel="noopener noreferrer"
-                               className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer"
-                             >
-                               {issue.page}
-                             </a>
-                           ) : (
-                             <span className="text-gray-400">N/A</span>
-                           )}
-                         </td>
-                         <td className="py-3">
-                           <Badge
-                             className={
-                               issue.status === "Issue"
-                                 ? "bg-yellow-100 text-yellow-700 border-yellow-200"
-                                 : "bg-green-100 text-green-700 border-green-200"
-                             }
-                           >
-                          {issue.status}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-                {filteredIssues.length === 0 && (
-                  <div className="py-8 text-center text-gray-500">No issues found for the selected category.</div>
+          <CardContent className="space-y-4">
+            {urlGroups.length === 0 && (
+              <div className="text-sm text-gray-500">No issues found across URLs.</div>
+            )}
+
+            {urlGroups.map((ug, uIdx) => (
+              <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
+                {/* URL header */}
+                <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleUrl(ug.url)}
+                      aria-expanded={expandedUrls.has(ug.url)}
+                      aria-controls={`url-box-${uIdx}`}
+                      className="rounded p-1 hover:bg-gray-100"
+                      title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
+                    >
+                      {expandedUrls.has(ug.url) ? (
+                        <ChevronUp className="h-4 w-4 text-gray-600" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-gray-600" />
+                      )}
+                    </button>
+                    <a
+                      href={ug.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
+                    >
+                      {ug.url}
+                    </a>
+                  </div>
+                  <div className="text-xs text-gray-500">
+                    {ug.categories.length} failing category(ies)
+                  </div>
+                </div>
+
+                {/* URL content */}
+                {expandedUrls.has(ug.url) && (
+                  <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
+                    {ug.categories.length === 0 && (
+                      <div className="px-4 py-3 text-sm text-gray-500">
+                        No failing categories for this URL.
+                      </div>
+                    )}
+
+                    {ug.categories.map((cat, cIdx) => {
+                      return (
+                        <div key={cat.category + '-' + cIdx} className="px-4 py-3">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <Badge variant="outline" className="font-normal">
+                                {cat.category}
+                              </Badge>
+                              <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
+                                {cat.groupStatus}
+                              </span>
+                            </div>
+                            <div className="text-sm text-gray-900">{cat.displayTitle}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
-            </div>
+              </div>
+            ))}
           </CardContent>
         </Card>
 
