@@ -60,7 +60,7 @@ def add_script_columns():
         for column_sql in autotag_columns:
             try:
                 cursor.execute(column_sql)
-                logger.info(f"   ✅ {column_sql.split('ADD COLUMN')[1].strip()}")
+                logger.info(f"    {column_sql.split('ADD COLUMN')[1].strip()}")
             except sqlite3.OperationalError as e:
                 if "duplicate column name" in str(e).lower():
                     logger.warning(f"   ⚠️ Column already exists: {column_sql.split('ADD COLUMN')[1].strip()}")
@@ -72,7 +72,7 @@ def add_script_columns():
         for column_sql in autotag_configure_columns:
             try:
                 cursor.execute(column_sql)
-                logger.info(f"   ✅ {column_sql.split('ADD COLUMN')[1].strip()}")
+                logger.info(f"    {column_sql.split('ADD COLUMN')[1].strip()}")
             except sqlite3.OperationalError as e:
                 if "duplicate column name" in str(e).lower():
                     logger.warning(f"   ⚠️ Column already exists: {column_sql.split('ADD COLUMN')[1].strip()}")
@@ -81,7 +81,7 @@ def add_script_columns():
         
         # Commit changes
         connection.commit()
-        logger.info("✅ All script data columns added successfully!")
+        logger.info(" All script data columns added successfully!")
         
         # Verify columns were added
         logger.info("🔍 Verifying column additions...")
@@ -99,7 +99,7 @@ def add_script_columns():
         
         for col in new_autotag_columns:
             if col in autotag_column_names:
-                logger.info(f"   ✅ autotag.{col}")
+                logger.info(f"    autotag.{col}")
             else:
                 logger.warning(f"   ❌ autotag.{col} NOT FOUND")
         
@@ -116,7 +116,7 @@ def add_script_columns():
         
         for col in new_configure_columns:
             if col in configure_column_names:
-                logger.info(f"   ✅ autotag_configure.{col}")
+                logger.info(f"    autotag_configure.{col}")
             else:
                 logger.warning(f"   ❌ autotag_configure.{col} NOT FOUND")
         
@@ -136,7 +136,7 @@ def add_script_columns():
 if __name__ == "__main__":
     success = add_script_columns()
     if success:
-        logger.info("✅ Script columns migration completed successfully!")
+        logger.info(" Script columns migration completed successfully!")
     else:
         logger.error("❌ Script columns migration failed!")
         exit(1) 

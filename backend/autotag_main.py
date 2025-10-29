@@ -428,7 +428,7 @@ class AutotagService:
                         raise HTTPException(status_code=400, detail=f"Property creation failed: {error_detail}")
                 
                 result = response.json()
-                logger.info(f"✅ Property created successfully: {result.get('data', {}).get('id', 'unknown')}")
+                logger.info(f" Property created successfully: {result.get('data', {}).get('id', 'unknown')}")
                 return result
                 
             except httpx.TimeoutException:
@@ -701,7 +701,7 @@ class AutotagService:
             raise ValueError(f"Cannot create rules without the 'client-data-layer' extension. Available extensions: {available_extensions}")
 
         client_data_id = extension_ids[client_data_layer_key]
-        logger.info(f"✅ Found client data layer extension with name: '{client_data_layer_key}' and ID: {client_data_id}")
+        logger.info(f" Found client data layer extension with name: '{client_data_layer_key}' and ID: {client_data_id}")
         
         rule_url = f"{self.base_url}/properties/{property_id}/rules"
         component_url = f"{self.base_url}/properties/{property_id}/rule_components"
@@ -1036,7 +1036,7 @@ class AutotagService:
                         if detail_response.status_code == 200:
                             complete_env_data = detail_response.json()
                             created_envs.append(complete_env_data)
-                            logger.info(f"✅ Environment {env_stage} created and details fetched with ID: {env_id}")
+                            logger.info(f" Environment {env_stage} created and details fetched with ID: {env_id}")
                         else:
                             # Fallback to creation response if details fetch fails
                             created_envs.append(env_creation_data)
@@ -1088,7 +1088,7 @@ class AutotagService:
                 raise HTTPException(status_code=400, detail=f"Library creation failed: {response.text}")
             
             library_data = response.json()
-            logger.info(f"✅ Library '{library_name}' created successfully with ID: {library_data['data']['id']}")
+            logger.info(f" Library '{library_name}' created successfully with ID: {library_data['data']['id']}")
             return library_data
 
     async def build_launch_library(self, access_token: str, credentials: AdobeCredentials,
@@ -1117,7 +1117,7 @@ class AutotagService:
             
             build_data = response.json()
             library_download_url = build_data["data"]["links"]["cdn"]
-            logger.info(f"✅ Library {library_id} built successfully. CDN URL: {library_download_url}")
+            logger.info(f" Library {library_id} built successfully. CDN URL: {library_download_url}")
             return library_download_url
 
     def generate_environment_details(self, environments_result: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1139,7 +1139,7 @@ class AutotagService:
             
             if "meta" in env and "script_sources" in env["meta"]:
                 meta_script_sources = env["meta"]["script_sources"]
-                logger.info(f"✅ Found meta.script_sources for {env_stage}: {len(meta_script_sources)} sources")
+                logger.info(f" Found meta.script_sources for {env_stage}: {len(meta_script_sources)} sources")
             
             # Extract library information from attributes
             library_path = env_data["attributes"].get("library_path", "")
@@ -1182,7 +1182,7 @@ class AutotagService:
             
             environment_details["head_tag_scripts"][env_stage] = head_tag_script
             
-            logger.info(f"✅ Environment {env_stage} details: URL={library_download_url}, Script Sources={len(meta_script_sources)}")
+            logger.info(f" Environment {env_stage} details: URL={library_download_url}, Script Sources={len(meta_script_sources)}")
         
         return environment_details
 
@@ -1496,7 +1496,7 @@ async def update_step_status(
         db.commit()
         db.refresh(config)
         
-        logger.info(f"✅ Updated step {step_index} status to {status.value} for implementation {implementation_id}")
+        logger.info(f" Updated step {step_index} status to {status.value} for implementation {implementation_id}")
         
     except Exception as e:
         logger.error(f"Error updating step status: {str(e)}")

@@ -109,7 +109,7 @@ class DatabaseConnectionPoolTester:
             print(f"   ⚠️  WARNING: Could not fetch pool status: {self.baseline_pool_status['error']}")
             print(f"   Make sure /health/pool endpoint exists and server is running")
         else:
-            print(f"   ✅ Baseline captured:")
+            print(f"    Baseline captured:")
             print(f"      • In use: {self.baseline_pool_status.get('in_use', 'N/A')}")
             print(f"      • Available: {self.baseline_pool_status.get('available', 'N/A')}")
             print(f"      • Utilization: {self.baseline_pool_status.get('utilization_percentage', 'N/A')}%")
@@ -152,7 +152,7 @@ class DatabaseConnectionPoolTester:
         self.final_pool_status = self.get_pool_status()
         
         if "error" not in self.final_pool_status:
-            print(f"   ✅ Final pool status:")
+            print(f"    Final pool status:")
             print(f"      • In use: {self.final_pool_status.get('in_use', 'N/A')}")
             print(f"      • Available: {self.final_pool_status.get('available', 'N/A')}")
             print(f"      • Utilization: {self.final_pool_status.get('utilization_percentage', 'N/A')}%")
@@ -226,7 +226,7 @@ class DatabaseConnectionPoolTester:
             )
         else:
             analysis["findings"].append(
-                f"✅ PASS: Pool utilization returned to baseline: "
+                f" PASS: Pool utilization returned to baseline: "
                 f"{baseline_util:.1f}% → {final_util:.1f}% (Δ{utilization_increase:+.1f}%)"
             )
         
@@ -244,7 +244,7 @@ class DatabaseConnectionPoolTester:
             )
         else:
             analysis["findings"].append(
-                f"✅ PASS: All connections returned to pool "
+                f" PASS: All connections returned to pool "
                 f"(in_use: {baseline_in_use} → {final_in_use})"
             )
         
@@ -318,7 +318,7 @@ class DatabaseConnectionPoolTester:
         # Final verdict
         print(f"\n{'=' * 70}")
         if stats['success_rate'] >= 95 and not leak_analysis['leak_detected']:
-            print("✅ VERDICT: Database connection pool is HEALTHY")
+            print(" VERDICT: Database connection pool is HEALTHY")
         elif stats['success_rate'] >= 80 and leak_analysis['severity'] != 'critical':
             print("⚠️  VERDICT: Database connection pool has MINOR ISSUES")
         else:

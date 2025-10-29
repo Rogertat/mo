@@ -40,7 +40,7 @@ def run_migration():
         """)
         
         session.commit()
-        print("✅ Successfully created implementation_status table")
+        print(" Successfully created implementation_status table")
 
 if __name__ == "__main__":
     run_migration() 

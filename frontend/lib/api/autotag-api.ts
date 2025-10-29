@@ -311,7 +311,7 @@ export async function triggerDynamicImplementation(request: {
     }
 
     const result = await response.json();
-    console.log("✅ Dynamic implementation triggered successfully:", result);
+    console.log(" Dynamic implementation triggered successfully:", result);
 
     return result;
   } catch (error) {
@@ -528,7 +528,7 @@ export async function prepareNewAutotagProject(
     }
 
     const result = await response.json();
-    console.log("✅ Project verification result:", result);
+    console.log(" Project verification result:", result);
 
     // Store clean project ID
     sessionStorage.setItem("autotag_project_id", projectId.toString());

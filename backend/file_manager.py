@@ -38,7 +38,7 @@ class LogFileManager:
             today_dir = self.response_dir / today
             today_dir.mkdir(exist_ok=True)
             
-            logger.info("✅ All log directories ready")
+            logger.info(" All log directories ready")
             
         except Exception as e:
             logger.error(f"❌ Failed to create directories: {str(e)}")
@@ -72,7 +72,7 @@ class LogFileManager:
             # Clean up old archives
             await self._cleanup_old_archives()
             
-            logger.info("✅ Log rotation completed")
+            logger.info(" Log rotation completed")
             
         except Exception as e:
             logger.error(f"❌ Log rotation failed: {str(e)}")

@@ -699,7 +699,7 @@ const SidebarMenuSkeleton = React.forwardRef<
     showIcon?: boolean
   }
 >(({ className, showIcon = false, ...props }, ref) => {
-  // ✅ SECURE: Use cryptographically secure random generation instead of Math.random()
+  //  SECURE: Use cryptographically secure random generation instead of Math.random()
   const width = React.useMemo(() => {
     return SecureUIRandom.secureRandomPercentage(50, 90);
   }, [])

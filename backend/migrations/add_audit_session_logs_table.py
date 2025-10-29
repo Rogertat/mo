@@ -52,7 +52,7 @@ def run_migration():
             """))
             
             conn.commit()
-            logger.info("✅ Successfully created 'audit_session_logs' table")
+            logger.info(" Successfully created 'audit_session_logs' table")
             
     except Exception as e:
         logger.error(f"❌ Error creating audit_session_logs table: {e}")

@@ -51,8 +51,8 @@ export default function DebugPage() {
       
       if (response.ok) {
         const data = await response.json();
-        console.log('✅ API connection successful:', data);
-        alert('✅ API connection successful!');
+        console.log(' API connection successful:', data);
+        alert(' API connection successful!');
       } else {
         console.error('❌ API connection failed:', response.status, response.statusText);
         alert(`❌ API connection failed: ${response.status} ${response.statusText}`);
@@ -207,7 +207,7 @@ export default function DebugPage() {
             
             <div>
               <strong>Client Side:</strong>
-              <Badge variant="default">✅ Yes</Badge>
+              <Badge variant="default"> Yes</Badge>
             </div>
             
             <div className="col-span-2">

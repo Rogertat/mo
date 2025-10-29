@@ -1962,10 +1962,18 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
                 )
                 audit_record = error_db.exec(statement).first()
                 if audit_record:
-                    audit_record.overall_status = "FAILED"
-                    audit_record.recommendations = ["Audit failed to complete"]
-                    # Session will be committed and closed automatically by context manager
-                    logger.info(f"Updated audit record to failed for session: {audit_session_id}")
+                    # Only mark as failed if not already completed/successfully processed
+                    # Don't overwrite recommendations if audit already has real results
+                    if audit_record.overall_status not in ("COMPLETED", "PASS", "WARN", "FAIL"):
+                        audit_record.overall_status = "FAILED"
+                        # Only set failure recommendation if recommendations are still placeholder
+                        if not audit_record.recommendations or audit_record.recommendations == ["Audit in progress..."]:
+                            audit_record.recommendations = ["Audit failed to complete"]
+                        error_db.commit()
+                        logger.info(f"Updated audit record to failed for session: {audit_session_id}")
+                    else:
+                        # Audit was already completed - log the exception but don't overwrite results
+                        logger.warning(f"Audit {audit_session_id} already completed but exception occurred: {e}")
                     
         except Exception as db_error:
             logger.error(f"Failed to update audit record: {db_error}")
@@ -2051,6 +2059,7 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
     """Get analytics presence audit results by session ID"""
     from services.analytics_presence_service import AnalyticsPresenceService
+    from models import AnalyticsPresenceAuditDB
     
     service = AnalyticsPresenceService(db)
     audit = service.get_audit_by_session_id(audit_session_id)
@@ -2058,7 +2067,23 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    return audit
+    # Convert to response model - normalize recommendations like the ID endpoint does
+    return AnalyticsPresenceAudit(
+        id=audit.id,
+        project_id=audit.project_id,
+        url=audit.url,
+        audit_session_id=audit.audit_session_id,
+        overall_status=audit.overall_status,
+        health_score=audit.health_score,
+        total_scenarios=audit.total_scenarios,
+        passed_scenarios=audit.passed_scenarios,
+        failed_scenarios=audit.failed_scenarios,
+        warning_scenarios=audit.warning_scenarios,
+        evidence_summary=audit.evidence_summary or {},
+        recommendations=audit.recommendations or [],  # Normalize: ensure it's always an array
+        technical_details=audit.technical_details or {},
+        created_date=audit.created_date.isoformat()
+    )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db)):

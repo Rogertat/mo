@@ -113,7 +113,7 @@ export default function AuditPage() {
         audit_depth: depth
       })
       
-      console.log('✅ Audit started successfully with depth:', depth)
+      console.log(' Audit started successfully with depth:', depth)
 
       if (result.audit_id) {
         setCurrentAuditId(result.audit_id)

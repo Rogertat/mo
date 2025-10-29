@@ -117,7 +117,7 @@ class AsyncXrapper:
                         print(f"⚠️ XRAPPER: Error processing link {i}: {link_error}")
                         continue
                 
-                print(f"✅ XRAPPER: Successfully extracted {len(urls)} URLs")
+                print(f" XRAPPER: Successfully extracted {len(urls)} URLs")
                 await browser.close()
         
         except Exception as e:
@@ -158,8 +158,8 @@ class AsyncDataLayerService:
             self.log_capture.add_log("INFO: Current directory: %s" % os.getcwd())
             self.log_capture.add_log("INFO: Enhanced mode: GUI=%s, Debug=True" % (not self.headless))
             self.log_capture.add_log("INFO: Checking required dependencies...")
-            self.log_capture.add_log("INFO: ✅ Playwright available")
-            self.log_capture.add_log("INFO: ✅ Xrapper module available")
+            self.log_capture.add_log("INFO:  Playwright available")
+            self.log_capture.add_log("INFO:  Xrapper module available")
 
     def _process_url_list(self, website_url: str):
         """Process URL list and return URL information"""
@@ -173,10 +173,10 @@ class AsyncDataLayerService:
     def _log_url_processing(self, total_url: int, url_list):
         """Log URL processing information"""
         if self.log_capture:
-            self.log_capture.add_log("INFO: ✅ URLs validated successfully")
+            self.log_capture.add_log("INFO:  URLs validated successfully")
             self.log_capture.add_log("INFO: Initializing AsyncAnalyticsCollector...")
             self.log_capture.add_log("INFO: Testing Playwright initialization...")
-            self.log_capture.add_log("INFO: ✅ Playwright initialization successful")
+            self.log_capture.add_log("INFO:  Playwright initialization successful")
             self.log_capture.add_log("INFO: Starting data collection process...")
             self.log_capture.add_log("INFO: Initializing URL extraction...")
             self.log_capture.add_log("INFO: Found %s URLs to test: %s" % (total_url, url_list))
@@ -224,7 +224,7 @@ class AsyncDataLayerService:
                 
                 try:
                     await self._process_page_content(page, url, countt, total_url, context)
-                    print(f"✅ DATA_LAYER: Successfully processed {url}")
+                    print(f" DATA_LAYER: Successfully processed {url}")
                 except Exception as page_error:
                     print(f"⚠️ DATA_LAYER: Error processing page content for {url}: {page_error}")
                     # Still try to collect basic data
@@ -287,7 +287,7 @@ class AsyncDataLayerService:
         if self.log_capture:
             self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_initial_load_%s_%s.png" % (screenshot_id, countt, timestamp))
             self.log_capture.add_log("INFO: ⏳ Waiting for analytics initialization...")
-            self.log_capture.add_log("INFO: ✅ Analytics objects detected")
+            self.log_capture.add_log("INFO:  Analytics objects detected")
         
         # Process forms and interactions
         await self._handle_forms(page, screenshot_id, countt, timestamp, context)
@@ -339,7 +339,7 @@ class AsyncDataLayerService:
         
         if self.log_capture:
             self.log_capture.add_log("INFO: 📸 Screenshot saved: /tmp/screenshot_%s_final_state_%s_%s.png" % (screenshot_id, countt, timestamp))
-            self.log_capture.add_log("INFO: ✅ Completed testing page %s/%s" % (countt, total_url))
+            self.log_capture.add_log("INFO:  Completed testing page %s/%s" % (countt, total_url))
 
     async def extract_data_layers(self, website_url: str):
         try:
@@ -363,7 +363,7 @@ class AsyncDataLayerService:
             final_output = self._process_console_data()
             
             if self.log_capture:
-                self.log_capture.add_log("INFO: ✅ Data collection completed. Found %s pages" % total_url)
+                self.log_capture.add_log("INFO:  Data collection completed. Found %s pages" % total_url)
                 self.log_capture.add_log("INFO: Starting data validation against expected configuration...")
             
             print(total_url)
@@ -712,7 +712,7 @@ class ExactValidationService:
         """Choose and run appropriate validation method"""
         if data_layer and excel_layer:
             # Full validation with database config
-            print("✅ INFO: Running full validation with database config")
+            print(" INFO: Running full validation with database config")
             print(f"🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
             print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
             print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
@@ -733,7 +733,7 @@ class ExactValidationService:
             self._log_web_data_info(web_data, data_layer, excel_layer)
             
             web_data_layers = json.loads(web_data.replace("'", '"'))
-            print("✅ SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
+            print(" SUCCESS: Successfully parsed web_data_layers with %s URLs" % len(web_data_layers))
             
             if web_data_layers:
                 print(f"🔍 Sample URLs from web_data_layers: {list(web_data_layers.keys())[:3]}")
@@ -832,7 +832,7 @@ class ExactValidationService:
     def _log_completion(self, total_pages: int):
         """Log validation completion"""
         if self.log_capture:
-            self.log_capture.add_log("INFO: ✅ Data validation completed successfully")
+            self.log_capture.add_log("INFO:  Data validation completed successfully")
             
             # Count pages with errors for final log
             failed_count = len(set(item['url'] for item in self.negative_log)) if self.negative_log else 0
@@ -845,7 +845,7 @@ class ExactValidationService:
             print(f"🔍 WEB_DATA received: {web_data[:200]}..." if len(str(web_data)) > 200 else f"🔍 WEB_DATA received: {web_data}")
             
             if self.log_capture:
-                self.log_capture.add_log("INFO: ✅ Validator created with config path: /app")
+                self.log_capture.add_log("INFO:  Validator created with config path: /app")
             
             # Handle None or empty web_data
             if not web_data or web_data == "None":
@@ -859,7 +859,7 @@ class ExactValidationService:
                 print("❌ STEP 1 FAILED: Database error, returning default summary")
                 return error_result
             
-            print("✅ STEP 1 SUCCESS: Got project data from database")
+            print(" STEP 1 SUCCESS: Got project data from database")
             res_output, res_output1 = project_data
             
             # Parse validation data
@@ -872,7 +872,7 @@ class ExactValidationService:
                 print("❌ STEP 2 FAILED: JSON parsing error, returning default summary")
                 return parse_error
             
-            print(f"✅ STEP 2 SUCCESS: Parsed data_layer={len(data_layer) if data_layer else 0} items, excel_layer={len(excel_layer) if excel_layer else 0} items")
+            print(f" STEP 2 SUCCESS: Parsed data_layer={len(data_layer) if data_layer else 0} items, excel_layer={len(excel_layer) if excel_layer else 0} items")
             
             # Process web data and run validation
             print("🔍 STEP 3: Processing web data and running validation...")
@@ -894,7 +894,7 @@ class ExactValidationService:
             # Generate summary
             print("📋 STEP 4: Generating summary...")
             results = self._generate_exact_summary(total_pages, scanned_pages)
-            print(f"✅ VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
+            print(f" VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
             print(f"🔍 DEBUG [ENV]: validate_data returning: {results}")
             return results
 

@@ -178,7 +178,7 @@ export default function XrapperPage() {
 
   // Helper function to log eligible projects
   const logEligibleProjects = (projects: Project[]) => {
-    console.log('✅ Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+    console.log(' Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
   };
 
   // Helper function to fetch and process projects
@@ -198,7 +198,7 @@ export default function XrapperPage() {
     logProjectsData(fetchedProjects, '📋 Refreshed projects:');
     
     const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-    console.log('✅ Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
+    console.log(' Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
     setProjects(xrapperEligibleProjects);
   };
 
@@ -237,7 +237,7 @@ export default function XrapperPage() {
       try {
         const isConnected = await validationApi.testConnection();
         setPythonServiceConnected(isConnected);
-        console.log('✅ Python service connection test result:', isConnected);
+        console.log(' Python service connection test result:', isConnected);
       } catch (error) {
         console.error('❌ Python service connection test failed:', error);
         setPythonServiceConnected(false);

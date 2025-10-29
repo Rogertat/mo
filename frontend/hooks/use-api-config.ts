@@ -68,7 +68,7 @@ export function useValidationApi() {
       
       if (response.ok) {
         const data = await response.json();
-        console.log('✅ Validation service connection successful:', data);
+        console.log(' Validation service connection successful:', data);
         return true;
       } else {
         console.error('❌ Validation service connection failed:', response.status, response.statusText);

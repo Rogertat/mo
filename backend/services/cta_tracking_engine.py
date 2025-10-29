@@ -876,19 +876,18 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 status = "PASS"
                 # No ui_details needed for PASS (not shown in UI)
             else:
-                result_text = f"⚠️ {worker_result.tracking_calls} tracking calls fired (DUPLICATE CALLS DETECTED)"
+                result_text = f"Duplicate calls detected"
                 status = "WARN"
                 ui_details = "Button Click - Duplicate calls detected"  # Simple for UI
             details_parts.append(f"Result: {result_text}")
             details_parts.append("")
-            details_parts.append("Checking tracking call payload...")
             
             # Check link tracking
             if worker_result.has_link_tracking:
                 details_parts.append(f"  ✓ Link tracking found - {worker_result.link_type or 'Unknown'}")
             else:
-                details_parts.append("  ❌ ERROR - Link tracking NOT found!")
-                details_parts.append("     Expected one of: lnk_o, lnk_d, or lnk_e")
+                details_parts.append("Link tracking NOT found!")
+                details_parts.append("Expected one of: lnk_o, lnk_d, or lnk_e")
                 status = "FAIL"  # Override to FAIL if no link tracking
                 ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
@@ -896,7 +895,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             
         else:
             # No tracking call fired
-            result_text = "❌ No tracking call fired for this interaction"
+            result_text = "No tracking call fired for button interaction"
             status = "FAIL"
             ui_details = "Button Click - No tracking call fired"  # Simple for UI
             
