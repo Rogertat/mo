@@ -24,6 +24,9 @@ interface AuditLoadingProps {
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
+  // Format a date/time in UTC consistently across browsers
+  const fmtUtc = (d?: string | number | Date) =>
+    new Date(d ?? Date.now()).toLocaleTimeString('en-US', { hour12: true, timeZone: 'UTC' })
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")
@@ -62,7 +65,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       
       setIsCancelled(true)
       setActivity("Audit cancelled")
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] 🛑 Audit cancelled by user`])
+      setLogs(prev => [...prev, `[${fmtUtc()}] 🛑 Audit cancelled by user`])
       
       // Stop polling
       if (pollingRef.current) {
@@ -110,8 +113,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   useEffect(() => {
     const isMultiUrl = depth !== "single"
     setLogs([
-      `[${new Date().toLocaleTimeString()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
-      `[${new Date().toLocaleTimeString()}] Initializing audit engine...`
+      `[${fmtUtc()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
+      `[${fmtUtc()}] Initializing audit engine...`
     ])
     // Set initial progress to 0% and let logs determine progress
     setProgress(0)
@@ -145,7 +148,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         if (serverLogs.length > lastLogIndexRef.current) {
           const delta = serverLogs.slice(lastLogIndexRef.current)
           const formatted = delta.map((log: any) => {
-            const timestamp = log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString()
+            const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
             return `[${timestamp}] ${log.message}`
           })
           addLogsWithDelay(formatted)
@@ -153,7 +156,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           
               // Update progress based on new logs
               const allFormattedLogs = serverLogs.map((log: any) => {
-                const timestamp = log.timestamp ? new Date(log.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString()
+                const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
                 return `[${timestamp}] ${log.message}`
               })
               const newProgress = calculateProgressFromLogs(allFormattedLogs)

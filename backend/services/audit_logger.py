@@ -91,17 +91,8 @@ class AuditLogger:
             self.logger.info(log_message)
         
         try:
-            from celery import current_task
-            meta_data = {}
-            if data and isinstance(data, dict):
-                if "progress_percentage" in data:
-                    meta_data["progress_percentage"] = data.get("progress_percentage")
-                if "current_activity" in data:
-                    meta_data["current_activity"] = data.get("current_activity")
-            if meta_data and getattr(current_task, "update_state", None):
-                meta = {"status": "RUNNING", "task_id": self.task_id}
-                meta.update(meta_data)
-                current_task.update_state(state="PROGRESS", meta=meta)
+            # Celery integration removed - this block is now a no-op
+            pass
         except Exception:
             pass
         
@@ -335,8 +326,24 @@ class AuditLogManager:
                 
                 logs = []
                 for log in audit_logs:
+                    # Ensure timezone-aware UTC timestamps for consistent client rendering
+                    ts = getattr(log, "created_date", None)
+                    try:
+                        if ts is not None:
+                            # If tzinfo is missing (MySQL often strips tz), force UTC
+                            if getattr(ts, "tzinfo", None) is None or ts.tzinfo.utcoffset(ts) is None:
+                                from datetime import timezone as _tz
+                                ts = ts.replace(tzinfo=_tz.utc)
+                            ts_str = ts.isoformat()
+                        else:
+                            from datetime import datetime, timezone as _tz
+                            ts_str = datetime.now(_tz.utc).isoformat()
+                    except Exception:
+                        from datetime import datetime, timezone as _tz
+                        ts_str = datetime.now(_tz.utc).isoformat()
+
                     logs.append({
-                        "timestamp": log.created_date.isoformat(),
+                        "timestamp": ts_str,
                         "level": log.level,
                         "message": log.message,
                         "url": log.url

@@ -1973,25 +1973,17 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])
 async def get_analytics_audit_status(task_id: str):
-    """Get the status of an analytics audit task"""
-    try:
-        from services.celery_tasks import get_task_status
-        
-        # Get task status using Celery
-        status_result = get_task_status.delay(task_id).get(timeout=5)
-        
-        return {
-            "task_id": task_id,
-            "status": status_result.get('status', 'UNKNOWN'),
-            "progress_percentage": status_result.get('progress_percentage', 0),
-            "current_activity": status_result.get('current_activity', 'Processing'),
-            "result": status_result.get('result'),
-            "error": status_result.get('error')
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting task status for {task_id}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to get task status: {str(e)}")
+    """Get the status of an analytics audit task - Celery integration removed"""
+    # Since Celery is removed, return a simple status response
+    return {
+        "task_id": task_id,
+        "status": "NOT_APPLICABLE",
+        "message": "Celery integration removed - use WebSocket for real-time updates",
+        "progress_percentage": 0,
+        "current_activity": "Use WebSocket connection for real-time audit status",
+        "result": None,
+        "error": None
+    }
 
 @router.get("/api/analytics-presence-audit/core-logics", response_model=Dict, tags=["AnalyticsPresenceAudit"])
 def get_core_audit_logics():
