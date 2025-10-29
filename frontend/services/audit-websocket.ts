@@ -85,9 +85,7 @@ export class AuditWebSocketService {
 
     this.socket.onerror = (error) => {
       console.error('WebSocket error details:', {
-        type: error.type,
-        target: error.target,
-        currentTarget: error.currentTarget,
+        error: error,
         url: this.socket?.url,
         readyState: this.socket?.readyState,
         auditSessionId: this.auditSessionId,
@@ -183,7 +181,12 @@ export class AuditWebSocketService {
       return status;
     } catch (error) {
       console.error('Error polling audit status:', error);
-      this.listeners.onError?.(error);
+      this.listeners.onError?.({
+        type: 'polling_error',
+        message: 'Error polling audit status',
+        originalError: error,
+        auditSessionId: this.auditSessionId
+      });
       throw error;
     }
   }

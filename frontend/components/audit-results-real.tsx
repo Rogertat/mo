@@ -175,7 +175,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     })
 
     auditWebSocket.onError((error) => {
-      console.error('WebSocket error:', error)
+      console.error('WebSocket error:', {
+        errorType: error?.type || 'unknown',
+        message: error?.message || 'Unknown WebSocket error',
+        originalError: error,
+        timestamp: new Date().toISOString()
+      })
       // Don't show WebSocket errors to user as polling fallback handles updates
       // Only log for debugging purposes
     })
