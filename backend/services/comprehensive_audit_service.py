@@ -25,7 +25,7 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 10  # Default to 10 parallel audits
+    MAX_CONCURRENT_AUDITS = 5  # Default to 10 parallel audits
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
