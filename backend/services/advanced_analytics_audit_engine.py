@@ -936,3 +936,4 @@ class AdvancedAnalyticsAuditEngine:
                 await self.browser.close()
         except Exception as e:
             logger.error(f"Error during browser cleanup: {e}")
+            
