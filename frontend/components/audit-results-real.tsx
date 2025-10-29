@@ -25,6 +25,7 @@ import {
   ChevronDown,
 } from "lucide-react"
 import React, { useState, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
@@ -613,6 +614,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setExpandedRows(newExpanded)
   }
 
+  const router = useRouter()
   const overallScore = auditData?.health_score || 87
   const scoreStatus = getScoreStatus(overallScore)
 
@@ -983,7 +985,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-center py-12">
         <div className="text-center">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-green-600 border-t-transparent"></div>
-            <p className="mt-4 text-gray-600">Loading audit results...</p>
+            <p className="mt-4 text-sm text-gray-600">Loading audit results...</p>
           </div>
         </div>
       </div>
@@ -996,8 +998,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-center py-12">
         <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
-            <p className="mt-4 text-gray-900 font-semibold">Error Loading Results</p>
-            <p className="mt-2 text-gray-600">{error}</p>
+            <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
+            <p className="mt-2 text-sm text-gray-600">{error}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
         </div>
         </div>
@@ -1016,7 +1018,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-between">
             <div>
             <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
-            <p className="text-gray-600">Complete analysis of your website's analytics implementation</p>
+            <p className="text-sm text-gray-600">Complete analysis of your website's analytics implementation</p>
             </div>
           <div className="flex gap-3">
             <Button onClick={handleDownloadReport} className="bg-green-600 hover:bg-green-700">
@@ -1098,18 +1100,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 <span className="text-sm text-gray-600">Total Issues Found</span>
                 <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
             </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              {/* Tags Detected - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Tags Detected</span>
                 <span className="text-lg font-bold text-gray-900">{auditMetrics.tagsDetected}</span>
-                </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                </div> */}
+              {/* Active Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Active Tags</span>
                 <span className="text-lg font-bold text-green-600">{auditMetrics.activeTags}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Failed Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Failed Tags</span>
                 <span className="text-lg font-bold text-red-600">{auditMetrics.failedTags}</span>
-                </div>
+                </div> */}
               {/* Coverage Rate - Commented out for future reuse */}
               {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Coverage Rate</span>
@@ -1124,7 +1129,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div> */}
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Last Audit</span>
-                <span className="text-sm font-medium text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
+                <span className="text-sm font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
               </div>
             </CardContent>
           </Card>
@@ -1187,7 +1192,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
                           <div>
                             <p className="text-sm text-gray-600">{category.name}</p>
-                            <p className="text-2xl font-bold text-gray-900">{category.count}</p>
+                            <p className="text-lg font-bold text-gray-900">{category.count}</p>
               </div>
               </div>
               </div>
@@ -1201,7 +1206,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         {/* Issue List */}
         <Card>
           <CardHeader>
-            <CardTitle>ISSUE LIST</CardTitle>
+            <CardTitle className="text-lg">Issue List</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {urlGroups.length === 0 && (
@@ -1236,7 +1241,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       {ug.url}
                     </a>
                   </div>
-                  <div className="text-xs text-gray-500">
+                  <div className="text-sm text-gray-500">
                     {ug.categories.length} failing category(ies)
                   </div>
                 </div>
@@ -1262,7 +1267,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 {cat.groupStatus}
                               </span>
                             </div>
-                            <div className="text-sm text-gray-900">{cat.displayTitle}</div>
+                            <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
                           </div>
                         </div>
                       );
@@ -1271,6 +1276,55 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 )}
             </div>
             ))}
+          </CardContent>
+        </Card>
+
+        {/* Recommendations Card */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-lg">Recommendations</CardTitle>
+              <div className="flex items-center gap-3">
+                {overallScore <= 50 && (
+                  <>
+                    <span className="text-sm text-gray-600">For new implementation</span>
+                    <Button 
+                      className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                      onClick={() => {
+                        router.push('/xdr');
+                      }}
+                    >
+                      Design Now
+                    </Button>
+                  </>
+                )}
+                {overallScore > 50 && overallScore <= 80 && (
+                  <Button 
+                    className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                    onClick={() => {
+                      // Handle navigation or action for fix
+                      console.log('Fix Now');
+                    }}
+                  >
+                    Fix Now
+                  </Button>
+                )}
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="max-h-[240px] overflow-y-auto space-y-2 pr-2">
+              {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
+                auditData!.recommendations.map((rec, idx) => (
+                  <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
+                    <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
+                    <div className="text-sm text-blue-700">{rec}</div>
+                  </div>
+                ))
+              ) : (
+                <div className="text-sm text-gray-500">No recommendations available.</div>
+              )}
+            </div>
           </CardContent>
         </Card>
 
@@ -1423,49 +1477,34 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    {/* Total Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Total Tags</span>
                       <span className="font-semibold text-gray-900">{auditMetrics.tagsDetected}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Active Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Active Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">{auditMetrics.activeTags}</span>
                         <CheckCircle className="h-4 w-4 text-green-600" />
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Failed Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Failed Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">{auditMetrics.failedTags}</span>
                         <XCircle className="h-4 w-4 text-red-600" />
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Tag Manager - Commented out as part of Tag Integration Status Card */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tag Manager</span>
                       <Badge variant="outline">{auditMetrics.tagsDetected > 0 ? 'Detected' : 'Unknown'}</Badge>
                     </div>
                   </CardContent>
                 </Card> */}
-
-                {/* Recommendations - Moved to Tag Integration Status position */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Recommendations</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                      auditData!.recommendations.map((rec, idx) => (
-                        <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                          <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                          <div className="text-sm text-blue-700">{rec}</div>
-              </div>
-                      ))
-                    ) : (
-                      <div className="text-sm text-gray-500">No recommendations available.</div>
-                    )}
-                  </CardContent>
-                </Card>
 
                 {/* Category Scores - Commented out for future reuse */}
                 {/* <Card>
@@ -1481,7 +1520,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         <div key={name}>
                           <div className="mb-2 flex items-center justify-between">
                             <span className="text-sm text-gray-600">{name}</span>
-                            <span className="text-sm font-medium text-gray-900">{Number(score)}%</span>
+                            <span className="text-sm font-semibold text-gray-900">{Number(score)}%</span>
               </div>
                           <Progress value={Number(score)} className="h-2" />
             </div>

@@ -936,18 +936,21 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                 <span className="text-sm text-gray-600">Total Issues Found</span>
                 <span className="text-lg font-bold text-red-600">{summaryMetrics.totalIssuesFound}</span>
               </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              {/* Tags Detected - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Tags Detected</span>
                 <span className="text-lg font-bold text-gray-900">{summaryMetrics.tagsDetected}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Active Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Active Tags</span>
                 <span className="text-lg font-bold text-green-600">{summaryMetrics.activeTags}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              </div> */}
+              {/* Failed Tags - Commented out for future reuse */}
+              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Failed Tags</span>
                 <span className="text-lg font-bold text-red-600">{summaryMetrics.failedTags}</span>
-              </div>
+              </div> */}
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <span className="text-sm text-gray-600">Coverage Rate</span>
                 <span className="text-lg font-bold text-green-600">{summaryMetrics.coverageRate}%</span>
@@ -1322,24 +1325,27 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    {/* Total Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Total Tags</span>
                       <span className="font-semibold text-gray-900">18</span>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Active Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Active Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">16</span>
                         <CheckCircle className="h-4 w-4 text-green-600" />
                       </div>
-                    </div>
-                    <div className="flex items-center justify-between">
+                    </div> */}
+                    {/* Failed Tags - Commented out for future reuse */}
+                    {/* <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Failed Tags</span>
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-gray-900">2</span>
                         <XCircle className="h-4 w-4 text-red-600" />
                       </div>
-                    </div>
+                    </div> */}
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tag Manager</span>
                       <Badge variant="outline">Google Tag Manager</Badge>
