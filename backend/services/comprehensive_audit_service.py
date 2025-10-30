@@ -201,7 +201,7 @@ class ComprehensiveAuditService:
                 try:
                     shared_playwright = await async_playwright().start()
                     shared_browser = await shared_playwright.chromium.launch(
-                        headless=False,  # Show browser window (set to True for headless mode)
+                        headless=True,  # Show browser window (set to True for headless mode)
                         args=[
                             '--ignore-certificate-errors',
                             '--ignore-certificate-errors-spki-list',

@@ -230,7 +230,7 @@ class AdvancedAnalyticsAuditEngine:
         
         playwright = await async_playwright().start()
         self.browser = await playwright.chromium.launch(
-                headless=False,  # Show browser window (set to True for headless mode)
+                headless=True,  # Show browser window (set to True for headless mode)
             args=[
                 '--ignore-certificate-errors',
                 '--ignore-certificate-errors-spki-list',

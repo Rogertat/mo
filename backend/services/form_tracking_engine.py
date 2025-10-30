@@ -8,7 +8,7 @@ from datetime import datetime
 from playwright.async_api import async_playwright, Frame, Page
 
 # ==================== CONFIG ====================
-HEADLESS    = False
+HEADLESS    = True
 MANUAL_MODE = False  # Set to True to pause for manual testing
 COMPARE_MODE = False  # Set to True to compare manual vs automated events
 
