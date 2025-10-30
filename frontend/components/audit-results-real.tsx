@@ -908,15 +908,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setExpandedUrls(next);
   };
 
-  // Update issue categories dynamically based on categoryIssues
+  // Category normalization to group synonymous names
+  const CATEGORY_ALIASES: Record<string, string> = {
+    'scroll depth': 'Scroll Depth',
+    'scroll tracking': 'Scroll Depth',
+    'page interaction': 'Scroll Depth', // if backend uses this for scroll
+    'button tracking': 'Button Click Tracking',
+    'button click tracking': 'Button Click Tracking',
+    'analytical code presence': 'Analytical code presence',
+    'analytics code presence': 'Analytical code presence',
+  };
+
+  const normalizeCategoryName = (name?: string): string => {
+    const key = String(name || '').trim().toLowerCase();
+    return CATEGORY_ALIASES[key] || (name ? name.trim() : 'Other');
+  };
+
+  // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
   const dynamicIssueCategories = React.useMemo(() => {
-    // Count unique (url, category) occurrences across urlGroups
+    // Count unique (url, normalized-category) occurrences across urlGroups
     const categoryCounts: Record<string, number> = {};
 
     urlGroups.forEach(ug => {
       const categoriesInUrl = new Set<string>();
       ug.categories.forEach(cat => {
-        categoriesInUrl.add(cat.category);
+        categoriesInUrl.add(normalizeCategoryName(cat.category));
       });
       categoriesInUrl.forEach(catName => {
         categoryCounts[catName] = (categoryCounts[catName] || 0) + 1;
@@ -925,7 +941,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
     return issueCategories.map(cat => ({
       ...cat,
-      count: categoryCounts[cat.name] || 0
+      count: categoryCounts[normalizeCategoryName(cat.name)] || 0
     }));
   }, [urlGroups]);
 

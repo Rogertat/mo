@@ -240,9 +240,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     <div className="p-8">
       {/* Header */}
       <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Adobe Analytics Audit Dashboard</h1>
+        <h1 className="text-3xl font-bold text-gray-900 mb-2">Analytics Audit Dashboard</h1>
         <p className="text-gray-600">
-          Comprehensive Adobe Analytics presence detection and validation. Analyze, validate, and optimize your Adobe Analytics implementation across your website.
+          Comprehensive Analytics presence detection and validation. Analyze, validate, and optimize your Analytics implementation across your website.
         </p>
       </div>
 
