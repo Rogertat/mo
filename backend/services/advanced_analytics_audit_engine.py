@@ -19,12 +19,13 @@ logger = logging.getLogger(__name__)
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection"""
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, shared_browser=None, shared_context=None):
         self.db = db
         self.audit_logger = None
-        self.browser = None
-        self.context = None
+        self.browser = shared_browser  # Use shared browser if provided
+        self.context = shared_context  # Use shared context if provided
         self.page = None
+        self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
     
     async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single", audit_session_id: str = None) -> Dict[str, Any]:
         """
@@ -218,12 +219,18 @@ class AdvancedAnalyticsAuditEngine:
             await self._cleanup()
     
     async def _initialize_browser(self):
-        """Initialize Playwright browser"""
+        """Initialize Playwright browser or reuse shared browser"""
+        if self.browser and self.context:
+            # Using shared browser - just create a new page
+            self.audit_logger.info("Using shared browser instance")
+            self.page = await self.context.new_page()
+        else:
+            # Launch our own browser
         self.audit_logger.info("Initializing browser...")
         
         playwright = await async_playwright().start()
         self.browser = await playwright.chromium.launch(
-            headless=True,
+                headless=False,  # Show browser window (set to True for headless mode)
             args=[
                 '--ignore-certificate-errors',
                 '--ignore-certificate-errors-spki-list',
@@ -889,8 +896,12 @@ class AdvancedAnalyticsAuditEngine:
     async def _cleanup(self):
         """Cleanup browser resources"""
         try:
+            # Always close the page (even if using shared browser)
             if self.page:
                 await self.page.close()
+            
+            # Only close context and browser if we own them
+            if self.owns_browser:
             if self.context:
                 await self.context.close()
             if self.browser:
@@ -925,8 +936,12 @@ class AdvancedAnalyticsAuditEngine:
     async def _cleanup_browser(self):
         """Clean up browser resources"""
         try:
+            # Always close the page (even if using shared browser)
             if self.page:
                 await self.page.close()
+            
+            # Only close context and browser if we own them
+            if self.owns_browser:
             if self.context:
                 await self.context.close()
             if self.browser:

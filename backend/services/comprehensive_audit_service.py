@@ -18,6 +18,7 @@ from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 from services.url_crawler import crawl_page  # Import the URL crawler
+from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,8 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 5  # Default to 10 parallel audits
+    MAX_CONCURRENT_AUDITS = 10  # URLs processed in parallel
+    MAX_CONCURRENT_PAGES = 10  # Max pages per browser instance (semaphore limit)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -130,9 +132,11 @@ class ComprehensiveAuditService:
             urls_to_process = [url]  # Start with the single URL
             if audit_depth != "single":
                 audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
+                
+                # 🎯 NEW: Set progress to 5% when crawling starts
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
-                    "progress_percentage": 0,
+                    "progress_percentage": 5,
                     "current_activity": "Discovering URLs...",
                     "url": url
                 })
@@ -157,10 +161,10 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
-                    # Update progress - still 0% since no URLs completed yet
+                    # 🎯 NEW: Keep progress at 5% after discovering URLs
                     await websocket_manager.send_audit_status_update(audit_session_id, {
                         "status": "RUNNING",
-                        "progress_percentage": 0,
+                        "progress_percentage": 5,
                         "current_activity": f"Discovered {len(urls_to_process)} URLs, starting audit...",
                         "url": url,
                         "total_urls": len(urls_to_process),
@@ -169,16 +173,16 @@ class ComprehensiveAuditService:
                 except Exception as crawl_error:
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [url]  # Fall back to single URL
-            
-            # Send initial WebSocket status update
-            await websocket_manager.send_audit_status_update(audit_session_id, {
-                "status": "RUNNING",
-                "progress_percentage": 0,
-                "current_activity": f"Starting audit engine... ({len(urls_to_process)} URL{'s' if len(urls_to_process) > 1 else ''} to process)",
-                "url": url,
-                "total_urls": len(urls_to_process),
-                "completed_urls": 0
-            })
+                
+                    # For single URL audits, set progress to 5% as well
+                    await websocket_manager.send_audit_status_update(audit_session_id, {
+                        "status": "RUNNING",
+                        "progress_percentage": 5,
+                        "current_activity": "Starting audit engine...",
+                        "url": url,
+                        "total_urls": len(urls_to_process),
+                        "completed_urls": 0
+                    })
             
             # Use advanced analytics audit engine for actual website analysis
             try:
@@ -187,6 +191,40 @@ class ComprehensiveAuditService:
                 all_scenario_results = []
                 all_technical_details = []
                 failed_urls = []
+                
+                # 🎯 OPTIMIZATION: Launch ONE shared browser for all URLs
+                audit_logger.info("🚀 Launching single shared browser for all URLs...")
+                shared_browser = None
+                shared_context = None
+                shared_playwright = None
+                
+                try:
+                    shared_playwright = await async_playwright().start()
+                    shared_browser = await shared_playwright.chromium.launch(
+                        headless=False,  # Show browser window (set to True for headless mode)
+                        args=[
+                            '--ignore-certificate-errors',
+                            '--ignore-certificate-errors-spki-list',
+                            '--disable-web-security',
+                            '--disable-features=IsolateOrigins,site-per-process',
+                        ]
+                    )
+                    shared_context = await shared_browser.new_context(
+                        ignore_https_errors=True,
+                        user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                        viewport={'width': 1920, 'height': 1080}
+                    )
+                    audit_logger.info("✅ Shared browser launched successfully")
+                    
+                    # Create semaphore to limit concurrent pages (3-5 max)
+                    semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
+                    audit_logger.info(f"📊 Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
+                
+                except Exception as browser_error:
+                    audit_logger.error(f"❌ Failed to launch shared browser: {browser_error}")
+                    # Fallback to old behavior (individual browsers)
+                    shared_browser = None
+                    shared_context = None
                 
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
@@ -225,7 +263,7 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(f"🚀 Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
                     
-                    # Create tasks for this batch
+                    # Create tasks for this batch - pass shared browser and semaphore
                     tasks = [
                         self._process_url_batch(
                             url=target_url,
@@ -233,7 +271,10 @@ class ComprehensiveAuditService:
                             total_urls=total_urls,
                             project_id=project_id,
                             audit_logger=audit_logger,
-                            audit_session_id=audit_session_id
+                            audit_session_id=audit_session_id,
+                            shared_browser=shared_browser,
+                            shared_context=shared_context,
+                            semaphore=semaphore if shared_browser else None
                         )
                         for i, target_url in enumerate(batch_urls)
                     ]
@@ -287,10 +328,13 @@ class ComprehensiveAuditService:
                         completed_count = len(completed_urls)
                         
                         # Send aggregated progress update - simple URL-based progress with validation
+                        # 🎯 NEW: Progress starts from 5% (crawling phase) and goes to 100%
                         if total_urls > 0 and completed_count >= 0 and completed_count <= total_urls:
-                            progress = int((completed_count / total_urls) * 100)
+                            # Map URL progress to 5%-100% range
+                            url_progress = (completed_count / total_urls)
+                            progress = 5 + int(url_progress * 95)  # Start at 5%, end at 100%
                         else:
-                            progress = 0
+                            progress = 5  # Default to 5% (crawling phase)
                         await websocket_manager.send_audit_status_update(audit_session_id, {
                             "status": "RUNNING",
                             "progress_percentage": progress,
@@ -417,7 +461,28 @@ class ComprehensiveAuditService:
             
             except Exception as engine_error:
                 logger.error(f"Advanced analytics engine failed: {engine_error}")
+                # Ensure browser cleanup even on error
+                if shared_browser and shared_context:
+                    try:
+                        await shared_context.close()
+                        await shared_browser.close()
+                        if shared_playwright:
+                            await shared_playwright.stop()
+                    except:
+                        pass
                 raise
+            finally:
+                # 🎯 OPTIMIZATION: Clean up shared browser after all URLs processed
+                if shared_browser and shared_context:
+                    audit_logger.info("🧹 Cleaning up shared browser...")
+                    try:
+                        await shared_context.close()
+                        await shared_browser.close()
+                        if shared_playwright:
+                            await shared_playwright.stop()
+                        audit_logger.info("✅ Shared browser cleaned up successfully")
+                    except Exception as cleanup_error:
+                        audit_logger.error(f"⚠️ Error during shared browser cleanup: {cleanup_error}")
             
             # Use retry mechanism for database operations
             def _save_audit_data(audit_db):
@@ -709,7 +774,10 @@ class ComprehensiveAuditService:
         total_urls: int, 
         project_id: int, 
         audit_logger: AuditLogger,
-        audit_session_id: str
+        audit_session_id: str,
+        shared_browser=None,
+        shared_context=None,
+        semaphore=None
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -721,66 +789,78 @@ class ComprehensiveAuditService:
             project_id: Project ID
             audit_logger: Logger instance
             audit_session_id: Session ID for WebSocket updates
+            shared_browser: Optional shared browser instance
+            shared_context: Optional shared browser context
+            semaphore: Optional semaphore for concurrency control
             
         Returns:
             Dict containing either success results or error information
         """
-        try:
-            # Check for cancellation before processing this URL
-            if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {url}")
+        async def _process_with_semaphore():
+            """Inner async function to use semaphore if provided"""
+            try:
+                # Check for cancellation before processing this URL
+                if self.is_audit_cancelled(audit_session_id):
+                    audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {url}")
+                    return {
+                        "success": False,
+                        "url": url,
+                        "url_index": url_index,
+                        "error": "Audit cancelled by user",
+                        "cancelled": True
+                    }
+                
+                audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
+                
+                # Create a fresh database session for this parallel task
+                with DatabaseSessionManager() as audit_db:
+                    # Initialize advanced analytics audit engine with shared browser
+                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                    advanced_engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
+                
+                    # Run comprehensive audit for this URL
+                    audit_data = await advanced_engine.run_comprehensive_audit(
+                        project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
+                    )
+                    
+                    audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
+                    
+                    # Add URL context to scenario results for per-URL aggregation
+                    scenario_results = audit_data.get('scenario_results', [])
+                    for scenario in scenario_results:
+                        scenario['source_url'] = url
+                        scenario['url_index'] = url_index
+                    
+                    return {
+                        "success": True,
+                        "url": url,
+                        "url_index": url_index,
+                        "audit_data": audit_data,
+                        "scenario_results": scenario_results,
+                        "technical_details": audit_data.get("technical_details", {})
+                    }
+                    
+            except Exception as e:
+                error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
+                audit_logger.error(error_msg)
+                logger.error(f"URL processing error: {str(e)}")
+                
                 return {
                     "success": False,
                     "url": url,
                     "url_index": url_index,
-                    "error": "Audit cancelled by user",
-                    "cancelled": True
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "scenario_results": [],
+                    "technical_details": {}
                 }
-            
-            audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
-            
-            # Create a fresh database session for this parallel task
-            with DatabaseSessionManager() as audit_db:
-                # Initialize advanced analytics audit engine
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
-                
-                # Run comprehensive audit for this URL
-                audit_data = await advanced_engine.run_comprehensive_audit(
-                    project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
-                )
-                
-                audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
-                
-                # Add URL context to scenario results for per-URL aggregation
-                scenario_results = audit_data.get('scenario_results', [])
-                for scenario in scenario_results:
-                    scenario['source_url'] = url
-                    scenario['url_index'] = url_index
-                
-                return {
-                    "success": True,
-                    "url": url,
-                    "url_index": url_index,
-                    "audit_data": audit_data,
-                    "scenario_results": scenario_results,
-                    "technical_details": audit_data.get("technical_details", {})
-                }
-                
-        except Exception as e:
-            error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
-            audit_logger.error(error_msg)
-            logger.error(f"URL processing error: {str(e)}")
-            
-            return {
-                "success": False,
-                "url": url,
-                "url_index": url_index,
-                "error": str(e),
-                "error_type": type(e).__name__,
-                "scenario_results": [],
-                "technical_details": {}
-            }
+        
+        # Apply semaphore if provided, otherwise run directly
+        if semaphore:
+            async with semaphore:
+                return await _process_with_semaphore()
+        else:
+            return await _process_with_semaphore()
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
@@ -1133,7 +1213,7 @@ class ComprehensiveAuditService:
         if audit_depth == "single":
             return 1
         elif audit_depth == "10":
-            return 5
+            return 10  # Changed from 5 to 10
         elif audit_depth == "50":
             return 50
         elif audit_depth == "100":
