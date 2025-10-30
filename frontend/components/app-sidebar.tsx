@@ -59,9 +59,9 @@ const menuItems = [
   },
   {
     title: "Settings",
-    url: "https://demoadmin.xerago.com/admin/login",
+    url: "http://localhost:8000/admin/login",
     icon: Settings,
-    matchPaths: ["https://demoadmin.xerago.com/admin/login"] // Internal settings page
+    matchPaths: ["http://localhost:8000/admin/login"] // Internal settings page
   },
 ]
 

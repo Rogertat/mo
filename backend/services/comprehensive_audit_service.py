@@ -410,15 +410,35 @@ class ComprehensiveAuditService:
                 recommendations.extend(list(scenario_recommendations))
                 # Add engine-level recommendations (more general guidance)
                 recommendations.extend(list(engine_recommendations_set))
-                
-                # Add summary recommendations based on counts
-                if health_score_calc < 50:
-                    recommendations.append(f"Overall analytics health score is {health_score_calc}% - We recommend new analytics implementation")
-                
+
                 # Add failed URL recommendations if any
                 if failed_urls:
                     failed_url_count = len(failed_urls)
                     recommendations.append(f"Failed to analyze {failed_url_count} URL(s) - check network connectivity and URL accessibility")
+                
+                # Prepare summary recommendation based on health score
+                summary_recommendation = None
+                if health_score_calc < 50:
+                    summary_recommendation = (
+                        f"Overall analytics health score is {health_score_calc}% - We recommend new analytics implementation"
+                    )
+                elif 50 < health_score_calc <= 80:
+                    summary_recommendation = (
+                        f"Overall analytics health score is {health_score_calc}% - Improvements recommended to reach 80%+"
+                    )
+
+                # Ensure summary recommendation exists and is first
+                if summary_recommendation:
+                    existing_index = -1
+                    for idx, rec in enumerate(recommendations):
+                        if isinstance(rec, str) and 'overall analytics health score' in rec.lower():
+                            existing_index = idx
+                            break
+                    if existing_index >= 0:
+                        summary_text = recommendations.pop(existing_index)
+                        recommendations.insert(0, summary_text)
+                    else:
+                        recommendations.insert(0, summary_recommendation)
                 
                 # Remove duplicates while preserving order
                 seen = set()

@@ -957,7 +957,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Last Audit</span>
-                <span className="text-sm font-medium text-gray-900">Oct 9, 2025</span>
+                <span className="text-sm font-medium text-gray-900">{formatAuditDate((auditData as any)?.created_date || new Date().toISOString())}</span>
               </div>
             </CardContent>
           </Card>

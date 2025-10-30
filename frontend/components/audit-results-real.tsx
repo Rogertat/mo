@@ -330,26 +330,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // === SUMMARY SECTION ===
     csvData.push("=== AUDIT SUMMARY ===");
     csvData.push("Metric,Value");
-    csvData.push(`Total Scenarios,${auditData?.total_scenarios || 0}`);
-    csvData.push(`Passed Scenarios,${auditData?.passed_scenarios || 0}`);
-    csvData.push(`Failed Scenarios,${auditData?.failed_scenarios || 0}`);
-    csvData.push(`Warning Scenarios,${auditData?.warning_scenarios || 0}`);
+    // csvData.push(`Total Scenarios,${auditData?.total_scenarios || 0}`);
+    // csvData.push(`Passed Scenarios,${auditData?.passed_scenarios || 0}`);
+    // csvData.push(`Failed Scenarios,${auditData?.failed_scenarios || 0}`);
+    // csvData.push(`Warning Scenarios,${auditData?.warning_scenarios || 0}`);
     csvData.push(`Total Pages Scanned,${auditMetrics.totalPagesScanned}`);
-    csvData.push(`Scanning Time,${q(auditMetrics.scanningTime)}`);
+    // csvData.push(`Scanning Time,${q(auditMetrics.scanningTime)}`);
     csvData.push(`Total Issues Found,${auditMetrics.totalIssuesFound}`);
-    csvData.push(`Tracking IDs (RSID),${q(auditMetrics.trackingIds)}`);
-    csvData.push(`Tags Detected,${auditMetrics.tagsDetected}`);
-    const es: any = (auditData as any)?.evidence_summary || {};
-    if (typeof es.active_tags_pages === 'number') {
-      csvData.push(`Pages With Tags,${es.active_tags_pages}`);
-    }
-    csvData.push(`Active Tags,${auditMetrics.activeTags}`);
-    csvData.push(`Failed Tags,${auditMetrics.failedTags}`);
-    csvData.push(`Coverage Rate,${auditMetrics.coverageRate}%`);
-    csvData.push(`Data Quality,${auditMetrics.dataQuality}%`);
-    csvData.push(`Tag Load Speed,${auditMetrics.tagLoadSpeed}s`);
-    csvData.push(`Error Rate,${auditMetrics.errorRate}%`);
-    csvData.push("");
+    // csvData.push(`Tracking IDs (RSID),${q(auditMetrics.trackingIds)}`);
+    // csvData.push(`Tags Detected,${auditMetrics.tagsDetected}`);
+    // const es: any = (auditData as any)?.evidence_summary || {};
+    // if (typeof es.active_tags_pages === 'number') {
+    //   csvData.push(`Pages With Tags,${es.active_tags_pages}`);
+    // }
+    // csvData.push(`Active Tags,${auditMetrics.activeTags}`);
+    // csvData.push(`Failed Tags,${auditMetrics.failedTags}`);
+    // csvData.push(`Coverage Rate,${auditMetrics.coverageRate}%`);
+    // csvData.push(`Data Quality,${auditMetrics.dataQuality}%`);
+    // csvData.push(`Tag Load Speed,${auditMetrics.tagLoadSpeed}s`);
+    // csvData.push(`Error Rate,${auditMetrics.errorRate}%`);
+    // csvData.push("");
 
     // === CATEGORY BREAKDOWN ===
     csvData.push("=== CATEGORY SCORES ===");
@@ -910,15 +910,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // Update issue categories dynamically based on categoryIssues
   const dynamicIssueCategories = React.useMemo(() => {
+    // Count unique (url, category) occurrences across urlGroups
     const categoryCounts: Record<string, number> = {};
-    categoryIssues.forEach(issue => {
-      categoryCounts[issue.tag] = (categoryCounts[issue.tag] || 0) + 1;
+
+    urlGroups.forEach(ug => {
+      const categoriesInUrl = new Set<string>();
+      ug.categories.forEach(cat => {
+        categoriesInUrl.add(cat.category);
+      });
+      categoriesInUrl.forEach(catName => {
+        categoryCounts[catName] = (categoryCounts[catName] || 0) + 1;
+      });
     });
+
     return issueCategories.map(cat => ({
       ...cat,
       count: categoryCounts[cat.name] || 0
     }));
-  }, [categoryIssues]);
+  }, [urlGroups]);
 
   // Extract tracking IDs (RSIDs) from scenarios
   const trackingIds = React.useMemo(() => {
@@ -1183,7 +1192,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="space-y-8">
           {/* Issues by Category */}
           <div>
-            <h2 className="mb-4 text-xl font-bold text-gray-900">Issues by Category</h2>
+            <h2 className="mb-1 text-xl font-bold text-gray-900">Ananytical Issues by Category</h2>
+            <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {dynamicIssueCategories.map((category) => {
                 const Icon = category.icon
@@ -1197,7 +1207,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
                           <div>
                             <p className="text-sm text-gray-600">{category.name}</p>
-                            <p className="text-lg font-bold text-gray-900">{category.count}</p>
+                            <div className="flex items-baseline gap-2" title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}>
+                              <span className="text-lg font-bold text-gray-900">{category.count}</span>
+                              <span className="text-sm text-gray-600">{category.count === 1 ? 'issue' : 'issues'}</span>
+                            </div>
               </div>
               </div>
               </div>
@@ -1238,12 +1251,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       )}
                     </button>
                     <a
-                      href={ug.url}
+                      href={(() => {
+                        try {
+                          const raw = String(ug.url || '');
+                          if (!raw) return '#';
+                          return raw.startsWith('http') ? raw : `https://${raw}`;
+                        } catch {
+                          return '#';
+                        }
+                      })()}
                                target="_blank" 
                                rel="noopener noreferrer"
                       className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
+                      title={ug.url}
                     >
-                      {ug.url}
+                      {(() => {
+                        const MAX_LEN = 45;
+                        const urlStr = String(ug.url || '');
+                        if (urlStr.length <= MAX_LEN) return urlStr;
+                        return urlStr.slice(0, MAX_LEN) + '...';
+                      })()}
                     </a>
                   </div>
                   <div className="text-sm text-gray-500">
@@ -1267,12 +1294,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <div className="flex items-center gap-3">
                               <Badge variant="outline" className="font-normal">
                                 {cat.category}
-                        </Badge>
-                              <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
-                                {cat.groupStatus}
-                              </span>
+                              </Badge>
+                              <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
                             </div>
-                            <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
+                            <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
+                              {cat.groupStatus}
+                            </span>
                           </div>
                         </div>
                       );

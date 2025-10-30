@@ -26,7 +26,7 @@ interface AuditLoadingProps {
 export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
-    new Date(d ?? Date.now()).toLocaleTimeString('en-US', { hour12: true, timeZone: 'UTC' })
+    new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Initializing...")

@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle } from "lucide-react"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react"
 import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
 import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
 
@@ -26,6 +26,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [errorSummary, setErrorSummary] = useState<string | null>(null)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
+  const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
 
   useEffect(() => {
     loadSummary()
@@ -68,7 +69,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Filter projects based on selected filters
   const getFilteredProjects = () => {
-    return projects.filter(project => {
+    const filtered = projects.filter(project => {
       // Platform filter
       const platformMatch = platformFilter === "all" || 
         (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
@@ -78,12 +79,31 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const projectStatus = project.latest_status || 'Yet to start'
       const statusMatch = statusFilter === "all-status" ||
         (statusFilter === "completed" && projectStatus === "Completed") ||
-        (statusFilter === "in-progress" && (projectStatus === "Running" || projectStatus === "WARN" || projectStatus === "PASS")) ||
         (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
-        (statusFilter === "action-needed" && (projectStatus === "Failed" || projectStatus === "Cancelled"))
+        (statusFilter === "cancelled" && projectStatus === "Cancelled")
       
       return platformMatch && statusMatch
     })
+
+    if (healthSort === "none") return filtered
+
+    const getHealthScore = (p: any) => {
+      const hasAuditData = p.latest_status && p.latest_status !== 'Yet to start'
+      if (!hasAuditData) return -1 // ensure non-audited sink to bottom
+      const score = Number(p.latest_health_score ?? p.xdr_status ?? -1)
+      return Number.isFinite(score) ? score : -1
+    }
+
+    const sorted = [...filtered].sort((a, b) => {
+      const sa = getHealthScore(a)
+      const sb = getHealthScore(b)
+      if (sa === -1 && sb === -1) return 0
+      if (sa === -1) return 1 // a to bottom
+      if (sb === -1) return -1 // b to bottom
+      return healthSort === 'asc' ? sa - sb : sb - sa
+    })
+
+    return sorted
   }
 
   const handleDownloadProjectReport = async (project: any) => {
@@ -420,9 +440,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <SelectContent>
                   <SelectItem value="all-status">All Status</SelectItem>
                   <SelectItem value="completed">Completed</SelectItem>
-                  <SelectItem value="in-progress">In Progress</SelectItem>
                   <SelectItem value="yet-to-start">Yet to start</SelectItem>
-                  <SelectItem value="action-needed">Action Needed</SelectItem>
+                  <SelectItem value="cancelled">Cancelled</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -436,7 +455,25 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <TableHead>Analytics Tool</TableHead>
                 <TableHead>Platform</TableHead>
                 <TableHead>Audit Date</TableHead>
-                <TableHead>Tag Health</TableHead>
+              <TableHead>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-left"
+                  onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
+                  title="Sort by Tag Health"
+                >
+                  Tag Health
+                  {healthSort === 'none' && (
+                    <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
+                  )}
+                  {healthSort === 'asc' && (
+                    <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
+                  )}
+                  {healthSort === 'desc' && (
+                    <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
+                  )}
+                </button>
+              </TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
