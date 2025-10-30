@@ -226,27 +226,27 @@ class AdvancedAnalyticsAuditEngine:
             self.page = await self.context.new_page()
         else:
             # Launch our own browser
-        self.audit_logger.info("Initializing browser...")
-        
-        playwright = await async_playwright().start()
-        self.browser = await playwright.chromium.launch(
-                headless=True,  # Show browser window (set to True for headless mode)
-            args=[
-                '--ignore-certificate-errors',
-                '--ignore-certificate-errors-spki-list',
-                '--disable-web-security',
-                '--disable-features=IsolateOrigins,site-per-process',
-            ]
-        )
-        
-        self.context = await self.browser.new_context(
-            ignore_https_errors=True,
-            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            viewport={'width': 1920, 'height': 1080}
-        )
-        
-        self.page = await self.context.new_page()
-        self.audit_logger.info("Browser initialized successfully")
+            self.audit_logger.info("Initializing browser...")
+            
+            playwright = await async_playwright().start()
+            self.browser = await playwright.chromium.launch(
+                headless=True,  # Headless mode enabled for production
+                args=[
+                    '--ignore-certificate-errors',
+                    '--ignore-certificate-errors-spki-list',
+                    '--disable-web-security',
+                    '--disable-features=IsolateOrigins,site-per-process',
+                ]
+            )
+            
+            self.context = await self.browser.new_context(
+                ignore_https_errors=True,
+                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                viewport={'width': 1920, 'height': 1080}
+            )
+            
+            self.page = await self.context.new_page()
+            self.audit_logger.info("Browser initialized successfully")
     
     async def _detect_adobe_analytics(self, url: str) -> Dict[str, Any]:
         """Detect Adobe Analytics implementation using the analytics_code.py logic"""
@@ -902,10 +902,10 @@ class AdvancedAnalyticsAuditEngine:
             
             # Only close context and browser if we own them
             if self.owns_browser:
-            if self.context:
-                await self.context.close()
-            if self.browser:
-                await self.browser.close()
+                if self.context:
+                    await self.context.close()
+                if self.browser:
+                    await self.browser.close()
         except Exception as e:
             logger.error(f"Error during cleanup: {e}")
     
@@ -942,10 +942,10 @@ class AdvancedAnalyticsAuditEngine:
             
             # Only close context and browser if we own them
             if self.owns_browser:
-            if self.context:
-                await self.context.close()
-            if self.browser:
-                await self.browser.close()
+                if self.context:
+                    await self.context.close()
+                if self.browser:
+                    await self.browser.close()
         except Exception as e:
             logger.error(f"Error during browser cleanup: {e}")
             

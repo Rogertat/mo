@@ -26,7 +26,7 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 10  # URLs processed in parallel
+    MAX_CONCURRENT_AUDITS = 10  # Max parallel URL audits
     MAX_CONCURRENT_PAGES = 10  # Max pages per browser instance (semaphore limit)
     
     # Class-level dictionary to track cancellation flags
@@ -132,11 +132,9 @@ class ComprehensiveAuditService:
             urls_to_process = [url]  # Start with the single URL
             if audit_depth != "single":
                 audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
-                
-                # 🎯 NEW: Set progress to 5% when crawling starts
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
-                    "progress_percentage": 5,
+                    "progress_percentage": 0,
                     "current_activity": "Discovering URLs...",
                     "url": url
                 })
@@ -161,10 +159,10 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
-                    # 🎯 NEW: Keep progress at 5% after discovering URLs
+                    # Update progress - still 0% since no URLs completed yet
                     await websocket_manager.send_audit_status_update(audit_session_id, {
                         "status": "RUNNING",
-                        "progress_percentage": 5,
+                        "progress_percentage": 0,
                         "current_activity": f"Discovered {len(urls_to_process)} URLs, starting audit...",
                         "url": url,
                         "total_urls": len(urls_to_process),
@@ -173,16 +171,16 @@ class ComprehensiveAuditService:
                 except Exception as crawl_error:
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [url]  # Fall back to single URL
-                
-                    # For single URL audits, set progress to 5% as well
-                    await websocket_manager.send_audit_status_update(audit_session_id, {
-                        "status": "RUNNING",
-                        "progress_percentage": 5,
-                        "current_activity": "Starting audit engine...",
-                        "url": url,
-                        "total_urls": len(urls_to_process),
-                        "completed_urls": 0
-                    })
+            
+            # Send initial WebSocket status update
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "RUNNING",
+                "progress_percentage": 0,
+                "current_activity": f"Starting audit engine... ({len(urls_to_process)} URL{'s' if len(urls_to_process) > 1 else ''} to process)",
+                "url": url,
+                "total_urls": len(urls_to_process),
+                "completed_urls": 0
+            })
             
             # Use advanced analytics audit engine for actual website analysis
             try:
@@ -201,7 +199,7 @@ class ComprehensiveAuditService:
                 try:
                     shared_playwright = await async_playwright().start()
                     shared_browser = await shared_playwright.chromium.launch(
-                        headless=True,  # Show browser window (set to True for headless mode)
+                        headless=True,  # Headless mode enabled for production
                         args=[
                             '--ignore-certificate-errors',
                             '--ignore-certificate-errors-spki-list',
@@ -328,13 +326,10 @@ class ComprehensiveAuditService:
                         completed_count = len(completed_urls)
                         
                         # Send aggregated progress update - simple URL-based progress with validation
-                        # 🎯 NEW: Progress starts from 5% (crawling phase) and goes to 100%
                         if total_urls > 0 and completed_count >= 0 and completed_count <= total_urls:
-                            # Map URL progress to 5%-100% range
-                            url_progress = (completed_count / total_urls)
-                            progress = 5 + int(url_progress * 95)  # Start at 5%, end at 100%
+                            progress = int((completed_count / total_urls) * 100)
                         else:
-                            progress = 5  # Default to 5% (crawling phase)
+                            progress = 0
                         await websocket_manager.send_audit_status_update(audit_session_id, {
                             "status": "RUNNING",
                             "progress_percentage": progress,
@@ -1213,7 +1208,7 @@ class ComprehensiveAuditService:
         if audit_depth == "single":
             return 1
         elif audit_depth == "10":
-            return 10  # Changed from 5 to 10
+            return 10
         elif audit_depth == "50":
             return 50
         elif audit_depth == "100":
