@@ -1192,7 +1192,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="space-y-8">
           {/* Issues by Category */}
           <div>
-            <h2 className="mb-1 text-xl font-bold text-gray-900">Ananytical Issues by Category</h2>
+            <h2 className="mb-1 text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
             <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {dynamicIssueCategories.map((category) => {
