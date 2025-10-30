@@ -17,7 +17,7 @@ from services.audit_logger import AuditLogger
 from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
-from services.url_crawler import crawl_page  # Import the URL crawler
+from services.url_crawler import crawl_page, normalize_url  # Import the URL crawler and normalizer
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
@@ -146,16 +146,23 @@ class ComprehensiveAuditService:
                     discovered_urls = await crawl_page(crawl_url)
                     audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
                     
-                    # Limit to the requested depth
-                    if len(discovered_urls) > url_limit:
-                        urls_to_process = discovered_urls[:url_limit-1] # -1 because the original URL is also included
-                        audit_logger.info(f"📊 Limited to {url_limit} URLs as per audit depth")
-                    else:
-                        urls_to_process = discovered_urls
-                    
-                    # Add the original URL if it's not in the list
-                    if url not in urls_to_process:
-                        urls_to_process.insert(0, url)
+                    # Build exact list: base URL once, then fill with discovered URLs up to the exact limit
+                    base_normalized = normalize_url(crawl_url)
+                    discovered_normalized = [normalize_url(u) for u in discovered_urls]
+
+                    urls_to_process = []
+
+                    # Always include the base once
+                    urls_to_process.append(base_normalized)
+
+                    # Fill remaining slots up to url_limit with unique discovered URLs (excluding base)
+                    if url_limit > 1:
+                        for u in discovered_normalized:
+                            if u == base_normalized:
+                                continue
+                            urls_to_process.append(u)
+                            if len(urls_to_process) >= url_limit:
+                                break
                     
                     audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
@@ -1228,7 +1235,7 @@ class ComprehensiveAuditService:
         if audit_depth == "single":
             return 1
         elif audit_depth == "10":
-            return 10
+            return 3
         elif audit_depth == "50":
             return 50
         elif audit_depth == "100":
