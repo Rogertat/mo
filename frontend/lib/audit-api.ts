@@ -293,12 +293,28 @@ export class LegacyAuditApiService {
 
 // Utility functions
 export const formatAuditDate = (dateString: string): string => {
-  return new Date(dateString).toLocaleDateString('en-US', {
+  if (!dateString) return '';
+  
+  // Parse the date string - ensure UTC dates are properly converted to local time
+  let date: Date;
+  
+  // If the date string doesn't end with Z or have timezone offset, assume it's UTC from backend
+  if (dateString && !dateString.endsWith('Z') && !dateString.match(/[+-]\d{2}:\d{2}$/)) {
+    // Treat as UTC by appending Z, then JavaScript will convert to local time
+    date = new Date(dateString.endsWith('T') ? dateString + '00:00:00Z' : dateString + 'Z');
+  } else {
+    // Already has timezone info, parse directly
+    date = new Date(dateString);
+  }
+  
+  // toLocaleString automatically converts UTC to local timezone
+  return date.toLocaleString(undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12: true
   })
 }
 

@@ -24,6 +24,12 @@ import {
   ChevronUp,
   ChevronDown,
 } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import React, { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -37,6 +43,14 @@ import {
   getHealthScoreBadge,
   getStatusColor
 } from "@/lib/audit-api"
+import {
+  transformAuditData,
+  generateCSVReport,
+  generateXLSXReport,
+  generatePDFReport,
+  downloadFile,
+  generateFilename,
+} from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
 // WebSocket test utility (inline for now)
 const testWebSocketConnection = async (baseUrl: string = 'http://localhost:8000') => {
@@ -311,202 +325,45 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
            '/';
   };
 
-  const handleDownloadReport = () => {
-  try { console.log('[CSV] Download started'); } catch {}
-    // Generate comprehensive CSV report with page-based, issues-based, and found code
-    const timestamp = new Date().toISOString().split("T")[0];
-    const csvData: string[] = [];
-    
-    // Header Section
-    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
-    csvData.push(`Generated:,${q(new Date().toLocaleString())}`);
-    csvData.push(`URL:,${q(auditData?.url || 'N/A')}`);
-    csvData.push(`Health Score:,${auditData?.health_score ?? 0}/100`);
-    csvData.push(`Status:,${q(auditData?.status_label || 'Unknown')}`);
-    csvData.push(`Status Description:,${q(auditData?.status_description || 'N/A')}`);
-    csvData.push("");
+  const handleDownloadReport = async (format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
+    if (!auditData) {
+      alert('No audit data available to download');
+      return;
+    }
 
-    // === SUMMARY SECTION ===
-    csvData.push("=== AUDIT SUMMARY ===");
-    csvData.push("Metric,Value");
-    // csvData.push(`Total Scenarios,${auditData?.total_scenarios || 0}`);
-    // csvData.push(`Passed Scenarios,${auditData?.passed_scenarios || 0}`);
-    // csvData.push(`Failed Scenarios,${auditData?.failed_scenarios || 0}`);
-    // csvData.push(`Warning Scenarios,${auditData?.warning_scenarios || 0}`);
-    csvData.push(`Total Pages Scanned,${auditMetrics.totalPagesScanned}`);
-    // csvData.push(`Scanning Time,${q(auditMetrics.scanningTime)}`);
-    csvData.push(`Total Issues Found,${auditMetrics.totalIssuesFound}`);
-    // csvData.push(`Tracking IDs (RSID),${q(auditMetrics.trackingIds)}`);
-    // csvData.push(`Tags Detected,${auditMetrics.tagsDetected}`);
-    // const es: any = (auditData as any)?.evidence_summary || {};
-    // if (typeof es.active_tags_pages === 'number') {
-    //   csvData.push(`Pages With Tags,${es.active_tags_pages}`);
-    // }
-    // csvData.push(`Active Tags,${auditMetrics.activeTags}`);
-    // csvData.push(`Failed Tags,${auditMetrics.failedTags}`);
-    // csvData.push(`Coverage Rate,${auditMetrics.coverageRate}%`);
-    // csvData.push(`Data Quality,${auditMetrics.dataQuality}%`);
-    // csvData.push(`Tag Load Speed,${auditMetrics.tagLoadSpeed}s`);
-    // csvData.push(`Error Rate,${auditMetrics.errorRate}%`);
-    // csvData.push("");
+    try {
+      // Transform audit data to unified format
+      const exportData = transformAuditData(
+        auditData,
+        scenarios,
+        categoryIssues,
+        getSourceUrlForScenario,
+        auditMetrics.totalPagesScanned,
+        auditMetrics.totalIssuesFound
+      );
 
-    // === CATEGORY BREAKDOWN ===
-    csvData.push("=== CATEGORY SCORES ===");
-    csvData.push("Category,Score (%)");
-    const categoryScores = (auditData as any)?.evidence_summary?.category_scores || {};
-    Object.entries(categoryScores).forEach(([category, score]) => {
-      csvData.push(`${category},${score}`);
-    });
-    csvData.push("");
-
-    // === PAGE-BASED REPORT ===
-    csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
-    csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
-    scenarios.forEach((scenario, index) => {
-      const srcUrl = getSourceUrlForScenario(scenario, index);
-      const scenarioId = q(scenario.scenario_id || 'N/A');
-      const scenarioTitle = q(scenario.scenario_title || '');
-      const status = q(scenario.status || 'UNKNOWN');
-      const details = q(scenario.details || '');
-      const recommendation = q(scenario.recommendation || '');
-      const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
-      csvData.push(`${q(srcUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
-    });
-    csvData.push("");
-    
-    // === ISSUES-BASED REPORT === (Category-level)
-    csvData.push("=== ISSUES-BASED REPORT ===");
-     csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
-    categoryIssues.forEach((issue: any) => {
-       const category = q(issue.tag || 'Other');
-       const description = q(issue.issue || '');
-       const status = q(issue.status || 'Issue');
-       const page = q(issue.page || '/');
-       const evidence = q(((issue as any).evidence || []).join('; '));
-       const recommendation = q(((issue as any).recommendation || ''));
-       const scenarioId = q((issue as any).scenarioId || 'N/A');
-       csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
-     });
-    csvData.push("");
-    
-    // === FOUND CODE / EVIDENCE DETAILS ===
-    csvData.push("=== FOUND CODE AND EVIDENCE DETAILS ===");
-    csvData.push("Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence");
-    scenarios.forEach(scenario => {
-      const scenarioId = q(scenario.scenario_id || 'N/A');
-      const scenarioTitle = q(scenario.scenario_title || '');
-      const status = q(scenario.status || 'UNKNOWN');
-      if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
-        scenario.evidence.forEach((ev) => {
-          const evidenceType = ev.includes('http') ? 'URL' : 
-                              ev.includes('script') ? 'Script' :
-                              ev.includes('AppMeasurement') ? 'Analytics Code' :
-                              ev.includes('RSID') ? 'RSID' :
-                              ev.includes('form') ? 'Form Element' :
-                              'Other';
-          const foundCode = q(ev);
-          csvData.push(`${scenarioId},${scenarioTitle},${status},${q(evidenceType)},${foundCode}`);
-        });
+      // Generate report based on format
+      let blob: Blob;
+      if (format === 'csv') {
+        blob = generateCSVReport(exportData);
+      } else if (format === 'xlsx') {
+        blob = generateXLSXReport(exportData);
       } else {
-        csvData.push(`${scenarioId},${scenarioTitle},${status},${q('No Evidence')},${q('N/A')}`);
+        // PDF
+        blob = await generatePDFReport(exportData);
       }
-    });
-    csvData.push("");
-    
-    // === RECOMMENDATIONS ===
-    csvData.push("=== RECOMMENDATIONS ===");
-    csvData.push("Priority,Recommendation");
-    if (auditData?.recommendations && Array.isArray(auditData.recommendations)) {
-      auditData.recommendations.forEach((rec, idx) => {
-        const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
-                        rec.includes('❌') ? 'HIGH' :
-                        rec.includes('🟡') ? 'MEDIUM' :
-                        rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
-                        'NORMAL';
-        const recText = `"${rec.replace(/"/g, '""')}"`;
-        csvData.push(`${priority},${recText}`);
-      });
+
+      // Generate filename
+      const filename = generateFilename(auditData.url || '', format);
+
+      // Download file
+      downloadFile(blob, filename);
+      
+      console.log(`${format.toUpperCase()} report downloaded successfully`);
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error);
+      alert(`Failed to download ${format.toUpperCase()} report`);
     }
-    csvData.push("");
-    
-    // === TECHNICAL DETAILS ===
-    csvData.push("=== TECHNICAL DETAILS ===");
-    const technicalDetails = (auditData as any)?.technical_details || {};
-    
-    if (technicalDetails.issues_by_category) {
-      csvData.push("Issues by Category:");
-      Object.entries(technicalDetails.issues_by_category).forEach(([cat, count]) => {
-        csvData.push(`${cat},${count}`);
-      });
-    }
-    
-      // Create and download CSV with proper headers and encoding (use CRLF for Excel)
-      try {
-        const csvContent = csvData.join("\r\n");
-        const BOM = "\uFEFF"; // UTF-8 BOM for Excel compatibility
-        // Prepare filename and environment checks
-        let host = 'site';
-        try {
-          if (auditData?.url) {
-            const raw = auditData.url.startsWith('http') ? auditData.url : `https://${auditData.url}`;
-            host = new URL(raw).hostname;
-          }
-        } catch (_) { host = 'site'; }
-        const safeHost = host.replace(/[^a-z0-9.-]/gi, '-');
-        const filename = `quantix-audit-${safeHost}-${timestamp}.csv`;
-
-        const ua = navigator.userAgent || '';
-        const needsDataUrl = typeof (document.createElement('a') as HTMLAnchorElement).download === 'undefined' || /iPad|iPhone|iPod/.test(ua);
-
-        // IE/Legacy Edge support
-        const navAny = navigator as any;
-        if (navAny && typeof navAny.msSaveOrOpenBlob === 'function') {
-          const blobIE = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
-          navAny.msSaveOrOpenBlob(blobIE, filename);
-          console.log('CSV downloaded via msSaveOrOpenBlob');
-          return;
-        }
-
-        if (needsDataUrl) {
-          // Fallback for Safari/iOS: open data URL (user may need to Save As)
-          const dataUrl = 'data:text/csv;charset=utf-8,' + encodeURIComponent(BOM + csvContent);
-          const win = window.open(dataUrl);
-          if (!win) {
-            // Last resort: set location
-            window.location.href = dataUrl;
-          }
-          console.log('CSV opened via data URL fallback');
-          return;
-        }
-
-        // Default path: Blob + ObjectURL download
-        const blob = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.style.display = 'none';
-        a.setAttribute('type', 'text/csv');
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          try { URL.revokeObjectURL(url); } catch {}
-          if (a && a.parentNode) a.parentNode.removeChild(a);
-        }, 3000);
-        console.log('CSV report downloaded successfully');
-    } catch (err) {
-        console.error('CSV generation/download failed, attempting data URL fallback...', err);
-        try {
-          const csvContent = csvData.join("\r\n");
-          const BOM = "\uFEFF";
-          const dataUrl = 'data:text/csv;charset=utf-8,' + encodeURIComponent(BOM + csvContent);
-          const win = window.open(dataUrl);
-          if (!win) window.location.href = dataUrl;
-        } catch (err2) {
-          console.error('CSV data URL fallback also failed:', err2);
-        }
-      }
   }
 
   // PRD-based scoring function with detailed interpretation
@@ -1051,10 +908,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <p className="text-sm text-gray-600">Complete analysis of your website's analytics implementation</p>
             </div>
           <div className="flex gap-3">
-            <Button onClick={handleDownloadReport} className="bg-green-600 hover:bg-green-700">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button className="bg-green-600 hover:bg-green-700">
               <FileDown className="mr-2 h-4 w-4" />
               Download Report
+                  <ChevronDown className="ml-2 h-4 w-4" />
             </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => handleDownloadReport('csv')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as CSV
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleDownloadReport('xlsx')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as Excel (XLSX)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleDownloadReport('pdf')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>

@@ -7,9 +7,23 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
 import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
+import {
+  transformAuditData,
+  generateCSVReport,
+  generateXLSXReport,
+  generatePDFReport,
+  downloadFile,
+  generateFilename,
+} from "@/lib/audit-export-utils"
 
 interface AuditDashboardProps {
   onStartAudit: (projectName?: string) => void
@@ -60,11 +74,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const getStatusColor = (status: string) => {
     // Only handle the 4 clean UI status values
-    if (status === "Completed") return "bg-green-100 text-green-700"
-    if (status === "Cancelled") return "bg-orange-100 text-orange-700"
-    if (status === "Failed") return "bg-red-100 text-red-700"
-    if (status === "Yet to start") return "bg-gray-100 text-gray-700"
-    return "bg-gray-100 text-gray-700" // Default fallback
+    if (status === "Completed") return "bg-green-100 text-green-700 hover:!bg-green-100"
+    if (status === "Cancelled") return "bg-orange-100 text-orange-700 hover:!bg-orange-100"
+    if (status === "Failed") return "bg-red-100 text-red-700 hover:!bg-red-100"
+    if (status === "Yet to start") return "bg-gray-100 text-gray-700 hover:!bg-gray-100"
+    return "bg-gray-100 text-gray-700 hover:!bg-gray-100" // Default fallback
   }
 
   // Filter projects based on selected filters
@@ -106,7 +120,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return sorted
   }
 
-  const handleDownloadProjectReport = async (project: any) => {
+  const handleDownloadProjectReport = async (project: any, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
     try {
       // Get project audits
       const projectAudits = await AuditApiService.getProjectAudits(project.id)
@@ -122,117 +136,42 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       // Get scenarios for the latest audit
       const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
 
-      // Generate CSV report using the same logic as Result page
-      const timestamp = new Date().toISOString().split("T")[0];
-      const csvData: string[] = [];
-      
-      // Helper function for CSV escaping
-      const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      
-      // Header Section
-      csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
-      csvData.push(`Generated:,${q(new Date().toLocaleString())}`);
-      csvData.push(`URL:,${q(latestAudit.url || 'N/A')}`);
-      csvData.push(`Health Score:,${latestAudit.health_score ?? 0}/100`);
-      csvData.push(`Status:,${q(latestAudit.overall_status || 'Unknown')}`);
-      csvData.push(`Status Description:,${q(latestAudit.recommendations?.[0] || 'N/A')}`);
-      csvData.push("");
-      
-      // === SUMMARY SECTION ===
-      csvData.push("=== AUDIT SUMMARY ===");
-      csvData.push("Metric,Value");
-      csvData.push(`Total Scenarios,${latestAudit.total_scenarios || 0}`);
-      csvData.push(`Passed Scenarios,${latestAudit.passed_scenarios || 0}`);
-      csvData.push(`Failed Scenarios,${latestAudit.failed_scenarios || 0}`);
-      csvData.push(`Warning Scenarios,${latestAudit.warning_scenarios || 0}`);
-      csvData.push(`Total Pages Scanned,1`); // Single page audit
-      csvData.push(`Scanning Time,N/A`);
-      csvData.push(`Total Issues Found,${scenarios.length}`);
-      csvData.push(`Tracking IDs (RSID),${q('N/A')}`);
-      csvData.push(`Tags Detected,${q(latestAudit.evidence_summary?.tags_detected || 'N/A')}`);
-      csvData.push("");
-      
-      // === PAGE-BASED REPORT ===
-      csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
-      csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
-      scenarios.forEach(scenario => {
-        const srcUrl = latestAudit.url || '/';
-        const scenarioId = q(scenario.scenario_id || 'N/A');
-        const scenarioTitle = q(scenario.scenario_title || '');
-        const status = q(scenario.status || 'UNKNOWN');
-        const details = q(scenario.details || '');
-        const recommendation = q(scenario.recommendation || '');
-        const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
-        csvData.push(`${q(srcUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
-      });
-      csvData.push("");
-      
-      // === FOUND CODE / EVIDENCE DETAILS ===
-      csvData.push("=== FOUND CODE AND EVIDENCE DETAILS ===");
-      csvData.push("Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence");
-      scenarios.forEach(scenario => {
-        const scenarioId = q(scenario.scenario_id || 'N/A');
-        const scenarioTitle = q(scenario.scenario_title || '');
-        const status = q(scenario.status || 'UNKNOWN');
-        if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
-          scenario.evidence.forEach((ev) => {
-            const evidenceType = ev.includes('http') ? 'URL' : 
-                                ev.includes('script') ? 'Script' :
-                                ev.includes('AppMeasurement') ? 'Analytics Code' :
-                                ev.includes('RSID') ? 'RSID' :
-                                ev.includes('form') ? 'Form Element' :
-                                'Other';
-            const foundCode = q(ev);
-            csvData.push(`${scenarioId},${scenarioTitle},${status},${q(evidenceType)},${foundCode}`);
-          });
-        } else {
-          csvData.push(`${scenarioId},${scenarioTitle},${status},${q('No Evidence')},${q('N/A')}`);
-        }
-      });
-      csvData.push("");
-      
-      // === RECOMMENDATIONS ===
-      csvData.push("=== RECOMMENDATIONS ===");
-      csvData.push("Priority,Recommendation");
-      if (latestAudit.recommendations && latestAudit.recommendations.length > 0) {
-        latestAudit.recommendations.forEach((rec, index) => {
-          csvData.push(`${q(`High`)},"${q(rec)}"`);
-        });
-      } else {
-        csvData.push(`${q('N/A')},${q('No specific recommendations available')}`);
-      }
-      
-      // Create and download CSV file
-      const csvContent = csvData.join("\r\n");
-      const BOM = "\uFEFF"; // UTF-8 BOM for Excel compatibility
-      
-      // Prepare filename
-      let host = 'site';
-      try {
-        if (latestAudit.url) {
-          const raw = latestAudit.url.startsWith('http') ? latestAudit.url : `https://${latestAudit.url}`;
-          host = new URL(raw).hostname;
-        }
-      } catch (_) { host = 'site'; }
-      const safeHost = host.replace(/[^a-z0-9.-]/gi, '-');
-      const filename = `quantix-audit-${safeHost}-${timestamp}.csv`;
+      // Transform audit data to unified format
+      // Dashboard doesn't have categoryIssues like the results page, so we'll use empty array
+      // and getSourceUrlForScenario is simple (just uses audit URL)
+      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url || '/';
+      const categoryIssues: any[] = []; // Dashboard doesn't have category-level issues
 
-      // Create and download
-      const blob = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      const exportData = transformAuditData(
+        latestAudit,
+        scenarios,
+        categoryIssues,
+        getSourceUrlForScenario,
+        1, // Single page audit for dashboard
+        scenarios.length // Total issues found
+      );
+
+      // Generate report based on format
+      let blob: Blob;
+      if (format === 'csv') {
+        blob = generateCSVReport(exportData);
+      } else if (format === 'xlsx') {
+        blob = generateXLSXReport(exportData);
+      } else {
+        // PDF
+        blob = await generatePDFReport(exportData);
+      }
+
+      // Generate filename
+      const filename = generateFilename(latestAudit.url || '', format);
+
+      // Download file
+      downloadFile(blob, filename);
       
-      console.log("CSV report downloaded successfully");
+      console.log(`${format.toUpperCase()} report downloaded successfully`);
     } catch (error) {
-      console.error("Error downloading project report:", error)
-      alert("Failed to download project report")
+      console.error(`Error generating ${format.toUpperCase()} report:`, error);
+      alert(`Failed to download ${format.toUpperCase()} report`);
     }
   }
 
@@ -524,21 +463,39 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                           <RefreshCw className="h-4 w-4 mr-1" />
                           {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                         </Button>
-                        <Button 
-                          size="sm" 
-                          variant="outline"
-                          className={`w-[120px] justify-center ${
-                            project.latest_status === 'Yet to start' 
-                              ? 'opacity-50 cursor-not-allowed' 
-                              : 'hover:bg-gray-50'
-                          }`}
-                          disabled={project.latest_status === 'Yet to start'}
-                          onClick={() => handleDownloadProjectReport(project)}
-                          title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
-                        >
-                          <FileDown className="h-4 w-4 mr-1" />
-                          Download
-                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button 
+                              size="sm" 
+                              variant="outline"
+                              className={`w-[120px] justify-center gap-1 ${
+                                project.latest_status === 'Yet to start' 
+                                  ? 'opacity-50 cursor-not-allowed' 
+                                  : 'hover:bg-gray-50'
+                              }`}
+                              disabled={project.latest_status === 'Yet to start'}
+                              title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
+                            >
+                              <FileDown className="h-4 w-4" />
+                              Download
+                              <ChevronDown className="h-3 w-3" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'csv')}>
+                              <FileDown className="mr-2 h-4 w-4" />
+                              Download as CSV
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'xlsx')}>
+                              <FileDown className="mr-2 h-4 w-4" />
+                              Download as Excel (XLSX)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'pdf')}>
+                              <FileDown className="mr-2 h-4 w-4" />
+                              Download as PDF
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </TableCell>
                   </TableRow>
