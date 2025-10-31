@@ -136,10 +136,25 @@ export default function XrapperPage() {
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return `https://${trimmed}`;
+      trimmed = `https://${trimmed}`;
     }
-    
-    return trimmed;
+
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (!host.startsWith('www.')) {
+        const labels = host.split('.');
+        const compoundSuffixes = new Set([
+          'co.uk','com.au','co.in','com.sg','com.hk','com.vn','com.kh','com.my','co.nz','com.ph','com.id'
+        ]);
+        if (labels.length === 2 || (labels.length === 3 && compoundSuffixes.has(`${labels[1]}.${labels[2]}`))) {
+          u.hostname = `www.${host}`;
+        }
+      }
+      return u.toString();
+    } catch {
+      return trimmed;
+    }
   };
 
   // Helper function to display normalized URL preview

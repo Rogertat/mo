@@ -618,6 +618,9 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
             domain_url = domain_url[7:]  # Remove 'http://'
         elif domain_url.startswith('https://'):
             domain_url = domain_url[8:]  # Remove 'https://'
+        # Also strip leading 'www.' to store canonical host
+        if domain_url.startswith('www.'):
+            domain_url = domain_url[4:]
     
     db_project = ProjectDB(
         title=project.title,
@@ -690,6 +693,9 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
                     domain_url = domain_url[7:]  # Remove 'http://'
                 elif domain_url.startswith('https://'):
                     domain_url = domain_url[8:]  # Remove 'https://'
+                # Also strip leading 'www.' to store canonical host
+                if domain_url.startswith('www.'):
+                    domain_url = domain_url[4:]
                 setattr(db_project, db_field, domain_url)
             else:
                 setattr(db_project, db_field, update_value)
@@ -1872,6 +1878,43 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
+    # Normalize URL for crawling: ensure https and add www for apex domains
+    from urllib.parse import urlsplit, urlunsplit
+
+    def ensure_https_www(input_url: str) -> str:
+        if not input_url:
+            return input_url
+        raw = input_url.strip()
+        # Ensure scheme
+        if not raw.startswith(("http://", "https://")):
+            raw = f"https://{raw}"
+        parts = urlsplit(raw)
+        netloc = parts.netloc
+        # If parser mis-placed host into path, reparse
+        if not netloc and parts.path:
+            reparsed = urlsplit(f"https://{parts.path}")
+            parts = reparsed
+            netloc = reparsed.netloc
+
+        host = netloc.lower()
+        # Add www for apex domains, including multi-part public suffixes
+        if host and not host.startswith("www."):
+            labels = host.split('.')
+            # Common compound public suffixes we support
+            compound_suffixes = {
+                'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
+            }
+            if len(labels) == 2:
+                # example.com → www.example.com
+                host = f"www.{host}"
+            elif len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes:
+                # hlb.com.my → www.hlb.com.my
+                host = f"www.{host}"
+        # Rebuild with https scheme and normalized host
+        return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
+
+    normalized_url = ensure_https_www(request.url)
+
     try:
         print('-------------------------------------------------------------')
         # Generate session ID immediately
@@ -1883,7 +1926,7 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         audit_record = AnalyticsPresenceAuditDB(
             audit_session_id=audit_session_id,
             project_id=request.project_id,
-            url=request.url,
+            url=normalized_url,
             overall_status="RUNNING",
             health_score=0,
             total_scenarios=0,
@@ -1906,7 +1949,8 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         )
         # Start audit in background (don't await)
         import asyncio
-        asyncio.create_task(run_audit_background(db, request, audit_session_id, audit_record.id))
+        req_with_normalized = request.copy(update={'url': normalized_url})
+        asyncio.create_task(run_audit_background(db, req_with_normalized, audit_session_id, audit_record.id))
         
         return response
     except Exception as e:

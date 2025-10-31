@@ -5,6 +5,7 @@ Based on the audit results screenshot provided by the user
 
 import asyncio
 import logging
+from collections import OrderedDict
 from datetime import datetime
 from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
@@ -70,6 +71,61 @@ class ComprehensiveAuditService:
             "cancelled": True
         }
     
+    def _normalize_url(self, raw: str) -> str:
+        """
+        Normalize URL for deduplication by:
+        1. Ensuring scheme (default https)
+        2. Lowercasing domain
+        3. Removing default ports
+        4. Canonicalizing path (removing trailing slash except root)
+        5. Removing query string and fragment for presence audit
+        6. Treating www-prefixed host as equivalent to apex (strip leading www.)
+        
+        Args:
+            raw: Raw URL string (may have no scheme, different case, etc.)
+            
+        Returns:
+            Normalized URL string
+        """
+        from urllib.parse import urlsplit, urlunsplit
+        
+        # 1. Ensure scheme (default https) and normalize to https
+        url = raw.strip()
+        if not url.startswith(('http://', 'https://')):
+            url = f'https://{url}'
+        # Normalize http:// to https:// for consistency
+        elif url.startswith('http://'):
+            url = url.replace('http://', 'https://', 1)
+        
+        # 2. Parse URL
+        parts = urlsplit(url)
+        scheme = 'https'  # Force https as canonical
+        
+        # 3. Normalize domain (lowercase, remove default ports)
+        netloc = parts.netloc.lower()
+        if netloc.endswith(':80'):
+            netloc = netloc[:-3]  # Remove :80
+        elif netloc.endswith(':443'):
+            netloc = netloc[:-4]  # Remove :443
+        # Treat www as equivalent (strip leading www.)
+        if netloc.startswith('www.'):
+            netloc = netloc[4:]
+        
+        # 4. Canonicalize path
+        path = parts.path or '/'
+        # Remove trailing slash except for root
+        if path != '/' and path.endswith('/'):
+            path = path[:-1]
+        # Ensure root path is explicit
+        if not path:
+            path = '/'
+        
+        # 5. Drop query string and fragment for presence audit
+        # (avoid treating same page with different params as different URLs)
+        normalized = urlunsplit((scheme, netloc, path, '', ''))
+        
+        return normalized
+    
     def _execute_with_retry(self, operation_func, max_retries: int = 3, retry_delay: float = 1.0):
         """
         Execute database operations with retry logic for MySQL connection issues
@@ -128,8 +184,11 @@ class ComprehensiveAuditService:
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth)
             
+            # Normalize the base URL first to ensure consistent deduplication
+            normalized_base_url = self._normalize_url(url)
+            
             # Discover URLs if multi-URL audit
-            urls_to_process = [url]  # Start with the single URL
+            urls_to_process = [normalized_base_url]  # Start with normalized base URL
             if audit_depth != "single":
                 audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -146,31 +205,39 @@ class ComprehensiveAuditService:
                     discovered_urls = await crawl_page(crawl_url)
                     audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
                     
+                    # Normalize all discovered URLs for deduplication
+                    normalized_discovered = [self._normalize_url(u) for u in discovered_urls]
+                    
+                    # Deduplicate while preserving order (using OrderedDict)
+                    # Start with normalized base URL, then add discovered URLs
+                    candidate_list = [normalized_base_url] + normalized_discovered
+                    # Deduplicate by converting to OrderedDict (preserves insertion order)
+                    urls_to_process = list(OrderedDict.fromkeys(candidate_list))
+                    
                     # Limit to the requested depth
-                    if len(discovered_urls) > url_limit:
-                        urls_to_process = discovered_urls[:url_limit-1] # -1 because the original URL is also included
+                    if len(urls_to_process) > url_limit:
+                        urls_to_process = urls_to_process[:url_limit]
                         audit_logger.info(f"📊 Limited to {url_limit} URLs as per audit depth")
-                    else:
-                        urls_to_process = discovered_urls
                     
-                    # Add the original URL if it's not in the list
-                    if url not in urls_to_process:
-                        urls_to_process.insert(0, url)
+                    # Log deduplication results
+                    duplicates_removed = len(candidate_list) - len(urls_to_process)
+                    if duplicates_removed > 0:
+                        audit_logger.info(f"🔧 Deduplication: Removed {duplicates_removed} duplicate URL(s)")
                     
-                    audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
+                    audit_logger.info(f"🎯 Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
                     # Update progress - still 0% since no URLs completed yet
                     await websocket_manager.send_audit_status_update(audit_session_id, {
                         "status": "RUNNING",
                         "progress_percentage": 0,
-                        "current_activity": f"Discovered {len(urls_to_process)} URLs, starting audit...",
+                        "current_activity": f"Discovered {len(urls_to_process)} unique URLs, starting audit...",
                         "url": url,
                         "total_urls": len(urls_to_process),
                         "completed_urls": 0
                     })
                 except Exception as crawl_error:
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
-                    urls_to_process = [url]  # Fall back to single URL
+                    urls_to_process = [normalized_base_url]  # Fall back to normalized single URL
             
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -798,7 +865,7 @@ class ComprehensiveAuditService:
         Process a single URL and return results or error for parallel processing
         
         Args:
-            url: URL to process
+            url: URL to process (should already be normalized, but will be normalized here as safety measure)
             url_index: Index of this URL (1-based)
             total_urls: Total number of URLs being processed
             project_id: Project ID
@@ -811,21 +878,24 @@ class ComprehensiveAuditService:
         Returns:
             Dict containing either success results or error information
         """
+        # Normalize URL as safety measure (URLs should already be normalized before reaching here)
+        normalized_url = self._normalize_url(url)
+        
         async def _process_with_semaphore():
             """Inner async function to use semaphore if provided"""
             try:
                 # Check for cancellation before processing this URL
                 if self.is_audit_cancelled(audit_session_id):
-                    audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {url}")
+                    audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {normalized_url}")
                     return {
                         "success": False,
-                        "url": url,
+                        "url": normalized_url,
                         "url_index": url_index,
                         "error": "Audit cancelled by user",
                         "cancelled": True
                     }
                 
-                audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
+                audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {normalized_url}")
                 
                 # Create a fresh database session for this parallel task
                 with DatabaseSessionManager() as audit_db:
@@ -833,22 +903,22 @@ class ComprehensiveAuditService:
                     from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
                     advanced_engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
                 
-                    # Run comprehensive audit for this URL
+                    # Run comprehensive audit for this URL (use normalized URL)
                     audit_data = await advanced_engine.run_comprehensive_audit(
-                        project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
+                        project_id, normalized_url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
                     )
                     
                     audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
                     
-                    # Add URL context to scenario results for per-URL aggregation
+                    # Add URL context to scenario results for per-URL aggregation (use normalized URL)
                     scenario_results = audit_data.get('scenario_results', [])
                     for scenario in scenario_results:
-                        scenario['source_url'] = url
+                        scenario['source_url'] = normalized_url
                         scenario['url_index'] = url_index
                     
                     return {
                         "success": True,
-                        "url": url,
+                        "url": normalized_url,
                         "url_index": url_index,
                         "audit_data": audit_data,
                         "scenario_results": scenario_results,
@@ -856,13 +926,13 @@ class ComprehensiveAuditService:
                     }
                     
             except Exception as e:
-                error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
+                error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
                 audit_logger.error(error_msg)
                 logger.error(f"URL processing error: {str(e)}")
                 
                 return {
                     "success": False,
-                    "url": url,
+                    "url": normalized_url,
                     "url_index": url_index,
                     "error": str(e),
                     "error_type": type(e).__name__,

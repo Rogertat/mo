@@ -26,6 +26,7 @@ def normalize_website_url(url: str) -> str:
     """
     Normalize website URL to ensure it has proper protocol and format
     - Only allow HTTPS URLs for security
+    - Add 'www.' for apex domains for better crawl success
     """
     if not url:
         return url
@@ -33,14 +34,34 @@ def normalize_website_url(url: str) -> str:
     # Check for insecure HTTP protocol and reject it
     # if url.startswith('http://'):
     #     raise ValueError("Insecure URL: Only HTTPS is allowed.")
-    
-    # If URL already has HTTPS, return as is
+
+    from urllib.parse import urlsplit, urlunsplit
+
+    # If URL already has HTTPS, still consider adding www for apex domains (incl. compound suffixes)
     if url.startswith('https://'):
-        return url
-    
-    # Add HTTPS protocol if none is specified
-    url = f"https://{url}"
-    return url
+        parts = urlsplit(url)
+        host = parts.netloc.lower()
+        if host and not host.startswith('www.'):
+            labels = host.split('.')
+            compound_suffixes = {
+                'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
+            }
+            if len(labels) == 2 or (len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes):
+                host = f'www.{host}'
+        return urlunsplit(('https', host, parts.path or '/', parts.query, ''))
+
+    # Add HTTPS protocol if none is specified and add www for apex domains
+    candidate = f"https://{url}"
+    parts = urlsplit(candidate)
+    host = parts.netloc.lower()
+    if host and not host.startswith('www.'):
+        labels = host.split('.')
+        compound_suffixes = {
+            'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
+        }
+        if len(labels) == 2 or (len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes):
+            host = f'www.{host}'
+    return urlunsplit(('https', host, parts.path or '/', parts.query, ''))
 
 # Constants
 SERVICE_NAME = "XRapper Analytics Validation"
