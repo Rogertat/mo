@@ -1706,6 +1706,7 @@ class ComprehensiveAuditService:
                 if scenario.status == "FAIL":
                     issue_counts[scenario.scenario_title] = issue_counts.get(scenario.scenario_title, 0) + 1
             
+            
             most_common_issues = sorted(issue_counts.items(), key=lambda x: x[1], reverse=True)[:5]
             most_common_issues = [issue[0] for issue in most_common_issues]
             
