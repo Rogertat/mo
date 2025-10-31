@@ -529,6 +529,8 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
         'project_industry': project.project_industry,
         'project_platform': project.project_platform,
         'project_domain_url': project.project_domain_url,
+        'project_dev_url': project.project_dev_url,
+        'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
         'tag_management_type': project.tag_management_type,
@@ -602,6 +604,8 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
         'project_industry': project.project_industry,
         'project_platform': project.project_platform,
         'project_domain_url': project.project_domain_url,
+        'project_dev_url': project.project_dev_url,
+        'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
         'tag_management_type': project.tag_management_type
@@ -610,17 +614,42 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
-    # Strip http:// and https:// from domain URL if present
-    domain_url = project.project_domain_url
-    if domain_url:
-        domain_url = domain_url.strip()
-        if domain_url.startswith('http://'):
-            domain_url = domain_url[7:]  # Remove 'http://'
-        elif domain_url.startswith('https://'):
-            domain_url = domain_url[8:]  # Remove 'https://'
+    # Debug logging
+    logger.info(f"📝 Creating project - Received data:")
+    logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
+    logger.info(f"  project_dev_url (raw): {project.project_dev_url}")
+    logger.info(f"  project_qa_url (raw): {project.project_qa_url}")
+    
+    # Helper function to normalize URLs
+    def normalize_url(url: Optional[str]) -> Optional[str]:
+        if not url:
+            return None
+        # Handle empty strings explicitly
+        if isinstance(url, str) and url.strip() == '':
+            return None
+        url = url.strip()
+        # If after stripping it's empty, return None
+        if not url:
+            return None
+        if url.startswith('http://'):
+            url = url[7:]  # Remove 'http://'
+        elif url.startswith('https://'):
+            url = url[8:]  # Remove 'https://'
         # Also strip leading 'www.' to store canonical host
-        if domain_url.startswith('www.'):
-            domain_url = domain_url[4:]
+        if url.startswith('www.'):
+            url = url[4:]
+        return url
+    
+    # Normalize all URL fields
+    domain_url = normalize_url(project.project_domain_url)
+    dev_url = normalize_url(project.project_dev_url)
+    qa_url = normalize_url(project.project_qa_url)
+    
+    # Debug logging after normalization
+    logger.info(f"📝 After normalization:")
+    logger.info(f"  domain_url: {domain_url}")
+    logger.info(f"  dev_url: {dev_url}")
+    logger.info(f"  qa_url: {qa_url}")
     
     db_project = ProjectDB(
         title=project.title,
@@ -633,6 +662,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_industry=project.project_industry,
         project_platform=project.project_platform,
         project_domain_url=domain_url,
+        project_dev_url=dev_url,
+        project_qa_url=qa_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
         tag_management_type=project.tag_management_type,
@@ -657,6 +688,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'project_industry': db_project.project_industry,
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
+        'project_dev_url': db_project.project_dev_url,
+        'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
         'tag_management_type': db_project.tag_management_type,
@@ -666,6 +699,20 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
 
 def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
     """Update project fields based on provided data"""
+    # Helper function to normalize URLs
+    def normalize_url(url: Optional[str]) -> Optional[str]:
+        if not url:
+            return None
+        url = url.strip()
+        if url.startswith('http://'):
+            url = url[7:]  # Remove 'http://'
+        elif url.startswith('https://'):
+            url = url[8:]  # Remove 'https://'
+        # Also strip leading 'www.' to store canonical host
+        if url.startswith('www.'):
+            url = url[4:]
+        return url
+    
     field_mappings = [
         ('title', 'title'),
         ('owner', 'owner'),
@@ -677,26 +724,24 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
         ('project_industry', 'project_industry'),
         ('project_platform', 'project_platform'),
         ('project_domain_url', 'project_domain_url'),
+        ('project_dev_url', 'project_dev_url'),
+        ('project_qa_url', 'project_qa_url'),
         ('project_environment', 'project_environment'),
         ('project_analytics_tool', 'project_analytics_tool'),
         ('tag_management_type', 'tag_management_type'),
         ('is_active', 'is_active'),
     ]
     
+    # URL fields that need normalization
+    url_fields = {'project_domain_url', 'project_dev_url', 'project_qa_url'}
+    
     for update_field, db_field in field_mappings:
         update_value = getattr(project_update, update_field)
         if update_value is not None:
-            # Strip http:// and https:// from domain URL if present
-            if db_field == 'project_domain_url':
-                domain_url = update_value.strip()
-                if domain_url.startswith('http://'):
-                    domain_url = domain_url[7:]  # Remove 'http://'
-                elif domain_url.startswith('https://'):
-                    domain_url = domain_url[8:]  # Remove 'https://'
-                # Also strip leading 'www.' to store canonical host
-                if domain_url.startswith('www.'):
-                    domain_url = domain_url[4:]
-                setattr(db_project, db_field, domain_url)
+            # Normalize URL fields
+            if db_field in url_fields:
+                normalized_url = normalize_url(update_value)
+                setattr(db_project, db_field, normalized_url)
             else:
                 setattr(db_project, db_field, update_value)
 
@@ -727,6 +772,8 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         'project_industry': db_project.project_industry,
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
+        'project_dev_url': db_project.project_dev_url,
+        'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
         'tag_management_type': db_project.tag_management_type
@@ -1970,8 +2017,10 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         from database import get_db_session
         
         # Log audit depth for debugging
-        logger.info(f"🚀 Starting background audit with depth: {request.audit_depth}")
-        logger.info(f"📊 Multi-URL audit: {'Yes' if request.audit_depth != 'single' else 'No (single page)'}")
+        audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
+        logger.info(f"🚀 Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
+        logger.info(f"📊 Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
+        logger.info(f"📋 Full request audit_depth field: '{request.audit_depth}'")
         
         with get_db_session() as background_db:
             # Check for cancellation before creating service
@@ -1981,10 +2030,13 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
             
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
+            # Ensure audit_depth is passed correctly - use the value we logged
+            passed_depth = audit_depth_value if audit_depth_value else "single"
+            logger.info(f"🔍 Passing audit_depth to service: '{passed_depth}'")
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
-                audit_depth=request.audit_depth,  # 🚨 Pass original depth
+                audit_depth=passed_depth,  # 🚨 Pass depth value explicitly
                 audit_session_id=audit_session_id,
                 audit_id=audit_id
             )

@@ -73,8 +73,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   const getStatusColor = (status: string) => {
-    // Only handle the 4 clean UI status values
+    // Handle all status values including In Progress
     if (status === "Completed") return "bg-green-100 text-green-700 hover:!bg-green-100"
+    if (status === "In Progress") return "bg-blue-100 text-blue-700 hover:!bg-blue-100"
     if (status === "Cancelled") return "bg-orange-100 text-orange-700 hover:!bg-orange-100"
     if (status === "Failed") return "bg-red-100 text-red-700 hover:!bg-red-100"
     if (status === "Yet to start") return "bg-gray-100 text-gray-700 hover:!bg-gray-100"
@@ -84,6 +85,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Filter projects based on selected filters
   const getFilteredProjects = () => {
     const filtered = projects.filter(project => {
+      // Only show projects with production URLs
+      if (!project.project_domain_url) {
+        return false
+      }
+      
       // Platform filter
       const platformMatch = platformFilter === "all" || 
         (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
@@ -94,7 +100,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const statusMatch = statusFilter === "all-status" ||
         (statusFilter === "completed" && projectStatus === "Completed") ||
         (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
-        (statusFilter === "cancelled" && projectStatus === "Cancelled")
+        (statusFilter === "in-progress" && projectStatus === "In Progress") ||
+        (statusFilter === "cancelled" && projectStatus === "Cancelled") ||
+        (statusFilter === "failed" && projectStatus === "Failed")
       
       return platformMatch && statusMatch
     })
@@ -422,7 +430,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 const filteredProjects = getFilteredProjects()
                 return filteredProjects.length > 0 ? (
                   filteredProjects.map((project) => (
-                  <TableRow key={project.id || project.title}>
+                  <TableRow 
+                    key={project.id || project.title}
+                    className="cursor-pointer hover:bg-gray-50"
+                    onClick={() => {
+                      // Navigate to environment details page with project ID
+                      window.location.href = `/audit/environments?projectId=${project.id}`
+                    }}
+                  >
                     <TableCell className="font-medium">{project.title || project.project_name}</TableCell>
                     <TableCell>{project.project_analytics_tool || 'Not specified'}</TableCell>
                     <TableCell>{project.project_platform || 'Web'}</TableCell>
@@ -453,12 +468,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <div className="flex gap-2">
+                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                         <Button 
                           size="sm" 
                           variant="outline" 
                           className="w-[120px] justify-center"
-                          onClick={() => onStartAudit(project.title || project.project_name)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onStartAudit(project.title || project.project_name)
+                          }}
                         >
                           <RefreshCw className="h-4 w-4 mr-1" />
                           {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}

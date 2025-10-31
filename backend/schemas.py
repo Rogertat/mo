@@ -173,8 +173,10 @@ class ProjectBase(BaseModel):
     project_description: Optional[str] = None
     project_industry: Optional[str] = None
     project_platform: Optional[str] = None
-    project_domain_url: Optional[str] = None
-    project_environment: Optional[str] = None
+    project_domain_url: Optional[str] = None  # Production URL
+    project_dev_url: Optional[str] = None  # Dev URL
+    project_qa_url: Optional[str] = None  # QA URL
+    project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
     tag_management_type: Optional[str] = "Manual"
     is_active: Optional[bool] = None
@@ -194,8 +196,10 @@ class ProjectUpdate(BaseModel):
     project_description: Optional[str] = None
     project_industry: Optional[str] = None
     project_platform: Optional[str] = None
-    project_domain_url: Optional[str] = None
-    project_environment: Optional[str] = None
+    project_domain_url: Optional[str] = None  # Production URL
+    project_dev_url: Optional[str] = None  # Dev URL
+    project_qa_url: Optional[str] = None  # QA URL
+    project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
     tag_management_type: Optional[str] = None
     is_active: Optional[bool] = None

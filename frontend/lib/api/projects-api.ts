@@ -14,7 +14,9 @@ export interface Project {
   project_industry?: string;
   project_industry_id?: number;
   project_platform: string;
-  project_domain_url: string;
+  project_domain_url: string;  // Production URL
+  project_dev_url?: string;  // Dev URL
+  project_qa_url?: string;  // QA URL
   project_environment: string;
   project_analytics_tool: string;
   has_details?: boolean;
@@ -25,12 +27,13 @@ export interface Project {
 export interface CreateProjectData {
   projectName: string;
   platform: string;
-  domainUrl: string;
+  prodUrl: string;  // Production URL (renamed from domainUrl)
+  devUrl?: string;  // Dev URL (new)
+  qaUrl?: string;  // QA URL (new)
   analyticsTool: string;
   description?: string;
   industry?: string;
   industryId?: number;
-  environment?: string;
 }
 
 export interface UpdateProjectData extends Partial<CreateProjectData> {
@@ -73,6 +76,21 @@ export class ProjectsApi {
 
   // Create new project
   static async createProject(projectData: CreateProjectData): Promise<Project> {
+    // Debug logging
+    console.log('=== Creating Project ===')
+    console.log('Input data:', projectData)
+    console.log('prodUrl:', projectData.prodUrl)
+    console.log('devUrl:', projectData.devUrl)
+    console.log('qaUrl:', projectData.qaUrl)
+    console.log('devUrl type:', typeof projectData.devUrl)
+    console.log('qaUrl type:', typeof projectData.qaUrl)
+    
+    // Helper to convert empty strings to undefined
+    const cleanUrl = (url: string | undefined): string | undefined => {
+      if (!url || url.trim() === '') return undefined
+      return url.trim()
+    }
+    
     const formattedData = {
       title: projectData.projectName,
       owner: "Admin",
@@ -85,36 +103,57 @@ export class ProjectsApi {
       project_industry: projectData.industry,
       project_industry_id: projectData.industryId,
       project_platform: projectData.platform,
-      project_domain_url: projectData.domainUrl,
-      project_environment: projectData.environment,
+      project_domain_url: cleanUrl(projectData.prodUrl),
+      project_dev_url: cleanUrl(projectData.devUrl),  // Convert empty string to undefined
+      project_qa_url: cleanUrl(projectData.qaUrl),    // Convert empty string to undefined
       project_analytics_tool: projectData.analyticsTool
     };
 
-    console.log('Creating project with data:', formattedData);
+    console.log('Formatted data being sent to API:')
+    console.log('  project_domain_url:', formattedData.project_domain_url)
+    console.log('  project_dev_url:', formattedData.project_dev_url)
+    console.log('  project_qa_url:', formattedData.project_qa_url)
+    
     const response = await ApiClient.post<Project>('/projects', formattedData);
+    console.log('Response received:', response)
+    console.log('Response project_dev_url:', response.project_dev_url)
+    console.log('Response project_qa_url:', response.project_qa_url)
     return response;
   }
 
   // Update project
   static async updateProject(id: number, projectData: Partial<CreateProjectData>): Promise<Project> {
-    const formattedData = {
-      title: projectData.projectName,
-      owner: "Admin",
-      created_date: new Date().toISOString(),
-      xdr_status: 40,
-      tagxpert_status: 40,
-      project_type: projectData.platform ?? "Web",
-      project_name: projectData.projectName,
-      project_description: projectData.description,
-      project_industry: projectData.industry,
-      project_platform: projectData.platform,
-      project_domain_url: projectData.domainUrl,
-      project_environment: projectData.environment,
-      project_analytics_tool: projectData.analyticsTool,
-      name: projectData.projectName
-    };
+    // Build update payload - only include fields that are provided
+    const formattedData: any = {}
+    
+    if (projectData.projectName !== undefined) {
+      formattedData.project_name = projectData.projectName
+      formattedData.title = projectData.projectName
+    }
+    if (projectData.platform !== undefined) {
+      formattedData.project_platform = projectData.platform
+      formattedData.project_type = projectData.platform
+    }
+    if (projectData.prodUrl !== undefined) {
+      formattedData.project_domain_url = projectData.prodUrl
+    }
+    if (projectData.devUrl !== undefined) {
+      formattedData.project_dev_url = projectData.devUrl
+    }
+    if (projectData.qaUrl !== undefined) {
+      formattedData.project_qa_url = projectData.qaUrl
+    }
+    if (projectData.analyticsTool !== undefined) {
+      formattedData.project_analytics_tool = projectData.analyticsTool
+    }
+    if (projectData.description !== undefined) {
+      formattedData.project_description = projectData.description
+    }
+    if (projectData.industry !== undefined) {
+      formattedData.project_industry = projectData.industry
+    }
 
-    const response = await ApiClient.post<Project>(`/projects/${id}`, formattedData);
+    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData);
     return {
       ...response,
       id: response.id || id,

@@ -345,11 +345,13 @@ export async function getUsers(): Promise<User[]> {
 export async function addProject(projectData: {
   projectName: string;
   platform: string;
-  domainUrl: string;
+  prodUrl: string;  // Production URL (renamed from domainUrl)
+  devUrl?: string;  // Dev URL (new)
+  qaUrl?: string;   // QA URL (new)
   analyticsTool: string;
   description?: string;
   industry?: string;
-  environment?: string;
+  industryId?: number;
 }) {
   try {
     const createdProject = await ProjectsApi.createProject(projectData)

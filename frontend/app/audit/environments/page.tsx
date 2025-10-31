@@ -1,0 +1,656 @@
+"use client"
+
+import { useState, useEffect } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { RefreshCw, ArrowLeft, FileDown, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Edit } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { ProjectsApi, Project } from "@/lib/api/projects-api"
+import { AuditApiService } from "@/lib/audit-api"
+import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
+import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
+import {
+  transformAuditData,
+  generateCSVReport,
+  generateXLSXReport,
+  generatePDFReport,
+  downloadFile,
+  generateFilename,
+} from "@/lib/audit-export-utils"
+
+interface EnvironmentRow {
+  id: string
+  name: string
+  url: string | undefined
+  projectId: number
+  projectName: string
+  projectAnalyticsTool: string
+  projectPlatform: string
+  projectCreatedDate: string
+  latest_status?: string
+  latest_health_score?: number
+}
+
+export default function EnvironmentDetailsPage() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const projectIdParam = searchParams.get('projectId')
+  
+  const [project, setProject] = useState<Project | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [environmentRows, setEnvironmentRows] = useState<EnvironmentRow[]>([])
+  const [selectedEnvironment, setSelectedEnvironment] = useState<EnvironmentRow | null>(null)
+  const [showDepthDialog, setShowDepthDialog] = useState(false)
+  const [showCustomUrlDialog, setShowCustomUrlDialog] = useState(false)
+  const [showEditUrlsDialog, setShowEditUrlsDialog] = useState(false)
+  const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
+
+  useEffect(() => {
+    if (projectIdParam) {
+      loadProject(parseInt(projectIdParam))
+    } else {
+      setLoading(false)
+    }
+  }, [projectIdParam])
+
+  useEffect(() => {
+    if (project) {
+      loadEnvironmentsData()
+      
+      // Set up polling for status updates every 5 seconds when there are audits in progress
+      const interval = setInterval(() => {
+        // Only poll if there are audits that might be running
+        const hasInProgressAudits = environmentRows.some(env => 
+          env.latest_status === 'In Progress'
+        )
+        
+        if (hasInProgressAudits || environmentRows.length === 0) {
+          loadEnvironmentsData()
+        }
+      }, 5000)
+      
+      return () => {
+        clearInterval(interval)
+      }
+    }
+  }, [project, environmentRows])
+
+  const loadProject = async (projectId: number) => {
+    try {
+      setLoading(true)
+      const projectData = await ProjectsApi.getProjectById(projectId)
+      console.log("Loaded project data:", projectData)
+      console.log("Project dev URL:", projectData.project_dev_url)
+      console.log("Project QA URL:", projectData.project_qa_url)
+      console.log("Project domain URL:", projectData.project_domain_url)
+      setProject(projectData)
+    } catch (error) {
+      console.error("Error loading project:", error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleUrlsUpdated = async () => {
+    if (projectIdParam) {
+      await loadProject(parseInt(projectIdParam))
+    }
+  }
+
+  const loadEnvironmentsData = async () => {
+    if (!project) return
+
+    // Debug logging
+    console.log("=== Loading Environments Data ===")
+    console.log("Project object:", project)
+    console.log("project.project_dev_url (raw):", project.project_dev_url)
+    console.log("project.project_qa_url (raw):", project.project_qa_url)
+    console.log("project.project_dev_url type:", typeof project.project_dev_url)
+    console.log("project.project_qa_url type:", typeof project.project_qa_url)
+
+    const rows: EnvironmentRow[] = []
+    
+    // Helper function to safely extract URL
+    // Handles null, undefined, empty strings, and whitespace
+    const getUrl = (urlValue: string | undefined | null): string | undefined => {
+      // Handle null, undefined, or falsy values
+      if (urlValue === null || urlValue === undefined || urlValue === '') {
+        return undefined
+      }
+      // Handle string values - trim whitespace
+      if (typeof urlValue === 'string') {
+        const trimmed = urlValue.trim()
+        return trimmed.length > 0 ? trimmed : undefined
+      }
+      return undefined
+    }
+    
+    const envs = [
+      {
+        id: 'prod',
+        name: 'Production',
+        url: getUrl(project.project_domain_url),
+        projectId: project.id,
+        projectName: project.title || project.project_name,
+        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
+        projectPlatform: project.project_platform || 'Web',
+        projectCreatedDate: project.created_date || ''
+      },
+      {
+        id: 'dev',
+        name: 'Development',
+        url: getUrl(project.project_dev_url),
+        projectId: project.id,
+        projectName: project.title || project.project_name,
+        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
+        projectPlatform: project.project_platform || 'Web',
+        projectCreatedDate: project.created_date || ''
+      },
+      {
+        id: 'qa',
+        name: 'QA',
+        url: getUrl(project.project_qa_url),
+        projectId: project.id,
+        projectName: project.title || project.project_name,
+        projectAnalyticsTool: project.project_analytics_tool || 'Not specified',
+        projectPlatform: project.project_platform || 'Web',
+        projectCreatedDate: project.created_date || ''
+      }
+    ]
+    
+    console.log("Environment objects created:")
+    envs.forEach(env => {
+      console.log(`  ${env.id}: url = "${env.url}"`)
+    })
+
+    // Enrich with audit data for each environment
+    for (const env of envs) {
+      // For Dev and QA, if no URL is configured, set status to "Yet to start" and continue
+      if (!env.url && (env.id === 'dev' || env.id === 'qa')) {
+        rows.push({
+          ...env,
+          latest_status: 'Yet to start'
+        })
+        continue
+      }
+
+      try {
+        const projAudits = await AuditApiService.getProjectAudits(project.id)
+        const latest = Array.isArray(projAudits?.audits) && projAudits.audits.length > 0 
+          ? projAudits.audits[0] 
+          : null
+        
+        const getCleanStatus = (dbStatus: string) => {
+          if (!dbStatus) return 'Yet to start'
+          const status = dbStatus.toUpperCase()
+          if (status === 'COMPLETED') return 'Completed'
+          if (status === 'CANCELLED') return 'Cancelled'
+          if (status === 'FAILED') return 'Failed'
+          // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
+          if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
+              status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
+            return 'Completed'
+          }
+          if (status === 'RUNNING') return 'In Progress' // RUNNING means audit is in progress
+          return 'Yet to start'
+        }
+
+        rows.push({
+          ...env,
+          latest_health_score: latest?.health_score ?? undefined,
+          latest_status: latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
+        })
+      } catch {
+        rows.push({
+          ...env,
+          latest_status: 'Yet to start'
+        })
+      }
+    }
+
+    setEnvironmentRows(rows)
+  }
+
+  const getFilteredRows = () => {
+    let filtered = [...environmentRows]
+
+    if (healthSort === "none") return filtered
+
+    const getHealthScore = (env: EnvironmentRow) => {
+      const hasAuditData = env.latest_status && env.latest_status !== 'Yet to start'
+      if (!hasAuditData) return -1
+      const score = Number(env.latest_health_score ?? -1)
+      return Number.isFinite(score) ? score : -1
+    }
+
+    const sorted = filtered.sort((a, b) => {
+      const sa = getHealthScore(a)
+      const sb = getHealthScore(b)
+      if (sa === -1 && sb === -1) return 0
+      if (sa === -1) return 1
+      if (sb === -1) return -1
+      return healthSort === 'asc' ? sa - sb : sb - sa
+    })
+
+    return sorted
+  }
+
+  const handleStartAudit = (environment: EnvironmentRow) => {
+    setSelectedEnvironment(environment)
+    
+    if (environment.id === 'prod') {
+      // Show audit depth dialog for Production
+      setShowDepthDialog(true)
+    } else {
+      // Show custom URL dialog for Dev and QA
+      setShowCustomUrlDialog(true)
+    }
+  }
+
+  const handleDepthConfirm = async (depth: string) => {
+    if (!selectedEnvironment?.url) return
+    
+    setShowDepthDialog(false)
+
+    try {
+      // Ensure depth is a string and trim whitespace
+      const cleanDepth = String(depth).trim()
+      console.log('🔍 Starting audit with depth:', cleanDepth)
+      console.log('📊 Depth type:', typeof depth, '-> cleaned:', typeof cleanDepth)
+      
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: selectedEnvironment.projectId,
+        url: selectedEnvironment.url,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: cleanDepth  // Use cleaned depth
+      })
+      
+      console.log('✅ Audit request sent with audit_depth:', cleanDepth)
+
+      // Open new tab with audit loading view (include depth in URL)
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      window.open(newTabUrl, '_blank')
+
+      // Reload data after starting audit
+      setTimeout(() => {
+        loadEnvironmentsData()
+      }, 2000)
+    } catch (error) {
+      console.error("Error starting audit:", error)
+      alert(`Failed to start audit for ${selectedEnvironment.name}`)
+    }
+  }
+
+  const handleCustomUrlConfirm = async (urls: string[]) => {
+    if (!selectedEnvironment || urls.length === 0) return
+    
+    setShowCustomUrlDialog(false)
+
+    try {
+      // Run audit for the first URL (or all URLs in sequence)
+      const firstUrl = urls[0]
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: selectedEnvironment.projectId,
+        url: firstUrl,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: 'single'
+      })
+
+      // Open new tab with audit loading view (custom URLs always use 'single' depth)
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent('single')}`
+      window.open(newTabUrl, '_blank')
+
+      // If multiple URLs, they will be queued/handled by the audit system
+      // For now, we open the tab for the first URL
+
+      // Reload data after starting audit
+      setTimeout(() => {
+        loadEnvironmentsData()
+      }, 2000)
+    } catch (error) {
+      console.error("Error starting audit:", error)
+      alert(`Failed to start audit for ${selectedEnvironment.name}`)
+    }
+  }
+
+  const handleDownloadReport = async (environment: EnvironmentRow, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
+    if (!environment.url) {
+      alert(`${environment.name} URL is not configured.`)
+      return
+    }
+
+    try {
+      const projectAudits = await AuditApiService.getProjectAudits(environment.projectId)
+      
+      if (projectAudits.audits.length === 0) {
+        alert("No audit data available for this environment")
+        return
+      }
+
+      const latestAudit = projectAudits.audits[0]
+      const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
+
+      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url || '/';
+      const categoryIssues: any[] = [];
+
+      const exportData = transformAuditData(
+        latestAudit,
+        scenarios,
+        categoryIssues,
+        getSourceUrlForScenario,
+        1,
+        scenarios.length
+      );
+
+      let blob: Blob;
+      if (format === 'csv') {
+        blob = generateCSVReport(exportData);
+      } else if (format === 'xlsx') {
+        blob = generateXLSXReport(exportData);
+      } else {
+        blob = await generatePDFReport(exportData);
+      }
+
+      const filename = generateFilename(environment.url, format);
+      downloadFile(blob, filename);
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error);
+      alert(`Failed to download ${format.toUpperCase()} report`);
+    }
+  }
+
+  const getHealthColor = (score: number) => {
+    if (score >= 80) return "text-green-600"
+    if (score >= 60) return "text-yellow-600"
+    return "text-red-600"
+  }
+
+  const getHealthBadge = (score: number) => {
+    if (score >= 80) return "Good"
+    if (score >= 60) return "Moderate"
+    return "Poor"
+  }
+
+  const getStatusColor = (status: string) => {
+    // Handle all status values including In Progress
+    if (status === "Completed") return "bg-green-100 text-green-700 hover:!bg-green-100"
+    if (status === "In Progress") return "bg-blue-100 text-blue-700 hover:!bg-blue-100"
+    if (status === "Cancelled") return "bg-orange-100 text-orange-700 hover:!bg-orange-100"
+    if (status === "Failed") return "bg-red-100 text-red-700 hover:!bg-red-100"
+    if (status === "Yet to start") return "bg-gray-100 text-gray-700 hover:!bg-gray-100"
+    return "bg-gray-100 text-gray-700 hover:!bg-gray-100" // Default fallback
+  }
+
+  if (loading) {
+    return (
+      <div className="p-8">
+        <div className="flex items-center justify-center h-64">
+          <p className="text-gray-500">Loading environment details...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!projectIdParam || !project) {
+    return (
+      <div className="p-8">
+        <div className="flex items-center justify-center h-64 flex-col gap-4">
+          <p className="text-gray-500">No project selected</p>
+          <Button onClick={() => router.push('/audit')} variant="outline">
+            <ArrowLeft className="h-4 w-4 mr-2" />
+            Back to Audit Dashboard
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="p-8">
+      {/* Header */}
+      <div className="mb-8">
+        <div className="flex items-center gap-4 mb-4">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => router.push('/audit')}
+          >
+            <ArrowLeft className="h-4 w-4 mr-2" />
+            Back
+          </Button>
+        </div>
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900 mb-2">
+              Environment Audit Details{project ? `: ${project.title || project.project_name}` : ''}
+            </h1>
+            <p className="text-gray-600">
+              Manage and audit analytics implementation across Production, Development, and QA environments.
+            </p>
+          </div>
+          {project && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowEditUrlsDialog(true)}
+              className="flex items-center gap-2"
+            >
+              <Edit className="h-4 w-4" />
+              Edit URLs
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Environments Table */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Environment Audit Results</CardTitle>
+              <CardDescription>
+                Detailed audit results for each environment URL
+              </CardDescription>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>URL</TableHead>
+                <TableHead>Environment</TableHead>
+                <TableHead>Analytics Tool</TableHead>
+                <TableHead>Platform</TableHead>
+                <TableHead>Audit Date</TableHead>
+                <TableHead>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 text-left"
+                    onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
+                    title="Sort by Tag Health"
+                  >
+                    Tag Health
+                    {healthSort === 'none' && (
+                      <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
+                    )}
+                    {healthSort === 'asc' && (
+                      <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
+                    )}
+                    {healthSort === 'desc' && (
+                      <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
+                    )}
+                  </button>
+                </TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(() => {
+                const filteredRows = getFilteredRows()
+                return filteredRows.length > 0 ? (
+                  filteredRows.map((env) => (
+                    <TableRow key={`${env.projectId}-${env.id}`}>
+                      <TableCell className="font-medium">
+                        {env.url ? (
+                          <span className="text-sm text-gray-600">{env.url}</span>
+                        ) : (
+                          <span className="text-sm text-gray-400 italic">Not configured</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={
+                          env.id === 'prod' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                          env.id === 'dev' ? 'bg-green-50 text-green-700 border-green-200' :
+                          'bg-yellow-50 text-yellow-700 border-yellow-200'
+                        }>
+                          {env.name}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>{env.projectAnalyticsTool}</TableCell>
+                      <TableCell>{env.projectPlatform}</TableCell>
+                      <TableCell>
+                        {env.projectCreatedDate ? new Date(env.projectCreatedDate).toLocaleDateString() : 'N/A'}
+                      </TableCell>
+                      <TableCell>
+                        {(() => {
+                          const score = Number(env.latest_health_score ?? 0)
+                          const hasAuditData = env.latest_status && env.latest_status !== 'Yet to start'
+                          
+                          if (!hasAuditData || !env.url) {
+                            return (
+                              <span className="font-semibold text-gray-500">--</span>
+                            )
+                          }
+                          
+                          return (
+                            <span className={`font-semibold ${getHealthColor(score)}`}>
+                              {getHealthBadge(score)} ({score}%)
+                            </span>
+                          )
+                        })()}
+                      </TableCell>
+                      <TableCell>
+                        <Badge 
+                          className={getStatusColor((env.latest_status || 'Yet to start').toString())} 
+                          variant="secondary"
+                        >
+                          {(env.latest_status || 'Yet to start').toString()}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex gap-2">
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            className="w-[120px] justify-center"
+                            onClick={() => handleStartAudit(env)}
+                            // Enable button for Dev/QA even without URL (they can enter custom URLs)
+                            // Disable only for Prod if no URL
+                            disabled={env.id === 'prod' && !env.url}
+                          >
+                            <RefreshCw className="h-4 w-4 mr-1" />
+                            {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button 
+                                size="sm" 
+                                variant="outline"
+                                className={`w-[120px] justify-center gap-1 ${
+                                  env.latest_status === 'Yet to start' 
+                                    ? 'opacity-50 cursor-not-allowed' 
+                                    : 'hover:bg-gray-50'
+                                }`}
+                                disabled={env.latest_status === 'Yet to start'}
+                                title={env.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
+                              >
+                                <FileDown className="h-4 w-4" />
+                                Download
+                                <ChevronDown className="h-3 w-3" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'csv')}>
+                                <FileDown className="mr-2 h-4 w-4" />
+                                Download as CSV
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'xlsx')}>
+                                <FileDown className="mr-2 h-4 w-4" />
+                                Download as Excel (XLSX)
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => handleDownloadReport(env, 'pdf')}>
+                                <FileDown className="mr-2 h-4 w-4" />
+                                Download as PDF
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center py-8">
+                      <div className="flex flex-col items-center gap-2">
+                        <p className="text-gray-500">No environments configured</p>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })()}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* Dialogs */}
+      <AuditDepthDialog
+        open={showDepthDialog}
+        onClose={() => {
+          setShowDepthDialog(false)
+          setSelectedEnvironment(null)
+        }}
+        onConfirm={handleDepthConfirm}
+        projectName={selectedEnvironment?.projectName}
+      />
+
+      <CustomUrlAuditDialog
+        open={showCustomUrlDialog}
+        onClose={() => {
+          setShowCustomUrlDialog(false)
+          setSelectedEnvironment(null)
+        }}
+        onConfirm={handleCustomUrlConfirm}
+        environmentName={selectedEnvironment?.name || ''}
+        defaultUrl={selectedEnvironment?.url}
+      />
+
+      {project && (
+        <EditProjectUrlsDialog
+          open={showEditUrlsDialog}
+          onClose={() => setShowEditUrlsDialog(false)}
+          onSuccess={handleUrlsUpdated}
+          projectId={project.id}
+          projectName={project.title || project.project_name || ''}
+          currentProdUrl={project.project_domain_url}
+          currentDevUrl={project.project_dev_url}
+          currentQaUrl={project.project_qa_url}
+        />
+      )}
+    </div>
+  )
+}
+

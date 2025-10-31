@@ -412,7 +412,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           setLogs(prev => {
             if (prev.length <= 2) {
               return [
-                `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth} pages`,
+                `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth === "single" ? "1 page (single)" : `${depth} pages`}`,
                 `[${new Date().toLocaleTimeString()}] Waiting for session ID...`
               ]
             }
@@ -461,7 +461,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
           <p className="text-gray-600">Please wait while we analyze your website...</p>
           <div className="mt-2 space-y-1">
-            <p className="text-sm text-gray-500">Audit Depth: {depth} pages</p>
+            <p className="text-sm text-gray-500">
+              Audit Depth: {depth === "single" ? "1 page (single)" : `${depth} pages`}
+            </p>
             {totalUrls > 1 && (
               <p className="text-sm font-medium text-blue-600">
                 🔄 Multi-URL audit: Processing page {currentUrlIndex} of {totalUrls}

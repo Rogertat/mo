@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { useEffect, useState } from "react"
 import { useToast } from "@/components/ui/use-toast"
-import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms, getProjects} from "@/app/actions"
+import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/app/actions"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -56,8 +56,10 @@ const formSchema = z.object({
       message: "A project with this name already exists. Please choose a different name.",
     }),
   platform: z.string().min(1, "Please select a platform"),
-  domainUrl: z.string()
-    .min(1, "Domain URL is required"),
+  prodUrl: z.string()
+    .min(1, "Production URL is required"),
+  devUrl: z.string().optional(),
+  qaUrl: z.string().optional(),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
   tagManagementType: z.string().min(1, "Please select a tag management type"),
   description: z.string()
@@ -65,7 +67,6 @@ const formSchema = z.object({
     .optional(),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
-  environment: z.string().min(1, "Please select an environment"),
 })
 
 type ProjectFormValues = z.infer<typeof formSchema>
@@ -84,7 +85,6 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
   const [isLoading, setIsLoading] = useState(false)
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
-  const [environments, setEnvironments] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
 
   useEffect(() => {
@@ -93,17 +93,14 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
         const [
             fetchedIndustries,
             fetchedPlatforms,
-            fetchedEnvironments,
             fetchedAnalyticsTools
         ] = await Promise.all([
             getIndustries(),
             getPlatforms(),
-            getEnvironments(),
             getAnalyticsTools()
         ]);
         setIndustries(fetchedIndustries || []);
         setPlatforms(fetchedPlatforms || []);
-        setEnvironments(fetchedEnvironments || []);
         setAnalyticsTools(fetchedAnalyticsTools || []);
       } catch (error) {
         console.error("Failed to fetch form data:", error)
@@ -123,13 +120,14 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
     defaultValues: {
       projectName: "",
       platform: "",
-      domainUrl: "",
+      prodUrl: "",
+      devUrl: "",
+      qaUrl: "",
       analyticsTool: "",
       tagManagementType: "",
       description: "",
       industry: "",
       industryId: undefined,
-      environment: "",
     },
   })
 
@@ -292,10 +290,10 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
 
         <FormField
           control={form.control}
-          name="domainUrl"
+          name="prodUrl"
           render={({ field }) => (
             <FormItem className="relative mb-8">
-              <FormLabel className="text-gray-900">Domain URL</FormLabel>
+              <FormLabel className="text-gray-900">Production URL</FormLabel>
               <FormControl>
                 <Input placeholder="hlb.com.my/en/personal-banking/home.html" {...field} />
               </FormControl>
@@ -307,24 +305,27 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField
             control={form.control}
-            name="environment"
+            name="devUrl"
             render={({ field }) => (
               <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Environment</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select environment" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {environments.map((env) => (
-                      <SelectItem key={env.id} value={env.name}>
-                        {env.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <FormLabel className="text-gray-900">Dev URL (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="dev.example.com" {...field} />
+                </FormControl>
+                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="qaUrl"
+            render={({ field }) => (
+              <FormItem className="relative mb-8">
+                <FormLabel className="text-gray-900">QA URL (Optional)</FormLabel>
+                <FormControl>
+                  <Input placeholder="qa.example.com" {...field} />
+                </FormControl>
                 <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
               </FormItem>
             )}

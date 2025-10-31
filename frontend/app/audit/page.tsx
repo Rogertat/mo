@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
+import { useSearchParams } from "next/navigation"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
@@ -10,19 +11,58 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService } from "@/lib/audit-api"
 
 export default function AuditPage() {
-  const [view, setView] = useState<"dashboard" | "loading" | "results">("dashboard")
+  const searchParams = useSearchParams()
+  const isOpenedInNewTab = searchParams.get('fromNewTab') === 'true'
+  const initialAuditId = searchParams.get('auditId')
+  const initialAuditSessionId = searchParams.get('auditSessionId')
+  const initialProjectId = searchParams.get('projectId')
+  const initialDepth = searchParams.get('auditDepth') // Get depth from URL
+  
+  const [view, setView] = useState<"dashboard" | "loading" | "results">(
+    isOpenedInNewTab && initialAuditSessionId ? "loading" : "dashboard"
+  )
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
-  const [auditDepth, setAuditDepth] = useState<string>("10")
-  const [currentAuditId, setCurrentAuditId] = useState<number | null>(null)
-  const [currentAuditSessionId, setCurrentAuditSessionId] = useState<string | null>(null)
+  const [auditDepth, setAuditDepth] = useState<string>(initialDepth || "10") // Use depth from URL if available
+  const [currentAuditId, setCurrentAuditId] = useState<number | null>(
+    initialAuditId ? parseInt(initialAuditId) : null
+  )
+  const [currentAuditSessionId, setCurrentAuditSessionId] = useState<string | null>(
+    initialAuditSessionId || null
+  )
   const [projects, setProjects] = useState<any[]>([])
 
   // Load projects on component mount
   useEffect(() => {
     loadProjects()
+    
+    // If opened in new tab with project ID, load the project
+    if (isOpenedInNewTab && initialProjectId) {
+      const projectId = parseInt(initialProjectId)
+      const project = projects.find(p => p.id === projectId)
+      if (project) {
+        setSelectedProject(project)
+      }
+    }
   }, [])
+  
+  // Load project if projectId is provided in URL
+  useEffect(() => {
+    if (initialProjectId && projects.length > 0) {
+      const projectId = parseInt(initialProjectId)
+      const project = projects.find(p => p.id === projectId)
+      if (project) {
+        setSelectedProject(project)
+      }
+    }
+    
+    // If depth is provided in URL (from new tab), use it
+    if (initialDepth) {
+      setAuditDepth(initialDepth)
+      console.log('📊 Depth loaded from URL:', initialDepth)
+    }
+  }, [projects, initialProjectId, initialDepth])
 
   const loadProjects = async () => {
     try {
@@ -42,12 +82,13 @@ export default function AuditPage() {
             const status = dbStatus.toUpperCase()
             if (status === 'COMPLETED') return 'Completed'
             if (status === 'CANCELLED') return 'Cancelled'
-            // Business results (FAIL, FAILED, WARN, PASS, etc.) mean audit completed successfully
-            if (status === 'FAIL' || status === 'FAILED' || status === 'WARN' || status === 'PASS' || 
+            if (status === 'FAILED') return 'Failed'
+            // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
+            if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
                 status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
               return 'Completed'
             }
-            if (status === 'RUNNING') return 'Yet to start' // Only RUNNING means not started
+            if (status === 'RUNNING') return 'In Progress' // RUNNING means audit is in progress
             return 'Yet to start'
           }
 
@@ -62,11 +103,38 @@ export default function AuditPage() {
       }))
 
       setProjects(enriched)
+      
+      // Set up polling if there are audits in progress
+      const hasInProgressAudits = enriched.some((p: any) => 
+        p.latest_status === 'In Progress'
+      )
+      
+      if (hasInProgressAudits) {
+        // Schedule next refresh in 5 seconds
+        setTimeout(() => {
+          loadProjects()
+        }, 5000)
+      }
     } catch (err) {
       console.error("Error loading projects:", err)
       setProjects([])
     }
   }
+  
+  // Set up polling when projects have in-progress audits
+  useEffect(() => {
+    const hasInProgressAudits = projects.some(p => 
+      p.latest_status === 'In Progress'
+    )
+    
+    if (hasInProgressAudits) {
+      const interval = setInterval(() => {
+        loadProjects()
+      }, 5000)
+      
+      return () => clearInterval(interval)
+    }
+  }, [projects])
 
   const handleStartAudit = async (projectName?: string) => {
     // If a specific project name is provided, find project and show depth dialog
@@ -102,7 +170,13 @@ export default function AuditPage() {
 
     try {
       console.log('🔍 Starting audit with depth:', depth)
+      console.log('📊 Depth type:', typeof depth)
+      console.log('📊 Depth value (stringified):', String(depth))
       console.log('📊 Multi-URL audit:', depth !== 'single' ? `Yes (${depth} pages)` : 'No (single page)')
+      
+      // Ensure depth is a string and trim whitespace
+      const cleanDepth = String(depth).trim()
+      console.log('📊 Cleaned depth:', cleanDepth)
       
       // Run the actual audit
       const result = await AuditApiService.runAnalyticsPresenceAudit({
@@ -110,8 +184,10 @@ export default function AuditPage() {
         url: selectedProject.project_domain_url || selectedProject.project_url || "https://example.com",
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: depth
+        audit_depth: cleanDepth  // Use cleaned depth
       })
+      
+      console.log('✅ Audit request sent with audit_depth:', cleanDepth)
       
       console.log(' Audit started successfully with depth:', depth)
 
@@ -122,16 +198,57 @@ export default function AuditPage() {
         setCurrentAuditSessionId(result.audit_session_id)
       }
       
-      // Switch to loading view after starting the audit
-      setView("loading")
+      // Open new tab with audit loading view
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      window.open(newTabUrl, '_blank')
+      
+      // Close dialog in current tab but don't switch view (stay on dashboard)
     } catch (err) {
       console.error("Error running audit:", err)
-      // If starting the audit failed, go to results to show error/no data state
-      setView("results")
+      alert("Failed to start audit. Please try again.")
     }
   }
 
   const handleBackToDashboard = () => {
+    // If opened in new tab, close the tab and return to parent
+    if (isOpenedInNewTab) {
+      // Try to close the tab (works if opened via window.open)
+      try {
+        window.close()
+        // If window is still open after close() call, it means browser blocked it
+        // In that case, check if we can navigate back or notify parent window
+        setTimeout(() => {
+          if (!document.hidden) {
+            // Browser prevented closing, try to navigate back
+            if (window.opener) {
+              // Notify parent window that we're done (if needed)
+              try {
+                window.opener.postMessage({ type: 'auditTabClosed' }, '*')
+              } catch (e) {
+                console.log('Could not communicate with parent window')
+              }
+            }
+            // Try browser back or navigate to parent URL
+            if (window.history.length > 1) {
+              window.history.back()
+            } else {
+              // Fallback: navigate to dashboard
+              window.location.href = '/audit'
+            }
+          }
+        }, 100)
+      } catch (e) {
+        console.error('Error closing window:', e)
+        // Fallback navigation
+        if (window.opener) {
+          window.opener.focus()
+        }
+        window.history.back()
+      }
+      return
+    }
+    
+    // Normal behavior for same-tab navigation
     setView("dashboard")
     setSelectedProject(null)
     setCurrentAuditId(null)
@@ -141,20 +258,33 @@ export default function AuditPage() {
   }
 
   // Transition to results view when status polling detects completion
-  const handleAuditCompleted = async () => {
+  const handleAuditCompleted = useCallback(async () => {
+    let finalAuditId = currentAuditId
+    
     // Try to get the audit ID from the session ID before switching to results
     if (currentAuditSessionId && !currentAuditId) {
       try {
         const audit = await AuditApiService.getAuditBySessionId(currentAuditSessionId)
         if (audit?.id) {
+          console.log('Fetched audit ID from session:', audit.id)
+          finalAuditId = audit.id
           setCurrentAuditId(audit.id)
+        } else {
+          console.warn('Audit completed but no audit ID found, using session ID only')
         }
       } catch (error) {
-        console.log('Could not fetch audit ID, proceeding to results anyway:', error)
+        console.log('Could not fetch audit ID, proceeding to results with session ID:', error)
       }
     }
-    setView("results")
-  }
+    
+    // Switch to results view - ensure we have either auditId or auditSessionId
+    if (finalAuditId || currentAuditSessionId) {
+      console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
+      setView("results")
+    } else {
+      console.error('Cannot switch to results: missing both auditId and auditSessionId')
+    }
+  }, [currentAuditId, currentAuditSessionId])
   
   useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
@@ -288,16 +418,44 @@ function useAuditStatusPolling(
     let backoffMs = 1500
     let disableStatusEndpoint = false
 
+    // Define completed statuses that indicate audit is finished
+    const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
+    
     const poll = async () => {
       try {
+        // First, try to get the audit directly to check overall_status
+        // This is more reliable than the status endpoint
+        try {
+          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
+          if (audit && active) {
+            // Check if audit is completed using business statuses
+            if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
+              console.log('Audit completed - detected via audit record:', audit.overall_status)
+              onCompleted()
+              return
+            }
+            // Also check technical status field
+            if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
+              console.log('Audit completed - detected via status field:', (audit as any).status)
+              onCompleted()
+              return
+            }
+          }
+        } catch (auditError) {
+          // Audit might not exist yet, continue to check status endpoint
+          console.log('Audit record not found yet, checking status endpoint...')
+        }
+        
+        // Also check the status endpoint as a fallback
         const status = await AuditApiService.getAuditStatus(auditSessionId)
         if (!active) return
         
         console.log('Polling audit status:', status)
         
         // Check for completion - handle both COMPLETED status and completed audit states
-        // FAILED with 100% progress is also considered completed (business result, not technical error)
+        // Also check if status is in business completion statuses
         if (status?.status === 'COMPLETED' || 
+            completedStatuses.includes(status?.status) ||
             (status?.progress_percentage === 100 && status?.status !== 'RUNNING')) {
           console.log('Audit completed via status endpoint:', status)
           onCompleted()
@@ -310,21 +468,18 @@ function useAuditStatusPolling(
       } catch (e: any) {
         console.error('Error polling audit status:', e)
         
-        // Fallback: try to get audit by session ID
+        // Fallback: try to get audit by session ID one more time
         try {
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (audit && active) {
-            // Check if audit is completed using the same logic as backend
-            // Include all valid completion statuses (including FAILED as it can be a business result)
-            const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
+            // Check if audit is completed using business statuses
             if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
               console.log('Audit completed via fallback check:', audit)
               onCompleted()
               return
             }
             // Also check if audit has a status field indicating completion
-            // FAILED with 100% progress is considered completed (business result)
-            if ((audit as any).status && (audit as any).status !== 'RUNNING') {
+            if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
               console.log('Audit completed via status field:', audit)
               onCompleted()
               return
@@ -343,8 +498,8 @@ function useAuditStatusPolling(
       backoffMs = Math.min(backoffMs * 1.2, 5000) // Slower growth, max 5s
     }
 
-    // Wait 8 seconds before starting to poll to give audit time to create record
-    timer = setTimeout(poll, 8000)
+    // Start polling immediately (reduced from 8 seconds to give faster feedback)
+    timer = setTimeout(poll, 2000)
 
     return () => {
       active = false

@@ -181,16 +181,21 @@ class ComprehensiveAuditService:
             return self._create_cancelled_result(url)
         
         try:
+            # Normalize audit_depth to ensure consistent string comparison
+            audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
+            audit_logger.info(f"🔍 Audit depth received: '{audit_depth}' -> normalized: '{audit_depth_normalized}'")
+            
             # Get the URL limit based on audit depth
-            url_limit = self._convert_audit_depth_to_limit(audit_depth)
+            url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
+            audit_logger.info(f"📊 URL limit calculated: {url_limit} (for depth: '{audit_depth_normalized}')")
             
             # Normalize the base URL first to ensure consistent deduplication
             normalized_base_url = self._normalize_url(url)
             
             # Discover URLs if multi-URL audit
             urls_to_process = [normalized_base_url]  # Start with normalized base URL
-            if audit_depth != "single":
-                audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
+            if audit_depth_normalized != "single":
+                audit_logger.info(f"🔍 Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
                     "progress_percentage": 0,
@@ -238,6 +243,9 @@ class ComprehensiveAuditService:
                 except Exception as crawl_error:
                     audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [normalized_base_url]  # Fall back to normalized single URL
+            else:
+                audit_logger.info(f"✅ Single page audit mode - will process only the provided URL: {normalized_base_url}")
+                audit_logger.info(f"📊 Single page mode confirmed - no URL crawling will occur")
             
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -1295,18 +1303,22 @@ class ComprehensiveAuditService:
     
     def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
         """Centralized conversion of audit_depth string to numeric limit"""
-        if audit_depth == "single":
+        # Normalize input to handle case sensitivity and whitespace
+        depth = str(audit_depth).strip().lower() if audit_depth else "single"
+        
+        if depth == "single":
             return 1
-        elif audit_depth == "10":
-            return 3
-        elif audit_depth == "50":
+        elif depth == "10":
+            return 10  # Fixed: Should return 10, not 3
+        elif depth == "50":
             return 50
-        elif audit_depth == "100":
+        elif depth == "100":
             return 100
-        elif audit_depth == "all":
+        elif depth == "all":
             return 1000  # Large number for "all"
         else:
-            return 1  # Default fallback
+            logger.warning(f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1")
+            return 1  # Default fallback to single page
     
     def _should_crawl_urls(self, audit_depth: str) -> bool:
         """Determine if we should crawl URLs or process single URL"""
