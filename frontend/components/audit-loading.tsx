@@ -116,8 +116,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       `[${fmtUtc()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
       `[${fmtUtc()}] Initializing audit engine...`
     ])
-    // Set initial progress to 0% and let logs determine progress
-    setProgress(0)
+    // Start at 5% immediately; remaining progress will range 5–99 until finalization
+    setProgress(5)
     setActivity("Starting...")
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
   }, [depth, auditSessionId])
@@ -167,8 +167,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                 setProgress(newProgress)
               }
           
-          // Update activity based on new progress - URL-based messages
-          if (newProgress > currentProgressRef.current) {
+              // Update activity based on new progress - URL-based messages
+              if (newProgress > currentProgressRef.current) {
             if (newProgress === 0) {
               setActivity("Starting audit...")
             } else if (newProgress < 100) {
@@ -178,6 +178,28 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
               // Don't trigger completion here - wait for explicit status from backend
             }
           }
+
+              // If final log is printed, finish last 1% and emit completion
+              if (hasCompletionKeywords(allFormattedLogs) && currentProgressRef.current < 100) {
+                currentProgressRef.current = 100
+                setProgress(100)
+                setActivity("Completed")
+                if (typeof window !== 'undefined') {
+                  if (window.parent) {
+                    window.parent.postMessage({
+                      type: 'audit_completed',
+                      progress: 100,
+                      auditId: auditId
+                    }, '*')
+                  }
+                  window.dispatchEvent(new CustomEvent('auditCompleted', {
+                    detail: {
+                      progress: 100,
+                      auditId: auditId
+                    }
+                  }))
+                }
+              }
         }
       }
     } catch (error) {
@@ -185,55 +207,102 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     }
   }
 
+  const clampToWorkRange = (val: number) => {
+    // Map 0..100 to 5..99 linearly, and clamp to [5,99]
+    return Math.min(99, Math.max(5, Math.round(5 + (val / 100) * 94)))
+  }
+
+  const hasCompletionKeywords = (allLogs: string[]) => {
+    return allLogs.some(l => {
+      const ll = l.toLowerCase()
+      return ll.includes('audit completed successfully') || ll.includes('all urls processed') || ll.includes('audit finished')
+    })
+  }
+
   const calculateProgressFromLogs = (logs: string[]) => {
-    let progress = 0
-    
-    // Check for URL-based progress (both single and multi-URL audits)
-    for (const log of logs) {
-      const logLower = log.toLowerCase()
-      
-      // Multi-URL progress: Look for "Completed X/Y URLs" pattern
-      const urlProgressMatch = logLower.match(/completed (\d+)\/(\d+) urls/i)
-      if (urlProgressMatch) {
-        const completed = parseInt(urlProgressMatch[1])
-        const total = parseInt(urlProgressMatch[2])
-        if (total > 0 && completed >= 0 && completed <= total) {
-          // Simple URL-based progress: (completed / total) * 100
-          const calculatedProgress = Math.round((completed / total) * 100)
-          progress = Math.max(progress, Math.min(100, Math.max(0, calculatedProgress)))
+    // Define detectable per-URL steps (order doesn't matter for counting)
+    const STEP_PATTERNS: RegExp[] = [
+      /adobe(\s+)?(presence|check|sdk|launch)/i,
+      /analytics(\s+)?(presence|check)/i,
+      /button(\s+)?(tracking|clicks|listeners?)\s*(configured|done|initialized)?/i,
+      /form(\s+)?(tracking|listeners?|submission)\s*(configured|done|initialized)?/i,
+      /scroll(\s+)?(tracking|listeners?)\s*(configured|done|initialized)?/i,
+    ]
+
+    let totalUrlsDetected: number | null = null
+    let completedUrlsDetected = 0
+
+    // Prefer explicit "Completed X/Y URLs" lines
+    for (const line of logs) {
+      const m = line.toLowerCase().match(/completed (\d+)\/(\d+) urls/i)
+      if (m) {
+        const c = parseInt(m[1])
+        const t = parseInt(m[2])
+        if (!Number.isNaN(t) && t > 0) {
+          totalUrlsDetected = t
+          completedUrlsDetected = Math.max(completedUrlsDetected, Math.min(c, t))
         }
-      }
-      
-      // Single URL progress: Look for "Successfully completed URL X/Y" pattern
-      // Note: "URL 5/11" means "5th URL out of 11 total has completed", so we need to track completed URLs
-      const singleUrlProgressMatch = logLower.match(/successfully completed url (\d+)\/(\d+)/i)
-      if (singleUrlProgressMatch) {
-        const completedUrlIndex = parseInt(singleUrlProgressMatch[1])  // e.g., 5 for "URL 5/11"
-        const total = parseInt(singleUrlProgressMatch[2])              // e.g., 11 for "URL 5/11"
-        
-        // We need to track which URLs have been completed to get accurate count
-        // For now, let's use a simple approach: assume each log entry means 1 more URL completed
-        // This is not perfect but will work for the current implementation
-        if (total > 0) {
-          // Count how many "Successfully completed URL" entries we have
-          const completedUrls = logs.filter(log => 
-            log.toLowerCase().includes('successfully completed url')
-          ).length
-          
-          const calculatedProgress = Math.round((completedUrls / total) * 100)
-          progress = Math.max(progress, Math.min(100, Math.max(0, calculatedProgress)))
-        }
-      }
-      
-      // Fallback: Look for completion indicators (only for actual audit completion)
-      if ((logLower.includes('audit completed successfully') || 
-           logLower.includes('all urls processed') ||
-           logLower.includes('audit finished')) && progress < 100) {
-        progress = 100
       }
     }
-    
-    return progress
+
+    // Also consider "Successfully completed URL k/N" entries (count occurrences)
+    const singleUrlDoneMatches = logs.filter(l => /successfully completed url (\d+)\/(\d+)/i.test(l))
+    if (singleUrlDoneMatches.length > 0) {
+      const last = singleUrlDoneMatches[singleUrlDoneMatches.length - 1]
+      const mm = last.toLowerCase().match(/successfully completed url (\d+)\/(\d+)/i)
+      if (mm) {
+        const idx = parseInt(mm[1])
+        const t = parseInt(mm[2])
+        if (!Number.isNaN(t) && t > 0) {
+          totalUrlsDetected = totalUrlsDetected ?? t
+          // completed urls equals number of occurrences, bound to total
+          completedUrlsDetected = Math.max(completedUrlsDetected, Math.min(singleUrlDoneMatches.length, t))
+        }
+      }
+    }
+
+    // If we still don't know total URLs, try to infer from any "of N" patterns
+    if (totalUrlsDetected === null) {
+      const anyOfN = logs.map(l => l.toLowerCase().match(/\/(\d+)\b/)).filter(Boolean) as RegExpMatchArray[]
+      const candidates = anyOfN.map(m => parseInt(m[1])).filter(n => !Number.isNaN(n) && n > 0)
+      if (candidates.length > 0) totalUrlsDetected = Math.max(...candidates)
+    }
+
+    // Compute step-level progress approximation
+    const stepsPerUrl = STEP_PATTERNS.length
+    let totalStepHits = 0
+    for (const line of logs) {
+      for (const re of STEP_PATTERNS) {
+        if (re.test(line)) {
+          totalStepHits += 1
+        }
+      }
+    }
+
+    // If we don't know totals, keep visible but minimal; cap at 99 even if completion keywords present
+    if (!totalUrlsDetected || totalUrlsDetected <= 0) {
+      if (completedUrlsDetected > 0) {
+        return 5
+      }
+      const completed = hasCompletionKeywords(logs)
+      return completed ? 99 : 5
+    }
+
+    // Derive in-progress steps for the current URL by subtracting full-URL steps
+    // Completed URLs should account for stepsPerUrl each; remaining hits belong to current URL
+    const consumedByCompleted = completedUrlsDetected * stepsPerUrl
+    const completedStepsCurrentUrl = Math.max(0, Math.min(stepsPerUrl, totalStepHits - consumedByCompleted))
+
+    const perUrlShare = 100 / totalUrlsDetected
+    const intraUrlShare = perUrlShare / stepsPerUrl
+
+    const base = completedUrlsDetected * perUrlShare
+    const intra = completedStepsCurrentUrl * intraUrlShare
+
+    const raw = Math.round(base + intra)
+    const scaled = clampToWorkRange(raw)
+    // Never return 100 here; final 1% is handled when final log is printed
+    return hasCompletionKeywords(logs) ? 99 : scaled
   }
 
   const fetchStatus = async () => {
@@ -244,49 +313,77 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         
         // Check for explicit completion status first
         if (statusData.status === 'COMPLETED') {
-          setProgress(100)
-          setActivity("Completed")
-          currentProgressRef.current = 100
-          
-          // Trigger completion callback
-          if (typeof window !== 'undefined') {
-            if (window.parent) {
-              window.parent.postMessage({ 
-                type: 'audit_completed', 
-                progress: 100, 
-                auditId: auditId 
-              }, '*')
+          // Only finish to 100% after final logs are printed; otherwise hold at 99%
+          if (hasCompletionKeywords(logs)) {
+            if (100 > currentProgressRef.current) {
+              currentProgressRef.current = 100
+              setProgress(100)
+              setActivity("Completed")
             }
-            window.dispatchEvent(new CustomEvent('auditCompleted', { 
-              detail: { 
-                progress: 100, 
-                auditId: auditId 
-              } 
-            }))
+            if (typeof window !== 'undefined') {
+              if (window.parent) {
+                window.parent.postMessage({ 
+                  type: 'audit_completed', 
+                  progress: 100, 
+                  auditId: auditId 
+                }, '*')
+              }
+              window.dispatchEvent(new CustomEvent('auditCompleted', { 
+                detail: { 
+                  progress: 100, 
+                  auditId: auditId 
+                } 
+              }))
+            }
+          } else {
+            if (99 > currentProgressRef.current) {
+              currentProgressRef.current = 99
+              setProgress(99)
+              setActivity("Finalizing results...")
+            }
           }
           return
         }
         
-        // Calculate progress from logs for running audits
-        const logProgress = calculateProgressFromLogs(logs)
+        // Calculate progress using backend hints if available; otherwise from logs
+        let computedProgress = 0
+        const tUrls = Number(statusData?.total_urls)
+        const cUrls = Number(statusData?.completed_urls)
+        const stepsPerUrl = Number(statusData?.steps_per_url)
+        const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
+
+        if (
+          Number.isFinite(tUrls) && tUrls > 0 &&
+          Number.isFinite(cUrls) && cUrls >= 0 &&
+          Number.isFinite(stepsPerUrl) && stepsPerUrl > 0 &&
+          Number.isFinite(completedStepsCurrentUrl) && completedStepsCurrentUrl >= 0
+        ) {
+          const perUrlShare = 100 / tUrls
+          const intraUrlShare = perUrlShare / stepsPerUrl
+          const base = Math.min(cUrls, tUrls) * perUrlShare
+          const intra = Math.min(completedStepsCurrentUrl, stepsPerUrl) * intraUrlShare
+          computedProgress = clampToWorkRange(Math.round(Math.min(100, Math.max(0, base + intra))))
+        } else {
+          computedProgress = calculateProgressFromLogs(logs)
+        }
         
         // Only update if progress actually increased
-        if (logProgress > currentProgressRef.current) {
-          currentProgressRef.current = logProgress
-          setProgress(logProgress)
+        if (computedProgress > currentProgressRef.current) {
+          currentProgressRef.current = computedProgress
+          setProgress(computedProgress)
           
           // Update activity based on current progress - URL-based messages
-          if (logProgress === 0) {
+          if (computedProgress === 0) {
             setActivity("Starting audit...")
-          } else if (logProgress < 100) {
-            setActivity(`Processing URLs... ${logProgress}% complete`)
-          } else if (logProgress === 100) {
+          } else if (computedProgress < 100) {
+            setActivity(`Processing URLs... ${computedProgress}% complete`)
+          } else if (computedProgress === 100) {
             setActivity("Finalizing results...")
           }
         }
         
         // Also use backend activity if available
-        if (statusData.current_activity && logProgress < 100) {
+        if (statusData.current_activity && computedProgress < 100) {
           setActivity(statusData.current_activity)
         }
         
