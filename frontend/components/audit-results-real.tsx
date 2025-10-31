@@ -137,6 +137,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  
+  // Lazy loading state for Issue List
+  const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
 
   // Fetch audit data on mount
   useEffect(() => {
@@ -765,6 +770,65 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setExpandedUrls(next);
   };
 
+  // Toggle all URL groups (expand/collapse)
+  const toggleAllUrls = () => {
+    // Check if all URLs are expanded
+    const allUrls = urlGroups.map((g) => g.url);
+    const allExpanded = allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
+    
+    if (allExpanded) {
+      // Collapse all
+      setExpandedUrls(new Set());
+    } else {
+      // Expand all URLs
+      const allUrlsSet = new Set<string>(allUrls);
+      setExpandedUrls(allUrlsSet);
+    }
+  };
+
+  // Check if all URLs are expanded
+  const areAllExpanded = React.useMemo(() => {
+    const allUrls = urlGroups.map((g) => g.url);
+    return allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
+  }, [urlGroups, expandedUrls]);
+
+  // Reset visible count when urlGroups changes (new audit data loaded)
+  useEffect(() => {
+    setVisibleUrlCount(10); // Reset to initial count when data changes
+  }, [urlGroups.length]);
+
+  // Intersection Observer for lazy loading Issue List
+  useEffect(() => {
+    if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !isLoadingMore && visibleUrlCount < urlGroups.length) {
+          setIsLoadingMore(true);
+          // Simulate slight delay for smooth UX
+          setTimeout(() => {
+            setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
+            setIsLoadingMore(false);
+          }, 300);
+        }
+      },
+      { threshold: 0.1, rootMargin: '100px' }
+    );
+
+    observer.observe(loadMoreTriggerRef.current);
+
+    return () => {
+      if (loadMoreTriggerRef.current) {
+        observer.unobserve(loadMoreTriggerRef.current);
+      }
+    };
+  }, [visibleUrlCount, urlGroups.length, isLoadingMore]);
+
+  // Get visible URL groups for lazy loading
+  const visibleUrlGroups = React.useMemo(() => {
+    return urlGroups.slice(0, visibleUrlCount);
+  }, [urlGroups, visibleUrlCount]);
+
   // Category normalization to group synonymous names
   const CATEGORY_ALIASES: Record<string, string> = {
     'scroll depth': 'Scroll Depth',
@@ -935,155 +999,59 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </div>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-[350px_1fr]">
-        {/* Left Column - Summary Metrics */}
-        <div className="space-y-6">
-          {/* Overall Health Score Card */}
-        <Card>
-            <CardContent className="p-6">
-              <div className="flex flex-col items-center">
-                <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
+      {/* Row 1: Overall Health Score (left) and Analytical Issues by Category (right) - Same Height */}
+      <div className="mb-8 grid gap-8 lg:grid-cols-[350px_1fr]">
+        {/* Left: Overall Health Score */}
+        <Card className="h-full">
+          <CardContent className="p-6">
+            <div className="flex flex-col items-center">
+              <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
 
-                <div className="relative mb-6">
-                  <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
-                    {/* Background arc */}
-                    <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
+              <div className="relative mb-6">
+                <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
+                  {/* Background arc */}
+                  <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
 
-                    {/* Active score arc with PRD-based color coding */}
-                    <path
-                      d={getArcPath(0, scoreAngle)}
-                      fill="none"
-                      stroke={
-                        overallScore >= 90 ? "#22c55e" :  // Excellent - Green
-                        overallScore >= 75 ? "#84cc16" :  // Good - Light Green
-                        overallScore >= 60 ? "#eab308" :  // Fair - Yellow
-                        overallScore >= 40 ? "#f97316" :  // Poor - Orange
-                        "#ef4444"                         // Critical - Red
-                      }
-                      strokeWidth="24"
-                      strokeLinecap="round"
-                    />
+                  {/* Active score arc with PRD-based color coding */}
+                  <path
+                    d={getArcPath(0, scoreAngle)}
+                    fill="none"
+                    stroke={
+                      overallScore >= 90 ? "#22c55e" :  // Excellent - Green
+                      overallScore >= 75 ? "#84cc16" :  // Good - Light Green
+                      overallScore >= 60 ? "#eab308" :  // Fair - Yellow
+                      overallScore >= 40 ? "#f97316" :  // Poor - Orange
+                      "#ef4444"                         // Critical - Red
+                    }
+                    strokeWidth="24"
+                    strokeLinecap="round"
+                  />
 
-                    {/* Score text */}
-                    <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
-                      {overallScore}
-                    </text>
-                    <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
-                      out of 100
-                    </text>
-                  </svg>
+                  {/* Score text */}
+                  <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
+                    {overallScore}
+                  </text>
+                  <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
+                    out of 100
+                  </text>
+                </svg>
               </div>
 
-                <Badge className={`mb-3 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
-                
-                {/* PRD-based status description */}
-                {scoreStatus.description && (
-                  <p className="mb-6 text-center text-sm text-gray-600 px-4">
-                    {scoreStatus.description}
-                  </p>
-                )}
-
-                {/* Pagewise toggle disabled until per-page crawl data is surfaced in UI */}
+              <Badge className={`mb-3 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+              
+              {/* PRD-based status description */}
+              {scoreStatus.description && (
+                <p className="mb-6 text-center text-sm text-gray-600 px-4">
+                  {scoreStatus.description}
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-              <CardTitle className="text-lg">Audit Summary</CardTitle>
-          </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
-                    </div>
-              {/* Scanning Time - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Scanning Time</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.scanningTime}</span>
-              </div> */}
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Total Issues Found</span>
-                <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
-            </div>
-              {/* Tags Detected - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Tags Detected</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.tagsDetected}</span>
-                </div> */}
-              {/* Active Tags - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Active Tags</span>
-                <span className="text-lg font-bold text-green-600">{auditMetrics.activeTags}</span>
-              </div> */}
-              {/* Failed Tags - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Failed Tags</span>
-                <span className="text-lg font-bold text-red-600">{auditMetrics.failedTags}</span>
-                </div> */}
-              {/* Coverage Rate - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Coverage Rate</span>
-                <span className="text-lg font-bold text-green-600">{auditMetrics.coverageRate}%</span>
-              </div> */}
-              {/* Tracking ID (RSID) - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
-                <span className="text-sm font-mono text-gray-900" title={auditMetrics.trackingIds}>
-                  {auditMetrics.trackingIds.length > 30 ? `${auditMetrics.trackingIds.substring(0, 30)}...` : auditMetrics.trackingIds}
-                </span>
-              </div> */}
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Last Audit</span>
-                <span className="text-sm font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Performance Metrics - Commented out for future reuse */}
-          {/* <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Performance Metrics</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Data Quality</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.dataQuality >= 80 ? 'text-green-600' : 
-                    auditMetrics.dataQuality >= 40 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{Math.round(auditMetrics.dataQuality)}%</span>
-                </div>
-                <Progress value={auditMetrics.dataQuality} className="h-2" />
-              </div>
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Tag Load Speed</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.tagLoadSpeed <= 2 ? 'text-green-600' : 
-                    auditMetrics.tagLoadSpeed <= 4 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{auditMetrics.tagLoadSpeed.toFixed(1)}s</span>
-                </div>
-                <Progress value={Math.min(100, (5 - auditMetrics.tagLoadSpeed) * 20)} className="h-2" />
-              </div>
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Error Rate</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.errorRate <= 5 ? 'text-green-600' : 
-                    auditMetrics.errorRate <= 15 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{Math.round(auditMetrics.errorRate)}%</span>
-                </div>
-                <Progress value={auditMetrics.errorRate} className="h-2" />
-              </div>
-            </CardContent>
-          </Card> */}
-              </div>
-
-        {/* Right Column - Main Content */}
-        <div className="space-y-8">
-          {/* Issues by Category */}
-          <div>
+        {/* Right: Analytical Issues by Category */}
+        <Card className="h-full">
+          <CardContent className="p-6">
             <h2 className="mb-1 text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
             <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -1096,115 +1064,50 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         <div className="flex items-center gap-3">
                           <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.color}`}>
                             <Icon className="h-5 w-5" />
-              </div>
+                          </div>
                           <div>
                             <p className="text-sm text-gray-600">{category.name}</p>
                             <div className="flex items-baseline gap-2" title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}>
                               <span className="text-lg font-bold text-gray-900">{category.count}</span>
                               <span className="text-sm text-gray-600">{category.count === 1 ? 'issue' : 'issues'}</span>
                             </div>
-              </div>
-              </div>
-              </div>
-            </CardContent>
-          </Card>
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 )
               })}
             </div>
-        </div>
+          </CardContent>
+        </Card>
+      </div>
 
-        {/* Issue List */}
-        <Card>
+      {/* Row 2: Audit Summary (left) and Recommendations (right) - Same Height */}
+      <div className="mb-8 grid gap-8 lg:grid-cols-2">
+        {/* Left: Audit Summary */}
+        <Card className="h-full">
           <CardHeader>
-            <CardTitle className="text-lg">Issue List</CardTitle>
+            <CardTitle className="text-lg">Audit Summary</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {urlGroups.length === 0 && (
-              <div className="text-sm text-gray-500">Issues found across URLs.</div>
-            )}
-
-            {urlGroups.map((ug, uIdx) => (
-              <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
-                {/* URL header */}
-                <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
-                <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleUrl(ug.url)}
-                      aria-expanded={expandedUrls.has(ug.url)}
-                      aria-controls={`url-box-${uIdx}`}
-                      className="rounded p-1 hover:bg-gray-100"
-                      title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
-                    >
-                      {expandedUrls.has(ug.url) ? (
-                        <ChevronUp className="h-4 w-4 text-gray-600" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-gray-600" />
-                      )}
-                    </button>
-                    <a
-                      href={(() => {
-                        try {
-                          const raw = String(ug.url || '');
-                          if (!raw) return '#';
-                          return raw.startsWith('http') ? raw : `https://${raw}`;
-                        } catch {
-                          return '#';
-                        }
-                      })()}
-                               target="_blank" 
-                               rel="noopener noreferrer"
-                      className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
-                      title={ug.url}
-                    >
-                      {(() => {
-                        const MAX_LEN = 45;
-                        const urlStr = String(ug.url || '');
-                        if (urlStr.length <= MAX_LEN) return urlStr;
-                        return urlStr.slice(0, MAX_LEN) + '...';
-                      })()}
-                    </a>
-                  </div>
-                  <div className="text-sm text-gray-500">
-                    {ug.categories.length} failing category(ies)
-                  </div>
-                </div>
-
-                {/* URL content */}
-                {expandedUrls.has(ug.url) && (
-                  <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
-                    {ug.categories.length === 0 && (
-                      <div className="px-4 py-3 text-sm text-gray-500">
-                        No failing categories for this URL.
-                      </div>
-                    )}
-
-                    {ug.categories.map((cat, cIdx) => {
-                      return (
-                        <div key={cat.category + '-' + cIdx} className="px-4 py-3">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                              <Badge variant="outline" className="font-normal">
-                                {cat.category}
-                              </Badge>
-                              <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
-                            </div>
-                            <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
-                              {cat.groupStatus}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <span className="text-sm text-gray-600">Total Pages Scanned</span>
+              <span className="text-lg font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
             </div>
-            ))}
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <span className="text-sm text-gray-600">Total Issues Found</span>
+              <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-gray-600">Last Audit</span>
+              <span className="text-sm font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
+            </div>
           </CardContent>
         </Card>
 
-        {/* Recommendations Card */}
-        <Card>
+        {/* Right: Recommendations */}
+        <Card className="h-full flex flex-col">
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-lg">Recommendations</CardTitle>
@@ -1236,8 +1139,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="max-h-[240px] overflow-y-auto space-y-2 pr-2">
+          <CardContent className="flex-1 space-y-4">
+            <div className="flex-1 overflow-y-auto space-y-2 pr-2">
               {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
                 auditData!.recommendations.map((rec, idx) => (
                   <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
@@ -1251,246 +1154,118 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
           </CardContent>
         </Card>
-
-          {/* Overall View */}
-          <div className="grid gap-8 lg:grid-cols-2">
-              {/* Left Column */}
-              <div className="space-y-6">
-                {/* Log Data Analysis - Commented out for future reuse */}
-        {/* <Card>
-          <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100">
-                        <Activity className="h-5 w-5 text-blue-600" />
-                      </div>
-                      <CardTitle>Log Data Analysis</CardTitle>
-                    </div>
-          </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Events Tracked</span>
-                      <span className="font-semibold text-gray-900">{typeof (auditData as any)?.technical_details?.total_events_tracked === 'number' ? (auditData as any).technical_details.total_events_tracked : 'N/A'}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Data Quality Score</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.dataQuality}%</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                  </div>
-                </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Missing Parameters</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{(auditData as any)?.technical_details?.missing_parameters?.length || 0}</span>
-                        <AlertTriangle className="h-4 w-4 text-yellow-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Error Rate</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.errorRate}%</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                      </div>
-            </div>
-          </CardContent>
-        </Card> */}
-
-                {/* Page Coverage - Moved from original position */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Page Coverage</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const total = Number(auditMetrics.totalPagesScanned || 0);
-                      const coveragePct = Number(auditMetrics.coverageRate || 0);
-                      const es: any = (auditData as any)?.evidence_summary || {};
-                      const pagesWithTags = typeof es.active_tags_pages === 'number'
-                        ? Number(es.active_tags_pages)
-                        : Math.round((total * coveragePct) / 100);
-                      return (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                            <span className="font-semibold text-gray-900">{total}</span>
-            </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Pages with Tags</span>
-                            <span className="font-semibold text-gray-900">{pagesWithTags}</span>
-              </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Coverage Rate</span>
-                            <span className="font-semibold text-green-600">{coveragePct}%</span>
-              </div>
-                          <Progress value={coveragePct} className="mt-2" />
-                        </>
-                      );
-                    })()}
-                  </CardContent>
-                </Card> */}
-
-
-                {/* Analytics Configuration - Commented out for future reuse */}
-          {/* <Card>
-            <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100">
-                        <TrendingUp className="h-5 w-5 text-purple-600" />
-                      </div>
-                      <CardTitle>Analytics Configuration</CardTitle>
-                    </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Analytics Tool</span>
-                      <Badge variant="outline">{(auditData as any).technical_details.analytics_tool}</Badge>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
-                      <span className="font-mono text-sm text-gray-900" title={auditMetrics.trackingIds}>
-                        {auditMetrics.trackingIds !== 'N/A' ? auditMetrics.trackingIds : 'Not Detected'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.tagsDetected > 0 ? 'Detected' : 'Not Found'}
-                        </span>
-                        {auditMetrics.tagsDetected > 0 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                      <XCircle className="h-4 w-4 text-red-600" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Data Layer</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.dataQuality >= 70 ? 'Configured' : 'Issues Found'}
-                        </span>
-                        {auditMetrics.dataQuality >= 70 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                          <AlertCircle className="h-4 w-4 text-yellow-600" />
-                    )}
-                  </div>
-                  </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Custom Events</span>
-                        <span className="font-semibold text-gray-900">{(auditData as any).technical_details.custom_events}</span>
-                </div>
-            </CardContent>
-          </Card> */}
-
-                {/* Removed mock Issues Found block (details are shown in the table above) */}
-              </div>
-
-               {/* Right Column */}
-               <div className="space-y-6">
-
-                {/* Tag Integration Status - Commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100">
-                        <Tag className="h-5 w-5 text-green-600" />
-        </div>
-                      <CardTitle>Tag Integration Status</CardTitle>
       </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {/* Total Tags - Commented out for future reuse */}
-                    {/* <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Tags</span>
-                      <span className="font-semibold text-gray-900">{auditMetrics.tagsDetected}</span>
-                    </div> */}
-                    {/* Active Tags - Commented out for future reuse */}
-                    {/* <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Active Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.activeTags}</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                      </div>
-                    </div> */}
-                    {/* Failed Tags - Commented out for future reuse */}
-                    {/* <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Failed Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.failedTags}</span>
-                        <XCircle className="h-4 w-4 text-red-600" />
-                      </div>
-                    </div> */}
-                    {/* Tag Manager - Commented out as part of Tag Integration Status Card */}
-                    {/* <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <Badge variant="outline">{auditMetrics.tagsDetected > 0 ? 'Detected' : 'Unknown'}</Badge>
-                    </div>
-                  </CardContent>
-                </Card> */}
 
-                {/* Category Scores - Commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Category Scores</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const scores = (auditData as any)?.evidence_summary?.category_scores || {}
-                      const entries = Object.entries(scores)
-                      if (!entries.length) return <div className="text-sm text-gray-500">No category scores available.</div>
-                      return entries.map(([name, score]) => (
-                        <div key={name}>
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-sm text-gray-600">{name}</span>
-                            <span className="text-sm font-semibold text-gray-900">{Number(score)}%</span>
-              </div>
-                          <Progress value={Number(score)} className="h-2" />
-            </div>
-                      ))
-                    })()}
-                  </CardContent>
-                </Card> */}
-
-
-                {/* Page Coverage - Old position, commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Page Coverage</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const total = Number(auditMetrics.totalPagesScanned || 0);
-                      const coveragePct = Number(auditMetrics.coverageRate || 0);
-                      const es: any = (auditData as any)?.evidence_summary || {};
-                      const pagesWithTags = typeof es.active_tags_pages === 'number'
-                        ? Number(es.active_tags_pages)
-                        : Math.round((total * coveragePct) / 100);
-                      return (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                            <span className="font-semibold text-gray-900">{total}</span>
-            </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Pages with Tags</span>
-                            <span className="font-semibold text-gray-900">{pagesWithTags}</span>
-              </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Coverage Rate</span>
-                            <span className="font-semibold text-green-600">{coveragePct}%</span>
-              </div>
-                          <Progress value={coveragePct} className="mt-2" />
-                        </>
-                      );
-                    })()}
-                  </CardContent>
-                </Card> */}
-              </div>
-            </div>
+      {/* Row 3: Issue List - Full Width with Lazy Loading */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-lg">Issue List</CardTitle>
+            <Button variant="outline" size="sm" onClick={toggleAllUrls}>
+              {areAllExpanded ? "Collapse All" : "Expand All"}
+            </Button>
           </div>
-      </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {urlGroups.length === 0 && (
+            <div className="text-sm text-gray-500">No issues found across URLs.</div>
+          )}
+
+          {visibleUrlGroups.map((ug, uIdx) => (
+            <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
+              {/* URL header */}
+              <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleUrl(ug.url)}
+                    aria-expanded={expandedUrls.has(ug.url)}
+                    aria-controls={`url-box-${uIdx}`}
+                    className="rounded p-1 hover:bg-gray-100"
+                    title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
+                  >
+                    {expandedUrls.has(ug.url) ? (
+                      <ChevronUp className="h-4 w-4 text-gray-600" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-gray-600" />
+                    )}
+                  </button>
+                  <a
+                    href={(() => {
+                      try {
+                        const raw = String(ug.url || '');
+                        if (!raw) return '#';
+                        return raw.startsWith('http') ? raw : `https://${raw}`;
+                      } catch {
+                        return '#';
+                      }
+                    })()}
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
+                    title={ug.url}
+                  >
+                    {(() => {
+                      const MAX_LEN = 45;
+                      const urlStr = String(ug.url || '');
+                      if (urlStr.length <= MAX_LEN) return urlStr;
+                      return urlStr.slice(0, MAX_LEN) + '...';
+                    })()}
+                  </a>
+                </div>
+                <div className="text-sm text-gray-500">
+                  {ug.categories.length} failing category(ies)
+                </div>
+              </div>
+
+              {/* URL content */}
+              {expandedUrls.has(ug.url) && (
+                <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
+                  {ug.categories.length === 0 && (
+                    <div className="px-4 py-3 text-sm text-gray-500">
+                      No failing categories for this URL.
+                    </div>
+                  )}
+
+                  {ug.categories.map((cat, cIdx) => {
+                    return (
+                      <div key={cat.category + '-' + cIdx} className="px-4 py-3">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <Badge variant="outline" className="font-normal">
+                              {cat.category}
+                            </Badge>
+                            <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
+                          </div>
+                          <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
+                            {cat.groupStatus}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+
+          {/* Lazy Loading Trigger */}
+          {visibleUrlCount < urlGroups.length && (
+            <div ref={loadMoreTriggerRef} className="flex items-center justify-center py-4">
+              {isLoadingMore ? (
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600"></div>
+                  <span>Loading more URLs...</span>
+                </div>
+              ) : (
+                <div className="text-sm text-gray-500">
+                  Scroll to load more ({urlGroups.length - visibleUrlCount} remaining)
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
     </div>
   )

@@ -16,6 +16,15 @@ from services.audit_logger import AuditLogger
 
 logger = logging.getLogger(__name__)
 
+def _has_running_event_loop() -> bool:
+    """Check if there is a running event loop in the current context"""
+    try:
+        loop = asyncio.get_running_loop()
+        return loop.is_running() if loop else False
+    except RuntimeError:
+        # No event loop running in this thread
+        return False
+
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection"""
     
@@ -894,7 +903,12 @@ class AdvancedAnalyticsAuditEngine:
             return None
 
     async def _cleanup(self):
-        """Cleanup browser resources"""
+        """Cleanup browser resources with event loop check"""
+        # Check if there's a running event loop before attempting cleanup
+        if not _has_running_event_loop():
+            logger.warning("⚠️ No running event loop - skipping async browser cleanup")
+            return
+        
         try:
             # Always close the page (even if using shared browser)
             if self.page:
