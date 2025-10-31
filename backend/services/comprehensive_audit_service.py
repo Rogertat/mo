@@ -23,6 +23,31 @@ from playwright.async_api import async_playwright  # Import Playwright for share
 
 logger = logging.getLogger(__name__)
 
+def _has_running_event_loop() -> bool:
+    """Check if there is a running event loop in the current context"""
+    try:
+        loop = asyncio.get_running_loop()
+        return loop.is_running() if loop else False
+    except RuntimeError:
+        # No event loop running in this thread
+        return False
+
+async def _safe_cleanup_browser_resources(context=None, browser=None, playwright=None):
+    """Safely clean up browser resources with event loop check"""
+    if not _has_running_event_loop():
+        logger.warning("⚠️ No running event loop - skipping async browser cleanup")
+        return
+    
+    try:
+        if context:
+            await context.close()
+        if browser:
+            await browser.close()
+        if playwright:
+            await playwright.stop()
+    except Exception as e:
+        logger.error(f"⚠️ Error during browser cleanup: {e}")
+
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
@@ -546,10 +571,12 @@ class ComprehensiveAuditService:
                 # Ensure browser cleanup even on error
                 if shared_browser and shared_context:
                     try:
-                        await shared_context.close()
-                        await shared_browser.close()
-                        if shared_playwright:
-                            await shared_playwright.stop()
+                        # Use safe cleanup that checks for running event loop
+                        await _safe_cleanup_browser_resources(
+                            context=shared_context,
+                            browser=shared_browser,
+                            playwright=shared_playwright
+                        )
                     except:
                         pass
                 raise
@@ -558,10 +585,12 @@ class ComprehensiveAuditService:
                 if shared_browser and shared_context:
                     audit_logger.info("🧹 Cleaning up shared browser...")
                     try:
-                        await shared_context.close()
-                        await shared_browser.close()
-                        if shared_playwright:
-                            await shared_playwright.stop()
+                        # Use safe cleanup that checks for running event loop
+                        await _safe_cleanup_browser_resources(
+                            context=shared_context,
+                            browser=shared_browser,
+                            playwright=shared_playwright
+                        )
                         audit_logger.info("✅ Shared browser cleaned up successfully")
                     except Exception as cleanup_error:
                         audit_logger.error(f"⚠️ Error during shared browser cleanup: {cleanup_error}")
@@ -1300,7 +1329,7 @@ class ComprehensiveAuditService:
         elif audit_depth == "10":
             return 3
         elif audit_depth == "50":
-            return 50
+            return 12
         elif audit_depth == "100":
             return 100
         elif audit_depth == "all":
