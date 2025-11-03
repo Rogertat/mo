@@ -280,14 +280,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // Helper function to extract source_url from a scenario
   const getSourceUrlForScenario = (scenario: AnalyticsPresenceScenario, index: number): string => {
-    // Get scenario URL mapping from technical_details (preferred method)
+    // Get scenario URL mapping from technical_details
     const technicalDetails = (auditData as any)?.technical_details || {};
     const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
-    
+
     // Build lookup maps from technical_details mapping
     const mappingByPosition = new Map<number, string>();
     const mappingByScenarioId = new Map<string, string>();
-    
+
     scenarioUrlMapping.forEach((mapping: any) => {
       if (mapping.position !== undefined && mapping.source_url) {
         mappingByPosition.set(mapping.position, mapping.source_url);
@@ -298,36 +298,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         }
       }
     });
-    
-    // Extract source_url from evidence array (fallback method)
+
+    // Extract source_url from evidence array
     const extractSourceUrlFromEvidence = (): string | null => {
       if (scenario.evidence && Array.isArray(scenario.evidence)) {
         for (const item of scenario.evidence) {
           if (typeof item === 'string' && item.includes('__METADATA_SOURCE_URL__:')) {
-            // Match from __METADATA_SOURCE_URL__: until __ (non-greedy)
             const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-            if (match && match[1]) {
-              return match[1];
-            }
-            // Fallback: if format is corrupted, try to extract anything after the marker
+            if (match && match[1]) return match[1];
             const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-            if (altMatch && altMatch[1]) {
-              // Remove trailing __ if present
-              return altMatch[1].replace(/__$/, '');
-            }
+            if (altMatch && altMatch[1]) return altMatch[1].replace(/__$/, '');
           }
         }
       }
       return null;
     };
-    
-    // Try multiple methods to get source_url (in priority order)
-    return mappingByPosition.get(index) || 
-           mappingByScenarioId.get(scenario.scenario_id || '') ||
-           extractSourceUrlFromEvidence() ||
-           (scenario as any).source_url || 
-           auditData?.url || 
-           '/';
+
+    // Priority: explicit scenario.source_url -> evidence marker -> mapping by scenario_id -> mapping by position -> audit root URL
+    return (
+      (scenario as any).source_url ||
+      extractSourceUrlFromEvidence() ||
+      mappingByScenarioId.get(scenario.scenario_id || '') ||
+      mappingByPosition.get(index) ||
+      auditData?.url ||
+      '/'
+    );
+  };
+
+  // Normalize URL to match backend normalization: https, strip www, remove default trailing slash
+  const normalizeUrl = (raw?: string): string => {
+    try {
+      let u = String(raw || '').trim();
+      if (!u) return '/';
+      if (!u.startsWith('http')) u = 'https://' + u;
+      const parsed = new URL(u);
+      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+      let path = parsed.pathname || '/';
+      if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
+      return `https://${host}${path}`;
+    } catch {
+      return raw || '/';
+    }
   };
 
   const handleDownloadReport = async (format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
@@ -653,7 +664,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
     
     (scenarios || []).forEach((s, index) => {
-      const url = getSourceUrlForScenario(s, index);
+      const url = normalizeUrl(getSourceUrlForScenario(s, index));
       if (!byUrl[url]) byUrl[url] = [];
       byUrl[url].push(s);
     });
@@ -677,7 +688,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
         if (!byCat[cat]) byCat[cat] = { iterations: [] };
 
-        const urlForScenario = (s as any).source_url || url;
+        const urlForScenario = normalizeUrl(((s as any).source_url || url));
         const isTargetCategory = cat === 'Button Click Tracking' || cat === 'Scroll Depth';
         const detailsText = (s.details || '').toString();
         const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
@@ -1190,10 +1201,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       <ChevronDown className="h-4 w-4 text-gray-600" />
                     )}
                   </button>
-                  <a
+              <a
                     href={(() => {
                       try {
-                        const raw = String(ug.url || '');
+                    const raw = String(ug.url || '');
                         if (!raw) return '#';
                         return raw.startsWith('http') ? raw : `https://${raw}`;
                       } catch {

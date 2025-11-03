@@ -75,7 +75,9 @@ export default function AuditPage() {
         try {
           if (!p?.id) return p
           const projAudits = await AuditApiService.getProjectAudits(p.id)
-          const latest = Array.isArray(projAudits?.audits) && projAudits.audits.length > 0 ? projAudits.audits[0] : null
+          const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
+          const latest = audits.length > 0 ? audits[0] : null
+          
           // Map database status to clean UI status
           const getCleanStatus = (dbStatus: string) => {
             if (!dbStatus) return 'Yet to start'
@@ -92,10 +94,40 @@ export default function AuditPage() {
             return 'Yet to start'
           }
 
+          const cleanStatus = latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
+          
+          // Determine health score:
+          // - If audit is completed, use its health_score
+          // - If audit is in progress, look for previous completed audit's health_score
+          // - If no previous completed audit exists, set to undefined (will show "--")
+          let healthScore: number | undefined = undefined
+          
+          if (cleanStatus === 'Completed') {
+            // Use the completed audit's health score
+            healthScore = latest?.health_score
+          } else if (cleanStatus === 'In Progress') {
+            // Look for the most recent completed audit
+            const completedAudit = audits.find(audit => {
+              const auditStatus = getCleanStatus(audit.overall_status)
+              return auditStatus === 'Completed'
+            })
+            
+            if (completedAudit) {
+              // Use previous completed audit's health score
+              healthScore = completedAudit.health_score
+            }
+            // If no previous completed audit, healthScore remains undefined (will show "--")
+          }
+          
+          // If still undefined and not "Yet to start", fallback to xdr_status (for edge cases)
+          if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress') {
+            healthScore = p.xdr_status
+          }
+
           return { 
             ...p, 
-            latest_health_score: latest?.health_score ?? p.xdr_status,
-            latest_status: latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
+            latest_health_score: healthScore,
+            latest_status: cleanStatus
           }
         } catch {
           return { ...p }

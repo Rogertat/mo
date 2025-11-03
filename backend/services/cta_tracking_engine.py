@@ -738,7 +738,8 @@ async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id:
     print(f"Popup events: {popup_events}")
     print(f"Timeout events: {timeout_events}")
     print(f"Execution time: {elapsed_time:.2f}s")
-    print(f"Average time per iteration: {elapsed_time/total_iterations:.2f}s")
+    avg = (elapsed_time / total_iterations) if total_iterations > 0 else 0.0
+    print(f"Average time per iteration: {avg:.2f}s")
     
     return AggregatedResults(
         total_iterations=total_iterations,
@@ -774,6 +775,30 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
         # Run parallel analysis
         results = await run_parallel_analysis(url, proxies, audit_session_id)
         
+        # If no interactions were captured or no iterations ran, return a single FAIL summary as per policy
+        if (results.total_iterations == 0) or (results.successful_interactions == 0):
+            fail_scenario = [{
+                "scenario_id": "button_tracking_summary",
+                "scenario_title": "Button Click - Summary",
+                "status": "FAIL",
+                "category": "Button Click Tracking",
+                "details": "Button tracking analysis failed",
+                "recommendation": "Investigate CTA tagging and link tracking",
+            }]
+            if audit_logger:
+                audit_logger.info("CTA tracking analysis produced zero interactions; returning FAIL summary")
+            return {
+                "cta_tracking_results": results,
+                "cta_scenarios": fail_scenario,
+                "total_interactions": results.total_iterations,
+                "successful_interactions": results.successful_interactions,
+                "failed_interactions": results.failed_interactions,
+                "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
+                "navigation_events": results.navigation_events,
+                "popup_events": results.popup_events,
+                "timeout_events": results.timeout_events
+            }
+
         # Convert to audit engine format
         cta_scenarios = _generate_cta_scenarios(results)
         

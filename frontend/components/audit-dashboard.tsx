@@ -444,10 +444,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     <TableCell>{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
                     <TableCell>
                       {(() => {
-                        const score = Number(project.latest_health_score ?? project.xdr_status ?? 0)
-                        const hasAuditData = project.latest_status && project.latest_status !== 'Yet to start'
+                        const status = project.latest_status || 'Yet to start'
                         
-                        if (!hasAuditData) {
+                        // Show "--" if no health score available (either no audit or new project with in-progress audit)
+                        if (project.latest_health_score === undefined || project.latest_health_score === null) {
                           return (
                             <span className="font-semibold text-gray-500">
                               --
@@ -455,6 +455,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                           )
                         }
                         
+                        // Show health score for completed audits or re-audits (with previous completed audit)
+                        const score = Number(project.latest_health_score ?? 0)
                         return (
                           <span className={`font-semibold ${getHealthColor(score)}`}>
                             {getHealthBadge(score)} ({score}%)

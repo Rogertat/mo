@@ -295,7 +295,7 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
             <FormItem className="relative mb-8">
               <FormLabel className="text-gray-900">Production URL</FormLabel>
               <FormControl>
-                <Input placeholder="hlb.com.my/en/personal-banking/home.html" {...field} />
+                <Input placeholder="www.example.com" {...field} />
               </FormControl>
               <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
             </FormItem>

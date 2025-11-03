@@ -776,6 +776,7 @@ class AnalyticsPresenceScenarioDB(SQLModel, table=True):
     evidence: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     details: Optional[str] = Field(default=None, max_length=1000)
     recommendation: Optional[str] = Field(default=None, max_length=1000)
+    source_url: Optional[str] = Field(default=None, max_length=500)
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships

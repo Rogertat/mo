@@ -208,7 +208,7 @@ class ComprehensiveAuditService:
         try:
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
-            audit_logger.info(f"🔍 Audit depth received: '{audit_depth}' -> normalized: '{audit_depth_normalized}'")
+            audit_logger.info(f"🔍 Audit depth received: '{audit_depth}'")
             
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
@@ -706,7 +706,8 @@ class ComprehensiveAuditService:
                         status=scenario_data["status"],
                         evidence=truncated_evidence,
                         details=details,
-                        recommendation=recommendation
+                        recommendation=recommendation,
+                        source_url=source_url or None
                     )
                     audit_db.add(scenario)
                 

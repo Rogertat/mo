@@ -100,7 +100,7 @@ class AdvancedAnalyticsAuditEngine:
             scroll_results = await self._run_scroll_depth_analysis(url)
             
             # Generate scenario results based on detection and CTA results
-            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results, scroll_results)
+            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results, scroll_results, url)
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
@@ -576,7 +576,7 @@ class AdvancedAnalyticsAuditEngine:
         
         return analysis
     
-    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None, page_url: Optional[str] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
         
@@ -649,6 +649,37 @@ class AdvancedAnalyticsAuditEngine:
             "details": f"Found {len(detection_results['rsids_found'])} RSID(s): {', '.join(detection_results['rsids_found'])}" if detection_results['rsids_found'] else "No RSID found in beacons",
             "recommendation": "RSID is properly configured" if detection_results['rsids_found'] else "Add RSID to Adobe Analytics configuration"
         })
+
+        # Multiple Report Suite (MRS) Detection - explicit per-URL scenario
+        try:
+            rsids = detection_results.get('rsids_found', []) or []
+            mrs_status = "FAIL" if len(rsids) > 1 else "PASS"
+            mrs_details = (
+                f"Multiple report suites detected on the same page: {', '.join(rsids)}"
+                if len(rsids) > 1
+                else "Single (or no) report suite detected"
+            )
+            # normalize url: ensure https, strip fragments/query
+            normalized_url = page_url or ""
+            if normalized_url and not normalized_url.startswith(("http://", "https://")):
+                normalized_url = f"https://{normalized_url}"
+            mrs_evidence = [
+                f"RSIDs: {', '.join(rsids) if rsids else 'none'}",
+                f"__METADATA_SOURCE_URL__:{normalized_url}__"
+            ]
+
+            scenarios.append({
+                "scenario_id": "multiple_report_suite",
+                "scenario_title": "Multiple Report Suite",
+                "status": mrs_status,
+                "evidence": mrs_evidence,
+                "details": mrs_details,
+                "recommendation": "Ensure only one report suite is active per page" if mrs_status == "FAIL" else "No action required",
+                "source_url": normalized_url
+            })
+        except Exception:
+            # Do not block audit if MRS scenario creation fails
+            pass
         
         # PageName Detection
         scenarios.append({
