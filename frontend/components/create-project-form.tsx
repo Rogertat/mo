@@ -58,8 +58,6 @@ const formSchema = z.object({
   platform: z.string().min(1, "Please select a platform"),
   prodUrl: z.string()
     .min(1, "Production URL is required"),
-  devUrl: z.string().optional(),
-  qaUrl: z.string().optional(),
   analyticsTool: z.string().min(1, "Please select an analytics tool"),
   tagManagementType: z.string().min(1, "Please select a tag management type"),
   description: z.string()
@@ -121,8 +119,6 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
       projectName: "",
       platform: "",
       prodUrl: "",
-      devUrl: "",
-      qaUrl: "",
       analyticsTool: "",
       tagManagementType: "",
       description: "",
@@ -303,34 +299,6 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
         />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="devUrl"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Dev URL (Optional)</FormLabel>
-                <FormControl>
-                  <Input placeholder="dev.example.com" {...field} />
-                </FormControl>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="qaUrl"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">QA URL (Optional)</FormLabel>
-                <FormControl>
-                  <Input placeholder="qa.example.com" {...field} />
-                </FormControl>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-
           <FormField
             control={form.control}
             name="analyticsTool"

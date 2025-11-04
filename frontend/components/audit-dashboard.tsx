@@ -7,13 +7,24 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown } from "lucide-react"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
 import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
 import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
 import {
@@ -26,21 +37,29 @@ import {
 } from "@/lib/audit-export-utils"
 
 interface AuditDashboardProps {
-  onStartAudit: (projectName?: string) => void
+  onStartAudit: (projectName?: string, url?: string) => void
   projectId?: number
   projectName?: string
   projects?: any[]
+  onProjectRefresh?: () => void
 }
 
 // Removed hardcoded auditProjects - now using real data from API
 
-export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [] }: AuditDashboardProps) {
+export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], onProjectRefresh }: AuditDashboardProps) {
   const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   const [loadingSummary, setLoadingSummary] = useState(true)
   const [errorSummary, setErrorSummary] = useState<string | null>(null)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
+  const [actionNeededFilter, setActionNeededFilter] = useState<boolean>(false)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
+  const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
+  const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
+  const [projectToCancel, setProjectToCancel] = useState<any | null>(null)
+  const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
+  const [projectForUrls, setProjectForUrls] = useState<any | null>(null)
+  const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
 
   useEffect(() => {
     loadSummary()
@@ -97,6 +116,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       
       // Status filter
       const projectStatus = project.latest_status || 'Yet to start'
+      
+      // Handle "Action needed" filter (Completed projects with health_score < 60)
+      if (actionNeededFilter) {
+        const actionNeededMatch = projectStatus === 'Completed' && 
+          project.latest_health_score !== undefined && 
+          project.latest_health_score !== null && 
+          project.latest_health_score < 60
+        return platformMatch && actionNeededMatch
+      }
+      
       const statusMatch = statusFilter === "all-status" ||
         (statusFilter === "completed" && projectStatus === "Completed") ||
         (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
@@ -126,6 +155,122 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     })
 
     return sorted
+  }
+
+  // Check if any audit is currently in progress
+  const hasInProgressAudit = () => {
+    return projects.some((p: any) => p.latest_status === 'In Progress')
+  }
+
+  // Handle cancel audit click - show dialog
+  const handleCancelAuditClick = (project: any, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setProjectToCancel(project)
+    setShowCancelDialog(true)
+  }
+
+  // Handle add/edit dev/test URLs click
+  const handleAddDevTestUrlsClick = (project: any, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setProjectForUrls(project)
+    setShowDevTestUrlsDialog(true)
+  }
+
+  // Handle dev/test URLs dialog success
+  const handleDevTestUrlsSuccess = () => {
+    if (onProjectRefresh) {
+      onProjectRefresh()
+    }
+  }
+
+  // Toggle project expansion
+  const toggleProjectExpansion = (projectId: number, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setExpandedProjects(prev => {
+      const newSet = new Set(prev)
+      if (newSet.has(projectId)) {
+        newSet.delete(projectId)
+      } else {
+        newSet.add(projectId)
+      }
+      return newSet
+    })
+  }
+
+  // Handle cancel dialog close
+  const handleCancelDialogClose = () => {
+    setShowCancelDialog(false)
+    setProjectToCancel(null)
+  }
+
+  // Handle cancel audit confirmation
+  const handleCancelAuditConfirm = async () => {
+    if (!projectToCancel) {
+      setShowCancelDialog(false)
+      return
+    }
+
+    const project = projectToCancel
+    setShowCancelDialog(false)
+    
+    // Try to get audit_session_id from project, or fetch it if missing
+    let auditSessionId = project.latest_audit_session_id
+    
+    // If session ID is missing, try to fetch it from the project's audits
+    if (!auditSessionId && project.id) {
+      try {
+        console.log('⚠️ Session ID not found, fetching project audits for project:', project.id)
+        const projectAudits = await AuditApiService.getProjectAudits(project.id)
+        const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+        
+        // Find the latest audit with RUNNING status
+        const runningAudit = audits.find((audit: any) => {
+          const status = audit.overall_status?.toUpperCase()
+          return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
+        })
+        
+        if (runningAudit?.audit_session_id) {
+          auditSessionId = runningAudit.audit_session_id
+          console.log('✅ Found audit session ID:', auditSessionId)
+        } else {
+          console.error('❌ No running audit found with session ID for project:', project.id, audits)
+        }
+      } catch (error) {
+        console.error('❌ Error fetching project audits:', error)
+      }
+    }
+    
+    if (!auditSessionId) {
+      console.error('❌ No audit session ID found for project:', {
+        projectId: project.id,
+        projectName: project.title || project.project_name,
+        latestStatus: project.latest_status,
+        latestAuditSessionId: project.latest_audit_session_id
+      })
+      alert('Cannot cancel audit: session ID not found. The audit may have already completed or been cancelled.')
+      setProjectToCancel(null)
+      return
+    }
+
+    try {
+      setCancellingAudit(auditSessionId)
+      console.log('🛑 Cancelling audit with session ID:', auditSessionId)
+      
+      const cancelResponse = await AuditApiService.cancelAudit(auditSessionId)
+      console.log('✅ Cancel audit response:', cancelResponse)
+      
+      // Refresh projects to show updated status
+      if (onProjectRefresh) {
+        onProjectRefresh()
+      }
+    } catch (error: any) {
+      console.error('❌ Error cancelling audit:', error)
+      const errorMessage = error?.message || 'Failed to cancel audit'
+      alert(`Failed to cancel audit: ${errorMessage}`)
+    } finally {
+      setCancellingAudit(null)
+      setProjectToCancel(null)
+    }
   }
 
   const handleDownloadProjectReport = async (project: any, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
@@ -198,7 +343,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
+          }`}
+          onClick={() => {
+            setStatusFilter('completed')
+            setActionNeededFilter(false)
+          }}
+        >
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-green-100 rounded-lg">
@@ -214,7 +367,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
+          }`}
+          onClick={() => {
+            setStatusFilter('yet-to-start')
+            setActionNeededFilter(false)
+          }}
+        >
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-gray-100 rounded-lg">
@@ -230,7 +391,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
+          }`}
+          onClick={() => {
+            setStatusFilter('cancelled')
+            setActionNeededFilter(false)
+          }}
+        >
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-orange-100 rounded-lg">
@@ -246,7 +415,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </CardContent>
         </Card>
 
-        <Card>
+        <Card 
+          className={`cursor-pointer transition-all hover:shadow-md ${
+            actionNeededFilter ? 'ring-2 ring-red-500' : ''
+          }`}
+          onClick={() => {
+            setActionNeededFilter(true)
+            setStatusFilter('all-status')
+          }}
+        >
           <CardContent className="pt-6">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-red-100 rounded-lg">
@@ -380,7 +557,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="mobile">Mobile</SelectItem>
                 </SelectContent>
               </Select>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <Select 
+                value={actionNeededFilter ? 'action-needed' : statusFilter} 
+                onValueChange={(value) => {
+                  if (value === 'action-needed') {
+                    setActionNeededFilter(true)
+                    setStatusFilter('all-status')
+                  } else {
+                    setActionNeededFilter(false)
+                    setStatusFilter(value)
+                  }
+                }}
+              >
                 <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Status" />
                 </SelectTrigger>
@@ -389,6 +577,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <SelectItem value="completed">Completed</SelectItem>
                   <SelectItem value="yet-to-start">Yet to start</SelectItem>
                   <SelectItem value="cancelled">Cancelled</SelectItem>
+                  <SelectItem value="action-needed">Action needed</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -398,10 +587,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Website / Project Name</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Audit Date</TableHead>
+                <TableHead className="w-[200px]">Website / Project Name</TableHead>
+                <TableHead className="whitespace-nowrap">Analytics Tool</TableHead>
+                <TableHead className="whitespace-nowrap">Platform</TableHead>
+                <TableHead className="whitespace-nowrap">Audit Date</TableHead>
               <TableHead>
                 <button
                   type="button"
@@ -428,125 +617,355 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <TableBody>
               {(() => {
                 const filteredProjects = getFilteredProjects()
-                return filteredProjects.length > 0 ? (
-                  filteredProjects.map((project) => (
-                  <TableRow 
-                    key={project.id || project.title}
-                    className="cursor-pointer hover:bg-gray-50"
-                    onClick={() => {
-                      // Navigate to environment details page with project ID
-                      window.location.href = `/audit/environments?projectId=${project.id}`
-                    }}
-                  >
-                    <TableCell className="font-medium">{project.title || project.project_name}</TableCell>
-                    <TableCell>{project.project_analytics_tool || 'Not specified'}</TableCell>
-                    <TableCell>{project.project_platform || 'Web'}</TableCell>
-                    <TableCell>{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
-                    <TableCell>
-                      {(() => {
-                        const status = project.latest_status || 'Yet to start'
-                        
-                        // Show "--" if no health score available (either no audit or new project with in-progress audit)
-                        if (project.latest_health_score === undefined || project.latest_health_score === null) {
-                          return (
-                            <span className="font-semibold text-gray-500">
-                              --
-                            </span>
-                          )
-                        }
-                        
-                        // Show health score for completed audits or re-audits (with previous completed audit)
-                        const score = Number(project.latest_health_score ?? 0)
-                        return (
-                          <span className={`font-semibold ${getHealthColor(score)}`}>
-                            {getHealthBadge(score)} ({score}%)
-                          </span>
-                        )
-                      })()}
-                    </TableCell>
-                    <TableCell>
-                      <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
-                        {(project.latest_status || 'Yet to start').toString()}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
-                        <Button 
-                          size="sm" 
-                          variant="outline" 
-                          className="w-[120px] justify-center"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onStartAudit(project.title || project.project_name)
-                          }}
-                        >
-                          <RefreshCw className="h-4 w-4 mr-1" />
-                          {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
+                if (filteredProjects.length === 0) {
+                  return (
+                    <TableRow>
+                      <TableCell colSpan={7} className="text-center py-8">
+                        <div className="flex flex-col items-center gap-2">
+                          <Search className="h-8 w-8 text-gray-400" />
+                          <p className="text-gray-500">No projects found</p>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                }
+                return filteredProjects.flatMap((project) => {
+                    const rows = [
+                      <TableRow 
+                        key={project.id || project.title}
+                        className="hover:bg-gray-50"
+                      >
+                        <TableCell className="font-medium max-w-[200px]">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={(e) => toggleProjectExpansion(project.id, e)}
+                              className="p-0.5 hover:bg-gray-100 rounded flex-shrink-0"
+                              title={expandedProjects.has(project.id) ? "Collapse URLs" : "Expand URLs"}
+                            >
+                              {expandedProjects.has(project.id) ? (
+                                <ChevronDownIcon className="h-3.5 w-3.5 text-gray-500" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
+                              )}
+                            </button>
+                            <span className="truncate">{project.title || project.project_name}</span>
+                            <button
+                              onClick={(e) => handleAddDevTestUrlsClick(project, e)}
+                              className="ml-1 p-0.5 hover:bg-gray-200 rounded flex-shrink-0"
+                              title="Add/Edit Dev & Test URLs"
+                            >
+                              <Plus className="h-3.5 w-3.5 text-gray-600" />
+                            </button>
+                          </div>
+                          {project.project_domain_url && (
+                            <div className="mt-0.5 text-xs text-gray-600 truncate">
+                              Prod: {project.project_domain_url}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                        <TableCell className="whitespace-nowrap">{project.project_platform || 'Web'}</TableCell>
+                        <TableCell className="whitespace-nowrap">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell>
+                          {(() => {
+                            const status = project.latest_status || 'Yet to start'
+                            
+                            // Show "--" if no health score available (either no audit or new project with in-progress audit)
+                            if (project.latest_health_score === undefined || project.latest_health_score === null) {
+                              return (
+                                <span className="font-semibold text-gray-500">
+                                  --
+                                </span>
+                              )
+                            }
+                            
+                            // Show health score for completed audits or re-audits (with previous completed audit)
+                            const score = Number(project.latest_health_score ?? 0)
+                            return (
+                              <span className={`font-semibold ${getHealthColor(score)}`}>
+                                {getHealthBadge(score)} ({score}%)
+                              </span>
+                            )
+                          })()}
+                        </TableCell>
+                        <TableCell>
+                          <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
+                            {(project.latest_status || 'Yet to start').toString()}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                            {/* Audit/Re-Audit button - disabled when any audit is in progress */}
                             <Button 
                               size="sm" 
-                              variant="outline"
-                              className={`w-[120px] justify-center gap-1 ${
-                                project.latest_status === 'Yet to start' 
-                                  ? 'opacity-50 cursor-not-allowed' 
-                                  : 'hover:bg-gray-50'
-                              }`}
-                              disabled={project.latest_status === 'Yet to start'}
-                              title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
+                              variant="outline" 
+                              className="w-[120px] justify-center"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onStartAudit(project.title || project.project_name, project.project_domain_url)
+                              }}
+                              disabled={hasInProgressAudit()}
+                              title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : ''}
                             >
-                              <FileDown className="h-4 w-4" />
-                              Download
-                              <ChevronDown className="h-3 w-3" />
+                              <RefreshCw className="h-4 w-4 mr-1" />
+                              {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                             </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'csv')}>
-                              <FileDown className="mr-2 h-4 w-4" />
-                              Download as CSV
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'xlsx')}>
-                              <FileDown className="mr-2 h-4 w-4" />
-                              Download as Excel (XLSX)
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'pdf')}>
-                              <FileDown className="mr-2 h-4 w-4" />
-                              Download as PDF
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8">
-                    <div className="flex flex-col items-center gap-2">
-                      <Search className="h-8 w-8 text-gray-400" />
-                      <p className="text-gray-500">
-                        {projects.length === 0 
-                          ? "No projects found" 
-                          : "No projects match the selected filters"
-                        }
-                      </p>
-                      <p className="text-sm text-gray-400">
-                        {projects.length === 0 
-                          ? "Projects will appear here once they are loaded" 
-                          : "Try adjusting your filter criteria"
-                        }
-                      </p>
-                    </div>
-                  </TableCell>
-                </TableRow>
-                )
+                            
+                            {/* Download button - only disabled for "Yet to start", not for in-progress */}
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button 
+                                  size="sm" 
+                                  variant="outline"
+                                  className={`w-[120px] justify-center gap-1 ${
+                                    project.latest_status === 'Yet to start' 
+                                      ? 'opacity-50 cursor-not-allowed' 
+                                      : 'hover:bg-gray-50'
+                                  }`}
+                                  disabled={project.latest_status === 'Yet to start'}
+                                  title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
+                                >
+                                  <FileDown className="h-4 w-4" />
+                                  Download
+                                  <ChevronDown className="h-3 w-3" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'csv')}>
+                                  <FileDown className="mr-2 h-4 w-4" />
+                                  Download as CSV
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'xlsx')}>
+                                  <FileDown className="mr-2 h-4 w-4" />
+                                  Download as Excel (XLSX)
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onClick={() => handleDownloadProjectReport(project, 'pdf')}>
+                                  <FileDown className="mr-2 h-4 w-4" />
+                                  Download as PDF
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                            
+                            {/* Cancel button (red X) for in-progress audits - placed after Download */}
+                            {project.latest_status === 'In Progress' && (
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                className="w-[40px] h-[32px] p-0 justify-center"
+                                onClick={(e) => handleCancelAuditClick(project, e)}
+                                disabled={cancellingAudit === project.latest_audit_session_id}
+                                title="Cancel audit"
+                              >
+                                {cancellingAudit === project.latest_audit_session_id ? (
+                                  <RefreshCw className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <X className="h-4 w-4" />
+                                )}
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ]
+
+                    // Add Dev and Test rows when expanded
+                    if (expandedProjects.has(project.id)) {
+                      // Dev URL row
+                      if (project.project_dev_url) {
+                        rows.push(
+                          <TableRow 
+                            key={`${project.id}-dev`}
+                            className="hover:bg-gray-50 bg-blue-50/30"
+                          >
+                            <TableCell className="font-medium max-w-[200px] pl-8">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-blue-600 font-semibold">Dev:</span>
+                                <span className="truncate text-sm">{project.project_dev_url}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                            <TableCell className="whitespace-nowrap">{project.project_platform || 'Web'}</TableCell>
+                            <TableCell className="whitespace-nowrap">--</TableCell>
+                            <TableCell>--</TableCell>
+                            <TableCell>
+                              <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                                {/* Audit button for Dev URL */}
+                                <Button 
+                                  size="sm" 
+                                  variant="outline" 
+                                  className="w-[120px] justify-center"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onStartAudit(project.title || project.project_name, project.project_dev_url)
+                                  }}
+                                  disabled={hasInProgressAudit()}
+                                  title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : 'Start audit for Dev URL'}
+                                >
+                                  <RefreshCw className="h-4 w-4 mr-1" />
+                                  Audit
+                                </Button>
+                                
+                                {/* Download button - disabled for Dev URL (yet to start) */}
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button 
+                                      size="sm" 
+                                      variant="outline"
+                                      className="w-[120px] justify-center gap-1 opacity-50 cursor-not-allowed"
+                                      disabled={true}
+                                      title="No audit data available to download"
+                                    >
+                                      <FileDown className="h-4 w-4" />
+                                      Download
+                                      <ChevronDown className="h-3 w-3" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as CSV
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as Excel (XLSX)
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as PDF
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      }
+
+                      // Test URL row
+                      if (project.project_qa_url) {
+                        rows.push(
+                          <TableRow 
+                            key={`${project.id}-test`}
+                            className="hover:bg-gray-50 bg-green-50/30"
+                          >
+                            <TableCell className="font-medium max-w-[200px] pl-8">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-green-600 font-semibold">Test:</span>
+                                <span className="truncate text-sm">{project.project_qa_url}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                            <TableCell className="whitespace-nowrap">{project.project_platform || 'Web'}</TableCell>
+                            <TableCell className="whitespace-nowrap">--</TableCell>
+                            <TableCell>--</TableCell>
+                            <TableCell>
+                              <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+                                {/* Audit button for Test URL */}
+                                <Button 
+                                  size="sm" 
+                                  variant="outline" 
+                                  className="w-[120px] justify-center"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onStartAudit(project.title || project.project_name, project.project_qa_url)
+                                  }}
+                                  disabled={hasInProgressAudit()}
+                                  title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : 'Start audit for Test URL'}
+                                >
+                                  <RefreshCw className="h-4 w-4 mr-1" />
+                                  Audit
+                                </Button>
+                                
+                                {/* Download button - disabled for Test URL (yet to start) */}
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button 
+                                      size="sm" 
+                                      variant="outline"
+                                      className="w-[120px] justify-center gap-1 opacity-50 cursor-not-allowed"
+                                      disabled={true}
+                                      title="No audit data available to download"
+                                    >
+                                      <FileDown className="h-4 w-4" />
+                                      Download
+                                      <ChevronDown className="h-3 w-3" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as CSV
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as Excel (XLSX)
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled>
+                                      <FileDown className="mr-2 h-4 w-4" />
+                                      Download as PDF
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      }
+                    }
+
+                    return rows
+                  })
               })()}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
           </div>
+      
+      {/* Cancel Confirmation Dialog */}
+      <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop Audit</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to stop the audit for {projectToCancel ? (projectToCancel.title || projectToCancel.project_name) : 'this project'}? This action cannot be undone and any progress will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={handleCancelDialogClose}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction 
+              onClick={handleCancelAuditConfirm}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              Stop Audit
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Add/Edit Dev & Test URLs Dialog */}
+      {projectForUrls && (
+        <AddDevTestUrlsDialog
+          open={showDevTestUrlsDialog}
+          onClose={() => {
+            setShowDevTestUrlsDialog(false)
+            setProjectForUrls(null)
+          }}
+          onSuccess={handleDevTestUrlsSuccess}
+          projectId={projectForUrls.id}
+          projectName={projectForUrls.title || projectForUrls.project_name}
+          currentDevUrl={projectForUrls.project_dev_url}
+          currentTestUrl={projectForUrls.project_qa_url}
+        />
+      )}
     </div>
   )
 }

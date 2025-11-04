@@ -28,8 +28,7 @@ export interface CreateProjectData {
   projectName: string;
   platform: string;
   prodUrl: string;  // Production URL (renamed from domainUrl)
-  devUrl?: string;  // Dev URL (new)
-  qaUrl?: string;  // QA URL (new)
+  // Dev and QA URLs are now added via the dashboard dialog, not during project creation
   analyticsTool: string;
   description?: string;
   industry?: string;
@@ -76,15 +75,6 @@ export class ProjectsApi {
 
   // Create new project
   static async createProject(projectData: CreateProjectData): Promise<Project> {
-    // Debug logging
-    console.log('=== Creating Project ===')
-    console.log('Input data:', projectData)
-    console.log('prodUrl:', projectData.prodUrl)
-    console.log('devUrl:', projectData.devUrl)
-    console.log('qaUrl:', projectData.qaUrl)
-    console.log('devUrl type:', typeof projectData.devUrl)
-    console.log('qaUrl type:', typeof projectData.qaUrl)
-    
     // Helper to convert empty strings to undefined
     const cleanUrl = (url: string | undefined): string | undefined => {
       if (!url || url.trim() === '') return undefined
@@ -104,20 +94,13 @@ export class ProjectsApi {
       project_industry_id: projectData.industryId,
       project_platform: projectData.platform,
       project_domain_url: cleanUrl(projectData.prodUrl),
-      project_dev_url: cleanUrl(projectData.devUrl),  // Convert empty string to undefined
-      project_qa_url: cleanUrl(projectData.qaUrl),    // Convert empty string to undefined
+      // Dev and QA URLs are now added via the dashboard dialog, not during project creation
+      project_dev_url: undefined,
+      project_qa_url: undefined,
       project_analytics_tool: projectData.analyticsTool
     };
-
-    console.log('Formatted data being sent to API:')
-    console.log('  project_domain_url:', formattedData.project_domain_url)
-    console.log('  project_dev_url:', formattedData.project_dev_url)
-    console.log('  project_qa_url:', formattedData.project_qa_url)
     
     const response = await ApiClient.post<Project>('/projects', formattedData);
-    console.log('Response received:', response)
-    console.log('Response project_dev_url:', response.project_dev_url)
-    console.log('Response project_qa_url:', response.project_qa_url)
     return response;
   }
 

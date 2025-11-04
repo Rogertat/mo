@@ -124,10 +124,40 @@ export default function AuditPage() {
             healthScore = p.xdr_status
           }
 
+          // Store audit_session_id for in-progress audits (needed for cancellation)
+          // Check both latest audit and look for any RUNNING audit if latest doesn't have session ID
+          let auditSessionId: string | undefined = undefined
+          
+          if (cleanStatus === 'In Progress') {
+            // First try to get from latest audit
+            if (latest?.audit_session_id) {
+              auditSessionId = latest.audit_session_id
+            } else {
+              // Fallback: look for any audit with RUNNING status that has a session ID
+              const runningAudit = audits.find(audit => {
+                const status = audit.overall_status?.toUpperCase()
+                return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
+              })
+              if (runningAudit?.audit_session_id) {
+                auditSessionId = runningAudit.audit_session_id
+              }
+            }
+            
+            // Debug logging
+            if (!auditSessionId) {
+              console.warn(`⚠️ No audit_session_id found for project ${p.id} with status "In Progress"`, {
+                projectId: p.id,
+                latestAudit: latest,
+                allAudits: audits.map(a => ({ id: a.id, status: a.overall_status, sessionId: a.audit_session_id }))
+              })
+            }
+          }
+
           return { 
             ...p, 
             latest_health_score: healthScore,
-            latest_status: cleanStatus
+            latest_status: cleanStatus,
+            latest_audit_session_id: auditSessionId
           }
         } catch {
           return { ...p }
@@ -168,12 +198,17 @@ export default function AuditPage() {
     }
   }, [projects])
 
-  const handleStartAudit = async (projectName?: string) => {
+  const handleStartAudit = async (projectName?: string, url?: string) => {
     // If a specific project name is provided, find project and show depth dialog
     if (projectName && Array.isArray(projects) && projects.length > 0) {
       const project = projects.find(p => p.title === projectName || p.project_name === projectName)
       if (project) {
-        setSelectedProject(project)
+        // If a URL is provided (for Dev/Test URLs), use it instead of production URL
+        if (url) {
+          setSelectedProject({ ...project, project_domain_url: url })
+        } else {
+          setSelectedProject(project)
+        }
         setShowDepthDialog(true) // Show depth dialog instead of running directly
         return
       }
@@ -211,9 +246,11 @@ export default function AuditPage() {
       console.log('📊 Cleaned depth:', cleanDepth)
       
       // Run the actual audit
+      // Use the URL from selectedProject (which may be overridden for Dev/Test URLs)
+      const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedProject.id,
-        url: selectedProject.project_domain_url || selectedProject.project_url || "https://example.com",
+        url: auditUrl,
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth  // Use cleaned depth
@@ -229,6 +266,14 @@ export default function AuditPage() {
       if (result.audit_session_id) {
         setCurrentAuditSessionId(result.audit_session_id)
       }
+      
+      // Refresh projects list to show "In Progress" status
+      // The backend creates the audit record immediately with "RUNNING" status
+      // Refresh immediately and then again after a short delay to ensure we catch it
+      loadProjects()
+      setTimeout(() => {
+        loadProjects()
+      }, 1000)
       
       // Open new tab with audit loading view
       const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
@@ -405,6 +450,7 @@ export default function AuditPage() {
                    projectId={selectedProject?.id}
                    projectName={selectedProject?.title}
                    projects={projects}
+                   onProjectRefresh={loadProjects}
                  />
                )}
         {view === "loading" && <AuditLoading depth={auditDepth} auditSessionId={currentAuditSessionId || undefined} auditId={currentAuditId || undefined} />}
