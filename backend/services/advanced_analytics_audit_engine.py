@@ -36,7 +36,7 @@ class AdvancedAnalyticsAuditEngine:
         self.page = None
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
     
-    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single", audit_session_id: str = None) -> Dict[str, Any]:
+    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single", audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
         Run comprehensive Adobe Analytics audit on a website
         
@@ -45,6 +45,8 @@ class AdvancedAnalyticsAuditEngine:
             url: Website URL to audit
             audit_logger: Logger instance
             audit_depth: Audit depth (single, 10, 50, 100, all)
+            audit_session_id: Optional audit session ID for cancellation checks
+            base_url: Optional base URL to identify if this is the base URL (for 404 tracking)
             
         Returns:
             Dict containing audit results
@@ -99,6 +101,30 @@ class AdvancedAnalyticsAuditEngine:
             # Run scroll depth analysis
             scroll_results = await self._run_scroll_depth_analysis(url)
             
+            # Check for cancellation after scroll depth analysis
+            if audit_session_id and self._is_audit_cancelled(audit_session_id):
+                audit_logger.info(f"🛑 Audit cancelled after scroll depth analysis")
+                await self._cleanup_browser()
+                return self._create_cancelled_result(url)
+            
+            # Run 404 tracking analysis ONLY for base URL
+            # Normalize both URLs for comparison to handle trailing slashes, protocol differences, etc.
+            page404_results = None
+            if base_url:
+                # Normalize both URLs for comparison
+                normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
+                normalized_base = base_url.replace('https://', '').replace('http://', '').rstrip('/')
+                
+                if normalized_current == normalized_base:
+                    audit_logger.info("🔍 Running 404 error page tagging analysis (base URL only)...")
+                    page404_results = await self._run_404_tracking_analysis(base_url)
+                
+                # Check for cancellation after 404 tracking analysis
+                if audit_session_id and self._is_audit_cancelled(audit_session_id):
+                    audit_logger.info(f"🛑 Audit cancelled after 404 tracking analysis")
+                    await self._cleanup_browser()
+                    return self._create_cancelled_result(url)
+            
             # Generate scenario results based on detection and CTA results
             scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results, scroll_results, url)
             
@@ -114,6 +140,10 @@ class AdvancedAnalyticsAuditEngine:
             if form_results:
                 # Include all form tracking scenarios
                 scenario_results.extend(form_results.get('form_scenarios', []))
+            
+            # Add 404 tracking scenario (only for base URL)
+            if page404_results:
+                scenario_results.append(page404_results)
             
             # Calculate overall results
             total_scenarios = len(scenario_results)
@@ -931,6 +961,34 @@ class AdvancedAnalyticsAuditEngine:
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {str(e)}")
             logger.error(f"Scroll depth analysis failed: {str(e)}")
+            return None
+    
+    async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict[str, Any]]:
+        """Run 404 tracking analysis using the 404 tracking engine"""
+        try:
+            self.audit_logger.info("Starting 404 error page tagging analysis...")
+            
+            # Import 404 tracking engine
+            from .page404_tracking_engine import run_404_tracking_analysis
+            
+            # Ensure URL has protocol
+            if not base_url.startswith(('http://', 'https://')):
+                base_url = f"https://{base_url}"
+            
+            # Run 404 tracking analysis (this creates its own browser instance)
+            # Note: The 404 tracking engine uses its own browser, so we don't pass self.page
+            result = await run_404_tracking_analysis(base_url, self.audit_logger)
+            
+            if result:
+                self.audit_logger.info(f"404 tracking analysis completed: {result.get('status', 'UNKNOWN')}")
+            else:
+                self.audit_logger.warning("404 tracking analysis returned no result")
+            
+            return result
+            
+        except Exception as e:
+            self.audit_logger.error(f"404 tracking analysis failed: {str(e)}")
+            logger.error(f"404 tracking analysis failed: {str(e)}")
             return None
 
     async def _cleanup(self):

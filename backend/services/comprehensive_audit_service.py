@@ -372,7 +372,8 @@ class ComprehensiveAuditService:
                             audit_session_id=audit_session_id,
                             shared_browser=shared_browser,
                             shared_context=shared_context,
-                            semaphore=semaphore if shared_browser else None
+                            semaphore=semaphore if shared_browser else None,
+                            base_url=normalized_base_url  # Pass base URL for 404 tracking
                         )
                         for i, target_url in enumerate(batch_urls)
                     ]
@@ -840,7 +841,10 @@ class ComprehensiveAuditService:
                 audit_logger.info(f"🛑 Single URL processing cancelled before calling advanced engine: {audit_session_id}")
                 return self._create_cancelled_result(url)
             
-            audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id)
+            # Get normalized base URL from the audit context
+            # For single URL audits, the url passed is the base URL
+            normalized_base_url = self._normalize_url(url) if hasattr(self, '_normalize_url') else url
+            audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single", audit_session_id=audit_session_id, base_url=normalized_base_url)
             
             audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
@@ -897,7 +901,8 @@ class ComprehensiveAuditService:
         audit_session_id: str,
         shared_browser=None,
         shared_context=None,
-        semaphore=None
+        semaphore=None,
+        base_url: str = None
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -912,6 +917,7 @@ class ComprehensiveAuditService:
             shared_browser: Optional shared browser instance
             shared_context: Optional shared browser context
             semaphore: Optional semaphore for concurrency control
+            base_url: Optional base URL for 404 tracking (only runs for base URL)
             
         Returns:
             Dict containing either success results or error information
@@ -942,8 +948,9 @@ class ComprehensiveAuditService:
                     advanced_engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
                 
                     # Run comprehensive audit for this URL (use normalized URL)
+                    # Pass base_url so 404 tracking only runs for base URL
                     audit_data = await advanced_engine.run_comprehensive_audit(
-                        project_id, normalized_url, audit_logger, audit_depth="single", audit_session_id=audit_session_id
+                        project_id, normalized_url, audit_logger, audit_depth="single", audit_session_id=audit_session_id, base_url=base_url
                     )
                     
                     audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
@@ -951,7 +958,10 @@ class ComprehensiveAuditService:
                     # Add URL context to scenario results for per-URL aggregation (use normalized URL)
                     scenario_results = audit_data.get('scenario_results', [])
                     for scenario in scenario_results:
-                        scenario['source_url'] = normalized_url
+                        # Preserve source_url if it's already set (e.g., 404 tracking scenario should keep base_url)
+                        # Only set source_url if it's not already set
+                        if not scenario.get('source_url'):
+                            scenario['source_url'] = normalized_url
                         scenario['url_index'] = url_index
                     
                     return {
