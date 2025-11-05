@@ -736,7 +736,7 @@ class AdvancedAnalyticsAuditEngine:
                     f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
                 ],
                 "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
-                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Improve button click tracking implementation"
+                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
             })
         else:
             scenarios.append({
@@ -822,26 +822,15 @@ class AdvancedAnalyticsAuditEngine:
         """Generate CTA-specific recommendations"""
         recommendations = []
         
-        success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-        link_tracking_rate = (cta_results['tracking_calls_with_link_params'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-        navigation_rate = (cta_results['navigation_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-        popup_rate = (cta_results['popup_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-        timeout_rate = (cta_results['timeout_events'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-        
-        if success_rate < 70:
-            recommendations.append(f"Improve button click tracking success rate (currently {success_rate:.1f}%)")
-        
-        if link_tracking_rate < 50:
-            recommendations.append(f"Enhance link tracking parameter implementation (currently {link_tracking_rate:.1f}%)")
-        
-        if navigation_rate > 30:
-            recommendations.append(f"Review navigation handling (currently {navigation_rate:.1f}% of interactions)")
-        
-        if popup_rate > 20:
-            recommendations.append(f"Improve popup handling (currently {popup_rate:.1f}% of interactions)")
-        
-        if timeout_rate > 10:
-            recommendations.append(f"Fix timeout handling issues (currently {timeout_rate:.1f}% of interactions)")
+        # Check if any button click tracking scenarios have failures or warnings
+        if cta_results.get('cta_scenarios'):
+            has_failures = any(
+                scenario.get('status') in ['FAIL', 'WARN'] 
+                for scenario in cta_results['cta_scenarios']
+            )
+            
+            if has_failures:
+                recommendations.append("Implement button click tracking properly")
         
         return recommendations
     

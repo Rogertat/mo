@@ -490,41 +490,65 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
             ("fieldError", _simulate_error),
             ("formSubmit", _simulate_submit)
         ]:
-            t0 = time.time()
-            
-            # Execute the action
-            await action_fn(page.main_frame, sel)
-            
-            # Also try to manually trigger Adobe events
-            await _trigger_adobe_events(page.main_frame, sel, phase)
-            
-            await asyncio.sleep(WINDOW_SECS)
-            t1 = time.time()
-            
-            # Check for captured events
-            hits = [b for b in beacons if t0 <= b["ts"] <= t1]
-            found = False
-            
-            for h in hits:
-                if h["etype"] == phase:
-                    found = True
+            try:
+                t0 = time.time()
+                
+                # Execute the action
+                await action_fn(page.main_frame, sel)
+                
+                # Also try to manually trigger Adobe events
+                await _trigger_adobe_events(page.main_frame, sel, phase)
+                
+                await asyncio.sleep(WINDOW_SECS)
+                t1 = time.time()
+                
+                # Check for captured events
+                hits = [b for b in beacons if t0 <= b["ts"] <= t1]
+                found = False
+                
+                for h in hits:
+                    if h["etype"] == phase:
+                        found = True
+                        result = {
+                            "form": i,
+                            "phase": phase,
+                            "status": "PASS",
+                            "platform": h["platform"]
+                        }
+                        scenario_results.append(result)
+                        form_tracking_scenarios.append({
+                            "scenario_id": f"form_tracking_{i}_{phase}",
+                            "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                            "status": "PASS",
+                            "evidence": [h["url"][:100] + "..."],
+                            "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
+                            "recommendation": "Form tracking is working correctly"
+                        })
+                        break  # Exit loop once match is found to avoid duplicates
+                
+                if not found:
                     result = {
                         "form": i,
                         "phase": phase,
-                        "status": "PASS",
-                        "platform": h["platform"]
+                        "status": "FAIL",
+                        "platform": "-"
                     }
                     scenario_results.append(result)
                     form_tracking_scenarios.append({
                         "scenario_id": f"form_tracking_{i}_{phase}",
                         "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
-                        "status": "PASS",
-                        "evidence": [h["url"][:100] + "..."],
-                        "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
-                        "recommendation": "Form tracking is working correctly"
+                        "status": "FAIL",
+                        "evidence": [],
+                        "details": f"Form {i} did not trigger {phase} tracking event",
+                        "recommendation": "Add event tracking for form interactions"
                     })
-            
-            if not found:
+            except Exception as e:
+                # CRITICAL: Always add FAIL scenario if exception occurs
+                # This ensures failures are always reported in the issue list
+                if audit_logger:
+                    audit_logger.warning(f"Exception during form {i} {phase} tracking: {str(e)}")
+                
+                # Add FAIL scenario even when exception occurs
                 result = {
                     "form": i,
                     "phase": phase,
@@ -536,9 +560,9 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                     "scenario_id": f"form_tracking_{i}_{phase}",
                     "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
                     "status": "FAIL",
-                    "evidence": [],
-                    "details": f"Form {i} did not trigger {phase} tracking event",
-                    "recommendation": "Add event tracking for form interactions"
+                    "evidence": [f"Exception occurred: {str(e)[:100]}"],
+                    "details": f"Form {i} {phase} tracking failed with exception: {str(e)}",
+                    "recommendation": "Add event tracking for form interactions and fix execution errors"
                 })
     
     if audit_logger:

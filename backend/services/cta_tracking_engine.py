@@ -783,7 +783,7 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
                 "status": "FAIL",
                 "category": "Button Click Tracking",
                 "details": "Button tracking analysis failed",
-                "recommendation": "Investigate CTA tagging and link tracking",
+                "recommendation": "Implement button click tracking properly",
             }]
             if audit_logger:
                 audit_logger.info("CTA tracking analysis produced zero interactions; returning FAIL summary")
@@ -916,7 +916,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 status = "FAIL"  # Override to FAIL if no link tracking
                 ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
-            recommendation = "Button click tracking is working properly" if status == "PASS" else "Fix link tracking implementation"
+            recommendation = "Button click tracking is working properly" if status == "PASS" else "Implement button click tracking properly"
             
         else:
             # No tracking call fired
@@ -929,7 +929,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             if worker_result.error:
                 details_parts.append(f"Error: {worker_result.error}")
             
-            recommendation = "Fix button click tracking implementation"
+            recommendation = "Implement button click tracking properly"
         
         # Create single comprehensive scenario per interaction
         scenario_dict = {
