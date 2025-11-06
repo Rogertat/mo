@@ -20,7 +20,8 @@ from schemas import (
     Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
-    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary
+    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
+    QuickAnalyticsScanRequest, QuickAnalyticsScanResponse
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -2047,6 +2048,64 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
         print(f"------------------------------------Background audit failed: {e}")
+
+
+# ============================================================================
+# Quick Analytics Scan Endpoint
+# ============================================================================
+
+@router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanResponse, tags=["QuickScan"])
+async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session = Depends(get_db)):
+    """
+    Run a quick Adobe Analytics scan for a given URL
+    
+    This is a lightweight, fast scan that detects:
+    - Adobe Analytics beacons
+    - Adobe Launch container
+    - Report Suite IDs (RSIDs)
+    - JavaScript objects (window.s, window._satellite, window.AppMeasurement)
+    
+    Results are returned immediately and not saved to database.
+    """
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, request.project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+        
+        logger.info(f"Starting quick analytics scan for project {request.project_id}, URL: {request.url}")
+        
+        # Import and run the scan service
+        from services.quick_analytics_scan_service import QuickAnalyticsScanService
+        
+        scanner = QuickAnalyticsScanService()
+        results = await scanner.scan(request.url)
+        
+        # Return results in the expected format
+        return QuickAnalyticsScanResponse(
+            success=results.get("success", False),
+            url=results.get("url", request.url),
+            adobe_beacons_detected=results.get("adobe_beacons_detected", False),
+            launch_container_detected=results.get("launch_container_detected", False),
+            rsids_found=results.get("rsids_found", []),
+            beacon_count=results.get("beacon_count", 0),
+            scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
+            scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
+            js_objects=results.get("js_objects", {
+                "hasS": False,
+                "hasSatellite": False,
+                "hasAppMeasurement": False
+            }),
+            error=results.get("error"),
+            scan_start_time=results.get("scan_start_time"),
+            scan_end_time=results.get("scan_end_time")
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Quick scan failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to run quick scan: {str(e)}")
         # Update existing audit record to failed status using proper session management
         try:
             from models import AnalyticsPresenceAuditDB

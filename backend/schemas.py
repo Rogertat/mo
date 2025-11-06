@@ -967,6 +967,25 @@ class AnalyticsPresenceAuditSummary(BaseModel):
     most_common_issues: List[str] = Field(..., description="Most common issues found")
     recent_audits: List[AnalyticsPresenceAudit] = Field(..., description="Recent audit results")
 
+# Quick Analytics Scan Schemas
+class QuickAnalyticsScanRequest(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    url: str = Field(..., max_length=500, description="Domain URL to scan")
+
+class QuickAnalyticsScanResponse(BaseModel):
+    success: bool = Field(..., description="Whether the scan was successful")
+    url: str = Field(..., description="Scanned URL")
+    adobe_beacons_detected: bool = Field(..., description="Whether Adobe Analytics beacons were detected")
+    launch_container_detected: bool = Field(..., description="Whether Adobe Launch container was detected")
+    rsids_found: List[str] = Field(default_factory=list, description="List of Report Suite IDs found")
+    beacon_count: int = Field(..., description="Number of beacons detected")
+    scan_duration_seconds: float = Field(..., description="Scan duration in seconds")
+    scan_duration_formatted: str = Field(..., description="Human-readable scan duration")
+    js_objects: Dict[str, Any] = Field(..., description="JavaScript objects detected")
+    error: Optional[str] = Field(None, description="Error message if scan failed")
+    scan_start_time: Optional[str] = Field(None, description="Scan start timestamp")
+    scan_end_time: Optional[str] = Field(None, description="Scan end timestamp")
+
 # CTA Tracking Pydantic models
 class CtaTrackingResults(BaseModel):
     """CTA tracking analysis results"""

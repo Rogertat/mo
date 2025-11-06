@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { useSearchParams } from "next/navigation"
+import { useSearchParams, useRouter } from "next/navigation"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
@@ -11,6 +11,7 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService } from "@/lib/audit-api"
 
 export default function AuditPage() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const isOpenedInNewTab = searchParams.get('fromNewTab') === 'true'
   const initialAuditId = searchParams.get('auditId')
@@ -325,13 +326,8 @@ export default function AuditPage() {
       return
     }
     
-    // Normal behavior for same-tab navigation
-    setView("dashboard")
-    setSelectedProject(null)
-    setCurrentAuditId(null)
-    setCurrentAuditSessionId(null)
-    // Refresh projects so Tag Health shows the latest overall score
-    try { loadProjects() } catch {}
+    // Normal behavior for same-tab navigation - redirect to audit dashboard
+    router.push('/audit')
   }
 
   // Transition to results view when status polling detects completion

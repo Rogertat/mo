@@ -100,6 +100,31 @@ export interface AuditSummary {
   recent_audits: AnalyticsPresenceAudit[]
 }
 
+// Quick Analytics Scan Types
+export interface QuickScanRequest {
+  project_id: number
+  url: string
+}
+
+export interface QuickScanResponse {
+  success: boolean
+  url: string
+  adobe_beacons_detected: boolean
+  launch_container_detected: boolean
+  rsids_found: string[]
+  beacon_count: number
+  scan_duration_seconds: number
+  scan_duration_formatted: string
+  js_objects: {
+    hasS: boolean
+    hasSatellite: boolean
+    hasAppMeasurement: boolean
+  }
+  error?: string
+  scan_start_time?: string
+  scan_end_time?: string
+}
+
 // Alias for backward compatibility
 export type AnalyticsPresenceAuditSummary = AuditSummary
 
@@ -144,6 +169,11 @@ export class AuditApiService {
   // Get scenarios for a specific audit
   static async getAuditScenarios(auditId: number): Promise<AnalyticsPresenceScenario[]> {
     return ApiClient.get<AnalyticsPresenceScenario[]>(`/analytics-presence-audit/${auditId}/scenarios`)
+  }
+
+  // Quick Analytics Scan
+  static async quickAnalyticsScan(request: QuickScanRequest): Promise<QuickScanResponse> {
+    return ApiClient.post<QuickScanResponse>('/quick-analytics-scan', request)
   }
 
   // Get audit summary

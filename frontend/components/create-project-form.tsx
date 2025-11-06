@@ -87,6 +87,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [isLoading, setIsLoading] = useState(false)
   const [createdProjectId, setCreatedProjectId] = useState<number | null>(null)
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null)
+  const [scanResults, setScanResults] = useState<any>(null)
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
@@ -170,7 +171,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     }
   }
 
-  const handleSmartScanComplete = () => {
+  const handleSmartScanComplete = (results: any) => {
+    // Store scan results
+    setScanResults(results)
     // Move to step 3 (Scan Result)
     setCurrentStep(3)
   }
@@ -241,7 +244,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   return (
-    <div className="flex h-full min-h-[600px]">
+    <div className="flex h-full min-h-[600px] max-h-[90vh] overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
         <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
       </div>
@@ -390,11 +393,16 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         </Form>
       </div>
       )}
-      {currentStep === 2 && (
-        <SmartScanStep onComplete={handleSmartScanComplete} />
+      {currentStep === 2 && createdProject && (
+        <SmartScanStep 
+          projectId={createdProject.id}
+          url={createdProject.url}
+          onComplete={handleSmartScanComplete}
+        />
       )}
       {currentStep === 3 && (
         <ScanResultStep 
+          scanResults={scanResults}
           onRunAudit={handleRunAudit}
           onStartKPIs={handleStartKPIs}
         />

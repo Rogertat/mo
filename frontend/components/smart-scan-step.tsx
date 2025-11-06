@@ -2,41 +2,91 @@
 
 import { ScanSearch, CheckCircle2, Loader2 } from "lucide-react"
 import { useState, useEffect } from "react"
+import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
+import { useToast } from "@/components/ui/use-toast"
 
 interface SmartScanStepProps {
-  onComplete: () => void
+  projectId: number
+  url: string
+  onComplete: (results: QuickScanResponse) => void
 }
 
-export function SmartScanStep({ onComplete }: SmartScanStepProps) {
+export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps) {
+  const { toast } = useToast()
   const [scanProgress, setScanProgress] = useState(0)
+  const [isScanning, setIsScanning] = useState(true)
   const [tasks, setTasks] = useState([
-    { id: 1, name: "Checking analytics tracking codes....", status: "completed" },
-    { id: 2, name: "Scanning for custom events", status: "completed" },
-    { id: 3, name: "Scanning for .................", status: "scanning" },
+    { id: 1, name: "Initializing browser...", status: "pending" as const },
+    { id: 2, name: "Loading page and detecting analytics...", status: "pending" as const },
+    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" as const },
   ])
 
   useEffect(() => {
-    // Simulate scanning progress
-    const interval = setInterval(() => {
-      setScanProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval)
-          // Mark all tasks as completed
-          setTasks((prevTasks) =>
-            prevTasks.map((task) => ({ ...task, status: "completed" }))
-          )
-          // Auto-advance to next step after completion
-          setTimeout(() => {
-            onComplete()
-          }, 1000)
-          return 100
-        }
-        return prev + 2
-      })
-    }, 100)
+    const runScan = async () => {
+      try {
+        // Update task 1 to scanning
+        setTasks(prev => prev.map(task => 
+          task.id === 1 ? { ...task, status: "scanning" } : task
+        ))
+        setScanProgress(10)
 
-    return () => clearInterval(interval)
-  }, [onComplete])
+        // Ensure URL has protocol (scan service will normalize it further)
+        let scanUrl = url.trim()
+        if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
+          scanUrl = `https://${scanUrl}`
+        }
+
+        // Call the API
+        const results = await AuditApiService.quickAnalyticsScan({
+          project_id: projectId,
+          url: scanUrl
+        })
+
+        // Update progress and tasks
+        setTasks(prev => prev.map(task => {
+          if (task.id === 1) return { ...task, status: "completed" }
+          if (task.id === 2) return { ...task, status: "completed" }
+          if (task.id === 3) return { ...task, status: "completed" }
+          return task
+        }))
+        setScanProgress(100)
+        setIsScanning(false)
+
+        // Wait a moment then call onComplete with results
+        setTimeout(() => {
+          onComplete(results)
+        }, 1000)
+
+      } catch (error) {
+        console.error("Scan failed:", error)
+        setIsScanning(false)
+        toast({
+          title: "Scan Failed",
+          description: "Failed to scan the website. Please try again.",
+          variant: "destructive",
+        })
+        // Still call onComplete with error state
+        onComplete({
+          success: false,
+          url: url,
+          adobe_beacons_detected: false,
+          launch_container_detected: false,
+          rsids_found: [],
+          beacon_count: 0,
+          scan_duration_seconds: 0,
+          scan_duration_formatted: "0s",
+          js_objects: {
+            hasS: false,
+            hasSatellite: false,
+            hasAppMeasurement: false
+          },
+          error: error instanceof Error ? error.message : "Unknown error"
+        })
+      }
+    }
+
+    runScan()
+  }, [projectId, url, onComplete, toast])
 
   return (
     <div className="flex-1 bg-white p-8 overflow-y-auto">
@@ -49,7 +99,7 @@ export function SmartScanStep({ onComplete }: SmartScanStepProps) {
           <div className="w-full mb-2">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-medium text-gray-700">
-                {scanProgress}% Scanning...
+                {isScanning ? `${scanProgress}% Scanning...` : "Scan Complete"}
               </span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-2">
