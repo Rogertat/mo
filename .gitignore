@@ -9,3 +9,25 @@ docker-compose.yml
 frontend/Dockerfile
 nginx.conf
 reference/*
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Log files
+backend/logs/
+*.log
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db

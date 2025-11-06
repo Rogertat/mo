@@ -14,7 +14,7 @@ export interface Project {
   project_industry?: string;
   project_industry_id?: number;
   project_platform: string;
-  project_domain_url: string;  // Production URL
+  project_domain_url: string;  // Domain URL
   project_dev_url?: string;  // Dev URL
   project_qa_url?: string;  // QA URL
   project_environment: string;
@@ -27,7 +27,7 @@ export interface Project {
 export interface CreateProjectData {
   projectName: string;
   platform: string;
-  prodUrl: string;  // Production URL (renamed from domainUrl)
+  prodUrl: string;  // Domain URL (renamed from domainUrl)
   // Dev and QA URLs are now added via the dashboard dialog, not during project creation
   analyticsTool: string;
   description?: string;

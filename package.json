@@ -8,7 +8,7 @@
     "dev:backend": "cd backend && python start_backend.py",
     "dev:frontend": "cd frontend && npm run dev",
     "start:backend": "cd backend && python start_backend.py",
-    "start:frontend": "cd frontend && npm start",
+    "start:frontend": "cd frontend && npm run dev",
     "test:environments": "node test-environments.js",
     "check:backend": "cd backend && python start_backend.py --check-only",
     "setup": "cd frontend && npm install && cd ../backend && pip install -r requirements.txt",

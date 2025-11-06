@@ -187,6 +187,11 @@ export default function Dashboard() {
     setProjects(updatedProjects);
   };
 
+  const refreshProjectsList = async () => {
+    const updatedProjects = await getProjects();
+    setProjects(updatedProjects);
+  };
+
   const handleViewProject = async (projectId: number) => {
     setLoadingDetails(true);
     setDetailsError(null);
@@ -446,14 +451,8 @@ export default function Dashboard() {
 
       {/* Hidden Create Project Modal */}
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>
-                  Fill in the details below to create a new analytics project.
-                </DialogDescription>
-              </DialogHeader>
-              <CreateProjectForm onSuccess={handleProjectCreated} />
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] p-0 overflow-hidden">
+              <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
             </DialogContent>
           </Dialog>
 

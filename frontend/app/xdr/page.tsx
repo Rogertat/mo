@@ -254,12 +254,8 @@ const fetchDashboardData = async () => {
                 Create Design
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
-              </DialogHeader>         
-                <CreateProjectForm onSuccess={handleProjectCreated} />
+            <DialogContent className="sm:max-w-[900px] max-h-[90vh] p-0 overflow-hidden">
+              <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
           <TipCard

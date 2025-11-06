@@ -1,0 +1,93 @@
+"use client"
+
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Label } from "@/components/ui/label"
+import { FileSearch } from "lucide-react"
+
+interface AuditDepthStepProps {
+  projectName?: string
+  onConfirm: (depth: string) => void
+  onCancel: () => void
+}
+
+export function AuditDepthStep({ projectName, onConfirm, onCancel }: AuditDepthStepProps) {
+  const [selectedDepth, setSelectedDepth] = useState("single")
+
+  const handleConfirm = () => {
+    onConfirm(selectedDepth)
+  }
+
+  return (
+    <div className="flex-1 bg-white p-8 overflow-y-auto">
+      <div className="max-w-2xl mx-auto">
+        <div className="mb-8">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="p-2 bg-blue-100 rounded-lg">
+              <FileSearch className="h-5 w-5 text-blue-600" />
+            </div>
+            <h2 className="text-2xl font-semibold">Select Audit Depth</h2>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {projectName ? `Choose how many pages to audit for ${projectName}` : "Choose how many pages to audit"}
+          </p>
+        </div>
+
+        <div className="py-4">
+          <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-3">
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="single" id="depth-single" />
+              <Label htmlFor="depth-single" className="flex-1 cursor-pointer">
+                <div className="font-medium">Single Page Audit</div>
+                <div className="text-sm text-gray-500">Analyze only the current page</div>
+              </Label>
+            </div>
+
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="10" id="depth-10" />
+              <Label htmlFor="depth-10" className="flex-1 cursor-pointer">
+                <div className="font-medium">Quick Audit (10 pages)</div>
+                <div className="text-sm text-gray-500">Fast scan of main pages</div>
+              </Label>
+            </div>
+
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="50" id="depth-50" />
+              <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
+                <div className="font-medium">Standard Audit (50 pages)</div>
+                <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
+              </Label>
+            </div>
+
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="100" id="depth-100" />
+              <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
+                <div className="font-medium">Deep Audit (100 pages)</div>
+                <div className="text-sm text-gray-500">Complete site-wide analysis</div>
+              </Label>
+            </div>
+
+            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="all" id="depth-all" />
+              <Label htmlFor="depth-all" className="flex-1 cursor-pointer">
+                <div className="font-medium">Full Audit (All pages)</div>
+                <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
+              </Label>
+            </div>
+          </RadioGroup>
+        </div>
+
+        <div className="flex justify-end gap-3 mt-8">
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button onClick={handleConfirm} className="bg-[#22c55e] hover:bg-[#16a34a] text-white">
+            Start Audit
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
