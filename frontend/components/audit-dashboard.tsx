@@ -35,6 +35,7 @@ import {
   downloadFile,
   generateFilename,
 } from "@/lib/audit-export-utils"
+import { ProjectPagination } from "@/components/project-pagination"
 
 interface AuditDashboardProps {
   onStartAudit: (projectName?: string, url?: string) => void
@@ -60,6 +61,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
   const [projectForUrls, setProjectForUrls] = useState<any | null>(null)
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
+  const [currentPage, setCurrentPage] = useState<number>(1)
+  const [pageSize, setPageSize] = useState<number>(10)
 
   useEffect(() => {
     loadSummary()
@@ -156,6 +159,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
     return sorted
   }
+
+  // Get paginated projects
+  const getPaginatedProjects = () => {
+    const filtered = getFilteredProjects()
+    const startIndex = (currentPage - 1) * pageSize
+    const endIndex = startIndex + pageSize
+    return filtered.slice(startIndex, endIndex)
+  }
+
+  // Reset to first page when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [platformFilter, statusFilter, actionNeededFilter, healthSort])
 
   // Check if any audit is currently in progress
   const hasInProgressAudit = () => {
@@ -584,7 +600,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
+          <div className="border border-gray-200 rounded-md overflow-hidden">
+            <Table>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[200px]">Website / Project Name</TableHead>
@@ -617,6 +634,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <TableBody>
               {(() => {
                 const filteredProjects = getFilteredProjects()
+                const paginatedProjects = getPaginatedProjects()
                 if (filteredProjects.length === 0) {
                   return (
                     <TableRow>
@@ -629,7 +647,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     </TableRow>
                   )
                 }
-                return filteredProjects.flatMap((project) => {
+                return paginatedProjects.flatMap((project) => {
                     const rows = [
                       <TableRow 
                         key={project.id || project.title}
@@ -924,7 +942,30 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               })()}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
+        {(() => {
+          const filteredProjects = getFilteredProjects()
+          const totalPages = Math.ceil(filteredProjects.length / pageSize) || 1
+          
+          if (filteredProjects.length === 0) return null
+          
+          return (
+            <div className="px-6 py-4 border-t">
+              <ProjectPagination
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalCount={filteredProjects.length}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={(newSize) => {
+                  setPageSize(newSize)
+                  setCurrentPage(1)
+                }}
+              />
+            </div>
+          )
+        })()}
       </Card>
           </div>
       

@@ -311,7 +311,7 @@ const fetchDashboardData = async () => {
       </div>
 
       {/* Projects List */}
-      <div className="space-y-4 relative">
+      <div className="space-y-4 relative border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
@@ -432,7 +432,7 @@ const fetchDashboardData = async () => {
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border">
+        <div className="rounded-md border border-gray-200">
           <Table>
             <TableHeader>
               <TableRow>
