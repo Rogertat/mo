@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon } from "lucide-react"
+import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon, Eye } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -558,7 +558,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <div>
+            <div className="space-y-1">
               <CardTitle>Projects Audit Results</CardTitle>
               <CardDescription>Detailed audit results for all your websites</CardDescription>
             </div>
@@ -628,6 +628,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 </button>
               </TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Result</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -638,7 +639,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 if (filteredProjects.length === 0) {
                   return (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-8">
+                      <TableCell colSpan={8} className="text-center py-8">
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>
@@ -710,6 +711,88 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                           <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
                             {(project.latest_status || 'Yet to start').toString()}
                           </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {(() => {
+                            // Show eye icon if there's an audit session ID OR if status is Completed/In Progress (we can fetch it)
+                            const hasAudit = project.latest_audit_session_id || 
+                                            (project.latest_status && 
+                                             (project.latest_status === 'Completed' || project.latest_status === 'In Progress') &&
+                                             project.id);
+                            
+                            if (hasAudit) {
+                              // If we have session ID, use it directly
+                              if (project.latest_audit_session_id) {
+                                return (
+                                  <Button 
+                                    variant="ghost" 
+                                    size="sm" 
+                                    className="text-primary h-8 w-8 p-0" 
+                                    title="View Latest Audit Result"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      try {
+                                        // Try to get audit ID for better navigation
+                                        let auditId = '';
+                                        try {
+                                          const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
+                                          if (audit?.id) {
+                                            auditId = `&auditId=${audit.id}`;
+                                          }
+                                        } catch (err) {
+                                          // If we can't get audit ID, continue with just session ID
+                                          console.log('Could not fetch audit ID, using session ID only');
+                                        }
+                                        
+                                        const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
+                                        window.open(url, '_blank', 'noopener,noreferrer');
+                                      } catch (error) {
+                                        console.error('Error opening audit results:', error);
+                                        // Fallback: open with just session ID
+                                        const url = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
+                                        window.open(url, '_blank', 'noopener,noreferrer');
+                                      }
+                                    }}
+                                  >
+                                    <Eye className="h-4 w-4" />
+                                  </Button>
+                                );
+                              }
+                              // If no session ID but we have project ID and status indicates audit exists, fetch it on click
+                              if (project.id) {
+                                return (
+                                  <Button 
+                                    variant="ghost" 
+                                    size="sm" 
+                                    className="text-primary h-8 w-8 p-0" 
+                                    title="View Latest Audit Result"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      try {
+                                        // Fetch the latest audit for this project
+                                        const projectAudits = await AuditApiService.getProjectAudits(project.id);
+                                        const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
+                                        if (audits.length > 0 && audits[0].audit_session_id) {
+                                          const latestAudit = audits[0];
+                                          const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
+                                          const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
+                                          window.open(url, '_blank', 'noopener,noreferrer');
+                                        } else {
+                                          alert('No audit results available for this project');
+                                        }
+                                      } catch (error) {
+                                        console.error('Error fetching audit:', error);
+                                        alert('Failed to load audit results');
+                                      }
+                                    }}
+                                  >
+                                    <Eye className="h-4 w-4" />
+                                  </Button>
+                                );
+                              }
+                            }
+                            return <span className="text-sm text-muted-foreground">--</span>;
+                          })()}
                         </TableCell>
                         <TableCell>
                           <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
@@ -809,6 +892,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                               <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
                             </TableCell>
                             <TableCell>
+                              <span className="text-sm text-muted-foreground">--</span>
+                            </TableCell>
+                            <TableCell>
                               <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                                 {/* Audit button for Dev URL */}
                                 <Button 
@@ -881,6 +967,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             <TableCell>--</TableCell>
                             <TableCell>
                               <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
+                            </TableCell>
+                            <TableCell>
+                              <span className="text-sm text-muted-foreground">--</span>
                             </TableCell>
                             <TableCell>
                               <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>

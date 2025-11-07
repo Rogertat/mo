@@ -17,20 +17,20 @@ interface ProjectSetupSidebarProps {
 const steps: Step[] = [
   {
     id: 1,
-    title: "Project Basics",
-    description: "Website info",
+    title: "Create Project",
+    description: "Enter website details",
     icon: Circle,
   },
   {
     id: 2,
-    title: "Smart Scan",
-    description: "Detect tracking",
+    title: "Quick Scan",
+    description: "Detect Adobe Implemenation",
     icon: ScanSearch,
   },
   {
     id: 3,
-    title: "Scan Result",
-    description: "See the findings",
+    title: "Take Action",
+    description: "Review audit results",
     icon: BarChart3,
   },
 ]

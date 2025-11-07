@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
@@ -10,10 +10,23 @@ interface AuthGuardProps {
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
     const checkAuth = () => {
+      // Check if this is an audit results page with audit session ID or audit ID
+      // Allow access to audit results without authentication
+      if (pathname === '/audit') {
+        const auditSessionId = searchParams.get('auditSessionId');
+        const auditId = searchParams.get('auditId');
+        if (auditSessionId || auditId) {
+          // Allow access to audit results without authentication
+          setIsAuthenticated(true);
+          return;
+        }
+      }
+
       // Check sessionStorage first (more secure)
       let authToken = sessionStorage.getItem('authToken');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');
@@ -78,7 +91,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     };
 
     checkAuth();
-  }, [router, pathname]);
+  }, [router, pathname, searchParams]);
 
   // Show loading or nothing while checking authentication
   if (isAuthenticated === null) {

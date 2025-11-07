@@ -65,6 +65,23 @@ export default function AuditPage() {
     }
   }, [projects, initialProjectId, initialDepth])
 
+  // Auto-show results if auditId or auditSessionId is in URL (for saved audit results)
+  useEffect(() => {
+    if ((initialAuditId || initialAuditSessionId) && !isOpenedInNewTab && view === "dashboard") {
+      // If we have auditId or auditSessionId in URL and we're not in a new tab, show results
+      if (initialAuditId) {
+        setCurrentAuditId(parseInt(initialAuditId))
+      }
+      if (initialAuditSessionId) {
+        setCurrentAuditSessionId(initialAuditSessionId)
+      }
+      // Switch to results view after a brief delay to ensure state is set
+      setTimeout(() => {
+        setView("results")
+      }, 100)
+    }
+  }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view])
+
   const loadProjects = async () => {
     try {
       const projectData = await AuditApiService.getProjects()
@@ -129,6 +146,7 @@ export default function AuditPage() {
           // Check both latest audit and look for any RUNNING audit if latest doesn't have session ID
           let auditSessionId: string | undefined = undefined
           
+          // Get audit session ID for both in-progress and completed audits
           if (cleanStatus === 'In Progress') {
             // First try to get from latest audit
             if (latest?.audit_session_id) {
@@ -152,6 +170,9 @@ export default function AuditPage() {
                 allAudits: audits.map(a => ({ id: a.id, status: a.overall_status, sessionId: a.audit_session_id }))
               })
             }
+          } else if (cleanStatus === 'Completed' && latest?.audit_session_id) {
+            // For completed audits, use the latest audit's session ID
+            auditSessionId = latest.audit_session_id
           }
 
           return { 

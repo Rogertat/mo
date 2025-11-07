@@ -61,36 +61,11 @@ const formSchema = z.object({
       message: "A project with this name already exists. Please choose a different name.",
     }),
   prodUrl: z.string()
-    .min(1, "Domain URL is required")
-    .refine((val) => {
-      // Ensure user doesn't include protocol
-      const hasProtocol = /^https?:\/\//i.test(val);
-      return !hasProtocol;
-    }, {
-      message: "Do not include http:// or https://. Enter only the domain (e.g., example.com)",
-    })
-    .refine((val) => {
-      // Remove http:// or https:// if present for validation
-      const urlWithoutProtocol = val.replace(/^https?:\/\//i, '').trim();
-      
-      // Check if it's a valid URL format
-      try {
-        // Try to create a URL object (add https:// temporarily for validation)
-        new URL(`https://${urlWithoutProtocol}`);
-        
-        // Additional domain validation: must have at least one dot and valid TLD
-        const domainPattern = /^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/;
-        return domainPattern.test(urlWithoutProtocol);
-      } catch {
-        return false;
-      }
-    }, {
-      message: "Please enter a valid domain URL (e.g., example.com or www.example.com). Do not include http:// or https://",
-    }),
-  platform: z.string().min(1, "Please select a platform"),
+    .min(1, "Domain URL is required"),
+  // platform: z.string().min(1, "Please select a platform"),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
-  analyticsTool: z.string().min(1, "Please select an analytics tool"),
+  // analyticsTool: z.string().min(1, "Please select an analytics tool"),
 })
 
 type ProjectFormValues = z.infer<typeof formSchema>
@@ -150,10 +125,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     defaultValues: {
       projectName: "",
       prodUrl: "",
-      platform: "",
+      // platform: "",
       industry: "",
       industryId: undefined,
-      analyticsTool: "",
+      // analyticsTool: "",
     },
   })
 
@@ -162,11 +137,11 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     try {
       const project = await ProjectsApi.createProject({
         projectName: values.projectName,
-        platform: values.platform,
+        platform: "Web", // Default value since field is commented out
         prodUrl: values.prodUrl,
         industry: values.industry,
         industryId: values.industryId,
-        analyticsTool: values.analyticsTool,
+        analyticsTool: "Adobe Analytics", // Default value since field is commented out
       })
       setCreatedProjectId(project.id)
       setCreatedProject({
@@ -274,7 +249,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       {currentStep === 1 && (
         <div className="flex-1 bg-white p-8 overflow-hidden">
           <div className="mb-8">
-            <h2 className="text-2xl font-semibold mb-2">Project Basics</h2>
+            <h2 className="text-2xl font-semibold mb-2">Create New Project</h2>
             <p className="text-sm text-muted-foreground">
               Enter your website details to begin.
             </p>
@@ -314,7 +289,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               )}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="platform"
@@ -341,8 +316,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                   </FormItem>
                 )}
               />
+            </div> */}
 
-              <FormField
+            <FormField
                 control={form.control}
                 name="industry"
                 render={({ field }) => (
@@ -375,10 +351,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                     <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
                   </FormItem>
                 )}
-              />
-            </div>
+            />
 
-            <FormField
+            {/* <FormField
               control={form.control}
               name="analyticsTool"
               render={({ field }) => (
@@ -401,7 +376,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                   <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
                 </FormItem>
               )}
-            />
+            /> */}
 
             <div className="flex justify-end">
               <Button 
