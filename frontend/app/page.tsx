@@ -451,7 +451,17 @@ export default function Dashboard() {
 
       {/* Hidden Create Project Modal */}
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] p-0 overflow-hidden">
+            <DialogContent 
+              className="sm:max-w-[900px] max-h-[90vh] p-0 overflow-hidden"
+              onInteractOutside={(e) => {
+                // Prevent closing when clicking outside
+                e.preventDefault()
+              }}
+              onEscapeKeyDown={(e) => {
+                // Prevent closing on Escape key
+                e.preventDefault()
+              }}
+            >
               <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
             </DialogContent>
           </Dialog>

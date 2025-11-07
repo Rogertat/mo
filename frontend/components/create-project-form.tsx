@@ -61,7 +61,32 @@ const formSchema = z.object({
       message: "A project with this name already exists. Please choose a different name.",
     }),
   prodUrl: z.string()
-    .min(1, "Domain URL is required"),
+    .min(1, "Domain URL is required")
+    .refine((val) => {
+      // Ensure user doesn't include protocol
+      const hasProtocol = /^https?:\/\//i.test(val);
+      return !hasProtocol;
+    }, {
+      message: "Do not include http:// or https://. Enter only the domain (e.g., example.com)",
+    })
+    .refine((val) => {
+      // Remove http:// or https:// if present for validation
+      const urlWithoutProtocol = val.replace(/^https?:\/\//i, '').trim();
+      
+      // Check if it's a valid URL format
+      try {
+        // Try to create a URL object (add https:// temporarily for validation)
+        new URL(`https://${urlWithoutProtocol}`);
+        
+        // Additional domain validation: must have at least one dot and valid TLD
+        const domainPattern = /^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/;
+        return domainPattern.test(urlWithoutProtocol);
+      } catch {
+        return false;
+      }
+    }, {
+      message: "Please enter a valid domain URL (e.g., example.com or www.example.com). Do not include http:// or https://",
+    }),
   platform: z.string().min(1, "Please select a platform"),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
@@ -121,7 +146,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
 
   const form = useForm<ProjectFormValues>({
     resolver: zodResolver(formSchema),
-    mode: "onChange",
+    mode: "onBlur",
     defaultValues: {
       projectName: "",
       prodUrl: "",
@@ -234,13 +259,11 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   const handleStartKPIs = () => {
-    // Navigate to XDR page
-    if (createdProjectId) {
-      // Close modal first
-      onSuccess()
-      // Redirect to XDR page
-      router.push('/xdr')
-    }
+    // Navigate to Design page (XDR)
+    // Close modal first
+    onSuccess()
+    // Redirect to Design page
+    router.push('/xdr')
   }
 
   return (
@@ -249,7 +272,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
       </div>
       {currentStep === 1 && (
-        <div className="flex-1 bg-white p-8 overflow-y-auto">
+        <div className="flex-1 bg-white p-8 overflow-hidden">
           <div className="mb-8">
             <h2 className="text-2xl font-semibold mb-2">Project Basics</h2>
             <p className="text-sm text-muted-foreground">
@@ -263,7 +286,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               name="projectName"
               render={({ field }) => (
                 <FormItem className="relative">
-                  <FormLabel className="text-gray-900 font-medium">Project Name</FormLabel>
+                  <FormLabel className="text-gray-900 font-medium">Enter Project Name</FormLabel>
                   <FormControl>
                     <Input placeholder="Enter project name" {...field} />
                   </FormControl>
@@ -286,7 +309,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                   <FormControl>
                     <Input placeholder="Enter Domain URL" {...field} />
                   </FormControl>
-                  <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                  <FormMessage className="mt-1 text-xs" />
                 </FormItem>
               )}
             />
@@ -297,7 +320,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                 name="platform"
                 render={({ field }) => (
                   <FormItem className="relative">
-                    <FormLabel className="text-gray-900 font-medium">Enter Platform</FormLabel>
+                    <FormLabel className="text-gray-900 font-medium">Choose Platform</FormLabel>
                     <FormControl>
                       <Select onValueChange={field.onChange} defaultValue={field.value}>
                         <FormControl>
@@ -324,7 +347,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
                 name="industry"
                 render={({ field }) => (
                   <FormItem className="relative">
-                    <FormLabel className="text-gray-900 font-medium">Enter Industry</FormLabel>
+                    <FormLabel className="text-gray-900 font-medium">Choose Industry</FormLabel>
                     <Select
                       onValueChange={(value) => {
                         const selectedIndustry = industries.find(ind => ind.name === value);
@@ -360,7 +383,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               name="analyticsTool"
               render={({ field }) => (
                 <FormItem className="relative">
-                  <FormLabel className="text-gray-900 font-medium">Analytics Tool</FormLabel>
+                  <FormLabel className="text-gray-900 font-medium">Choose Analytics Tool</FormLabel>
                   <Select onValueChange={field.onChange} defaultValue={field.value}>
                     <FormControl>
                       <SelectTrigger>
