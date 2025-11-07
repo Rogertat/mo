@@ -972,6 +972,20 @@ class QuickAnalyticsScanRequest(BaseModel):
     project_id: int = Field(..., description="Project ID")
     url: str = Field(..., max_length=500, description="Domain URL to scan")
 
+class QuickAnalyticsScanStartResponse(BaseModel):
+    scan_session_id: str = Field(..., description="Scan session ID for polling status")
+    status: str = Field(..., description="Initial scan status")
+    message: str = Field(..., description="Status message")
+
+class QuickAnalyticsScanStatusResponse(BaseModel):
+    scan_session_id: str = Field(..., description="Scan session ID")
+    status: str = Field(..., description="Scan status: RUNNING, COMPLETED, or FAILED")
+    progress_percentage: int = Field(..., ge=0, le=100, description="Progress percentage (0-100)")
+    current_phase: str = Field(..., description="Current scan phase")
+    current_activity: str = Field(..., description="Current activity description")
+    error: Optional[str] = Field(None, description="Error message if scan failed")
+    results: Optional[Dict[str, Any]] = Field(None, description="Scan results if completed")
+
 class QuickAnalyticsScanResponse(BaseModel):
     success: bool = Field(..., description="Whether the scan was successful")
     url: str = Field(..., description="Scanned URL")

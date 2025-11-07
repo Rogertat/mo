@@ -21,7 +21,8 @@ from schemas import (
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
     AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
-    QuickAnalyticsScanRequest, QuickAnalyticsScanResponse
+    QuickAnalyticsScanRequest, QuickAnalyticsScanResponse, QuickAnalyticsScanStartResponse,
+    QuickAnalyticsScanStatusResponse
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -2054,18 +2055,19 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
 # Quick Analytics Scan Endpoint
 # ============================================================================
 
-@router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanResponse, tags=["QuickScan"])
+@router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse, tags=["QuickScan"])
 async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session = Depends(get_db)):
     """
-    Run a quick Adobe Analytics scan for a given URL
+    Start a quick Adobe Analytics scan for a given URL
+    
+    Returns scan_session_id immediately, then scan runs in background.
+    Use /api/quick-analytics-scan/{scan_session_id}/status to poll for progress.
     
     This is a lightweight, fast scan that detects:
     - Adobe Analytics beacons
     - Adobe Launch container
     - Report Suite IDs (RSIDs)
     - JavaScript objects (window.s, window._satellite, window.AppMeasurement)
-    
-    Results are returned immediately and not saved to database.
     """
     try:
         # Verify project exists
@@ -2075,63 +2077,112 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         
         logger.info(f"Starting quick analytics scan for project {request.project_id}, URL: {request.url}")
         
-        # Import and run the scan service
+        # Import status manager and scan service
+        from services.quick_scan_status_manager import scan_status_manager
         from services.quick_analytics_scan_service import QuickAnalyticsScanService
         
-        scanner = QuickAnalyticsScanService()
-        results = await scanner.scan(request.url)
+        # Create scan session
+        scan_session_id = scan_status_manager.create_scan_session(
+            request.project_id,
+            request.url
+        )
         
-        # Return results in the expected format
-        return QuickAnalyticsScanResponse(
-            success=results.get("success", False),
-            url=results.get("url", request.url),
-            adobe_beacons_detected=results.get("adobe_beacons_detected", False),
-            launch_container_detected=results.get("launch_container_detected", False),
-            rsids_found=results.get("rsids_found", []),
-            beacon_count=results.get("beacon_count", 0),
-            scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
-            scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
-            js_objects=results.get("js_objects", {
-                "hasS": False,
-                "hasSatellite": False,
-                "hasAppMeasurement": False
-            }),
-            error=results.get("error"),
-            scan_start_time=results.get("scan_start_time"),
-            scan_end_time=results.get("scan_end_time")
+        # Ensure URL has protocol
+        scan_url = request.url.strip()
+        if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
+            scan_url = f"https://{scan_url}"
+        
+        # Start scan in background
+        async def run_scan_background():
+            try:
+                scanner = QuickAnalyticsScanService()
+                results = await scanner.scan(scan_url, scan_session_id)
+                
+                # Store results
+                scan_status_manager.complete_scan(scan_session_id, results)
+            except Exception as e:
+                logger.error(f"Background scan failed: {e}")
+                scan_status_manager.fail_scan(scan_session_id, str(e))
+        
+        # Run scan in background
+        asyncio.create_task(run_scan_background())
+        
+        # Return session ID immediately
+        return QuickAnalyticsScanStartResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            message="Scan started successfully"
         )
         
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Quick scan failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to run quick scan: {str(e)}")
-        # Update existing audit record to failed status using proper session management
-        try:
-            from models import AnalyticsPresenceAuditDB
-            from sqlmodel import select
-            
-            with get_db_session() as error_db:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                )
-                audit_record = error_db.exec(statement).first()
-                if audit_record:
-                    # Only mark as failed if not already completed/successfully processed
-                    # Don't overwrite recommendations if audit already has real results
-                    if audit_record.overall_status not in ("COMPLETED", "PASS", "WARN", "FAIL"):
-                        audit_record.overall_status = "FAILED"
-                        # Only set failure recommendation if recommendations are still placeholder
-                        if not audit_record.recommendations or audit_record.recommendations == ["Audit in progress..."]:
-                            audit_record.recommendations = ["Audit failed to complete"]
-                        error_db.commit()
-                        logger.info(f"Updated audit record to failed for session: {audit_session_id}")
-                    else:
-                        # Audit was already completed - log the exception but don't overwrite results
-                        logger.warning(f"Audit {audit_session_id} already completed but exception occurred: {e}")
-                    
-        except Exception as db_error:
-            logger.error(f"Failed to update audit record: {db_error}")
+        raise HTTPException(status_code=500, detail=f"Failed to start quick scan: {str(e)}")
+
+@router.get("/api/quick-analytics-scan/{scan_session_id}/status", response_model=QuickAnalyticsScanStatusResponse, tags=["QuickScan"])
+def get_quick_scan_status(scan_session_id: str):
+    """Get real-time quick scan status and progress"""
+    from services.quick_scan_status_manager import scan_status_manager
+    
+    status = scan_status_manager.get_status(scan_session_id)
+    
+    if not status:
+        raise HTTPException(status_code=404, detail="Scan session not found")
+    
+    # If completed, include results
+    response_data = {
+        "scan_session_id": status["scan_session_id"],
+        "status": status["status"],
+        "progress_percentage": status["progress_percentage"],
+        "current_phase": status["current_phase"],
+        "current_activity": status["current_activity"],
+        "error": status.get("error")
+    }
+    
+    if status["status"] == "COMPLETED":
+        results = scan_status_manager.get_results(scan_session_id)
+        if results:
+            response_data["results"] = results
+    
+    return QuickAnalyticsScanStatusResponse(**response_data)
+
+@router.get("/api/quick-analytics-scan/{scan_session_id}/results", response_model=QuickAnalyticsScanResponse, tags=["QuickScan"])
+def get_quick_scan_results(scan_session_id: str):
+    """Get final scan results"""
+    from services.quick_scan_status_manager import scan_status_manager
+    
+    status = scan_status_manager.get_status(scan_session_id)
+    
+    if not status:
+        raise HTTPException(status_code=404, detail="Scan session not found")
+    
+    if status["status"] != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Scan not completed yet")
+    
+    results = scan_status_manager.get_results(scan_session_id)
+    if not results:
+        raise HTTPException(status_code=404, detail="Results not found")
+    
+    # Convert to response format
+    return QuickAnalyticsScanResponse(
+        success=results.get("success", False),
+        url=results.get("url", ""),
+        adobe_beacons_detected=results.get("adobe_beacons_detected", False),
+        launch_container_detected=results.get("launch_container_detected", False),
+        rsids_found=results.get("rsids_found", []),
+        beacon_count=results.get("beacon_count", 0),
+        scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
+        scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
+        js_objects=results.get("js_objects", {
+            "hasS": False,
+            "hasSatellite": False,
+            "hasAppMeasurement": False
+        }),
+        error=results.get("error"),
+        scan_start_time=results.get("scan_start_time"),
+        scan_end_time=results.get("scan_end_time")
+    )
 
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])

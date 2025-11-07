@@ -9,7 +9,7 @@ import re
 import time
 import logging
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from playwright.async_api import async_playwright
 
 logger = logging.getLogger(__name__)
@@ -24,16 +24,20 @@ class QuickAnalyticsScanService:
         self.page = None
         self.playwright = None
     
-    async def scan(self, url: str) -> Dict[str, Any]:
+    async def scan(self, url: str, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Quick scan for Adobe Analytics presence
         
         Args:
             url: Website URL to scan
+            scan_session_id: Optional session ID for progress tracking
             
         Returns:
             Dict containing scan results
         """
+        # Import status manager
+        from services.quick_scan_status_manager import scan_status_manager
+        
         # Track start time
         start_time = time.time()
         start_datetime = datetime.now()
@@ -41,6 +45,12 @@ class QuickAnalyticsScanService:
         logger.info(f"Starting quick analytics scan for URL: {url}")
         
         try:
+            # Phase 1: Initialize browser (0-15%)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 5, "initializing", "Initializing browser..."
+                )
+            
             # Normalize URL (handle missing protocol, www, etc.)
             original_url = url
             url = self._normalize_url(url)
@@ -48,10 +58,31 @@ class QuickAnalyticsScanService:
                 logger.info(f"Normalized URL: {original_url} → {url}")
             
             # Initialize browser
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 10, "initializing", "Starting browser..."
+                )
+            
             await self._initialize_browser()
             
-            # Run detection
-            results = await self._detect_adobe_analytics(url)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 15, "loading", "Browser ready, loading page..."
+                )
+            
+            # Phase 2: Load page and detect analytics (15-70%)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 20, "loading", "Loading page and detecting analytics..."
+                )
+            
+            results = await self._detect_adobe_analytics(url, scan_session_id)
+            
+            # Phase 3: Analyze JavaScript objects (70-90%)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 70, "analyzing", "Analyzing JavaScript objects..."
+                )
             
             # Calculate duration
             end_time = time.time()
@@ -64,6 +95,11 @@ class QuickAnalyticsScanService:
             results['scan_start_time'] = start_datetime.isoformat()
             results['scan_end_time'] = datetime.now().isoformat()
             
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 90, "finalizing", "Finalizing results..."
+                )
+            
             logger.info(f"Quick scan completed successfully in {duration_formatted}")
             
             return results
@@ -75,6 +111,10 @@ class QuickAnalyticsScanService:
             duration_formatted = self._format_duration(duration_seconds)
             
             logger.error(f"Quick scan failed: {str(e)}")
+            
+            if scan_session_id:
+                from services.quick_scan_status_manager import scan_status_manager
+                scan_status_manager.fail_scan(scan_session_id, str(e))
             
             return {
                 "success": False,
@@ -96,6 +136,11 @@ class QuickAnalyticsScanService:
             }
         finally:
             await self._cleanup()
+            if scan_session_id:
+                from services.quick_scan_status_manager import scan_status_manager
+                scan_status_manager.update_progress(
+                    scan_session_id, 100, "completed", "Scan complete"
+                )
     
     def _normalize_url(self, url: str) -> str:
         """
@@ -189,8 +234,9 @@ class QuickAnalyticsScanService:
                 )
             raise
     
-    async def _detect_adobe_analytics(self, url: str) -> Dict[str, Any]:
+    async def _detect_adobe_analytics(self, url: str, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
         """Detect Adobe Analytics implementation"""
+        from services.quick_scan_status_manager import scan_status_manager
         
         # Storage for detection
         beacon_urls = []
@@ -229,9 +275,19 @@ class QuickAnalyticsScanService:
         
         self.page.on("request", handle_request)
         
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 30, "loading", "Page loaded, waiting for network..."
+            )
+        
         logger.debug(f"Loading page: {url}")
         await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
         logger.debug("Page loaded")
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 40, "loading", "Network idle, handling cookies..."
+            )
         
         # Wait for network to settle
         try:
@@ -242,11 +298,21 @@ class QuickAnalyticsScanService:
         # Additional buffer for delayed scripts after network idle
         await asyncio.sleep(2)
         
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 50, "loading", "Cookie consent handled, waiting for analytics..."
+            )
+        
         # Handle cookie consent
         await self._handle_cookies()
         
         # Wait for scripts to load after cookie consent
         await asyncio.sleep(3)
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 60, "loading", "Waiting for analytics scripts..."
+            )
         
         # Wait for specific analytics scripts to load (if available)
         try:
@@ -255,6 +321,10 @@ class QuickAnalyticsScanService:
                 timeout=10000
             )
             logger.debug("Analytics scripts detected")
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 65, "loading", "Analytics scripts detected"
+                )
         except:
             # Continue even if scripts not found yet
             pass
@@ -293,6 +363,11 @@ class QuickAnalyticsScanService:
                     pass
         
         # Check JavaScript objects
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 75, "analyzing", "Checking JavaScript objects..."
+            )
+        
         logger.debug("Checking JavaScript objects...")
         js_check = await self.page.evaluate("""
             () => {

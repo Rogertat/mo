@@ -106,6 +106,22 @@ export interface QuickScanRequest {
   url: string
 }
 
+export interface QuickScanStartResponse {
+  scan_session_id: string
+  status: string
+  message: string
+}
+
+export interface QuickScanStatus {
+  scan_session_id: string
+  status: "RUNNING" | "COMPLETED" | "FAILED"
+  progress_percentage: number
+  current_phase: string
+  current_activity: string
+  error?: string
+  results?: QuickScanResponse
+}
+
 export interface QuickScanResponse {
   success: boolean
   url: string
@@ -171,9 +187,19 @@ export class AuditApiService {
     return ApiClient.get<AnalyticsPresenceScenario[]>(`/analytics-presence-audit/${auditId}/scenarios`)
   }
 
-  // Quick Analytics Scan
-  static async quickAnalyticsScan(request: QuickScanRequest): Promise<QuickScanResponse> {
-    return ApiClient.post<QuickScanResponse>('/quick-analytics-scan', request)
+  // Quick Analytics Scan - Start scan (returns session ID immediately)
+  static async quickAnalyticsScan(request: QuickScanRequest): Promise<QuickScanStartResponse> {
+    return ApiClient.post<QuickScanStartResponse>('/quick-analytics-scan', request)
+  }
+
+  // Get scan status
+  static async getQuickScanStatus(scanSessionId: string): Promise<QuickScanStatus> {
+    return ApiClient.get<QuickScanStatus>(`/quick-analytics-scan/${scanSessionId}/status`)
+  }
+
+  // Get scan results
+  static async getQuickScanResults(scanSessionId: string): Promise<QuickScanResponse> {
+    return ApiClient.get<QuickScanResponse>(`/quick-analytics-scan/${scanSessionId}/results`)
   }
 
   // Get audit summary

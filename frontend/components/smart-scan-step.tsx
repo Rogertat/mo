@@ -1,7 +1,7 @@
 "use client"
 
 import { ScanSearch, CheckCircle2, Loader2 } from "lucide-react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
 import { useToast } from "@/components/ui/use-toast"
 
@@ -15,57 +15,44 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
   const { toast } = useToast()
   const [scanProgress, setScanProgress] = useState(0)
   const [isScanning, setIsScanning] = useState(true)
+  const [currentActivity, setCurrentActivity] = useState("Initializing...")
   const [tasks, setTasks] = useState([
     { id: 1, name: "Initializing browser...", status: "pending" as const },
     { id: 2, name: "Loading page and detecting analytics...", status: "pending" as const },
     { id: 3, name: "Analyzing JavaScript objects...", status: "pending" as const },
   ])
+  
+  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const scanSessionIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     const runScan = async () => {
       try {
-        // Update task 1 to scanning
-        setTasks(prev => prev.map(task => 
-          task.id === 1 ? { ...task, status: "scanning" } : task
-        ))
-        setScanProgress(10)
-
-        // Ensure URL has protocol (scan service will normalize it further)
+        // Ensure URL has protocol
         let scanUrl = url.trim()
         if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
           scanUrl = `https://${scanUrl}`
         }
 
-        // Call the API
-        const results = await AuditApiService.quickAnalyticsScan({
+        // Start the scan (returns session ID immediately)
+        const startResponse = await AuditApiService.quickAnalyticsScan({
           project_id: projectId,
           url: scanUrl
         })
-
-        // Update progress and tasks
-        setTasks(prev => prev.map(task => {
-          if (task.id === 1) return { ...task, status: "completed" }
-          if (task.id === 2) return { ...task, status: "completed" }
-          if (task.id === 3) return { ...task, status: "completed" }
-          return task
-        }))
-        setScanProgress(100)
-        setIsScanning(false)
-
-        // Wait a moment then call onComplete with results
-        setTimeout(() => {
-          onComplete(results)
-        }, 1000)
+        
+        scanSessionIdRef.current = startResponse.scan_session_id
+        
+        // Start polling for progress
+        startProgressPolling()
 
       } catch (error) {
         console.error("Scan failed:", error)
         setIsScanning(false)
         toast({
           title: "Scan Failed",
-          description: "Failed to scan the website. Please try again.",
+          description: "Failed to start scan. Please try again.",
           variant: "destructive",
         })
-        // Still call onComplete with error state
         onComplete({
           success: false,
           url: url,
@@ -85,7 +72,133 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       }
     }
 
+    const startProgressPolling = () => {
+      if (!scanSessionIdRef.current) return
+      
+      const pollStatus = async () => {
+        try {
+          const status = await AuditApiService.getQuickScanStatus(scanSessionIdRef.current!)
+          
+          // Update progress
+          setScanProgress(status.progress_percentage)
+          setCurrentActivity(status.current_activity)
+          
+          // Update task statuses based on phase
+          updateTasksFromPhase(status.current_phase, status.progress_percentage)
+          
+          // Check if completed
+          if (status.status === "COMPLETED") {
+            stopProgressPolling()
+            
+            // Get final results
+            const results = await AuditApiService.getQuickScanResults(scanSessionIdRef.current!)
+            
+            // Complete all tasks
+            setTasks(prev => prev.map(task => ({ ...task, status: "completed" as const })))
+            setScanProgress(100)
+            setIsScanning(false)
+            
+            // Wait a moment then call onComplete
+            setTimeout(() => {
+              onComplete(results)
+            }, 1000)
+          } else if (status.status === "FAILED") {
+            stopProgressPolling()
+            setIsScanning(false)
+            toast({
+              title: "Scan Failed",
+              description: status.error || "Scan failed unexpectedly",
+              variant: "destructive",
+            })
+            onComplete({
+              success: false,
+              url: url,
+              adobe_beacons_detected: false,
+              launch_container_detected: false,
+              rsids_found: [],
+              beacon_count: 0,
+              scan_duration_seconds: 0,
+              scan_duration_formatted: "0s",
+              js_objects: {
+                hasS: false,
+                hasSatellite: false,
+                hasAppMeasurement: false
+              },
+              error: status.error || "Unknown error"
+            })
+          }
+        } catch (error) {
+          console.error("Error polling scan status:", error)
+          // Continue polling on error (might be temporary)
+        }
+      }
+      
+      // Poll immediately, then every 500ms
+      pollStatus()
+      pollingIntervalRef.current = setInterval(pollStatus, 500)
+    }
+
+    const updateTasksFromPhase = (phase: string, progress: number) => {
+      setTasks(prev => prev.map(task => {
+        // Task 1: Initializing browser
+        if (task.id === 1) {
+          // Check completion first (based on progress) - once completed, stay completed
+          if (task.status === "completed" || progress >= 15) {
+            return { ...task, status: "completed" as const }
+          }
+          // Then check if currently scanning (based on phase)
+          if (phase === "initializing") {
+            return { ...task, status: "scanning" as const }
+          }
+          // Otherwise keep current state
+          return task
+        }
+        
+        // Task 2: Loading page and detecting analytics
+        if (task.id === 2) {
+          // Check completion first (based on progress) - once completed, stay completed
+          if (task.status === "completed" || progress >= 70) {
+            return { ...task, status: "completed" as const }
+          }
+          // Then check if currently scanning (based on phase and previous task completion)
+          if (phase === "loading" && progress >= 15) {
+            return { ...task, status: "scanning" as const }
+          }
+          // Otherwise keep current state
+          return task
+        }
+        
+        // Task 3: Analyzing JavaScript objects
+        if (task.id === 3) {
+          // Check completion first (based on progress) - once completed, stay completed
+          if (task.status === "completed" || progress >= 90) {
+            return { ...task, status: "completed" as const }
+          }
+          // Then check if currently scanning (based on phase and previous task completion)
+          if (phase === "analyzing" && progress >= 70) {
+            return { ...task, status: "scanning" as const }
+          }
+          // Otherwise keep current state
+          return task
+        }
+        
+        return task
+      }))
+    }
+
+    const stopProgressPolling = () => {
+      if (pollingIntervalRef.current) {
+        clearInterval(pollingIntervalRef.current)
+        pollingIntervalRef.current = null
+      }
+    }
+
     runScan()
+
+    // Cleanup on unmount
+    return () => {
+      stopProgressPolling()
+    }
   }, [projectId, url, onComplete, toast])
 
   return (
@@ -108,6 +221,9 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
                 style={{ width: `${scanProgress}%` }}
               />
             </div>
+            {currentActivity && (
+              <p className="text-xs text-gray-500 mt-1">{currentActivity}</p>
+            )}
           </div>
         </div>
 
