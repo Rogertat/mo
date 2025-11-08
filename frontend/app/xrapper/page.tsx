@@ -378,12 +378,12 @@ export default function XrapperPage() {
   }, [filteredAndSortedProjects, totalPages]);
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center justify-between space-y-2">
       <div className="space-y-1">
         <div className="flex items-center space-x-4">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight">Validate Dashboard</h2>
+            <h2 className="text-xl md:text-2xl font-bold tracking-tight">Validate Dashboard</h2>
           </div>
           {pythonServiceConnected !== null && (
             <div className="flex items-center space-x-2">
@@ -459,7 +459,7 @@ export default function XrapperPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">
+            <div className="text-xl font-bold">
               {validatedProjectsCount}
             </div>
           </CardContent>
@@ -470,7 +470,7 @@ export default function XrapperPage() {
       {showValidationResults && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-2xl font-semibold tracking-tight">Validation Results</h3>
+            <h3 className="text-lg font-semibold tracking-tight">Validation Results</h3>
             <div className="flex items-center gap-2">
               <Button 
                 variant="outline" 
@@ -513,19 +513,19 @@ export default function XrapperPage() {
                     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Status</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.status}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.status}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Total Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.total_pages}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.total_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Scanned Pages</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.scanned_pages}</p>
                       </div>
                       <div className="space-y-2">
                         <p className="text-sm font-medium text-muted-foreground">Execution Time</p>
-                        <p className="text-2xl font-bold">{validationResponse.validation_summary.execution_time}</p>
+                        <p className="text-xl font-bold">{validationResponse.validation_summary.execution_time}</p>
                       </div>
                     </div>
                   )}
@@ -750,7 +750,7 @@ export default function XrapperPage() {
       <div className="space-y-4 border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
+            <h3 className="text-lg font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">

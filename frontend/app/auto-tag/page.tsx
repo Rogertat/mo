@@ -389,11 +389,11 @@ export default function AutoTagPage() {
   };
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center justify-between space-y-2">
         <div>
           <div className="flex items-center space-x-2">
-            <h2 className="text-3xl font-bold tracking-tight">
+            <h2 className="text-xl md:text-2xl font-bold tracking-tight">
               Deploy Dashboard
             </h2>
           </div>
@@ -449,7 +449,7 @@ export default function AutoTagPage() {
             <Tag className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.auto_tags_initiated}</div>
+            <div className="text-xl font-bold">{autotagStats.auto_tags_initiated}</div>
           </CardContent>
         </Card>
         <Card>
@@ -460,7 +460,7 @@ export default function AutoTagPage() {
             <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.integration_errors}</div>
+            <div className="text-xl font-bold">{autotagStats.integration_errors}</div>
           </CardContent>
         </Card>
         <Card>
@@ -471,7 +471,7 @@ export default function AutoTagPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.successful_integrations}</div>
+            <div className="text-xl font-bold">{autotagStats.successful_integrations}</div>
           </CardContent>
         </Card>
       </div>

@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
-import { FileSearch } from "lucide-react"
+import { FileSearch, Clock } from "lucide-react"
 
 interface AuditDepthDialogProps {
   open: boolean
@@ -51,6 +51,10 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               <Label htmlFor="depth-single" className="flex-1 cursor-pointer">
                 <div className="font-medium">Single Page Audit</div>
                 <div className="text-sm text-gray-500">Analyze only the current page</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 30 seconds - 1 minute</span>
+                </div>
               </Label>
             </div>
 
@@ -59,6 +63,10 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               <Label htmlFor="depth-10" className="flex-1 cursor-pointer">
                 <div className="font-medium">Quick Audit (10 pages)</div>
                 <div className="text-sm text-gray-500">Fast scan of main pages</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 2-3 minutes</span>
+                </div>
               </Label>
             </div>
 
@@ -67,6 +75,10 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
                 <div className="font-medium">Standard Audit (50 pages)</div>
                 <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 5-10 minutes</span>
+                </div>
               </Label>
             </div>
 
@@ -75,6 +87,10 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
                 <div className="font-medium">Deep Audit (100 pages)</div>
                 <div className="text-sm text-gray-500">Complete site-wide analysis</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 15-20 minutes</span>
+                </div>
               </Label>
             </div>
 
@@ -83,6 +99,10 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               <Label htmlFor="depth-all" className="flex-1 cursor-pointer">
                 <div className="font-medium">Full Audit (All pages)</div>
                 <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 30+ minutes (varies by site size)</span>
+                </div>
               </Label>
             </div>
           </RadioGroup>
