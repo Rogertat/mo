@@ -364,8 +364,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
           }`}
           onClick={() => {
-            setStatusFilter('completed')
-            setActionNeededFilter(false)
+            // Toggle: if already active, clear filter; otherwise set it
+            if (statusFilter === 'completed' && !actionNeededFilter) {
+              setStatusFilter('all-status')
+            } else {
+              setStatusFilter('completed')
+              setActionNeededFilter(false)
+            }
           }}
         >
           <CardContent className="pt-6">
@@ -388,8 +393,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
           }`}
           onClick={() => {
-            setStatusFilter('yet-to-start')
-            setActionNeededFilter(false)
+            // Toggle: if already active, clear filter; otherwise set it
+            if (statusFilter === 'yet-to-start' && !actionNeededFilter) {
+              setStatusFilter('all-status')
+            } else {
+              setStatusFilter('yet-to-start')
+              setActionNeededFilter(false)
+            }
           }}
         >
           <CardContent className="pt-6">
@@ -412,8 +422,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
           }`}
           onClick={() => {
-            setStatusFilter('cancelled')
-            setActionNeededFilter(false)
+            // Toggle: if already active, clear filter; otherwise set it
+            if (statusFilter === 'cancelled' && !actionNeededFilter) {
+              setStatusFilter('all-status')
+            } else {
+              setStatusFilter('cancelled')
+              setActionNeededFilter(false)
+            }
           }}
         >
           <CardContent className="pt-6">
@@ -436,7 +451,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             actionNeededFilter ? 'ring-2 ring-red-500' : ''
           }`}
           onClick={() => {
-            setActionNeededFilter(true)
+            // Toggle: if already active, clear filter; otherwise set it
+            setActionNeededFilter(!actionNeededFilter)
             setStatusFilter('all-status')
           }}
         >

@@ -459,13 +459,8 @@ export default function AuditPage() {
   }, [currentAuditId])
 
   return (
-<<<<<<< HEAD
     <div className="flex h-screen bg-gray-50 overflow-hidden">
       <main className="flex-1 overflow-x-hidden overflow-y-auto h-full">
-=======
-    <div className="flex h-screen bg-gray-50">
-      <main className="flex-1 overflow-visible">
->>>>>>> 458d7b47f221c2aace10de8c266811d7d621c438
                {view === "dashboard" && (
                  <AuditDashboard 
                    onStartAudit={handleStartAudit} 
