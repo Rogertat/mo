@@ -639,30 +639,30 @@ export default function AutoTagPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Project Name</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created Date</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="pl-7">Project Name</TableHead>
+                <TableHead className="text-center">Analytics Tool</TableHead>
+                <TableHead className="text-center">Platform</TableHead>
+                <TableHead className="text-center">Industry</TableHead>
+                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Created Date</TableHead>
+                <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.industry}</TableCell>
-                  <TableCell>
+                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                  <TableCell className="text-center">{project.analyticsTool}</TableCell>
+                  <TableCell className="text-center">{project.platform}</TableCell>
+                  <TableCell className="text-center">{project.industry}</TableCell>
+                  <TableCell className="text-center">
                     <Badge className={getStatusColor(project.status)}>
                       {project.status}
                     </Badge>
                   </TableCell>
-                  <TableCell>{project.createdDate}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center space-x-2">
+                  <TableCell className="text-center">{project.createdDate}</TableCell>
+                  <TableCell className="text-center">
+                    <div className="flex items-center justify-center space-x-2">
                       <Button
                         variant="ghost"
                         size="sm"

@@ -345,11 +345,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="p-4 md:p-8 max-w-full overflow-x-hidden">
+    <div className="p-8">
       {/* Header */}
       <div className="mb-8">
-        <h1 className="text-xl md:text-2xl font-bold text-gray-900 mb-2">Analytics Audit Dashboard</h1>
-        <p className="text-xs md:text-sm text-gray-600 break-words">
+        <h1 className="text-3xl font-bold text-gray-900 mb-2">Analytics Audit Dashboard</h1>
+        <p className="text-gray-600">
           Comprehensive Analytics presence detection and validation. Analyze, validate, and optimize your Analytics implementation across your website.
         </p>
       </div>
@@ -358,20 +358,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <div className="space-y-6">
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <Card 
           className={`cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
           }`}
           onClick={() => {
-            // Toggle: if already selected, clear filter; otherwise set it
-            if (statusFilter === 'completed' && !actionNeededFilter) {
-              setStatusFilter('all-status')
-              setActionNeededFilter(false)
-            } else {
             setStatusFilter('completed')
             setActionNeededFilter(false)
-            }
           }}
         >
           <CardContent className="pt-6">
@@ -380,8 +374,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <CheckCircle className="h-6 w-6 text-green-600" />
               </div>
               <div>
-                <p className="text-xs text-gray-600">Completed</p>
-                <p className="text-xl font-bold text-gray-900">
+                <p className="text-sm text-gray-600">Completed</p>
+                <p className="text-2xl font-bold text-gray-900">
                   {projects.filter(project => project.latest_status === 'Completed').length}
                 </p>
               </div>
@@ -394,14 +388,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
           }`}
           onClick={() => {
-            // Toggle: if already selected, clear filter; otherwise set it
-            if (statusFilter === 'yet-to-start' && !actionNeededFilter) {
-              setStatusFilter('all-status')
-              setActionNeededFilter(false)
-            } else {
             setStatusFilter('yet-to-start')
             setActionNeededFilter(false)
-            }
           }}
         >
           <CardContent className="pt-6">
@@ -410,8 +398,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <Clock className="h-6 w-6 text-gray-600" />
               </div>
               <div>
-                <p className="text-xs text-gray-600">Yet to start</p>
-                <p className="text-xl font-bold text-gray-900">
+                <p className="text-sm text-gray-600">Yet to start</p>
+                <p className="text-2xl font-bold text-gray-900">
                   {projects.filter(project => project.latest_status === 'Yet to start').length}
                 </p>
               </div>
@@ -424,14 +412,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
           }`}
           onClick={() => {
-            // Toggle: if already selected, clear filter; otherwise set it
-            if (statusFilter === 'cancelled' && !actionNeededFilter) {
-              setStatusFilter('all-status')
-              setActionNeededFilter(false)
-            } else {
             setStatusFilter('cancelled')
             setActionNeededFilter(false)
-            }
           }}
         >
           <CardContent className="pt-6">
@@ -440,8 +422,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <XCircle className="h-6 w-6 text-orange-600" />
               </div>
               <div>
-                <p className="text-xs text-gray-600">Cancelled</p>
-                <p className="text-xl font-bold text-gray-900">
+                <p className="text-sm text-gray-600">Cancelled</p>
+                <p className="text-2xl font-bold text-gray-900">
                   {projects.filter(project => project.latest_status === 'Cancelled').length}
                 </p>
               </div>
@@ -454,14 +436,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             actionNeededFilter ? 'ring-2 ring-red-500' : ''
           }`}
           onClick={() => {
-            // Toggle: if already selected, clear filter; otherwise set it
-            if (actionNeededFilter) {
-              setActionNeededFilter(false)
-              setStatusFilter('all-status')
-            } else {
             setActionNeededFilter(true)
             setStatusFilter('all-status')
-            }
           }}
         >
           <CardContent className="pt-6">
@@ -470,8 +446,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <AlertTriangle className="h-6 w-6 text-red-600" />
               </div>
               <div>
-                <p className="text-xs text-gray-600">Action needed</p>
-                <p className="text-xl font-bold text-gray-900">
+                <p className="text-sm text-gray-600">Action needed</p>
+                <p className="text-2xl font-bold text-gray-900">
                   {projects.filter(project => 
                     project.latest_status === 'Completed' && 
                     project.latest_health_score < 60
@@ -581,14 +557,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       {/* Projects Table */}
       <Card>
         <CardHeader>
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center justify-between">
             <div className="space-y-1">
-              <CardTitle className="text-base">Projects Audit Results</CardTitle>
-              <CardDescription className="text-xs">Detailed audit results for all your websites</CardDescription>
+              <CardTitle>Projects Audit Results</CardTitle>
+              <CardDescription>Detailed audit results for all your websites</CardDescription>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex gap-2">
               <Select value={platformFilter} onValueChange={setPlatformFilter}>
-                <SelectTrigger className="w-full sm:w-[180px]">
+                <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Platform" />
                 </SelectTrigger>
                 <SelectContent>
@@ -609,7 +585,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   }
                 }}
               >
-                <SelectTrigger className="w-full sm:w-[180px]">
+                <SelectTrigger className="w-[180px]">
                   <SelectValue placeholder="Filter by Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -625,17 +601,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         </CardHeader>
         <CardContent>
           <div className="border border-gray-200 rounded-md overflow-hidden">
-            <Table className="w-full">
+            <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[25%] min-w-[150px]">Website / Project Name</TableHead>
-                <TableHead className="w-[12%]">Analytics Tool</TableHead>
-                <TableHead className="w-[10%]">Platform</TableHead>
-                <TableHead className="w-[10%]">Audit Date</TableHead>
-              <TableHead className="w-[12%]">
+                <TableHead className="w-[200px] text-center">Website / Project Name</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Analytics Tool</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Audit Date</TableHead>
+              <TableHead className="text-center">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1 text-left"
+                  className="inline-flex items-center gap-1 mx-auto"
                   onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
                   title="Sort by Tag Health"
                 >
@@ -651,9 +627,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="w-[10%]">Status</TableHead>
-                <TableHead className="w-[8%]">Result</TableHead>
-                <TableHead className="w-[13%]">Actions</TableHead>
+                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Result</TableHead>
+                <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -678,11 +654,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         key={project.id || project.title}
                         className="hover:bg-gray-50"
                       >
-                        <TableCell className="font-medium w-[25%]">
-                          <div className="flex items-start gap-1.5">
+                        <TableCell className="font-medium max-w-[200px]">
+                          <div className="flex items-center gap-1.5">
                             <button
                               onClick={(e) => toggleProjectExpansion(project.id, e)}
-                              className="p-0.5 hover:bg-gray-100 rounded flex-shrink-0 mt-0.5"
+                              className="p-0.5 hover:bg-gray-100 rounded flex-shrink-0"
                               title={expandedProjects.has(project.id) ? "Collapse URLs" : "Expand URLs"}
                             >
                               {expandedProjects.has(project.id) ? (
@@ -691,27 +667,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                 <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
                               )}
                             </button>
-                            <div className="flex-1 min-w-0">
-                              <div className="break-words">{project.title || project.project_name}</div>
-                              {project.project_domain_url && (
-                                <div className="mt-0.5 text-xs text-gray-600 break-all">
-                                  Prod: {project.project_domain_url}
-                                </div>
-                              )}
-                            </div>
+                            <span className="truncate flex-1">{project.title || project.project_name}</span>
                             <button
                               onClick={(e) => handleAddDevTestUrlsClick(project, e)}
-                              className="ml-1 p-0.5 hover:bg-gray-200 rounded flex-shrink-0 mt-0.5"
+                              className="p-0.5 hover:bg-gray-200 rounded flex-shrink-0 ml-auto"
                               title="Add/Edit Dev & Test URLs"
                             >
                               <Plus className="h-3.5 w-3.5 text-gray-600" />
                             </button>
                           </div>
                         </TableCell>
-                        <TableCell className="break-words text-xs">{project.project_analytics_tool || 'Not specified'}</TableCell>
-                        <TableCell className="break-words text-xs">{project.project_platform || 'Web'}</TableCell>
-                        <TableCell className="break-words text-xs">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                        <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
+                        <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell className="text-center">
                           {(() => {
                             const status = project.latest_status || 'Yet to start'
                             
@@ -733,12 +702,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             )
                           })()}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="text-center">
                           <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
                             {(project.latest_status || 'Yet to start').toString()}
                           </Badge>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="text-center">
                           {(() => {
                             // Show eye icon if there's an audit session ID OR if status is Completed/In Progress (we can fetch it)
                             const hasAudit = project.latest_audit_session_id || 
@@ -750,83 +719,91 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                               // If we have session ID, use it directly
                               if (project.latest_audit_session_id) {
                                 return (
-                                  <Button 
-                                    variant="ghost" 
-                                    size="sm" 
-                                    className="text-primary h-8 w-8 p-0" 
-                                    title="View Latest Audit Result"
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
-                                      try {
-                                        // Try to get audit ID for better navigation
-                                        let auditId = '';
+                                  <div className="flex justify-center">
+                                    <Button 
+                                      variant="ghost" 
+                                      size="sm" 
+                                      className="text-primary h-8 w-8 p-0" 
+                                      title="View Latest Audit Result"
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
                                         try {
-                                          const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
-                                          if (audit?.id) {
-                                            auditId = `&auditId=${audit.id}`;
+                                          // Try to get audit ID for better navigation
+                                          let auditId = '';
+                                          try {
+                                            const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
+                                            if (audit?.id) {
+                                              auditId = `&auditId=${audit.id}`;
+                                            }
+                                          } catch (err) {
+                                            // If we can't get audit ID, continue with just session ID
+                                            console.log('Could not fetch audit ID, using session ID only');
                                           }
-                                        } catch (err) {
-                                          // If we can't get audit ID, continue with just session ID
-                                          console.log('Could not fetch audit ID, using session ID only');
+                                          
+                                          const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
+                                          window.open(url, '_blank', 'noopener,noreferrer');
+                                        } catch (error) {
+                                          console.error('Error opening audit results:', error);
+                                          // Fallback: open with just session ID
+                                          const url = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
+                                          window.open(url, '_blank', 'noopener,noreferrer');
                                         }
-                                        
-                                        const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
-                                        window.open(url, '_blank', 'noopener,noreferrer');
-                                      } catch (error) {
-                                        console.error('Error opening audit results:', error);
-                                        // Fallback: open with just session ID
-                                        const url = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
-                                        window.open(url, '_blank', 'noopener,noreferrer');
-                                      }
-                                    }}
-                                  >
-                                    <Eye className="h-4 w-4" />
-                                  </Button>
+                                      }}
+                                    >
+                                      <Eye className="h-4 w-4" />
+                                    </Button>
+                                  </div>
                                 );
                               }
                               // If no session ID but we have project ID and status indicates audit exists, fetch it on click
                               if (project.id) {
                                 return (
-                                  <Button 
-                                    variant="ghost" 
-                                    size="sm" 
-                                    className="text-primary h-8 w-8 p-0" 
-                                    title="View Latest Audit Result"
-                                    onClick={async (e) => {
-                                      e.stopPropagation();
-                                      try {
-                                        // Fetch the latest audit for this project
-                                        const projectAudits = await AuditApiService.getProjectAudits(project.id);
-                                        const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
-                                        if (audits.length > 0 && audits[0].audit_session_id) {
-                                          const latestAudit = audits[0];
-                                          const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
-                                          const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
-                                          window.open(url, '_blank', 'noopener,noreferrer');
-                                        } else {
-                                          alert('No audit results available for this project');
+                                  <div className="flex justify-center">
+                                    <Button 
+                                      variant="ghost" 
+                                      size="sm" 
+                                      className="text-primary h-8 w-8 p-0" 
+                                      title="View Latest Audit Result"
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        try {
+                                          // Fetch the latest audit for this project
+                                          const projectAudits = await AuditApiService.getProjectAudits(project.id);
+                                          const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
+                                          if (audits.length > 0 && audits[0].audit_session_id) {
+                                            const latestAudit = audits[0];
+                                            const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
+                                            const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
+                                            window.open(url, '_blank', 'noopener,noreferrer');
+                                          } else {
+                                            alert('No audit results available for this project');
+                                          }
+                                        } catch (error) {
+                                          console.error('Error fetching audit:', error);
+                                          alert('Failed to load audit results');
                                         }
-                                      } catch (error) {
-                                        console.error('Error fetching audit:', error);
-                                        alert('Failed to load audit results');
-                                      }
-                                    }}
-                                  >
-                                    <Eye className="h-4 w-4" />
-                                  </Button>
+                                      }}
+                                    >
+                                      <Eye className="h-4 w-4" />
+                                    </Button>
+                                  </div>
                                 );
                               }
                             }
-                            return <span className="text-sm text-muted-foreground">--</span>;
+                            return (
+                              <div className="flex justify-center">
+                                <span className="text-sm text-muted-foreground">--</span>
+                              </div>
+                            );
                           })()}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                        <TableCell className="text-center">
+                          <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
                             {/* Audit/Re-Audit button - disabled when any audit is in progress */}
                             <Button 
                               size="sm" 
                               variant="outline" 
-                              className="text-xs px-2 py-1 h-7 min-w-[70px] justify-center"
+                              className="w-[120px] justify-center"
                               onClick={(e) => {
                                 e.stopPropagation()
                                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -834,7 +811,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                               disabled={hasInProgressAudit()}
                               title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : ''}
                             >
-                              <RefreshCw className="h-3 w-3 mr-1" />
+                              <RefreshCw className="h-4 w-4 mr-1" />
                               {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                             </Button>
                             
@@ -844,7 +821,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                 <Button 
                                   size="sm" 
                                   variant="outline"
-                                  className={`text-xs px-2 py-1 h-7 min-w-[70px] justify-center gap-1 ${
+                                  className={`w-[120px] justify-center gap-1 ${
                                     project.latest_status === 'Yet to start' 
                                       ? 'opacity-50 cursor-not-allowed' 
                                       : 'hover:bg-gray-50'
@@ -852,9 +829,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                   disabled={project.latest_status === 'Yet to start'}
                                   title={project.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
                                 >
-                                  <FileDown className="h-3 w-3" />
-                                  <span className="hidden sm:inline">Download</span>
-                                  <ChevronDown className="h-2.5 w-2.5" />
+                                  <FileDown className="h-4 w-4" />
+                                  Download
+                                  <ChevronDown className="h-3 w-3" />
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
@@ -904,29 +881,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             key={`${project.id}-dev`}
                             className="hover:bg-gray-50 bg-blue-50/30"
                           >
-                            <TableCell className="font-medium w-[25%] pl-8">
-                              <div className="flex items-start gap-1.5">
-                                <span className="text-xs text-blue-600 font-semibold flex-shrink-0">Dev:</span>
-                                <span className="break-all text-xs">{project.project_dev_url}</span>
+                            <TableCell className="font-medium max-w-[200px] pl-8">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-blue-600 font-semibold">Dev:</span>
+                                <span className="truncate text-sm">{project.project_dev_url}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="break-words text-xs">{project.project_analytics_tool || 'Not specified'}</TableCell>
-                            <TableCell className="break-words text-xs">{project.project_platform || 'Web'}</TableCell>
-                            <TableCell className="break-words text-xs">--</TableCell>
-                            <TableCell>--</TableCell>
-                            <TableCell>
+                            <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                            <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
+                            <TableCell className="whitespace-nowrap text-center">--</TableCell>
+                            <TableCell className="text-center">--</TableCell>
+                            <TableCell className="text-center">
                               <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="text-center">
                               <span className="text-sm text-muted-foreground">--</span>
                             </TableCell>
-                            <TableCell>
-                              <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                            <TableCell className="text-center">
+                              <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
                                 {/* Audit button for Dev URL */}
                                 <Button 
                                   size="sm" 
                                   variant="outline" 
-                                  className="text-xs px-2 py-1 h-7 min-w-[70px] justify-center"
+                                  className="w-[120px] justify-center"
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     onStartAudit(project.title || project.project_name, project.project_dev_url)
@@ -934,7 +911,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                   disabled={hasInProgressAudit()}
                                   title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : 'Start audit for Dev URL'}
                                 >
-                                  <RefreshCw className="h-3 w-3 mr-1" />
+                                  <RefreshCw className="h-4 w-4 mr-1" />
                                   Audit
                                 </Button>
                                 
@@ -944,13 +921,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                     <Button 
                                       size="sm" 
                                       variant="outline"
-                                      className="text-xs px-2 py-1 h-7 min-w-[70px] justify-center gap-1 opacity-50 cursor-not-allowed"
+                                      className="w-[120px] justify-center gap-1 opacity-50 cursor-not-allowed"
                                       disabled={true}
                                       title="No audit data available to download"
                                     >
-                                      <FileDown className="h-3 w-3" />
-                                      <span className="hidden sm:inline">Download</span>
-                                      <ChevronDown className="h-2.5 w-2.5" />
+                                      <FileDown className="h-4 w-4" />
+                                      Download
+                                      <ChevronDown className="h-3 w-3" />
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
@@ -981,29 +958,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                             key={`${project.id}-test`}
                             className="hover:bg-gray-50 bg-green-50/30"
                           >
-                            <TableCell className="font-medium w-[25%] pl-8">
-                              <div className="flex items-start gap-1.5">
-                                <span className="text-xs text-green-600 font-semibold flex-shrink-0">Test:</span>
-                                <span className="break-all text-xs">{project.project_qa_url}</span>
+                            <TableCell className="font-medium max-w-[200px] pl-8">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-green-600 font-semibold">Test:</span>
+                                <span className="truncate text-sm">{project.project_qa_url}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="break-words text-xs">{project.project_analytics_tool || 'Not specified'}</TableCell>
-                            <TableCell className="break-words text-xs">{project.project_platform || 'Web'}</TableCell>
-                            <TableCell className="break-words text-xs">--</TableCell>
-                            <TableCell>--</TableCell>
-                            <TableCell>
+                            <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
+                            <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
+                            <TableCell className="whitespace-nowrap text-center">--</TableCell>
+                            <TableCell className="text-center">--</TableCell>
+                            <TableCell className="text-center">
                               <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="text-center">
                               <span className="text-sm text-muted-foreground">--</span>
                             </TableCell>
-                            <TableCell>
-                              <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+                            <TableCell className="text-center">
+                              <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
                                 {/* Audit button for Test URL */}
                                 <Button 
                                   size="sm" 
                                   variant="outline" 
-                                  className="text-xs px-2 py-1 h-7 min-w-[70px] justify-center"
+                                  className="w-[120px] justify-center"
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     onStartAudit(project.title || project.project_name, project.project_qa_url)
@@ -1011,7 +988,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                   disabled={hasInProgressAudit()}
                                   title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : 'Start audit for Test URL'}
                                 >
-                                  <RefreshCw className="h-3 w-3 mr-1" />
+                                  <RefreshCw className="h-4 w-4 mr-1" />
                                   Audit
                                 </Button>
                                 
@@ -1021,13 +998,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                     <Button 
                                       size="sm" 
                                       variant="outline"
-                                      className="text-xs px-2 py-1 h-7 min-w-[70px] justify-center gap-1 opacity-50 cursor-not-allowed"
+                                      className="w-[120px] justify-center gap-1 opacity-50 cursor-not-allowed"
                                       disabled={true}
                                       title="No audit data available to download"
                                     >
-                                      <FileDown className="h-3 w-3" />
-                                      <span className="hidden sm:inline">Download</span>
-                                      <ChevronDown className="h-2.5 w-2.5" />
+                                      <FileDown className="h-4 w-4" />
+                                      Download
+                                      <ChevronDown className="h-3 w-3" />
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">

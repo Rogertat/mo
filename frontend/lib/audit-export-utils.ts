@@ -205,6 +205,173 @@ export function transformAuditData(
 }
 
 /**
+ * Normalize URL to match component normalization logic
+ */
+function normalizeUrl(raw?: string): string {
+  try {
+    let u = String(raw || '').trim();
+    if (!u) return '/';
+    if (!u.startsWith('http')) u = 'https://' + u;
+    const parsed = new URL(u);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    let path = parsed.pathname || '/';
+    if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
+    return `https://${host}${path}`;
+  } catch {
+    return raw || '/';
+  }
+}
+
+/**
+ * Helper function to get pages grouped by URL
+ * These are the ONLY URLs that were actually analyzed
+ */
+function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages> {
+  const pagesByUrl: Record<string, typeof data.pages> = {};
+  data.pages.forEach((page) => {
+    const url = normalizeUrl(page.url);
+    if (!pagesByUrl[url]) pagesByUrl[url] = [];
+    pagesByUrl[url].push(page);
+  });
+  return pagesByUrl;
+}
+
+/**
+ * Helper function to create scenarioId to URL mapping from pages
+ * This is the source of truth for URL associations
+ */
+function getScenarioIdToUrlMapping(data: AuditExportData): Record<string, string> {
+  const scenarioIdToUrl: Record<string, string> = {};
+  data.pages.forEach((page) => {
+    const url = normalizeUrl(page.url);
+    scenarioIdToUrl[page.scenarioId] = url;
+  });
+  return scenarioIdToUrl;
+}
+
+/**
+ * Helper function to get issues grouped by URL
+ * Uses scenarioId mapping from pages as the source of truth
+ * Only includes issues for URLs that were actually analyzed (have pages)
+ */
+function getIssuesByUrl(
+  data: AuditExportData,
+  scenarioIdToUrl: Record<string, string>,
+  pagesByUrl: Record<string, typeof data.pages>
+): Record<string, typeof data.issues> {
+  const issuesByUrl: Record<string, typeof data.issues> = {};
+
+  data.issues.forEach((issue) => {
+    // Try to find URL via scenarioId first (more reliable)
+    let url: string | undefined;
+    if (issue.scenarioId && issue.scenarioId !== 'N/A') {
+      url = scenarioIdToUrl[issue.scenarioId];
+    }
+
+    // Fall back to page field if scenarioId mapping doesn't exist
+    if (!url) {
+      const pageUrl = normalizeUrl(issue.page);
+      // Only use this URL if it exists in pagesByUrl (was actually analyzed)
+      if (pagesByUrl[pageUrl]) {
+        url = pageUrl;
+      }
+    }
+
+    // Only add issue if we found a valid URL that exists in pages
+    if (url && pagesByUrl[url]) {
+      if (!issuesByUrl[url]) issuesByUrl[url] = [];
+      issuesByUrl[url].push(issue);
+    }
+  });
+
+  return issuesByUrl;
+}
+
+/**
+ * Helper function to get evidence grouped by URL
+ * Uses scenarioId mapping from pages as the source of truth
+ * Only includes evidence for URLs that were actually analyzed (have pages)
+ */
+function getEvidenceByUrl(
+  data: AuditExportData,
+  scenarioIdToUrl: Record<string, string>,
+  pagesByUrl: Record<string, typeof data.pages>
+): Record<string, typeof data.evidence> {
+  const evidenceByUrl: Record<string, typeof data.evidence> = {};
+
+  data.evidence.forEach((ev) => {
+    const url = scenarioIdToUrl[ev.scenarioId];
+    // Only add evidence if URL exists in pages (was actually analyzed)
+    if (url && pagesByUrl[url]) {
+      if (!evidenceByUrl[url]) evidenceByUrl[url] = [];
+      evidenceByUrl[url].push(ev);
+    }
+  });
+
+  return evidenceByUrl;
+}
+
+/**
+ * Group export data by URL for organized reporting
+ * Only includes URLs that were actually analyzed (have pages)
+ */
+function groupDataByUrl(data: AuditExportData): Array<{
+  url: string;
+  pages: typeof data.pages;
+  issues: typeof data.issues;
+  evidence: typeof data.evidence;
+  summary: {
+    totalPages: number;
+    totalIssues: number;
+    passedScenarios: number;
+    failedScenarios: number;
+    warningScenarios: number;
+  };
+}> {
+  // Step 1: Get pages grouped by URL - these are the ONLY URLs we care about (actual analyzed URLs)
+  const pagesByUrl = getPagesByUrl(data);
+
+  // Step 2: Create a map of scenarioId to URL from pages (this is the source of truth)
+  const scenarioIdToUrl = getScenarioIdToUrlMapping(data);
+
+  // Step 3: Get issues grouped by URL using helper function
+  const issuesByUrl = getIssuesByUrl(data, scenarioIdToUrl, pagesByUrl);
+
+  // Step 4: Get evidence grouped by URL using helper function
+  const evidenceByUrl = getEvidenceByUrl(data, scenarioIdToUrl, pagesByUrl);
+
+  // Step 5: Only return URLs that have actual page data (were actually analyzed)
+  // Sort URLs to maintain consistent order
+  const analyzedUrls = Object.keys(pagesByUrl).sort();
+
+  // Build grouped data - ONLY for URLs that have pages
+  return analyzedUrls.map((url) => {
+    const pages = pagesByUrl[url] || [];
+    const issues = issuesByUrl[url] || [];
+    const evidence = evidenceByUrl[url] || [];
+
+    // Calculate summary for this URL
+    const passedScenarios = pages.filter(p => p.status === 'PASS').length;
+    const failedScenarios = pages.filter(p => p.status === 'FAIL').length;
+    const warningScenarios = pages.filter(p => p.status === 'WARN').length;
+
+    return {
+      url,
+      pages,
+      issues,
+      evidence,
+      summary: {
+        totalPages: pages.length,
+        totalIssues: issues.length,
+        passedScenarios,
+        failedScenarios,
+        warningScenarios,
+      },
+    };
+  });
+}
+
+/**
  * Generate CSV report
  */
 export function generateCSVReport(data: AuditExportData): Blob {
@@ -239,66 +406,23 @@ export function generateCSVReport(data: AuditExportData): Blob {
   }
   csvData.push('');
 
-  // Category Scores
-  if (data.categories.length > 0) {
-    csvData.push('=== CATEGORY SCORES ===');
-    csvData.push('Category,Score (%)');
-    data.categories.forEach(({ category, score }) => {
-      csvData.push(`${q(category)},${score}`);
-    });
-    csvData.push('');
-  }
+  // Group data by URL
+  const urlGroups = groupDataByUrl(data);
 
-  // Page-Based Results
+  // Page-Based Results Section - All URLs grouped
   csvData.push('=== PAGE-BASED AUDIT RESULTS ===');
-  csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count');
-  data.pages.forEach((page) => {
-    csvData.push(
-      `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)},${page.evidenceCount}`
-    );
+  urlGroups.forEach((urlGroup, urlIndex) => {
+    if (urlGroup.pages.length > 0) {
+      csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
+      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation');
+      urlGroup.pages.forEach((page) => {
+        csvData.push(
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)}`
+        );
+      });
+      csvData.push('');
+    }
   });
-  csvData.push('');
-
-  // Issues-Based Report
-  if (data.issues.length > 0) {
-    csvData.push('=== ISSUES-BASED REPORT ===');
-    csvData.push('Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID');
-    data.issues.forEach((issue) => {
-      csvData.push(
-        `${q(issue.category)},${q(issue.description)},${q(issue.status)},${q(issue.page)},${q(issue.evidence)},${q(issue.recommendation)},${q(issue.scenarioId)}`
-      );
-    });
-    csvData.push('');
-  }
-
-  // Evidence Details
-  csvData.push('=== FOUND CODE AND EVIDENCE DETAILS ===');
-  csvData.push('Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence');
-  data.evidence.forEach((ev) => {
-    csvData.push(
-      `${q(ev.scenarioId)},${q(ev.scenarioTitle)},${q(ev.status)},${q(ev.type)},${q(ev.code)}`
-    );
-  });
-  csvData.push('');
-
-  // Recommendations
-  if (data.recommendations.length > 0) {
-    csvData.push('=== RECOMMENDATIONS ===');
-    csvData.push('Priority,Recommendation');
-    data.recommendations.forEach((rec) => {
-      csvData.push(`${q(rec.priority)},${q(rec.text)}`);
-    });
-    csvData.push('');
-  }
-
-  // Technical Details
-  if (data.technical.issuesByCategory && Object.keys(data.technical.issuesByCategory).length > 0) {
-    csvData.push('=== TECHNICAL DETAILS ===');
-    csvData.push('Issues by Category:');
-    Object.entries(data.technical.issuesByCategory).forEach(([cat, count]) => {
-      csvData.push(`${q(cat)},${count}`);
-    });
-  }
 
   const csvContent = csvData.join('\r\n');
   const BOM = '\uFEFF'; // UTF-8 BOM for Excel compatibility
@@ -342,77 +466,29 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
   XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
 
-  // Sheet 2: Category Scores
-  if (data.categories.length > 0) {
-    const categoryData = [['Category', 'Score (%)']];
-    data.categories.forEach(({ category, score }) => {
-      categoryData.push([category, String(score)]);
-    });
-    const categorySheet = XLSX.utils.aoa_to_sheet(categoryData);
-    XLSX.utils.book_append_sheet(wb, categorySheet, 'Category Scores');
-  }
+  // Group data by URL
+  const urlGroups = groupDataByUrl(data);
 
-  // Sheet 3: Page-Based Results
-  const pageData = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Evidence Count']];
-  data.pages.forEach((page) => {
-    pageData.push([
-      page.url,
-      page.scenarioId,
-      page.scenarioTitle,
-      page.status,
-      page.details,
-      page.recommendation,
-      String(page.evidenceCount),
-    ]);
+  // Sheet 2: Page-Based Results - All URLs grouped
+  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation']];
+  urlGroups.forEach((urlGroup, urlIndex) => {
+    if (urlGroup.pages.length > 0) {
+      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '']);
+      urlGroup.pages.forEach((page) => {
+        pageData.push([
+          page.url,
+          page.scenarioId,
+          page.scenarioTitle,
+          page.status,
+          page.details,
+          page.recommendation,
+        ]);
+      });
+      pageData.push([]); // Empty row separator
+    }
   });
   const pageSheet = XLSX.utils.aoa_to_sheet(pageData);
   XLSX.utils.book_append_sheet(wb, pageSheet, 'Page Results');
-
-  // Sheet 4: Issues Report
-  if (data.issues.length > 0) {
-    const issueData = [['Issue Category', 'Issue Description', 'Status', 'Page URL', 'Evidence', 'Recommendation', 'Scenario ID']];
-    data.issues.forEach((issue) => {
-      issueData.push([
-        issue.category,
-        issue.description,
-        issue.status,
-        issue.page,
-        issue.evidence,
-        issue.recommendation,
-        issue.scenarioId,
-      ]);
-    });
-    const issueSheet = XLSX.utils.aoa_to_sheet(issueData);
-    XLSX.utils.book_append_sheet(wb, issueSheet, 'Issues');
-  }
-
-  // Sheet 5: Evidence Details
-  const evidenceData = [['Scenario ID', 'Scenario Title', 'Status', 'Evidence Type', 'Found Code/Evidence']];
-  data.evidence.forEach((ev) => {
-    evidenceData.push([ev.scenarioId, ev.scenarioTitle, ev.status, ev.type, ev.code]);
-  });
-  const evidenceSheet = XLSX.utils.aoa_to_sheet(evidenceData);
-  XLSX.utils.book_append_sheet(wb, evidenceSheet, 'Evidence');
-
-  // Sheet 6: Recommendations
-  if (data.recommendations.length > 0) {
-    const recData = [['Priority', 'Recommendation']];
-    data.recommendations.forEach((rec) => {
-      recData.push([rec.priority, rec.text]);
-    });
-    const recSheet = XLSX.utils.aoa_to_sheet(recData);
-    XLSX.utils.book_append_sheet(wb, recSheet, 'Recommendations');
-  }
-
-  // Sheet 7: Technical Details
-  if (data.technical.issuesByCategory && Object.keys(data.technical.issuesByCategory).length > 0) {
-    const techData = [['Category', 'Count']];
-    Object.entries(data.technical.issuesByCategory).forEach(([cat, count]) => {
-      techData.push([cat, String(count)]);
-    });
-    const techSheet = XLSX.utils.aoa_to_sheet(techData);
-    XLSX.utils.book_append_sheet(wb, techSheet, 'Technical Details');
-  }
 
   // Generate blob
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -499,153 +575,58 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   });
   yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
 
-  // Category Scores
-  if (data.categories.length > 0) {
-    checkNewPage(40);
-    addSectionHeader('CATEGORY SCORES');
-    const categoryTableData = [['Category', 'Score (%)']];
-    data.categories.forEach(({ category, score }) => {
-      categoryTableData.push([category, `${score}`]);
-    });
+  // Helper to add subsection header
+  const addSubsectionHeader = (text: string) => {
+    checkNewPage(12);
+    yPosition += 5;
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'bold');
+    pdf.text(String(text ?? ''), margin, yPosition);
+    yPosition += 8;
+  };
 
-    pdf.autoTable({
-      startY: yPosition,
-      head: [categoryTableData[0]],
-      body: categoryTableData.slice(1),
-      margin: { left: margin, right: margin },
-      styles: { fontSize: 9 },
-      headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-    });
-    yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
-  }
+  // Group data by URL
+  const urlGroups = groupDataByUrl(data);
 
-  // Page-Based Results
+  // Page-Based Results Section - All URLs grouped
   checkNewPage(40);
   addSectionHeader('PAGE-BASED AUDIT RESULTS');
-  const pageTableData = [
-    ['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Evidence Count'],
-  ];
-  data.pages.forEach((page) => {
-    pageTableData.push([
-      page.url.substring(0, 30) + (page.url.length > 30 ? '...' : ''),
-      page.scenarioId,
-      page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
-      page.status,
-      page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
-      String(page.evidenceCount),
-    ]);
+  urlGroups.forEach((urlGroup, urlIndex) => {
+    if (urlGroup.pages.length > 0) {
+      checkNewPage(20);
+      addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
+      const pageTableData = [
+        ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation'],
+      ];
+      urlGroup.pages.forEach((page) => {
+        const recommendation = page.recommendation || '';
+        pageTableData.push([
+          page.scenarioId,
+          page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
+          page.status,
+          page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
+          recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
+        ]);
+      });
+
+      pdf.autoTable({
+        startY: yPosition,
+        head: [pageTableData[0]],
+        body: pageTableData.slice(1),
+        margin: { left: margin, right: margin },
+        styles: { fontSize: 8 },
+        headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
+        columnStyles: {
+          0: { cellWidth: 30 },
+          1: { cellWidth: 35 },
+          2: { cellWidth: 20 },
+          3: { cellWidth: 40 },
+          4: { cellWidth: 40 },
+        },
+      });
+      yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
+    }
   });
-
-  (pdf as any).autoTable({
-    startY: yPosition,
-    head: [pageTableData[0]],
-    body: pageTableData.slice(1),
-    margin: { left: margin, right: margin },
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-    columnStyles: {
-      0: { cellWidth: 40 },
-      1: { cellWidth: 30 },
-      2: { cellWidth: 35 },
-      3: { cellWidth: 20 },
-      4: { cellWidth: 40 },
-      5: { cellWidth: 25 },
-    },
-  });
-  yPosition = (pdf as any).lastAutoTable.finalY + 10;
-
-  // Issues Report
-  if (data.issues.length > 0) {
-    checkNewPage(40);
-    addSectionHeader('ISSUES-BASED REPORT');
-    const issueTableData = [
-      ['Issue Category', 'Issue Description', 'Status', 'Page URL', 'Scenario ID'],
-    ];
-    data.issues.forEach((issue) => {
-      issueTableData.push([
-        issue.category,
-        issue.description.substring(0, 40) + (issue.description.length > 40 ? '...' : ''),
-        issue.status,
-        issue.page.substring(0, 30) + (issue.page.length > 30 ? '...' : ''),
-        issue.scenarioId,
-      ]);
-    });
-
-    pdf.autoTable({
-      startY: yPosition,
-      head: [issueTableData[0]],
-      body: issueTableData.slice(1),
-      margin: { left: margin, right: margin },
-      styles: { fontSize: 8 },
-      headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-    });
-    yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
-  }
-
-  // Evidence Details
-  checkNewPage(40);
-  addSectionHeader('FOUND CODE AND EVIDENCE DETAILS');
-  const evidenceTableData = [
-    ['Scenario ID', 'Scenario Title', 'Status', 'Evidence Type', 'Found Code/Evidence'],
-  ];
-  data.evidence.forEach((ev) => {
-    evidenceTableData.push([
-      ev.scenarioId,
-      ev.scenarioTitle.substring(0, 25) + (ev.scenarioTitle.length > 25 ? '...' : ''),
-      ev.status,
-      ev.type,
-      ev.code.substring(0, 40) + (ev.code.length > 40 ? '...' : ''),
-    ]);
-  });
-
-  (pdf as any).autoTable({
-    startY: yPosition,
-    head: [evidenceTableData[0]],
-    body: evidenceTableData.slice(1),
-    margin: { left: margin, right: margin },
-    styles: { fontSize: 8 },
-    headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-  });
-  yPosition = (pdf as any).lastAutoTable.finalY + 10;
-
-  // Recommendations
-  if (data.recommendations.length > 0) {
-    checkNewPage(40);
-    addSectionHeader('RECOMMENDATIONS');
-    const recTableData = [['Priority', 'Recommendation']];
-    data.recommendations.forEach((rec) => {
-      recTableData.push([rec.priority, rec.text.substring(0, 80) + (rec.text.length > 80 ? '...' : '')]);
-    });
-
-    pdf.autoTable({
-      startY: yPosition,
-      head: [recTableData[0]],
-      body: recTableData.slice(1),
-      margin: { left: margin, right: margin },
-      styles: { fontSize: 9 },
-      headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-    });
-    yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
-  }
-
-  // Technical Details
-  if (data.technical.issuesByCategory && Object.keys(data.technical.issuesByCategory).length > 0) {
-    checkNewPage(40);
-    addSectionHeader('TECHNICAL DETAILS');
-    const techTableData = [['Category', 'Count']];
-    Object.entries(data.technical.issuesByCategory).forEach(([cat, count]) => {
-      techTableData.push([cat, String(count)]);
-    });
-
-    pdf.autoTable({
-      startY: yPosition,
-      head: [techTableData[0]],
-      body: techTableData.slice(1),
-      margin: { left: margin, right: margin },
-      styles: { fontSize: 9 },
-      headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
-    });
-  }
 
   // Generate blob
   const pdfBlob = pdf.output('blob');

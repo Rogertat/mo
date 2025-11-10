@@ -923,10 +923,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const evidenceSummary = (auditData as any)?.evidence_summary || {};
     const technicalDetails = (auditData as any)?.technical_details || {};
     
+    // Count total issues across all URLs (count failing categories per URL)
+    // This ensures we count unique (URL, category) pairs, not just unique category types
+    // For single URL: counts categories correctly
+    // For multiple URLs: counts total failing categories across all URLs
+    const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
+      // Count failing categories for this URL
+      return total + urlGroup.categories.length;
+    }, 0);
+    
     return {
       totalPagesScanned: evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: categoryIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
@@ -936,7 +945,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       errorRate: evidenceSummary.error_rate || 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, categoryIssues, trackingIds]);
+  }, [auditData, categoryIssues, trackingIds, urlGroups]);
 
   const filteredIssues =
     selectedCategory === "All" ? categoryIssues : categoryIssues.filter((issue) => issue.tag === selectedCategory)
@@ -1094,10 +1103,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </Card>
       </div>
 
-      {/* Row 2: Audit Summary (left) and Recommendations (right) - Same Height */}
+      {/* Row 2: Audit Summary (left) and Recommendations (right) - Fixed Height */}
       <div className="mb-8 grid gap-8 lg:grid-cols-2">
         {/* Left: Audit Summary */}
-        <Card className="h-full">
+        <Card className="h-[280px]">
           <CardHeader>
             <CardTitle className="text-lg">Audit Summary</CardTitle>
           </CardHeader>
@@ -1118,7 +1127,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </Card>
 
         {/* Right: Recommendations */}
-        <Card className="h-full flex flex-col">
+        <Card className="h-[280px] flex flex-col">
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-lg">Recommendations</CardTitle>
@@ -1150,8 +1159,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
             </div>
           </CardHeader>
-          <CardContent className="flex-1 space-y-4">
-            <div className="flex-1 overflow-y-auto space-y-2 pr-2">
+          <CardContent className="flex-1 overflow-hidden">
+            <div className="h-full overflow-y-auto space-y-2 pr-2">
               {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
                 auditData!.recommendations.map((rec, idx) => (
                   <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">

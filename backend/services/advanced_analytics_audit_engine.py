@@ -145,22 +145,28 @@ class AdvancedAnalyticsAuditEngine:
             if page404_results:
                 scenario_results.append(page404_results)
             
-            # Calculate overall results
+            # Calculate overall results (for backward compatibility)
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
             failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
             warning_scenarios = len([s for s in scenario_results if s['status'] == 'WARN'])
             
-            # Calculate health score
-            health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
+            # Calculate weighted health score using PRD-based scoring
+            weighted_score_result = self._calculate_weighted_score(scenario_results)
+            health_score = weighted_score_result['health_score']
+            category_scores = weighted_score_result['category_scores']
             
-            # Determine overall status
-            if health_score >= 80:
-                overall_status = "COMPLETED"  # Changed from "PASS" to "COMPLETED"
+            # Determine overall status based on PRD score ranges
+            if health_score >= 90:
+                overall_status = "COMPLETED"  # EXCELLENT
+            elif health_score >= 75:
+                overall_status = "COMPLETED"  # GOOD
             elif health_score >= 60:
-                overall_status = "WARN"
+                overall_status = "WARN"  # FAIR
+            elif health_score >= 40:
+                overall_status = "WARN"  # POOR
             else:
-                overall_status = "FAIL"
+                overall_status = "FAIL"  # CRITICAL
             
             # Generate evidence summary
             evidence_summary = self._generate_evidence_summary(detection_results, url)
@@ -197,6 +203,25 @@ class AdvancedAnalyticsAuditEngine:
             
             # Generate technical details
             technical_details = self._generate_technical_details(detection_results)
+            
+            # Add PRD-based category breakdown to technical details
+            technical_details['category_breakdown'] = category_scores
+            technical_details['score_interpretation'] = {
+                'status': 'EXCELLENT' if health_score >= 90 else 
+                         'GOOD' if health_score >= 75 else 
+                         'FAIR' if health_score >= 60 else 
+                         'POOR' if health_score >= 40 else 'CRITICAL',
+                'label': 'Excellent' if health_score >= 90 else 
+                        'Good' if health_score >= 75 else 
+                        'Fair' if health_score >= 60 else 
+                        'Poor' if health_score >= 40 else 'Critical',
+                'description': 'All core analytics components implemented successfully' if health_score >= 90 else 
+                              'Minor gaps or isolated missing elements' if health_score >= 75 else 
+                              'Key areas incomplete or partially configured' if health_score >= 60 else 
+                              'Several components missing or misfiring' if health_score >= 40 else 
+                              'Major tracking failure; analytics unreliable',
+                'score': health_score
+            }
             
             # Add CTA tracking technical details
             if cta_results:
@@ -496,7 +521,12 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.info(f"  - Adobe Launch scripts: {len(launch_scripts)} found")
             self.audit_logger.info(f"  - Adobe DTM scripts: {len(dtm_scripts)} found")
             self.audit_logger.info(f"  - RSIDs found: {len(rsids_found)} - {list(rsids_found)}")
-            self.audit_logger.info(f"  - PageNames found: {len(pagenames_found)} - {pagenames_found}")
+            # Deduplicate pagenames for logging (after all beacons collected)
+            unique_pagenames_log = list(dict.fromkeys(pagenames_found))  # Preserves order, removes duplicates
+            if len(unique_pagenames_log) < len(pagenames_found):
+                self.audit_logger.info(f"  - PageNames found: {len(unique_pagenames_log)} unique (from {len(pagenames_found)} total beacons) - {unique_pagenames_log}")
+            else:
+                self.audit_logger.info(f"  - PageNames found: {len(pagenames_found)} - {pagenames_found}")
             self.audit_logger.info(f"  - Total network requests: {len(all_requests)}")
             
             # Log sample of network requests for debugging
@@ -606,6 +636,148 @@ class AdvancedAnalyticsAuditEngine:
         
         return analysis
     
+    def _map_scenario_to_prd_category(self, scenario_id: str, scenario_title: str) -> str:
+        """
+        Map scenario to PRD category for weighted scoring
+        
+        Categories:
+        - Analytics Code Validation (1.5×): Core tracking components
+        - Multiple Report Suite (1.3×): Report suite configuration
+        - Form Tracking (1.2×): Form interaction tracking
+        - Button Click Tracking (1.2×): Button/CTA click tracking
+        - Scroll Depth Tracking (1.0×): Scroll depth tracking
+        - Technical Recommendation (1.3×): Technical issues and recommendations
+        """
+        id_lower = scenario_id.lower()
+        title_lower = scenario_title.lower()
+        
+        # Analytics Code Validation (1.5×)
+        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 
+                        'adobe_launch', 'adobe_dtm', 'rsid_detection', 
+                        'pagename_detection', 'multiple_server_calls']:
+            return 'Analytics Code Validation'
+        
+        # Multiple Report Suite (1.3×)
+        if id_lower == 'multiple_report_suite':
+            return 'Multiple Report Suite'
+        
+        # Form Tracking (1.2×)
+        if id_lower.startswith('form_tracking_'):
+            return 'Form Tracking'
+        
+        # Button Click Tracking (1.2×)
+        if id_lower == 'button_click_tracking':
+            return 'Button Click Tracking'
+        
+        # Scroll Depth Tracking (1.0×)
+        if id_lower == 'scroll_depth_tracking':
+            return 'Scroll Depth Tracking'
+        
+        # Technical Recommendation (1.3×)
+        if id_lower == '404_tracking' or id_lower == 'page404_error_tagging' or '404' in title_lower or 'error page' in title_lower:
+            return 'Technical Recommendation'
+        
+        # Default fallback to Analytics Code Validation
+        return 'Analytics Code Validation'
+    
+    def _calculate_weighted_score(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Calculate weighted health score based on PRD categories
+        
+        Formula: Σ(Category Score × Weight) / Σ(Weight) × 100
+        
+        Status Points:
+        - PASS = 1.0 (100% credit)
+        - WARN = 0.5 (50% credit)
+        - INFO = 0.0 (Neutral, doesn't affect score)
+        - FAIL = 0.0 (0% credit)
+        
+        Returns:
+            Dict with health_score, category_scores, and total_weight
+        """
+        # Category weights from PRD
+        CATEGORY_WEIGHTS = {
+            'Analytics Code Validation': 1.5,
+            'Multiple Report Suite': 1.3,
+            'Form Tracking': 1.2,
+            'Button Click Tracking': 1.2,
+            'Scroll Depth Tracking': 1.0,
+            'Technical Recommendation': 1.3
+        }
+        
+        # Status to points mapping
+        STATUS_POINTS = {
+            'PASS': 1.0,   # 100% credit
+            'WARN': 0.5,   # 50% credit
+            'INFO': 0.0,   # 0% credit (neutral)
+            'FAIL': 0.0    # 0% credit
+        }
+        
+        # Group scenarios by category
+        category_scenarios = {}
+        for scenario in scenario_results:
+            category = self._map_scenario_to_prd_category(
+                scenario.get('scenario_id', ''),
+                scenario.get('scenario_title', '')
+            )
+            if category not in category_scenarios:
+                category_scenarios[category] = []
+            category_scenarios[category].append(scenario)
+        
+        # Calculate category scores
+        category_scores = {}
+        total_weight = 0
+        weighted_sum = 0.0
+        
+        for category, scenarios in category_scenarios.items():
+            if category not in CATEGORY_WEIGHTS:
+                continue  # Skip unknown categories
+            
+            weight = CATEGORY_WEIGHTS[category]
+            total_weight += weight
+            
+            # Calculate average score for this category
+            category_points = 0.0
+            total_scenarios = len(scenarios)
+            
+            for scenario in scenarios:
+                status = scenario.get('status', 'FAIL')
+                points = STATUS_POINTS.get(status, 0.0)
+                category_points += points
+            
+            # Average score for category (0.0 to 1.0)
+            category_score = category_points / total_scenarios if total_scenarios > 0 else 0.0
+            
+            # Count statuses
+            passed = sum(1 for s in scenarios if s.get('status') == 'PASS')
+            warned = sum(1 for s in scenarios if s.get('status') == 'WARN')
+            failed = sum(1 for s in scenarios if s.get('status') == 'FAIL')
+            info = sum(1 for s in scenarios if s.get('status') == 'INFO')
+            
+            category_scores[category] = {
+                'score': category_score,
+                'score_percentage': round(category_score * 100, 2),
+                'total': total_scenarios,
+                'passed': passed,
+                'warned': warned,
+                'failed': failed,
+                'info': info,
+                'weight': weight
+            }
+            
+            # Add to weighted sum
+            weighted_sum += category_score * weight
+        
+        # Calculate overall score
+        overall_score = (weighted_sum / total_weight * 100) if total_weight > 0 else 0
+        
+        return {
+            'health_score': int(round(overall_score)),
+            'category_scores': category_scores,
+            'total_weight': total_weight,
+            'weighted_sum': weighted_sum
+        }
+    
     def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None, page_url: Optional[str] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
@@ -712,13 +884,40 @@ class AdvancedAnalyticsAuditEngine:
             pass
         
         # PageName Detection
+        # Deduplicate pagenames AFTER all beacons have been analyzed
+        # This happens at scenario creation time, not during beacon collection
+        all_pagenames = detection_results['pagenames_found']  # Contains all pagenames from all beacons
+        
+        # Deduplicate while preserving order (first occurrence kept)
+        unique_pagenames = []
+        seen_pagenames = set()
+        for pagename in all_pagenames:
+            # Normalize pagename for comparison (strip whitespace, handle URL encoding)
+            normalized = pagename.strip() if pagename else ""
+            if normalized and normalized not in seen_pagenames:
+                unique_pagenames.append(normalized)
+                seen_pagenames.add(normalized)
+        
+        # Calculate counts
+        unique_count = len(unique_pagenames)
+        total_count = len(all_pagenames)
+        
+        # Build details string showing unique count and names
+        if unique_pagenames:
+            details_text = f"Found {unique_count} unique PageName(s)"
+            if total_count > unique_count:
+                details_text += f" (from {total_count} total beacon(s))"
+            details_text += f": {', '.join(unique_pagenames)}"
+        else:
+            details_text = "No PageName found in beacons"
+        
         scenarios.append({
             "scenario_id": "pagename_detection",
             "scenario_title": "PageName Detection and Validation",
-            "status": "PASS" if len(detection_results['pagenames_found']) > 0 else "FAIL",
-            "evidence": detection_results['pagenames_found'],
-            "details": f"Found {len(detection_results['pagenames_found'])} PageName(s): {', '.join(detection_results['pagenames_found'])}" if detection_results['pagenames_found'] else "No PageName found in beacons",
-            "recommendation": "PageName is properly configured" if detection_results['pagenames_found'] else "Add PageName to Adobe Analytics configuration"
+            "status": "PASS" if unique_count > 0 else "FAIL",
+            "evidence": all_pagenames,  # Keep all pagenames in evidence for debugging
+            "details": details_text,  # Display only unique pagenames
+            "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
         })
         
         # Button Click Tracking (CTA Analysis)
