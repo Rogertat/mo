@@ -25,7 +25,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
     // <SidebarProvider>
       // <AppSidebar />
       <ProgressProvider>
-        <main className="flex-1">
+        <main className="flex-1 overflow-x-hidden max-w-full">
           {showStatusBar && <GlobalStatusBar />}
           {children}
         </main>

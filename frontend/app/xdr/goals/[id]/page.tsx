@@ -2143,14 +2143,14 @@ export default function GoalDefinition() {
   };
 
   if (loadingProject)
-    return <div className="flex-1 p-8">Loading project...</div>;
+    return <div className="flex-1 p-8 overflow-x-hidden max-w-full">Loading project...</div>;
   if (projectError)
-    return <div className="flex-1 p-8 text-red-500">{projectError}</div>;
+    return <div className="flex-1 p-8 text-red-500 overflow-x-hidden max-w-full">{projectError}</div>;
   if (!project)
-    return <div className="flex-1 p-8">Project data is unavailable.</div>;
+    return <div className="flex-1 p-8 overflow-x-hidden max-w-full">Project data is unavailable.</div>;
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center space-x-2">
         <Link href="/xdr">
           <Button variant="ghost" size="sm">

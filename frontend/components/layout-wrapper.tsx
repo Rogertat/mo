@@ -25,7 +25,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
     <TipsProvider>
       <SidebarProvider>
         <AppSidebar />
-        <main className="flex-1">{children}</main>
+        <main className="flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">{children}</main>
       </SidebarProvider>
     </TipsProvider>
   )

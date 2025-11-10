@@ -234,11 +234,11 @@ const fetchDashboardData = async () => {
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center justify-between space-y-2 relative">
         <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Design Dashboard</h2>
+          <h2 className="text-xl md:text-2xl font-bold tracking-tight">Design Dashboard</h2>
         </div>
         <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
@@ -287,7 +287,7 @@ const fetchDashboardData = async () => {
             <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_projects}</div>
           </CardContent>
         </Card>
         <Card>
@@ -296,7 +296,7 @@ const fetchDashboardData = async () => {
             <Target className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_goals_mapped}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_goals_mapped}</div>
           </CardContent>
         </Card>
         <Card>
@@ -305,7 +305,7 @@ const fetchDashboardData = async () => {
             <BarChart3 className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
           </CardContent>
         </Card>
       </div>
@@ -314,7 +314,7 @@ const fetchDashboardData = async () => {
       <div className="space-y-4 relative border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
+            <h3 className="text-lg font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">

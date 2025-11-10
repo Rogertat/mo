@@ -15,8 +15,8 @@ interface RootLayoutProps {
 
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={inter.className} suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning className="overflow-x-hidden overflow-y-hidden max-w-full h-full">
+      <body className={`${inter.className} overflow-x-hidden overflow-y-hidden max-w-full h-full`} suppressHydrationWarning>
         <QueryProvider>
           <AuthGuard>
             <LayoutWrapper>
