@@ -462,6 +462,7 @@ export default function Dashboard() {
                 e.preventDefault()
               }}
             >
+              <DialogTitle className="sr-only">Create New Project</DialogTitle>
               <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
             </DialogContent>
           </Dialog>

@@ -194,12 +194,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     })
 
     auditWebSocket.onError((error) => {
-      console.error('WebSocket error:', {
-        errorType: error?.type || 'unknown',
-        message: error?.message || 'Unknown WebSocket error',
-        originalError: error,
-        timestamp: new Date().toISOString()
-      })
+      // Filter out expected errors when polling fallback is active
+      const isExpectedError = error?.message?.includes('polling fallback') || 
+                             error?.message?.includes('using polling fallback');
+      
+      if (isExpectedError) {
+        // Expected error (polling fallback is handling it) - log as info
+        console.info('WebSocket using polling fallback:', error?.message);
+      } else {
+        // Real error that needs attention
+        console.error('WebSocket error:', {
+          errorType: error?.type || 'unknown',
+          message: error?.message || 'Unknown WebSocket error',
+          code: error?.code,
+          reason: error?.reason,
+          details: error?.details,
+          timestamp: new Date().toISOString()
+        });
+      }
       // Don't show WebSocket errors to user as polling fallback handles updates
       // Only log for debugging purposes
     })
