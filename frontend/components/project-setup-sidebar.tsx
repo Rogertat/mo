@@ -24,7 +24,7 @@ const steps: Step[] = [
   {
     id: 2,
     title: "Quick Scan",
-    description: "Detect Adobe Implemenation",
+    description: "Detect Implemenation",
     icon: ScanSearch,
   },
   {
