@@ -10,12 +10,14 @@ interface AuditDepthStepProps {
   projectName?: string
   onConfirm: (depth: string) => void
   onCancel: () => void
+  isLoading?: boolean
 }
 
-export function AuditDepthStep({ projectName, onConfirm, onCancel }: AuditDepthStepProps) {
+export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = false }: AuditDepthStepProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
 
   const handleConfirm = () => {
+    if (isLoading) return // Prevent multiple clicks
     onConfirm(selectedDepth)
   }
 
@@ -99,11 +101,19 @@ export function AuditDepthStep({ projectName, onConfirm, onCancel }: AuditDepthS
         </div>
 
         <div className="flex justify-end gap-3 mt-8">
-          <Button variant="outline" onClick={onCancel}>
+          <Button 
+            variant="outline" 
+            onClick={onCancel}
+            disabled={isLoading}
+          >
             Cancel
           </Button>
-          <Button onClick={handleConfirm} className="bg-[#22c55e] hover:bg-[#16a34a] text-white">
-            Start Audit
+          <Button 
+            onClick={handleConfirm} 
+            disabled={isLoading}
+            className="bg-[#22c55e] hover:bg-[#16a34a] text-white disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isLoading ? "Starting Audit..." : "Start Audit"}
           </Button>
         </div>
       </div>
