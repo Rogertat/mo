@@ -19,11 +19,12 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
   const [tasks, setTasks] = useState([
     { id: 1, name: "Initializing browser...", status: "pending" as const },
     { id: 2, name: "Loading page and detecting analytics...", status: "pending" as const },
-    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" as const },
+    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" as const }, // Hidden from UI but runs automatically in background
   ])
   
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const scanSessionIdRef = useRef<string | null>(null)
+  const currentProgressRef = useRef<number>(0) // Track current progress to prevent decreases
 
   useEffect(() => {
     const runScan = async () => {
@@ -79,12 +80,16 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         try {
           const status = await AuditApiService.getQuickScanStatus(scanSessionIdRef.current!)
           
-          // Update progress
-          setScanProgress(status.progress_percentage)
+          // Update progress - only increase, never decrease
+          const newProgress = Math.max(currentProgressRef.current, status.progress_percentage)
+          if (newProgress > currentProgressRef.current) {
+            currentProgressRef.current = newProgress
+            setScanProgress(newProgress)
+          }
           setCurrentActivity(status.current_activity)
           
-          // Update task statuses based on phase
-          updateTasksFromPhase(status.current_phase, status.progress_percentage)
+          // Update task statuses based on phase (use the non-decreasing progress)
+          updateTasksFromPhase(status.current_phase, currentProgressRef.current)
           
           // Check if completed
           if (status.status === "COMPLETED") {
@@ -95,6 +100,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
             
             // Complete all tasks
             setTasks(prev => prev.map(task => ({ ...task, status: "completed" as const })))
+            currentProgressRef.current = 100
             setScanProgress(100)
             setIsScanning(false)
             
@@ -168,7 +174,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           return task
         }
         
-        // Task 3: Analyzing JavaScript objects
+        // Task 3: Analyzing JavaScript objects - Hidden from UI but logic still runs automatically
         if (task.id === 3) {
           // Check completion first (based on progress) - once completed, stay completed
           if (task.status === "completed" || progress >= 90) {
@@ -228,7 +234,9 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         </div>
 
         <div className="space-y-4">
-          {tasks.map((task) => (
+          {tasks
+            .filter(task => task.id !== 3) // Filter out task 3 (Analyzing JavaScript objects) from UI display
+            .map((task) => (
             <div
               key={task.id}
               className="flex items-center gap-4 p-4 bg-gray-50 rounded-lg border border-gray-200"

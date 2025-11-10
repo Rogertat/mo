@@ -179,24 +179,56 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   const handleRunAudit = () => {
+    // Validate project exists
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+    
     // Move to step 4 (Audit Depth Selection)
     setCurrentStep(4)
   }
 
   const handleAuditDepthConfirm = async (depth: string) => {
-    if (!createdProject) return
+    // Validate inputs
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    // Validate depth
+    const cleanDepth = String(depth).trim()
+    if (!cleanDepth) {
+      toast({
+        title: "Error",
+        description: "Please select an audit depth.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    // Prevent multiple submissions
+    if (isLoading) {
+      return
+    }
 
     setIsLoading(true)
     try {
-      // Ensure depth is a string and trim whitespace
-      const cleanDepth = String(depth).trim()
-      
       // Prepare the audit URL - add https:// if not present
       let auditUrl = createdProject.url
       if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
         auditUrl = `https://${auditUrl}`
       }
 
+      // Start the audit
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: createdProject.id,
         url: auditUrl,
@@ -205,25 +237,29 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         audit_depth: cleanDepth,
       })
 
+      // Show success message
       toast({
         title: "Audit Started!",
-        description: "Your audit has been started successfully.",
+        description: "Your audit has been started successfully. Redirecting...",
       })
 
-      // Close modal first
-      onSuccess()
-      
-      // Redirect to audit page
-      const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
-      router.push(auditPageUrl)
-    } catch (error) {
+      // Small delay to show toast, then close modal and redirect
+      setTimeout(() => {
+        // Close modal first
+        onSuccess()
+        
+        // Redirect to audit page with all necessary parameters
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+        router.push(auditPageUrl)
+      }, 500)
+    } catch (error: any) {
       console.error("Failed to start audit:", error)
+      const errorMessage = error?.message || error?.response?.data?.detail || "Unknown error occurred"
       toast({
         title: "Error",
-        description: "Failed to start audit. Please try again.",
+        description: `Failed to start audit: ${errorMessage}. Please try again.`,
         variant: "destructive",
       })
-    } finally {
       setIsLoading(false)
     }
   }
@@ -410,6 +446,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           projectName={createdProject.name}
           onConfirm={handleAuditDepthConfirm}
           onCancel={handleAuditDepthCancel}
+          isLoading={isLoading}
         />
       )}
     </div>

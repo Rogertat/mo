@@ -1,8 +1,10 @@
 "use client"
 
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
+import { CheckCircle, XCircle, AlertCircle, ChevronDown } from "lucide-react"
 
 interface ScanResultStepProps {
   scanResults: QuickScanResponse | null
@@ -98,9 +100,9 @@ function formatErrorMessage(error: string): { title: string; message: string; su
 
 /**
  * Calculates overall scan status based on all scenarios
- * Returns 'PASS' if all pass, 'FAIL' if all fail, 'WARN' if mixed
+ * Returns 'PASS' if all pass, 'FAIL' if all fail, 'PARTIALLY PASSED' if mixed
  */
-function calculateScanStatus(scanResults: QuickScanResponse): 'PASS' | 'FAIL' | 'WARN' {
+function calculateScanStatus(scanResults: QuickScanResponse): 'PASS' | 'FAIL' | 'PARTIALLY PASSED' {
   // Count all scenarios
   const scenarios = [
     scanResults.adobe_beacons_detected,
@@ -125,10 +127,12 @@ function calculateScanStatus(scanResults: QuickScanResponse): 'PASS' | 'FAIL' | 
   }
   
   // Mixed results
-  return 'WARN'
+  return 'PARTIALLY PASSED'
 }
 
 export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanResultStepProps) {
+  // const [showDetails, setShowDetails] = useState(false) // Commented out - View Details section is disabled
+
   if (!scanResults) {
     return (
       <div className="flex-1 bg-white p-8 overflow-hidden">
@@ -143,8 +147,20 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
   // Format error message if present
   const errorInfo = scanResults.error ? formatErrorMessage(scanResults.error) : null
   
-  // Calculate overall scan status (not displayed, used for conditional rendering)
+  // Calculate overall scan status and get counts for messaging
   const scanStatus = calculateScanStatus(scanResults)
+  
+  // Calculate passed count for messaging
+  const scenarios = [
+    scanResults.adobe_beacons_detected,
+    scanResults.launch_container_detected,
+    scanResults.rsids_found.length > 0,
+    scanResults.js_objects.hasS,
+    scanResults.js_objects.hasSatellite,
+    scanResults.js_objects.hasAppMeasurement,
+  ]
+  const passedCount = scenarios.filter(Boolean).length
+  const totalCount = scenarios.length
 
   return (
     <div className="flex-1 bg-white p-8 overflow-hidden flex flex-col">
@@ -154,9 +170,70 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
         </div>
 
         {/* Scan Results */}
-        <Card className="p-4 border-2 border-gray-200 overflow-visible max-h-[500px]">
-          <div className="space-y-2">
-            {/* Adobe Analytics Beacons */}
+        <Card className={`p-4 border-2 overflow-visible max-h-[500px] ${
+          scanStatus === 'PASS' ? 'border-green-300 bg-green-50/30' :
+          scanStatus === 'FAIL' ? 'border-red-300 bg-red-50/30' :
+          'border-yellow-300 bg-yellow-50/30'
+        }`}>
+          <div className="space-y-3">
+            {/* Simplified Adobe Analytics Status with Badge and Icon */}
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-900">
+                Adobe Analytics:
+              </span>
+              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${
+                scanStatus === 'PASS' ? 'bg-green-50 border border-green-200' :
+                scanStatus === 'FAIL' ? 'bg-red-50 border border-red-200' :
+                'bg-yellow-50 border border-yellow-200'
+              }`}>
+                {scanStatus === 'PASS' && <CheckCircle className="h-4 w-4 text-green-600" />}
+                {scanStatus === 'FAIL' && <XCircle className="h-4 w-4 text-red-600" />}
+                {scanStatus === 'PARTIALLY PASSED' && <AlertCircle className="h-4 w-4 text-yellow-600" />}
+                <span className={`text-sm font-semibold ${
+                  scanStatus === 'PASS' ? 'text-green-700' :
+                  scanStatus === 'FAIL' ? 'text-red-700' :
+                  'text-yellow-700'
+                }`}>
+                  {scanStatus}
+                </span>
+              </div>
+            </div>
+
+            {/* Status-Specific Messaging */}
+            {scanStatus === 'PASS' && (
+              <div className="p-2.5 bg-green-50 border border-green-200 rounded text-xs text-green-700">
+                ✓ Analytics Detected.
+              </div>
+            )}
+
+            {scanStatus === 'PARTIALLY PASSED' && (
+              <div className="p-2.5 bg-yellow-50 border border-yellow-200 rounded text-xs text-yellow-700">
+                ⚠ Analytics Partially Detected.
+              </div>
+            )}
+
+            {scanStatus === 'FAIL' && (
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded text-xs text-red-700">
+                ✗ Analytics Not Detected.
+              </div>
+            )}
+
+            {/* Expandable Details Section - Commented out for future use */}
+            {/*
+            <div className="pt-2 border-t border-gray-200">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowDetails(!showDetails)}
+                className="text-xs text-gray-600 hover:text-gray-900 h-auto p-1"
+              >
+                {showDetails ? 'Hide Details' : 'View Details'}
+                <ChevronDown className={`h-3 w-3 ml-1 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
+              </Button>
+
+              {showDetails && (
+                <div className="mt-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
+                  Adobe Analytics Beacons
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-gray-900 min-w-[180px]">
                 Adobe Analytics Beacons:
@@ -168,7 +245,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               )}
             </div>
 
-            {/* Adobe Launch Container */}
+                  Adobe Launch Container
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-gray-900 min-w-[180px]">
                 Adobe Launch Container:
@@ -180,7 +257,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               )}
             </div>
 
-            {/* Report Suite IDs */}
+                  Report Suite IDs
             <div className="flex items-start gap-2">
               <span className="text-xs font-medium text-gray-900 min-w-[180px]">
                 Report Suite IDs (RSIDs):
@@ -203,7 +280,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               </div>
             </div>
 
-            {/* JavaScript Objects */}
+                  JavaScript Objects
             <div className="flex items-start gap-2">
               <span className="text-xs font-medium text-gray-900 min-w-[180px]">
                 JavaScript Objects:
@@ -232,8 +309,14 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                 </div>
               </div>
             </div>
+                </div>
+              )}
+            </div>
+            */}
 
-            {/* Scan Duration */}
+
+            {/* Scan Duration - Commented out for future use */}
+            {/*
             <div className="flex items-center gap-2 pt-1 border-t border-gray-200">
               <span className="text-xs font-medium text-gray-900 min-w-[180px]">
                 Scan Duration:
@@ -242,6 +325,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                 {scanResults.scan_duration_formatted}
               </span>
             </div>
+            */}
 
             {/* Error message if scan failed - User-friendly version */}
             {errorInfo && (
@@ -291,12 +375,18 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               </div>
             </>
           ) : (
-            // PASS or WARN status: Show existing two options
+            // PASS or PARTIALLY PASSED status: Show existing two options
             <>
               <h3 className="text-base font-semibold mb-2">How would you like to proceed?</h3>
               <div className="space-y-2">
                 {/* Option 1: Run Full Audit */}
-                <Card className="p-3 border-2 border-green-200 bg-green-50/50">
+                <Card 
+                  className="p-3 border-2 border-green-200 bg-green-50/50"
+                  onClick={(e) => {
+                    // Prevent card click from interfering with button
+                    e.stopPropagation()
+                  }}
+                >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex-1">
                       <p className="text-xs text-gray-700">
@@ -304,7 +394,12 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                       </p>
                     </div>
                     <Button
-                      onClick={onRunAudit}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        onRunAudit()
+                      }}
+                      type="button"
                       className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-8 text-xs rounded-md shadow-sm transition-colors flex-shrink-0"
                     >
                       Run Full Audit
@@ -337,3 +432,15 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
   )
 }
 
+
+// ( Adobe Analytics Beacons:
+//   PASS
+//   Adobe Launch Container:
+//   PASS
+//   Report Suite IDs (RSIDs):
+//   PASS
+//   └─ hongleongbankproduction
+//   JavaScript Objects:
+//   └─ window.s: ✓
+//   └─ window._satellite: ✓
+//   └─ window.AppMeasurement: ✓)
