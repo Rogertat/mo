@@ -1,7 +1,7 @@
 "use client"
 
 import { ScanSearch, CheckCircle2, Loader2 } from "lucide-react"
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
 import { useToast } from "@/components/ui/use-toast"
 
@@ -11,23 +11,132 @@ interface SmartScanStepProps {
   onComplete: (results: QuickScanResponse) => void
 }
 
+type TaskStatus = "pending" | "scanning" | "completed"
+type Task = { id: number; name: string; status: TaskStatus }
+
+const MAX_POLLING_DURATION = 5 * 60 * 1000 // 5 minutes
+const POLLING_INTERVAL = 500 // 500ms
+const MAX_RETRY_ATTEMPTS = 3
+
 export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps) {
   const { toast } = useToast()
+
   const [scanProgress, setScanProgress] = useState(0)
   const [isScanning, setIsScanning] = useState(true)
   const [currentActivity, setCurrentActivity] = useState("Initializing...")
-  const [tasks, setTasks] = useState([
-    { id: 1, name: "Initializing browser...", status: "pending" as const },
-    { id: 2, name: "Loading page and detecting analytics...", status: "pending" as const },
-    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" as const }, // Hidden from UI but runs automatically in background
+  const [tasks, setTasks] = useState<Task[]>([
+    { id: 1, name: "Initializing browser...", status: "pending" },
+    { id: 2, name: "Loading page and detecting analytics...", status: "pending" },
+    { id: 3, name: "Analyzing JavaScript objects...", status: "pending" }, // Hidden from UI but runs automatically in background
   ])
   
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const scanSessionIdRef = useRef<string | null>(null)
   const currentProgressRef = useRef<number>(0) // Track current progress to prevent decreases
+  const onCompleteRef = useRef(onComplete) // Store latest onComplete callback
+  const pollingStartTimeRef = useRef<number | null>(null) // Track when polling started
+  const timeoutIdRef = useRef<NodeJS.Timeout | null>(null) // Track setTimeout for onComplete
+  const retryCountRef = useRef<number>(0) // Track consecutive errors
+  const isScanningRef = useRef<boolean>(false) // Track if scan is in progress
+  const abortControllerRef = useRef<AbortController | null>(null) // Abort controller for cancellation
+
+  // Update ref when onComplete changes
+  useEffect(() => {
+    onCompleteRef.current = onComplete
+  }, [onComplete])
+
+  // Reset state function
+  const resetState = useCallback(() => {
+    setScanProgress(0)
+    setIsScanning(true)
+    setCurrentActivity("Initializing...")
+    setTasks([
+      { id: 1, name: "Initializing browser...", status: "pending" },
+      { id: 2, name: "Loading page and detecting analytics...", status: "pending" },
+      { id: 3, name: "Analyzing JavaScript objects...", status: "pending" },
+    ])
+    currentProgressRef.current = 0
+    retryCountRef.current = 0
+    pollingStartTimeRef.current = null
+  }, [])
+
+  const stopProgressPolling = useCallback(() => {
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current)
+      pollingIntervalRef.current = null
+    }
+    if (timeoutIdRef.current) {
+      clearTimeout(timeoutIdRef.current)
+      timeoutIdRef.current = null
+    }
+    pollingStartTimeRef.current = null
+  }, [])
+
+  const handleScanComplete = useCallback((results: QuickScanResponse) => {
+    stopProgressPolling()
+    setIsScanning(false)
+    setTasks(prev => prev.map(task => ({ ...task, status: "completed" as TaskStatus })))
+    currentProgressRef.current = 100
+    setScanProgress(100)
+    
+    // Use timeout but store it for cleanup
+    timeoutIdRef.current = setTimeout(() => {
+      onCompleteRef.current(results)
+      timeoutIdRef.current = null
+    }, 1000)
+  }, [stopProgressPolling])
+
+  const handleScanFailure = useCallback((error: string) => {
+    stopProgressPolling()
+    setIsScanning(false)
+    toast({
+      title: "Scan Failed",
+      description: error || "Scan failed unexpectedly",
+      variant: "destructive",
+    })
+    onCompleteRef.current({
+      success: false,
+      url: url,
+      adobe_beacons_detected: false,
+      launch_container_detected: false,
+      rsids_found: [],
+      beacon_count: 0,
+      scan_duration_seconds: 0,
+      scan_duration_formatted: "0s",
+      js_objects: {
+        hasS: false,
+        hasSatellite: false,
+        hasAppMeasurement: false
+      },
+      error: error || "Unknown error"
+    })
+  }, [url, toast, stopProgressPolling])
 
   useEffect(() => {
+    // Reset state when starting new scan
+    resetState()
+    
+    // Stop any existing polling before starting new scan
+    stopProgressPolling()
+    
+    // Abort any ongoing scan
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+    }
+    
+    // Create new abort controller for this scan
+    abortControllerRef.current = new AbortController()
+    const signal = abortControllerRef.current.signal
+
     const runScan = async () => {
+      // Prevent concurrent scans
+      if (isScanningRef.current) {
+        console.warn("Scan already in progress, skipping")
+        return
+      }
+
+      isScanningRef.current = true
+
       try {
         // Ensure URL has protocol
         let scanUrl = url.trim()
@@ -35,11 +144,17 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           scanUrl = `https://${scanUrl}`
         }
 
+        // Check if aborted
+        if (signal.aborted) return
+
         // Start the scan (returns session ID immediately)
         const startResponse = await AuditApiService.quickAnalyticsScan({
           project_id: projectId,
           url: scanUrl
         })
+        
+        // Check if aborted
+        if (signal.aborted) return
         
         scanSessionIdRef.current = startResponse.scan_session_id
         
@@ -47,38 +162,53 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         startProgressPolling()
 
       } catch (error) {
+        if (signal.aborted) return
+        
         console.error("Scan failed:", error)
-        setIsScanning(false)
-        toast({
-          title: "Scan Failed",
-          description: "Failed to start scan. Please try again.",
-          variant: "destructive",
-        })
-        onComplete({
-          success: false,
-          url: url,
-          adobe_beacons_detected: false,
-          launch_container_detected: false,
-          rsids_found: [],
-          beacon_count: 0,
-          scan_duration_seconds: 0,
-          scan_duration_formatted: "0s",
-          js_objects: {
-            hasS: false,
-            hasSatellite: false,
-            hasAppMeasurement: false
-          },
-          error: error instanceof Error ? error.message : "Unknown error"
-        })
+        handleScanFailure(error instanceof Error ? error.message : "Failed to start scan. Please try again.")
+      } finally {
+        isScanningRef.current = false
       }
     }
 
     const startProgressPolling = () => {
-      if (!scanSessionIdRef.current) return
+      // CRITICAL: Prevent multiple polling intervals
+      if (pollingIntervalRef.current) {
+        console.warn("Polling already in progress, skipping new interval")
+        return
+      }
+      
+      if (!scanSessionIdRef.current) {
+        console.error("No scan session ID available for polling")
+        return
+      }
+      
+      // Track when polling started
+      pollingStartTimeRef.current = Date.now()
+      retryCountRef.current = 0
       
       const pollStatus = async () => {
+        // Check if aborted
+        if (signal.aborted) {
+          stopProgressPolling()
+          return
+        }
+
         try {
+          // Check for timeout
+          if (pollingStartTimeRef.current) {
+            const elapsed = Date.now() - pollingStartTimeRef.current
+            if (elapsed > MAX_POLLING_DURATION) {
+              console.error("Polling timeout reached, stopping poll")
+              handleScanFailure("Scan took too long to complete. Please try again.")
+              return
+            }
+          }
+
           const status = await AuditApiService.getQuickScanStatus(scanSessionIdRef.current!)
+          
+          // Reset retry count on success
+          retryCountRef.current = 0
           
           // Update progress - only increase, never decrease
           const newProgress = Math.max(currentProgressRef.current, status.progress_percentage)
@@ -88,103 +218,72 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           }
           setCurrentActivity(status.current_activity)
           
-          // Update task statuses based on phase (use the non-decreasing progress)
+          // Update task statuses based on phase
           updateTasksFromPhase(status.current_phase, currentProgressRef.current)
           
           // Check if completed
           if (status.status === "COMPLETED") {
-            stopProgressPolling()
-            
             // Get final results
             const results = await AuditApiService.getQuickScanResults(scanSessionIdRef.current!)
-            
-            // Complete all tasks
-            setTasks(prev => prev.map(task => ({ ...task, status: "completed" as const })))
-            currentProgressRef.current = 100
-            setScanProgress(100)
-            setIsScanning(false)
-            
-            // Wait a moment then call onComplete
-            setTimeout(() => {
-              onComplete(results)
-            }, 1000)
+            handleScanComplete(results)
           } else if (status.status === "FAILED") {
-            stopProgressPolling()
-            setIsScanning(false)
-            toast({
-              title: "Scan Failed",
-              description: status.error || "Scan failed unexpectedly",
-              variant: "destructive",
-            })
-            onComplete({
-              success: false,
-              url: url,
-              adobe_beacons_detected: false,
-              launch_container_detected: false,
-              rsids_found: [],
-              beacon_count: 0,
-              scan_duration_seconds: 0,
-              scan_duration_formatted: "0s",
-              js_objects: {
-                hasS: false,
-                hasSatellite: false,
-                hasAppMeasurement: false
-              },
-              error: status.error || "Unknown error"
-            })
+            handleScanFailure(status.error || "Scan failed unexpectedly")
           }
+          // If status is still "RUNNING", continue polling
         } catch (error) {
           console.error("Error polling scan status:", error)
+          
+          // Increment retry count
+          retryCountRef.current += 1
+          
+          // Stop polling after max retries
+          if (retryCountRef.current >= MAX_RETRY_ATTEMPTS) {
+            console.error("Max retry attempts reached, stopping poll")
+            handleScanFailure("Failed to get scan status after multiple attempts. Please try again.")
+            return
+          }
+          
           // Continue polling on error (might be temporary)
         }
       }
       
       // Poll immediately, then every 500ms
       pollStatus()
-      pollingIntervalRef.current = setInterval(pollStatus, 500)
+      pollingIntervalRef.current = setInterval(pollStatus, POLLING_INTERVAL)
     }
 
     const updateTasksFromPhase = (phase: string, progress: number) => {
       setTasks(prev => prev.map(task => {
         // Task 1: Initializing browser
         if (task.id === 1) {
-          // Check completion first (based on progress) - once completed, stay completed
           if (task.status === "completed" || progress >= 15) {
-            return { ...task, status: "completed" as const }
+            return { ...task, status: "completed" as TaskStatus }
           }
-          // Then check if currently scanning (based on phase)
           if (phase === "initializing") {
-            return { ...task, status: "scanning" as const }
+            return { ...task, status: "scanning" as TaskStatus }
           }
-          // Otherwise keep current state
           return task
         }
         
         // Task 2: Loading page and detecting analytics
         if (task.id === 2) {
-          // Check completion first (based on progress) - once completed, stay completed
           if (task.status === "completed" || progress >= 70) {
-            return { ...task, status: "completed" as const }
+            return { ...task, status: "completed" as TaskStatus }
           }
-          // Then check if currently scanning (based on phase and previous task completion)
           if (phase === "loading" && progress >= 15) {
-            return { ...task, status: "scanning" as const }
+            return { ...task, status: "scanning" as TaskStatus }
           }
-          // Otherwise keep current state
           return task
         }
         
-        // Task 3: Analyzing JavaScript objects - Hidden from UI but logic still runs automatically
+        // Task 3: Analyzing JavaScript objects
         if (task.id === 3) {
-          // Check completion first (based on progress) - once completed, stay completed
           if (task.status === "completed" || progress >= 90) {
-            return { ...task, status: "completed" as const }
+            return { ...task, status: "completed" as TaskStatus }
           }
-          // Then check if currently scanning (based on phase and previous task completion)
           if (phase === "analyzing" && progress >= 70) {
-            return { ...task, status: "scanning" as const }
+            return { ...task, status: "scanning" as TaskStatus }
           }
-          // Otherwise keep current state
           return task
         }
         
@@ -192,20 +291,28 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       }))
     }
 
-    const stopProgressPolling = () => {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current)
-        pollingIntervalRef.current = null
-      }
-    }
-
     runScan()
 
-    // Cleanup on unmount
+    // Cleanup on unmount or dependency change
     return () => {
+      // Abort ongoing scan
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
+      
+      // Stop polling
       stopProgressPolling()
+      
+      // Clear timeout
+      if (timeoutIdRef.current) {
+        clearTimeout(timeoutIdRef.current)
+        timeoutIdRef.current = null
+      }
+      
+      // Reset scan flag
+      isScanningRef.current = false
     }
-  }, [projectId, url, onComplete, toast])
+  }, [projectId, url, resetState, stopProgressPolling, handleScanComplete, handleScanFailure])
 
   return (
     <div className="flex-1 bg-white p-8 overflow-y-auto">
