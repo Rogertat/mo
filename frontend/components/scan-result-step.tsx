@@ -234,81 +234,81 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               {showDetails && (
                 <div className="mt-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
                   Adobe Analytics Beacons
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                      Adobe Analytics Beacons:
-                    </span>
-                    {scanResults.adobe_beacons_detected ? (
-                      <span className="text-xs font-semibold text-green-600">PASS</span>
-                    ) : (
-                      <span className="text-xs font-semibold text-red-600">FAIL</span>
-                    )}
-                  </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
+                Adobe Analytics Beacons:
+              </span>
+              {scanResults.adobe_beacons_detected ? (
+                <span className="text-xs font-semibold text-green-600">PASS</span>
+              ) : (
+                <span className="text-xs font-semibold text-red-600">FAIL</span>
+              )}
+            </div>
 
                   Adobe Launch Container
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                      Adobe Launch Container:
-                    </span>
-                    {scanResults.launch_container_detected ? (
-                      <span className="text-xs font-semibold text-green-600">PASS</span>
-                    ) : (
-                      <span className="text-xs font-semibold text-red-600">FAIL</span>
-                    )}
-                  </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
+                Adobe Launch Container:
+              </span>
+              {scanResults.launch_container_detected ? (
+                <span className="text-xs font-semibold text-green-600">PASS</span>
+              ) : (
+                <span className="text-xs font-semibold text-red-600">FAIL</span>
+              )}
+            </div>
 
                   Report Suite IDs
-                  <div className="flex items-start gap-2">
-                    <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                      Report Suite IDs (RSIDs):
-                    </span>
-                    <div className="flex-1">
-                      {scanResults.rsids_found.length > 0 ? (
-                        <>
-                          <span className="text-xs font-semibold text-green-600">PASS</span>
-                          <div className="mt-1 space-y-0.5">
-                            {scanResults.rsids_found.map((rsid, index) => (
-                              <div key={index} className="text-xs text-gray-700 pl-3">
-                                └─ {rsid}
-                              </div>
-                            ))}
-                          </div>
-                        </>
-                      ) : (
-                        <span className="text-xs font-semibold text-red-600">FAIL</span>
-                      )}
+            <div className="flex items-start gap-2">
+              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
+                Report Suite IDs (RSIDs):
+              </span>
+              <div className="flex-1">
+                {scanResults.rsids_found.length > 0 ? (
+                  <>
+                    <span className="text-xs font-semibold text-green-600">PASS</span>
+                    <div className="mt-1 space-y-0.5">
+                      {scanResults.rsids_found.map((rsid, index) => (
+                        <div key={index} className="text-xs text-gray-700 pl-3">
+                          └─ {rsid}
+                        </div>
+                      ))}
                     </div>
-                  </div>
+                  </>
+                ) : (
+                  <span className="text-xs font-semibold text-red-600">FAIL</span>
+                )}
+              </div>
+            </div>
 
                   JavaScript Objects
-                  <div className="flex items-start gap-2">
-                    <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                      JavaScript Objects:
-                    </span>
-                    <div className="flex-1 space-y-0.5">
-                      <div className="text-xs text-gray-700">
-                        └─ window.s: {scanResults.js_objects.hasS ? (
-                          <span className="text-green-600">✓</span>
-                        ) : (
-                          <span className="text-red-600">✗</span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-700">
-                        └─ window._satellite: {scanResults.js_objects.hasSatellite ? (
-                          <span className="text-green-600">✓</span>
-                        ) : (
-                          <span className="text-red-600">✗</span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-700">
-                        └─ window.AppMeasurement: {scanResults.js_objects.hasAppMeasurement ? (
-                          <span className="text-green-600">✓</span>
-                        ) : (
-                          <span className="text-red-600">✗</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+            <div className="flex items-start gap-2">
+              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
+                JavaScript Objects:
+              </span>
+              <div className="flex-1 space-y-0.5">
+                <div className="text-xs text-gray-700">
+                  └─ window.s: {scanResults.js_objects.hasS ? (
+                    <span className="text-green-600">✓</span>
+                  ) : (
+                    <span className="text-red-600">✗</span>
+                  )}
+                </div>
+                <div className="text-xs text-gray-700">
+                  └─ window._satellite: {scanResults.js_objects.hasSatellite ? (
+                    <span className="text-green-600">✓</span>
+                  ) : (
+                    <span className="text-red-600">✗</span>
+                  )}
+                </div>
+                <div className="text-xs text-gray-700">
+                  └─ window.AppMeasurement: {scanResults.js_objects.hasAppMeasurement ? (
+                    <span className="text-green-600">✓</span>
+                  ) : (
+                    <span className="text-red-600">✗</span>
+                  )}
+                </div>
+              </div>
+            </div>
                 </div>
               )}
             </div>
@@ -380,7 +380,13 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
               <h3 className="text-base font-semibold mb-2">How would you like to proceed?</h3>
               <div className="space-y-2">
                 {/* Option 1: Run Full Audit */}
-                <Card className="p-3 border-2 border-green-200 bg-green-50/50">
+                <Card 
+                  className="p-3 border-2 border-green-200 bg-green-50/50"
+                  onClick={(e) => {
+                    // Prevent card click from interfering with button
+                    e.stopPropagation()
+                  }}
+                >
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex-1">
                       <p className="text-xs text-gray-700">
@@ -388,7 +394,12 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                       </p>
                     </div>
                     <Button
-                      onClick={onRunAudit}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        onRunAudit()
+                      }}
+                      type="button"
                       className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-8 text-xs rounded-md shadow-sm transition-colors flex-shrink-0"
                     >
                       Run Full Audit
