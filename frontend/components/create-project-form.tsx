@@ -8,7 +8,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ProjectsApi } from "@/lib/api/projects-api"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/components/ui/use-toast"
 import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/app/actions"
@@ -171,12 +171,12 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     }
   }
 
-  const handleSmartScanComplete = (results: any) => {
+  const handleSmartScanComplete = useCallback((results: any) => {
     // Store scan results
     setScanResults(results)
     // Move to step 3 (Scan Result)
     setCurrentStep(3)
-  }
+  }, []) // Empty deps since it only uses setState functions
 
   const handleRunAudit = () => {
     // Validate project exists
