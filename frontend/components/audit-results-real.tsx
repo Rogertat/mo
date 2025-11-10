@@ -143,6 +143,80 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
 
+  // Recommendation to Benefit mapping
+  const getBenefitsFromRecommendations = (recommendations: string[]): string[] => {
+    const benefitMap: Record<string, string> = {
+      // Analytics code presence
+      'analytics code': 'Improved data accuracy and comprehensive tracking across all pages',
+      'appmeasurement': 'Enhanced analytics coverage ensuring all user interactions are captured',
+      'launch': 'Better tag management with centralized control and easier updates',
+      'dtm': 'Streamlined tag deployment and reduced implementation errors',
+      
+      // 404 Error Tagging
+      '404': 'Better error tracking helps identify broken links and improve user experience',
+      'error page': 'Enhanced error monitoring enables faster issue resolution and reduced bounce rates',
+      'error tagging': 'Improved understanding of user pain points leading to better site navigation',
+      
+      // Multiple Report Suite
+      'report suite': 'Optimized data collection reduces redundancy and improves reporting efficiency',
+      'rsid': 'Better data organization enables more accurate cross-property analysis',
+      'multiple report': 'Consolidated reporting provides clearer insights and reduces data fragmentation',
+      
+      // Button Click Tracking
+      'button click': 'Enhanced conversion tracking helps optimize user journey and improve ROI',
+      'click tracking': 'Better understanding of user interactions enables data-driven design decisions',
+      'cta': 'Improved call-to-action performance measurement leads to higher conversion rates',
+      
+      // Scroll Depth
+      'scroll': 'Better content engagement metrics help optimize page layout and content placement',
+      'scroll depth': 'Enhanced user behavior insights enable content optimization and improved engagement',
+      
+      // Form Tracking
+      'form': 'Improved form analytics helps identify drop-off points and optimize conversion funnels',
+      'form tracking': 'Better form performance insights enable optimization of user experience',
+      'form complete': 'Enhanced conversion tracking helps measure and improve form completion rates',
+      'form error': 'Better error tracking enables faster issue resolution and improved user experience',
+      
+      // General recommendations
+      'health score': 'Improved analytics implementation leads to more reliable data and better business decisions',
+      'health needs improvement': 'Enhanced analytics setup provides better insights for strategic planning',
+      'optimize': 'Performance optimization reduces page load time and improves user experience',
+      'performance': 'Better performance leads to improved user satisfaction and higher conversion rates',
+      'error handling': 'Robust error handling ensures data reliability and prevents tracking gaps',
+      'gdpr': 'Compliance with data privacy regulations builds user trust and avoids legal issues',
+      'consent': 'Proper consent management ensures legal compliance and maintains user trust',
+      'monitoring': 'Regular monitoring helps catch issues early and maintain analytics accuracy',
+      'maintenance': 'Ongoing maintenance ensures analytics setup remains optimal and data quality stays high',
+    }
+
+    const benefits: string[] = []
+    const seenBenefits = new Set<string>()
+
+    recommendations.forEach((rec) => {
+      const recLower = rec.toLowerCase()
+      
+      // Check for matches in the benefit map
+      for (const [key, benefit] of Object.entries(benefitMap)) {
+        if (recLower.includes(key) && !seenBenefits.has(benefit)) {
+          benefits.push(benefit)
+          seenBenefits.add(benefit)
+          break // Only add one benefit per recommendation
+        }
+      }
+    })
+
+    // If no specific matches found, add general benefits based on recommendation count
+    if (benefits.length === 0 && recommendations.length > 0) {
+      benefits.push('Implementing these recommendations will improve your analytics data quality')
+      benefits.push('Better analytics implementation leads to more accurate business insights')
+      if (recommendations.length > 3) {
+        benefits.push('Comprehensive improvements will enhance overall tracking reliability')
+      }
+    }
+
+    return benefits
+  }
+
   // Fetch audit data on mount
   useEffect(() => {
     if (auditId) {
@@ -959,6 +1033,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     };
   }, [auditData, categoryIssues, trackingIds, urlGroups]);
 
+  // Compute benefits from recommendations
+  const computedBenefits = React.useMemo(() => {
+    if (!auditData?.recommendations || auditData.recommendations.length === 0) {
+      return []
+    }
+    return getBenefitsFromRecommendations(auditData.recommendations)
+  }, [auditData?.recommendations])
+
   const filteredIssues =
     selectedCategory === "All" ? categoryIssues : categoryIssues.filter((issue) => issue.tag === selectedCategory)
 
@@ -1115,9 +1197,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </Card>
       </div>
 
-      {/* Row 2: Audit Summary (left) and Recommendations (right) - Fixed Height */}
-      <div className="mb-8 grid gap-8 lg:grid-cols-2">
-        {/* Left: Audit Summary */}
+      {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
+      {/* Summary matches Health Score (350px), Recommendations and Benefits together match Issues section width (1fr) */}
+      {/* Each of Recommendations and Benefits matches the width of one issue card above */}
+      <div className="mb-8 grid gap-8 lg:grid-cols-[350px_1fr]">
+        {/* Left: Audit Summary - matches Health Score width */}
         <Card className="h-[280px]">
           <CardHeader>
             <CardTitle className="text-lg">Audit Summary</CardTitle>
@@ -1138,54 +1222,80 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Right: Recommendations */}
-        <Card className="h-[280px] flex flex-col">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-lg">Recommendations</CardTitle>
-              <div className="flex items-center gap-3">
-                {overallScore <= 50 && (
-                  <>
-                    <span className="text-sm text-gray-600">For new implementation</span>
+        {/* Right: Recommendations and Benefits - together match the full width of Issues section above */}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* Recommendations - takes 1/2 of the container width */}
+          <Card className="h-[280px] flex flex-col">
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-lg">Recommendations</CardTitle>
+                <div className="flex items-center gap-3">
+                  {overallScore <= 50 && (
+                    <>
+                      <span className="text-sm text-gray-600">For new implementation</span>
+                      <Button 
+                        size="sm"
+                        className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                        onClick={() => {
+                          router.push('/xdr');
+                        }}
+                      >
+                        Design Now
+                      </Button>
+                    </>
+                  )}
+                  {overallScore > 50 && overallScore <= 80 && (
                     <Button 
+                      size="sm"
                       className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
                       onClick={() => {
-                        router.push('/xdr');
+                        // Handle navigation or action for fix
+                        console.log('Fix Now');
                       }}
                     >
-                      Design Now
+                      Fix Now
                     </Button>
-                  </>
-                )}
-                {overallScore > 50 && overallScore <= 80 && (
-                  <Button 
-                    className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
-                    onClick={() => {
-                      // Handle navigation or action for fix
-                      console.log('Fix Now');
-                    }}
-                  >
-                    Fix Now
-                  </Button>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-hidden">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-blue">
+                {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
+                  auditData!.recommendations.map((rec, idx) => (
+                    <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
+                      <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
+                      <div className="text-sm text-blue-700">{rec}</div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-gray-500">No recommendations available.</div>
                 )}
               </div>
-            </div>
-          </CardHeader>
-          <CardContent className="flex-1 overflow-hidden">
-            <div className="h-full overflow-y-auto space-y-2 pr-2">
-              {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                auditData!.recommendations.map((rec, idx) => (
-                  <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
-                    <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                    <div className="text-sm text-blue-700">{rec}</div>
-                  </div>
-                ))
-              ) : (
-                <div className="text-sm text-gray-500">No recommendations available.</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+
+          {/* Benefits - takes 1/2 of the container width */}
+          <Card className="h-[280px] flex flex-col">
+            <CardHeader>
+              <CardTitle className="text-lg">Benefits</CardTitle>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-hidden">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-green">
+                {computedBenefits.length > 0 ? (
+                  computedBenefits.map((benefit: string, idx: number) => (
+                    <div key={idx} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
+                      <TrendingUp className="h-5 w-5 flex-shrink-0 text-green-600" />
+                      <div className="text-sm text-green-700">{benefit}</div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       {/* Row 3: Issue List - Full Width with Lazy Loading */}

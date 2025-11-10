@@ -406,9 +406,9 @@ def _generate_recommendation(result: Dict[str, Any]) -> str:
     elif status == 'no_landing_page':
         return "No 404 landing page found. Create a custom 404 error page and implement proper Adobe Analytics tracking with pageType='errorPage'."
     elif status == 'web_sdk_detected':
-        return "404 error page exists but using Adobe Web SDK instead of Adobe Analytics. Consider implementing Adobe Analytics tracking with pageType='errorPage'."
+        return "404 error page exists but using Adobe Web SDK instead of Adobe Analytics."
     elif status == 'google_analytics_detected':
-        return "404 error page exists but using Google Analytics instead of Adobe Analytics. Consider implementing Adobe Analytics tracking with pageType='errorPage'."
+        return "404 error page exists but using Google Analytics instead of Adobe Analytics."
     elif status == 'landing_page_no_analytics':
         return "404 error page exists but no analytics tracking detected. Implement Adobe Analytics tracking with pageType='errorPage'."
     else:
