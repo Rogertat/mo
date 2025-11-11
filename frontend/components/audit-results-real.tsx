@@ -52,8 +52,20 @@ import {
   generateFilename,
 } from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
+import { API_CONFIG } from "@/lib/api-config"
+
+// Helper to get default base URL dynamically
+const getDefaultBaseUrl = (): string => {
+  try {
+    return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
+  } catch {
+    const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    return `http://localhost:${port}`;
+  }
+};
+
 // WebSocket test utility (inline for now)
-const testWebSocketConnection = async (baseUrl: string = 'http://localhost:8000') => {
+const testWebSocketConnection = async (baseUrl: string = getDefaultBaseUrl()) => {
   return new Promise((resolve) => {
     try {
       const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';

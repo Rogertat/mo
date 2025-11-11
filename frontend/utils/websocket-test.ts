@@ -1,8 +1,20 @@
 // WebSocket connectivity test utility
+import { API_CONFIG } from '@/lib/api-config';
+
+// Helper to get default base URL dynamically
+const getDefaultBaseUrl = (): string => {
+  try {
+    return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
+  } catch {
+    const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    return `http://localhost:${port}`;
+  }
+};
+
 export class WebSocketTest {
   private socket: WebSocket | null = null;
 
-  async testConnection(baseUrl: string = 'http://localhost:8000'): Promise<{
+  async testConnection(baseUrl: string = getDefaultBaseUrl()): Promise<{
     success: boolean;
     error?: string;
     details?: any;
@@ -65,7 +77,7 @@ export class WebSocketTest {
     });
   }
 
-  async testAuditWebSocket(auditSessionId: string, apiKey: string, baseUrl: string = 'http://localhost:8000'): Promise<{
+  async testAuditWebSocket(auditSessionId: string, apiKey: string, baseUrl: string = getDefaultBaseUrl()): Promise<{
     success: boolean;
     error?: string;
     details?: any;
