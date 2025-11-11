@@ -79,9 +79,11 @@ class QuickAnalyticsScanService:
             results = await self._detect_adobe_analytics(url, scan_session_id)
             
             # Phase 3: Analyze JavaScript objects (70-90%)
+            # Note: JS object checking is now done in _check_javascript_objects() method
+            # which is called at the end of _detect_adobe_analytics()
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 70, "analyzing", "Analyzing JavaScript objects..."
+                    scan_session_id, 80, "analyzing", "Phase 3 complete: JavaScript analysis finished"
                 )
             
             # Calculate duration
@@ -331,6 +333,11 @@ class QuickAnalyticsScanService:
         
         # Simulate user interactions to trigger delayed analytics
         logger.debug("Simulating user interactions...")
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 67, "loading", "Simulating user interactions..."
+            )
+        
         await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
         await asyncio.sleep(1)
         
@@ -348,6 +355,11 @@ class QuickAnalyticsScanService:
         await asyncio.sleep(5)
         
         # Search through all requests for beacon patterns (catch any missed beacons)
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 69, "loading", "Finalizing beacon detection..."
+            )
+        
         for req in all_requests:
             req_url = req['url']
             if '/b/ss/' in req_url and req_url not in beacon_urls:
@@ -362,24 +374,14 @@ class QuickAnalyticsScanService:
                 except:
                     pass
         
-        # Check JavaScript objects
+        # Phase 2 complete - end at 70%
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 75, "analyzing", "Checking JavaScript objects..."
+                scan_session_id, 70, "loading", "Phase 2 complete: Analytics detection finished"
             )
         
-        logger.debug("Checking JavaScript objects...")
-        js_check = await self.page.evaluate("""
-            () => {
-                return {
-                    hasS: typeof window.s !== 'undefined',
-                    hasSatellite: typeof window._satellite !== 'undefined',
-                    hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
-                    sVersion: window.s && window.s.version ? window.s.version : null,
-                    satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
-                }
-            }
-        """)
+        # Check JavaScript objects (moved to Phase 3)
+        js_check = await self._check_javascript_objects(scan_session_id)
         
         # Compile results
         adobe_detected = len(beacon_urls) > 0 or js_check['hasS'] or js_check['hasAppMeasurement']
@@ -398,6 +400,55 @@ class QuickAnalyticsScanService:
             "js_objects": js_check,
             "scan_timestamp": datetime.now().isoformat()
         }
+    
+    async def _check_javascript_objects(self, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Phase 3: Check JavaScript objects for Adobe Analytics (70-90%)
+        
+        This method performs comprehensive JavaScript object analysis to detect
+        Adobe Analytics implementations including:
+        - AppMeasurement.js (window.s)
+        - Adobe Launch (window._satellite)
+        - Legacy AppMeasurement (window.AppMeasurement)
+        
+        Args:
+            scan_session_id: Optional session ID for progress tracking
+            
+        Returns:
+            Dict containing JavaScript object check results with version information
+        """
+        from services.quick_scan_status_manager import scan_status_manager
+        
+        # Phase 3 start - Begin JavaScript object analysis
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 72, "analyzing", "Starting JavaScript object analysis..."
+            )
+        
+        logger.debug("Phase 3: Checking JavaScript objects for Adobe Analytics...")
+        
+        # Evaluate JavaScript objects in the page context
+        js_check = await self.page.evaluate("""
+            () => {
+                return {
+                    hasS: typeof window.s !== 'undefined',
+                    hasSatellite: typeof window._satellite !== 'undefined',
+                    hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
+                    sVersion: window.s && window.s.version ? window.s.version : null,
+                    satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                }
+            }
+        """)
+        
+        # Phase 3 progress update
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 78, "analyzing", "JavaScript objects analyzed, compiling results..."
+            )
+        
+        logger.debug(f"JavaScript check results: {js_check}")
+        
+        return js_check
     
     async def _handle_cookies(self):
         """Handle cookie consent popups"""
