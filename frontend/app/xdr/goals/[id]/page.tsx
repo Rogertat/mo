@@ -90,6 +90,7 @@ import { useToast } from "@/components/ui/use-toast";
 
 import { useProgress } from "@/context/progress-context";
 import { ProjectsApi } from "@/lib/api/projects-api";
+import { getGoalNamesFromAuditCategories } from "@/lib/constants/audit-to-goal-mapping";
 
 // This interface is a page-specific view model
 interface KpiRelationshipData {
@@ -1175,6 +1176,43 @@ export default function GoalDefinition() {
     fetchGoals();
   }, [project]);
 
+  // Auto-select goals from audit categories (only when triggered by Fix Now button)
+  useEffect(() => {
+    const autoSelect = searchParams.get('autoSelect');
+    const auditCategoriesParam = searchParams.get('auditCategories');
+    
+    // Only run if:
+    // 1. autoSelect is true (set by Fix Now button)
+    // 2. We have audit categories in query params
+    // 3. Goals are loaded
+    // 4. No saved completeDetails exists (to avoid conflicts with saved data)
+    if (
+      autoSelect === 'true' && 
+      auditCategoriesParam && 
+      goals.length > 0 && 
+      !completeDetails
+    ) {
+      const auditCategories = auditCategoriesParam.split(',').map(cat => cat.trim());
+      const goalNames = getGoalNamesFromAuditCategories(auditCategories);
+      
+      // Find goal IDs that match the goal names
+      const matchingGoalIds = goals
+        .filter(goal => goalNames.includes(goal.name))
+        .map(goal => goal.id);
+      
+      if (matchingGoalIds.length > 0) {
+        console.log('Auto-selecting goals from audit:', matchingGoalIds);
+        console.log('Audit categories:', auditCategories);
+        console.log('Mapped goal names:', goalNames);
+        setSelectedGoals(matchingGoalIds);
+        // Existing useEffect at line 1236 will automatically fetch KPI categories
+      } else {
+        console.warn('No matching goals found for audit categories:', auditCategories);
+        console.warn('Available goals:', goals.map(g => g.name));
+      }
+    }
+  }, [searchParams, goals, completeDetails]);
+
   // New useEffect to populate initial selections when details are loaded
   useEffect(() => {
     if (completeDetails) {
@@ -1225,12 +1263,16 @@ export default function GoalDefinition() {
         setIsInitialized(true); // Mark as initialized even if no data
       }
     } else if (!completeDetails && goals.length > 0) {
-      // If we don't have complete details but goals are loaded, mark as initialized
-      console.log("No complete details available, marking as initialized");
-      setIsInitialized(true);
+      // Only mark as initialized if we're NOT in auto-select mode
+      // This allows auto-selection to run when coming from audit
+      const autoSelect = searchParams.get('autoSelect');
+      if (autoSelect !== 'true') {
+        console.log("No complete details available, marking as initialized");
+        setIsInitialized(true);
+      }
     }
     console.log("=== END INITIALIZATION DEBUG ===");
-  }, [completeDetails, goals.length]); // Remove isInitialized from dependencies
+  }, [completeDetails, goals.length, searchParams]);
 
   // Fetch KPI Categories when goals are selected
   useEffect(() => {
@@ -1257,6 +1299,17 @@ export default function GoalDefinition() {
             setSelectedMappings(mappingsToSelect);
             setIsInitialized(true); // Mark initialization as complete
             console.log("Initialization complete!");
+          } else if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+            // Auto-select all mappings for selected goals when coming from audit
+            // This should run regardless of isInitialized state when in auto-select mode
+            const allMappingsForSelectedGoals = categories
+              .filter(cat => selectedGoals.includes(cat.associated_goal_id))
+              .map(cat => cat.mapping_id);
+            
+            if (allMappingsForSelectedGoals.length > 0) {
+              console.log('Auto-selecting all KPI category mappings:', allMappingsForSelectedGoals);
+              setSelectedMappings(allMappingsForSelectedGoals);
+            }
           }
         } catch (error) {
           console.error("Failed to fetch KPI categories:", error);
@@ -1273,7 +1326,7 @@ export default function GoalDefinition() {
       console.log("=== END KPI CATEGORIES DEBUG ===");
     };
     fetchKpiCategories();
-  }, [selectedGoals, savedCategoryGoalPairs, isInitialized]);
+  }, [selectedGoals, savedCategoryGoalPairs, isInitialized, searchParams, completeDetails]);
 
   // Fetch KPIs when categories are selected
   useEffect(() => {
@@ -1302,6 +1355,15 @@ export default function GoalDefinition() {
           const fetchedKpis = await getKpisByCategory(categoryIds, goalIds);
           console.log("Fetched KPIs:", fetchedKpis);
           setKpis(fetchedKpis);
+
+          // Auto-select all KPIs when coming from audit
+          if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+            const allKpiIds = fetchedKpis.map(kpi => kpi.kpi_id);
+            if (allKpiIds.length > 0) {
+              console.log('Auto-selecting all KPIs:', allKpiIds);
+              setSelectedKpis(allKpiIds);
+            }
+          }
         } catch (error) {
           console.error("Failed to fetch KPIs:", error);
         }
@@ -1315,7 +1377,7 @@ export default function GoalDefinition() {
       }
     };
     fetchKpis();
-  }, [selectedMappings, kpiCategories, isInitialized, completeDetails]);
+  }, [selectedMappings, kpiCategories, isInitialized, completeDetails, searchParams]);
 
   // Fetch KPI relationships when KPIs are selected
   useEffect(() => {

@@ -27,6 +27,18 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
         }
       }
 
+      // Check if this is an XDR page with audit session ID or audit ID (from Fix Now button)
+      // Allow access to XDR pages when coming from audit results
+      if (pathname.startsWith('/xdr')) {
+        const auditSessionId = searchParams.get('auditSessionId');
+        const auditId = searchParams.get('auditId');
+        if (auditSessionId || auditId) {
+          // Allow access to XDR pages when coming from audit results
+          setIsAuthenticated(true);
+          return;
+        }
+      }
+
       // Check sessionStorage first (more secure)
       let authToken = sessionStorage.getItem('authToken');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');

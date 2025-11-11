@@ -1256,13 +1256,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       </Button>
                     </>
                   )}
-                  {overallScore > 50 && overallScore <= 80 && (
+                  {overallScore > 50 && overallScore <= 90 && (
                     <Button 
                       size="sm"
                       className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
                       onClick={() => {
-                        // Handle navigation or action for fix
-                        console.log('Fix Now');
+                        // Extract categories with FAIL/WARN issues
+                        const categoriesWithIssues = categoryGroups
+                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                          .map(group => group.category);
+
+                        if (categoriesWithIssues.length === 0) {
+                          console.warn('No categories with issues found');
+                          return;
+                        }
+
+                        // Build URL with query params - include audit context for AuthGuard
+                        const params = new URLSearchParams({
+                          autoSelect: 'true',
+                          auditCategories: categoriesWithIssues.join(',')
+                        });
+
+                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
+                        if (auditSessionId) {
+                          params.append('auditSessionId', auditSessionId);
+                        }
+                        if (auditId) {
+                          params.append('auditId', auditId.toString());
+                        }
+
+                        // Open in new tab based on projectId availability
+                        if (projectId) {
+                          window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        } else {
+                          window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        }
                       }}
                     >
                       Fix Now
