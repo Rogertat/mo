@@ -70,6 +70,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   type AnalyticsEvent,
   type AnalyticsEVar,
 } from "@/lib/api/analytics-api";
@@ -810,6 +817,201 @@ const updateEventData = (
     name: selectedItem?.name ?? "",
   };
   return newEvents;
+};
+
+// ============================================================================
+// NEW EVENT SWAP LOGIC - Immediate Swap Implementation
+// ============================================================================
+
+/**
+ * Finds where an event is currently used (for conflict detection)
+ * Returns: { usedByMetric, usedByKpiId, isSameKPI, eventIndex }
+ */
+const findEventConflict = (
+  eventId: number,
+  currentMetricId: number,
+  listData: any[],
+  allKpiRelationships: Record<number, KpiRelationshipData>
+): {
+  usedByMetric: any | null;
+  usedByKpiId: number | null;
+  isSameKPI: boolean;
+  eventIndex: number | null;
+} => {
+  // First check within the same KPI (listData)
+  const sameKpiMetric = listData.find(
+    (metric) =>
+      metric.metric_id !== currentMetricId &&
+      metric.events?.some((e: any) => e.id === eventId)
+  );
+
+  if (sameKpiMetric) {
+    const eventIndex = sameKpiMetric.events.findIndex((e: any) => e.id === eventId);
+    return {
+      usedByMetric: sameKpiMetric,
+      usedByKpiId: null,
+      isSameKPI: true,
+      eventIndex: eventIndex >= 0 ? eventIndex : null,
+    };
+  }
+
+  // Check across other KPIs
+  let usedByMetric: any = null;
+  let usedByKpiId: number | null = null;
+  let eventIndex: number | null = null;
+
+  Object.entries(allKpiRelationships).forEach(([kpiId, relationship]) => {
+    if (relationship?.metrics) {
+      relationship.metrics.forEach((metric) => {
+        if (metric.metric_id !== currentMetricId && metric.events) {
+          const foundIndex = metric.events.findIndex((e: any) => e.id === eventId);
+          if (foundIndex >= 0) {
+            usedByMetric = metric;
+            usedByKpiId = parseInt(kpiId);
+            eventIndex = foundIndex;
+          }
+        }
+      });
+    }
+  });
+
+  return {
+    usedByMetric,
+    usedByKpiId,
+    isSameKPI: false,
+    eventIndex,
+  };
+};
+
+/**
+ * Swaps events within the same KPI (both metrics are in listData)
+ * Returns updated listData with both metrics swapped
+ */
+const swapEventsSameKPI = (
+  listData: any[],
+  currentMetric: any,
+  currentEventIndex: number,
+  newEventId: number,
+  previousEventId: number,
+  otherMetric: any,
+  otherEventIndex: number,
+  availableEvents: any[]
+): any[] => {
+  const newEvent = availableEvents.find((e) => e.id === newEventId);
+  const previousEvent = availableEvents.find((e) => e.id === previousEventId);
+
+  return listData.map((metric) => {
+    if (metric.metric_id === currentMetric.metric_id) {
+      // Update current metric: set new event in the slot
+      const updatedEvents = [...metric.events];
+      updatedEvents[currentEventIndex] = {
+        ...updatedEvents[currentEventIndex],
+        id: newEvent?.id,
+        name: newEvent?.name ?? "",
+      };
+      return { ...metric, events: updatedEvents };
+    }
+
+    if (metric.metric_id === otherMetric.metric_id) {
+      // Update other metric: set previous event in the slot where new event was
+      const updatedEvents = [...metric.events];
+      updatedEvents[otherEventIndex] = {
+        ...updatedEvents[otherEventIndex],
+        id: previousEvent?.id,
+        name: previousEvent?.name ?? "",
+      };
+      return { ...metric, events: updatedEvents };
+    }
+
+    return metric;
+  });
+};
+
+/**
+ * Swaps events across different KPIs
+ * Returns: { updatedListData, updatedKpiRelationship }
+ */
+const swapEventsCrossKPI = (
+  listData: any[],
+  currentMetric: any,
+  currentEventIndex: number,
+  newEventId: number,
+  previousEventId: number,
+  otherKpiId: number,
+  otherMetric: any,
+  otherEventIndex: number,
+  availableEvents: any[],
+  allKpiRelationships: Record<number, KpiRelationshipData>
+): {
+  updatedListData: any[];
+  updatedKpiRelationship: KpiRelationshipData | null;
+} => {
+  const newEvent = availableEvents.find((e) => e.id === newEventId);
+  const previousEvent = availableEvents.find((e) => e.id === previousEventId);
+
+  // Update current metric in listData
+  const updatedListData = listData.map((metric) => {
+    if (metric.metric_id === currentMetric.metric_id) {
+      const updatedEvents = [...metric.events];
+      updatedEvents[currentEventIndex] = {
+        ...updatedEvents[currentEventIndex],
+        id: newEvent?.id,
+        name: newEvent?.name ?? "",
+      };
+      return { ...metric, events: updatedEvents };
+    }
+    return metric;
+  });
+
+  // Update other KPI's metric
+  const otherKpiRelationship = allKpiRelationships[otherKpiId];
+  if (!otherKpiRelationship) {
+    return { updatedListData, updatedKpiRelationship: null };
+  }
+
+  const updatedMetrics = otherKpiRelationship.metrics.map((metric) => {
+    if (metric.metric_id === otherMetric.metric_id) {
+      const updatedEvents = [...metric.events];
+      updatedEvents[otherEventIndex] = {
+        ...updatedEvents[otherEventIndex],
+        id: previousEvent?.id,
+        name: previousEvent?.name ?? "",
+      };
+      return { ...metric, events: updatedEvents };
+    }
+    return metric;
+  });
+
+  const updatedKpiRelationship: KpiRelationshipData = {
+    ...otherKpiRelationship,
+    metrics: updatedMetrics,
+  };
+
+  return { updatedListData, updatedKpiRelationship };
+};
+
+/**
+ * Updates current metric event without any conflict (simple update)
+ * Returns updated listData
+ */
+const updateCurrentMetricEvent = (
+  listData: any[],
+  currentMetric: any,
+  eventIndex: number,
+  newEvent: any | null
+): any[] => {
+  return listData.map((metric) => {
+    if (metric.metric_id === currentMetric.metric_id) {
+      const updatedEvents = [...metric.events];
+      updatedEvents[eventIndex] = {
+        ...updatedEvents[eventIndex],
+        id: newEvent?.id,
+        name: newEvent?.name ?? "",
+      };
+      return { ...metric, events: updatedEvents };
+    }
+    return metric;
+  });
 };
 
 // Helper function to process KPI categories for goal details
@@ -2862,7 +3064,7 @@ export default function GoalDefinition() {
   );
 }
 
-function Combobox({
+function DropdownSelect({
   options,
   value,
   onChange,
@@ -2879,28 +3081,30 @@ function Combobox({
   readonly usedItems?: number[]; // IDs of items already in use
   readonly itemType?: string; // "event" or "eVar"
 }) {
-  // Remove custom popover and open state
-  const selectedLabel = options.find((option) => option.value === value)?.label;
+  const selectedValue = value !== undefined ? value.toString() : undefined;
+  
   return (
-    <>
-      <input
-        type="text"
-        list={`combobox-options-${placeholder.replace(/\s+/g, '-')}`}
-        value={selectedLabel ?? ''}
-        onChange={e => {
-          const selectedOption = options.find(option => option.label === e.target.value);
-          onChange(selectedOption ? selectedOption.value : undefined);
-        }}
-        placeholder={placeholder}
-        className="w-full border rounded px-2 py-1"
-        aria-label={placeholder}
-      />
-      <datalist id={`combobox-options-${placeholder.replace(/\s+/g, '-')}`}>
-        {options.map(option => (
-          <option key={option.value} value={option.label} />
+    <Select
+      value={selectedValue}
+      onValueChange={(newValue) => {
+        const numValue = newValue ? parseInt(newValue, 10) : undefined;
+        onChange(numValue);
+      }}
+    >
+      <SelectTrigger className="w-full">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem
+            key={option.value}
+            value={option.value.toString()}
+          >
+            {option.label}
+          </SelectItem>
         ))}
-      </datalist>
-    </>
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -3063,83 +3267,99 @@ function EditItemModal({
     eventIndex: number,
     newValue: number | undefined
   ) => {
-    const newEvents = [...itemToEdit.events];
-    const previousValueInSlot = newEvents[eventIndex].id;
-    const selectedItem = availableEvents.find((ae) => ae.id === newValue);
-
-    // Check if the new value is already used by another metric across ALL KPIs
-    const usedEvents = getUsedEvents();
-    const isAlreadyUsed = usedEvents.includes(newValue!);
-
-    let usedByMetric: any = null;
-    let usedByKpiId: number | null = null;
-    let isSameKpiSwap = false;
-
-    if (isAlreadyUsed && newValue !== previousValueInSlot) {
-      const conflictResult = detectEventConflict(
-        newValue,
-        previousValueInSlot,
+    if (!newValue) {
+      // If clearing the event, just update the current metric
+      const updatedListData = updateCurrentMetricEvent(
+        listData!,
         itemToEdit,
-        listData,
+        eventIndex,
+        null
+      );
+      setListData(updatedListData);
+      setShowSwapMessage(false);
+      setPendingGlobalUpdates(null);
+      return;
+    }
+
+    const previousEventId = itemToEdit.events[eventIndex]?.id;
+    const newEvent = availableEvents.find((ae) => ae.id === newValue);
+
+    // If selecting the same event, no change needed
+    if (newValue === previousEventId) {
+      return;
+    }
+
+    // Find if the new event is already in use (conflict detection)
+    const conflict = findEventConflict(
+      newValue,
+      itemToEdit.metric_id,
+      listData!,
+      allKpiRelationships
+    );
+
+    if (conflict.usedByMetric && conflict.eventIndex !== null) {
+      // CONFLICT DETECTED - Perform immediate swap
+      
+      // Show swap message using detectEventConflict for user messaging
+      detectEventConflict(
+        newValue,
+        previousEventId,
+        itemToEdit,
+        listData!,
         allKpiRelationships,
         showMessage
       );
-      usedByMetric = conflictResult.usedByMetric;
-      usedByKpiId = conflictResult.usedByKpiId;
-      isSameKpiSwap = conflictResult.isSameKpiSwap;
+
+      if (conflict.isSameKPI) {
+        // Same KPI swap - both metrics are in listData
+        const updatedListData = swapEventsSameKPI(
+          listData!,
+          itemToEdit,
+          eventIndex,
+          newValue,
+          previousEventId,
+          conflict.usedByMetric,
+          conflict.eventIndex,
+          availableEvents
+        );
+        setListData(updatedListData);
+        setPendingGlobalUpdates(null); // No cross-KPI updates needed
+      } else if (conflict.usedByKpiId) {
+        // Cross-KPI swap - update listData and prepare global update
+        const swapResult = swapEventsCrossKPI(
+          listData!,
+          itemToEdit,
+          eventIndex,
+          newValue,
+          previousEventId,
+          conflict.usedByKpiId,
+          conflict.usedByMetric,
+          conflict.eventIndex,
+          availableEvents,
+          allKpiRelationships
+        );
+        setListData(swapResult.updatedListData);
+        
+        // Set pending global update for cross-KPI swap
+        if (swapResult.updatedKpiRelationship) {
+          setPendingGlobalUpdates({
+            [conflict.usedByKpiId]: swapResult.updatedKpiRelationship,
+          });
+        } else {
+          setPendingGlobalUpdates(null);
+        }
+      }
     } else {
-      setShowSwapMessage(false);
-      setPendingGlobalUpdates(null);
-    }
-
-    // Update current event
-    updateEventData(itemToEdit, eventIndex, selectedItem, newEvents);
-
-    // Handle same KPI swap using helper function
-    if (isSameKpiSwap && usedByMetric) {
-      const updatedListData = processEventSameKpiSwap(
-        listData,
+      // NO CONFLICT - Simple update
+      const updatedListData = updateCurrentMetricEvent(
+        listData!,
         itemToEdit,
-        newEvents,
-        usedByMetric,
-        newValue!,
-        previousValueInSlot,
-        availableEvents
+        eventIndex,
+        newEvent
       );
       setListData(updatedListData);
-    } else {
-      // Update local list data for current item only
-      const updatedListData = listData.map((listItem) => {
-        if (listItem.metric_id === itemToEdit.metric_id) {
-          return { ...listItem, events: newEvents };
-        }
-        return listItem;
-      });
-      setListData(updatedListData);
-    }
-
-    // Handle cross-KPI conflict resolution using helper function
-    if (
-      isAlreadyUsed &&
-      newValue !== previousValueInSlot &&
-      usedByKpiId &&
-      !isSameKpiSwap &&
-      usedByMetric
-    ) {
-      const swapUpdates: Record<number, KpiRelationshipData> = {};
-      if (allKpiRelationships[usedByKpiId]) {
-        swapUpdates[usedByKpiId] = {
-          ...allKpiRelationships[usedByKpiId],
-          metrics: updateKpiMetrics(
-            allKpiRelationships[usedByKpiId].metrics,
-            usedByMetric,
-            newValue!,
-            previousValueInSlot,
-            availableEvents
-          ),
-        };
-      }
-      setPendingGlobalUpdates(swapUpdates);
+      setShowSwapMessage(false);
+      setPendingGlobalUpdates(null);
     }
   };
 
@@ -3328,7 +3548,7 @@ function EditItemModal({
                 {itemToEdit.events.map((event: any, index: number) => (
                   <div key={event.id ?? `event-${index}-${event.name || ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
-                      <Combobox
+                      <DropdownSelect
                         options={availableEvents.map((ae) => ({
                           value: ae.id,
                           label: ae.name,
@@ -3364,7 +3584,7 @@ function EditItemModal({
                 {itemToEdit.evars?.map((evar: any, index: number) => (
                   <div key={evar.id ?? `evar-${index}-${evar.name || ''}` } className="flex items-center space-x-2">
                     <div className="flex-grow">
-                      <Combobox
+                      <DropdownSelect
                         options={availableEVars.map((av) => ({
                           value: av.id,
                           label: av.name,
