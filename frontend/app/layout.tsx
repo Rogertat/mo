@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/toaster"
 import { QueryProvider } from "@/components/query-provider"
 import { LayoutWrapper } from "@/components/layout-wrapper"
 import AuthGuard from "@/components/AuthGuard"
+import { ChunkErrorHandler } from "@/components/chunk-error-handler"
 
 const inter = Inter({ subsets: ["latin"] })
 
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en" suppressHydrationWarning className="overflow-x-hidden overflow-y-hidden max-w-full h-full">
       <body className={`${inter.className} overflow-x-hidden overflow-y-hidden max-w-full h-full`} suppressHydrationWarning>
+        <ChunkErrorHandler />
         <QueryProvider>
           <AuthGuard>
             <LayoutWrapper>
