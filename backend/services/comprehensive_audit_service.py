@@ -604,6 +604,12 @@ class ComprehensiveAuditService:
                     except Exception as cleanup_error:
                         audit_logger.error(f"⚠️ Error during shared browser cleanup: {cleanup_error}")
             
+            # Check if audit was cancelled before saving - if so, skip all database updates
+            if self.is_audit_cancelled(audit_session_id):
+                audit_logger.info(f"🛑 Audit was cancelled - skipping database save to preserve CANCELLED status")
+                # Return early without saving anything
+                return audit_data
+            
             # Use retry mechanism for database operations
             def _save_audit_data(audit_db):
                 """Save audit data to database with retry logic"""
@@ -623,9 +629,16 @@ class ComprehensiveAuditService:
                     )
                     audit = audit_db.exec(statement).first()
                 
+                # CRITICAL: If audit is already CANCELLED, don't overwrite anything
+                if audit and audit.overall_status == "CANCELLED":
+                    audit_logger.info(f"🛑 Audit is CANCELLED - preserving status and not overwriting any data")
+                    return audit
+                
                 if audit:
-                    # Update existing record
-                    audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
+                    # Update existing record - but preserve CANCELLED status if already set
+                    # Only update status if audit wasn't cancelled
+                    if audit.overall_status != "CANCELLED":
+                        audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
                     audit.health_score = audit_data.get("health_score", 0)
                     audit.total_scenarios = audit_data.get("total_scenarios", 0)
                     audit.passed_scenarios = audit_data.get("passed_scenarios", 0)
@@ -655,68 +668,71 @@ class ComprehensiveAuditService:
                 audit_db.flush()  # Get the audit ID
                 
                 # Delete existing scenarios for this audit to replace data instead of creating new entries
-                audit_db.query(AnalyticsPresenceScenarioDB).filter(
-                    AnalyticsPresenceScenarioDB.audit_id == audit.id
-                ).delete()
-                audit_db.commit()
-                
-                # Create scenario results
-                logger.info(f"Audit data keys: {list(audit_data.keys())}")
-                logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
-                logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
-                
-                scenario_results = audit_data.get("scenario_results", [])
-                if not scenario_results:
-                    logger.warning("No scenario results found in audit_data!")
-                    logger.info(f"Available keys: {list(audit_data.keys())}")
-                
-                for idx, scenario_data in enumerate(scenario_results):
-                    # Truncate fields to fit database constraints
-                    details = scenario_data.get("details", "")
-                    recommendation = scenario_data.get("recommendation", "")
-                    evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
-                    source_url = scenario_data.get("source_url", "")
+                # BUT: Skip if audit is CANCELLED
+                if audit.overall_status != "CANCELLED":
+                    audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                        AnalyticsPresenceScenarioDB.audit_id == audit.id
+                    ).delete()
+                    audit_db.commit()
                     
-                    # Store source_url in evidence array as metadata (for retrieval without DB changes)
-                    # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
-                    truncated_evidence = []
-                    if source_url:
-                        # Add source URL as metadata marker in evidence (escape any special characters in URL)
-                        # URL is safe to include as-is since we control the format
-                        metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
-                        truncated_evidence.append(metadata_marker)
+                    # Create scenario results
+                    logger.info(f"Audit data keys: {list(audit_data.keys())}")
+                    logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                    logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
                     
-                    # Add regular evidence items
-                    if evidence and isinstance(evidence, list):
-                        for item in evidence:
-                            if isinstance(item, str) and len(item) > 2000:
-                                truncated_evidence.append(item[:1997] + "...")
-                            else:
-                                truncated_evidence.append(item)
+                    scenario_results = audit_data.get("scenario_results", [])
+                    if not scenario_results:
+                        logger.warning("No scenario results found in audit_data!")
+                        logger.info(f"Available keys: {list(audit_data.keys())}")
                     
-                    # Truncate details and recommendation to 1000 characters
-                    if len(details) > 1000:
-                        details = details[:997] + "..."
-                    if len(recommendation) > 1000:
-                        recommendation = recommendation[:997] + "..."
+                    for idx, scenario_data in enumerate(scenario_results):
+                        # Truncate fields to fit database constraints
+                        details = scenario_data.get("details", "")
+                        recommendation = scenario_data.get("recommendation", "")
+                        evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
+                        source_url = scenario_data.get("source_url", "")
+                        
+                        # Store source_url in evidence array as metadata (for retrieval without DB changes)
+                        # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
+                        truncated_evidence = []
+                        if source_url:
+                            # Add source URL as metadata marker in evidence (escape any special characters in URL)
+                            # URL is safe to include as-is since we control the format
+                            metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
+                            truncated_evidence.append(metadata_marker)
+                        
+                        # Add regular evidence items
+                        if evidence and isinstance(evidence, list):
+                            for item in evidence:
+                                if isinstance(item, str) and len(item) > 2000:
+                                    truncated_evidence.append(item[:1997] + "...")
+                                else:
+                                    truncated_evidence.append(item)
+                        
+                        # Truncate details and recommendation to 1000 characters
+                        if len(details) > 1000:
+                            details = details[:997] + "..."
+                        if len(recommendation) > 1000:
+                            recommendation = recommendation[:997] + "..."
+                        
+                        scenario = AnalyticsPresenceScenarioDB(
+                            audit_id=audit.id,
+                            scenario_id=scenario_data["scenario_id"],
+                            scenario_title=scenario_data["scenario_title"],
+                            status=scenario_data["status"],
+                            evidence=truncated_evidence,
+                            details=details,
+                            recommendation=recommendation,
+                            source_url=source_url or None
+                        )
+                        audit_db.add(scenario)
                     
-                    scenario = AnalyticsPresenceScenarioDB(
-                        audit_id=audit.id,
-                        scenario_id=scenario_data["scenario_id"],
-                        scenario_title=scenario_data["scenario_title"],
-                        status=scenario_data["status"],
-                        evidence=truncated_evidence,
-                        details=details,
-                        recommendation=recommendation,
-                        source_url=source_url or None
-                    )
-                    audit_db.add(scenario)
-                
-                audit_db.commit()
-                
-                # Set audit status to COMPLETED
-                audit.overall_status = "COMPLETED"
-                audit_db.commit()
+                    audit_db.commit()
+                    
+                    # Set audit status to COMPLETED only if not already CANCELLED
+                    if audit.overall_status != "CANCELLED":
+                        audit.overall_status = "COMPLETED"
+                    audit_db.commit()
                 
                 return audit
             

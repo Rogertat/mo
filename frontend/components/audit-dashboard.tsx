@@ -623,7 +623,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <TableHead className="w-[200px] text-center">Website / Project Name</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Analytics Tool</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Audit Date</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Last Audit</TableHead>
               <TableHead className="text-center">
                 <button
                   type="button"
@@ -695,7 +695,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
                         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
-                        <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+                        <TableCell className="whitespace-nowrap text-center">
+                          {(() => {
+                            const status = project.latest_status || 'Yet to start'
+                            
+                            // Show "--" if no audit date or status is "Yet to start" or "In Progress"
+                            if (!project.latest_audit_date || status === 'Yet to start' || status === 'In Progress') {
+                              return '--'
+                            }
+                            
+                            // Show formatted date for "Completed" or "Cancelled" audits
+                            if (status === 'Completed' || status === 'Cancelled') {
+                              return new Date(project.latest_audit_date).toLocaleDateString()
+                            }
+                            
+                            // Fallback to "--"
+                            return '--'
+                          })()}
+                        </TableCell>
                         <TableCell className="text-center">
                           {(() => {
                             const status = project.latest_status || 'Yet to start'

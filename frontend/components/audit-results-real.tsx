@@ -591,8 +591,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
   const router = useRouter()
-  const overallScore = auditData?.health_score || 87
-  const scoreStatus = getScoreStatus(overallScore)
+  // Preserve null/undefined for cancelled audits - don't default to 0
+  // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
+  const overallScore = auditData?.health_score ?? null
+  const scoreStatus = getScoreStatus(overallScore ?? 0) // Pass 0 for status calculation if null
 
   const getArcPath = (startAngle: number, endAngle: number) => {
     const startRad = (startAngle * Math.PI) / 180
@@ -611,7 +613,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return `M ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY}`
   }
 
-  const scoreAngle = (overallScore / 100) * 180
+  const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
 
   // Comprehensive category mapping function
   const mapScenarioToCategory = (scenarioTitle: string, scenarioId: string): string => {
@@ -1139,26 +1141,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
 
                   {/* Active score arc with PRD-based color coding */}
-                  <path
-                    d={getArcPath(0, scoreAngle)}
-                    fill="none"
-                    stroke={
-                      overallScore >= 90 ? "#22c55e" :  // Excellent - Green
-                      overallScore >= 75 ? "#84cc16" :  // Good - Light Green
-                      overallScore >= 60 ? "#eab308" :  // Fair - Yellow
-                      overallScore >= 40 ? "#f97316" :  // Poor - Orange
-                      "#ef4444"                         // Critical - Red
-                    }
-                    strokeWidth="24"
-                    strokeLinecap="round"
-                  />
+                  {overallScore !== null && (
+                    <path
+                      d={getArcPath(0, scoreAngle)}
+                      fill="none"
+                      stroke={
+                        overallScore >= 90 ? "#22c55e" :  // Excellent - Green
+                        overallScore >= 75 ? "#84cc16" :  // Good - Light Green
+                        overallScore >= 60 ? "#eab308" :  // Fair - Yellow
+                        overallScore >= 40 ? "#f97316" :  // Poor - Orange
+                        "#ef4444"                         // Critical - Red
+                      }
+                      strokeWidth="24"
+                      strokeLinecap="round"
+                    />
+                  )}
 
                   {/* Score text */}
                   <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
-                    {overallScore}
+                    {overallScore !== null ? overallScore : '--'}
                   </text>
                   <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
-                    out of 100
+                    {overallScore !== null ? 'out of 100' : ''}
                   </text>
                 </svg>
               </div>
@@ -1242,7 +1246,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div className="flex items-center justify-between">
                 <CardTitle className="text-lg">Recommendations</CardTitle>
                 <div className="flex items-center gap-3">
-                  {overallScore <= 50 && (
+                  {overallScore !== null && overallScore <= 50 && (
                     <>
                       <span className="text-sm text-gray-600">For new implementation</span>
                       <Button 
@@ -1256,7 +1260,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       </Button>
                     </>
                   )}
-                  {overallScore > 50 && overallScore <= 90 && (
+                  {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
                     <Button 
                       size="sm"
                       className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"

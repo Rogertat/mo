@@ -114,6 +114,29 @@ export default function AuditPage() {
 
           const cleanStatus = latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
           
+          // Determine last audit date:
+          // - Show date if status is "Completed" or "Cancelled"
+          // - Show undefined (will display "--") if status is "Yet to start" or "In Progress"
+          let latestAuditDate: string | undefined = undefined
+          
+          if (cleanStatus === 'Completed' || cleanStatus === 'Cancelled') {
+            // Use the latest audit's created_date
+            if (latest?.created_date) {
+              latestAuditDate = latest.created_date
+            }
+          } else if (cleanStatus === 'In Progress') {
+            // Look for the most recent completed or cancelled audit
+            const completedOrCancelledAudit = audits.find(audit => {
+              const auditStatus = getCleanStatus(audit.overall_status)
+              return auditStatus === 'Completed' || auditStatus === 'Cancelled'
+            })
+            
+            if (completedOrCancelledAudit?.created_date) {
+              latestAuditDate = completedOrCancelledAudit.created_date
+            }
+          }
+          // For "Yet to start", latestAuditDate remains undefined (will show "--")
+          
           // Determine health score:
           // - If audit is completed, use its health_score
           // - If audit is in progress, look for previous completed audit's health_score
@@ -137,8 +160,9 @@ export default function AuditPage() {
             // If no previous completed audit, healthScore remains undefined (will show "--")
           }
           
-          // If still undefined and not "Yet to start", fallback to xdr_status (for edge cases)
-          if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress') {
+          // If still undefined and not "Yet to start", "In Progress", or "Cancelled", fallback to xdr_status (for edge cases)
+          // Note: Cancelled audits should preserve their original health_score (even if null/undefined)
+          if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress' && cleanStatus !== 'Cancelled') {
             healthScore = p.xdr_status
           }
 
@@ -179,7 +203,8 @@ export default function AuditPage() {
             ...p, 
             latest_health_score: healthScore,
             latest_status: cleanStatus,
-            latest_audit_session_id: auditSessionId
+            latest_audit_session_id: auditSessionId,
+            latest_audit_date: latestAuditDate
           }
         } catch {
           return { ...p }
