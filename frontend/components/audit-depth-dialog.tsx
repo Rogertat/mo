@@ -31,23 +31,23 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              <FileSearch className="h-5 w-5 text-blue-600" />
+      <DialogContent className="sm:max-w-md max-h-[95vh] flex flex-col">
+        <DialogHeader className="flex-shrink-0 pb-2">
+          <div className="flex items-center gap-2">
+            <div className="p-1 bg-blue-100 rounded-lg">
+              <FileSearch className="h-4.25 w-4.25 text-blue-600" />
             </div>
-            <DialogTitle>Select Audit Depth</DialogTitle>
+            <DialogTitle className="text-base">Select Audit Depth</DialogTitle>
           </div>
-          <DialogDescription>
+          <DialogDescription className="text-xs mt-1">
             {projectName ? `Choose how many pages to audit for ${projectName}` : "Choose how many pages to audit"}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-4">
-          <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-3">
-            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="single" id="depth-single" />
+        <div className="py-2.5 overflow-y-auto flex-1 min-h-0">
+          <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-2">
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="single" id="depth-single" className="mt-0.5" />
               <Label htmlFor="depth-single" className="flex-1 cursor-pointer">
                 <div className="font-medium">Single Page Audit</div>
                 <div className="text-sm text-gray-500">Analyze only the current page</div>
@@ -58,8 +58,8 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               </Label>
             </div>
 
-            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="10" id="depth-10" />
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="10" id="depth-10" className="mt-0.5" />
               <Label htmlFor="depth-10" className="flex-1 cursor-pointer">
                 <div className="font-medium">Quick Audit (10 pages)</div>
                 <div className="text-sm text-gray-500">Fast scan of main pages</div>
@@ -70,8 +70,8 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               </Label>
             </div>
 
-            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="50" id="depth-50" />
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />
               <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
                 <div className="font-medium">Standard Audit (50 pages)</div>
                 <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
@@ -82,8 +82,8 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               </Label>
             </div>
 
-            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="100" id="depth-100" />
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="100" id="depth-100" className="mt-0.5" />
               <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
                 <div className="font-medium">Deep Audit (100 pages)</div>
                 <div className="text-sm text-gray-500">Complete site-wide analysis</div>
@@ -94,8 +94,8 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
               </Label>
             </div>
 
-            <div className="flex items-center space-x-3 rounded-lg border border-gray-200 p-4 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="all" id="depth-all" />
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="all" id="depth-all" className="mt-0.5" />
               <Label htmlFor="depth-all" className="flex-1 cursor-pointer">
                 <div className="font-medium">Full Audit (All pages)</div>
                 <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
@@ -108,11 +108,11 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
           </RadioGroup>
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+        <DialogFooter className="flex-shrink-0 pt-2">
+          <Button variant="outline" onClick={onClose} size="sm">
             Cancel
           </Button>
-          <Button onClick={handleConfirm} className="bg-green-600 hover:bg-green-700">
+          <Button onClick={handleConfirm} className="bg-green-600 hover:bg-green-700" size="sm">
             Start Audit
           </Button>
         </DialogFooter>

@@ -276,7 +276,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   return (
-    <div className="flex h-full min-h-[600px] max-h-[90vh] overflow-hidden">
+    <div className="flex h-full overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
         <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
       </div>

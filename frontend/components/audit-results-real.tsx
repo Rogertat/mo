@@ -564,9 +564,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const getArcPath = (startAngle: number, endAngle: number) => {
     const startRad = (startAngle * Math.PI) / 180
     const endRad = (endAngle * Math.PI) / 180
-    const radius = 100
-    const centerX = 140
-    const centerY = 140
+    const radius = 70
+    const centerX = 120
+    const centerY = 85
 
     const startX = centerX + radius * Math.cos(startRad - Math.PI)
     const startY = centerY + radius * Math.sin(startRad - Math.PI)
@@ -1109,17 +1109,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       </div>
 
       {/* Row 1: Overall Health Score (left) and Analytical Issues by Category (right) - Same Height */}
-      <div className="mb-8 grid gap-8 lg:grid-cols-[350px_1fr]">
+      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
         {/* Left: Overall Health Score */}
         <Card className="h-full">
-          <CardContent className="p-6">
+          <CardContent className="p-4">
             <div className="flex flex-col items-center">
-              <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
+              <h2 className="mb-4 text-lg font-bold text-gray-900">Overall Health Score</h2>
 
-              <div className="relative mb-6">
-                <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
+              <div className="relative mb-4">
+                <svg width="240" height="120" viewBox="0 0 240 120" className="overflow-visible">
                   {/* Background arc */}
-                  <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
+                  <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
                   {/* Active score arc with PRD-based color coding */}
                   {overallScore !== null && (
@@ -1133,26 +1133,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         overallScore >= 40 ? "#f97316" :  // Poor - Orange
                         "#ef4444"                         // Critical - Red
                       }
-                      strokeWidth="24"
+                      strokeWidth="20"
                       strokeLinecap="round"
                     />
                   )}
 
                   {/* Score text */}
-                  <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
+                  <text x="120" y="82" textAnchor="middle" className="text-3xl font-bold" fill="#1f2937">
                     {overallScore !== null ? overallScore : '--'}
                   </text>
-                  <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
+                  <text x="120" y="100" textAnchor="middle" className="text-xs" fill="#6b7280">
                     {overallScore !== null ? 'out of 100' : ''}
                   </text>
                 </svg>
               </div>
 
-              <Badge className={`mb-3 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+              <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
               
               {/* PRD-based status description */}
               {scoreStatus.description && (
-                <p className="mb-6 text-center text-sm text-gray-600 px-4">
+                <p className="mb-0 text-center text-xs text-gray-600 px-2">
                   {scoreStatus.description}
                 </p>
               )}
@@ -1195,26 +1195,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       </div>
 
       {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
-      {/* Summary matches Health Score (350px), Recommendations and Benefits together match Issues section width (1fr) */}
+      {/* Summary matches Health Score (280px), Recommendations and Benefits together match Issues section width (1fr) */}
       {/* Each of Recommendations and Benefits matches the width of one issue card above */}
-      <div className="mb-8 grid gap-8 lg:grid-cols-[350px_1fr]">
+      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
         {/* Left: Audit Summary - matches Health Score width */}
-        <Card className="h-[280px]">
-          <CardHeader>
+        <Card className="h-[200px]">
+          <CardHeader className="pb-3">
             <CardTitle className="text-lg">Audit Summary</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <CardContent className="p-4 pt-0 space-y-3">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2">
               <span className="text-sm text-gray-600">Total Pages Scanned</span>
-              <span className="text-lg font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
+              <span className="text-base font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
             </div>
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2">
               <span className="text-sm text-gray-600">Total Issues Found</span>
-              <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
+              <span className="text-base font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-sm text-gray-600">Last Audit</span>
-              <span className="text-sm font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
+              <span className="text-xs font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
             </div>
           </CardContent>
         </Card>
@@ -1222,17 +1222,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         {/* Right: Recommendations and Benefits - together match the full width of Issues section above */}
         <div className="grid gap-4 lg:grid-cols-2">
           {/* Recommendations - takes 1/2 of the container width */}
-          <Card className="h-[280px] flex flex-col">
-            <CardHeader>
+          <Card className="h-[200px] flex flex-col">
+            <CardHeader className="pb-3 pt-3">
               <div className="flex items-center justify-between">
-                <CardTitle className="text-lg">Recommendations</CardTitle>
-                <div className="flex items-center gap-3">
+                <CardTitle className="text-base">Recommendations</CardTitle>
+                <div className="flex items-center gap-2">
                   {overallScore !== null && overallScore <= 50 && (
                     <>
-                      <span className="text-sm text-gray-600">For new implementation</span>
+                      <span className="text-xs text-gray-600">For new implementation</span>
                       <Button 
                         size="sm"
-                        className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                        className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
                         onClick={() => {
                           router.push('/xdr');
                         }}
@@ -1244,7 +1244,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
                     <Button 
                       size="sm"
-                      className="bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                      className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
                       onClick={() => {
                         // Extract categories with FAIL/WARN issues
                         const categoriesWithIssues = categoryGroups
@@ -1301,9 +1301,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </Card>
 
           {/* Benefits - takes 1/2 of the container width */}
-          <Card className="h-[280px] flex flex-col">
-            <CardHeader>
-              <CardTitle className="text-lg">Benefits</CardTitle>
+          <Card className="h-[200px] flex flex-col">
+            <CardHeader className="pb-3 pt-3">
+              <CardTitle className="text-base">Benefits</CardTitle>
             </CardHeader>
             <CardContent className="flex-1 overflow-hidden">
               <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-green">

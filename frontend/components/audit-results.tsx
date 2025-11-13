@@ -906,17 +906,17 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
         </Card>
       )}
 
-      <div className="grid gap-8 lg:grid-cols-[350px_1fr]">
+      <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
         {/* Left Column - Summary Metrics */}
         <div className="space-y-6">
           {/* Overall Health Score Card */}
           <Card>
-            <CardContent className="p-6">
+            <CardContent className="p-4">
               <div className="flex flex-col items-center">
-                <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
+                <h2 className="mb-4 text-lg font-bold text-gray-900">Overall Health Score</h2>
 
-                <div className="relative mb-6">
-                  <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
+                <div className="relative mb-4">
+                  <svg width="220" height="130" viewBox="0 0 280 160" className="overflow-visible">
                     {/* Background arc */}
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
 
@@ -934,21 +934,21 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     />
 
                     {/* Score text */}
-                    <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
+                    <text x="140" y="120" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
                       {overallScore}
                     </text>
-                    <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
+                    <text x="140" y="145" textAnchor="middle" className="text-xs" fill="#6b7280">
                       out of 100
                     </text>
                   </svg>
                 </div>
 
-                <Badge className={`mb-6 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+                <Badge className={`mb-4 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
 
-                <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-1">
+                <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 p-1">
                   <button
                     onClick={() => setViewMode("overall")}
-                    className={`rounded-md px-6 py-2 text-sm font-medium transition-colors ${
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
                       viewMode === "overall" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
@@ -956,7 +956,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   </button>
                   <button
                     onClick={() => setViewMode("pagewise")}
-                    className={`rounded-md px-6 py-2 text-sm font-medium transition-colors ${
+                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition-colors ${
                       viewMode === "pagewise" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
