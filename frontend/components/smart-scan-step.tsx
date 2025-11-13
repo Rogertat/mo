@@ -18,6 +18,10 @@ const MAX_POLLING_DURATION = 5 * 60 * 1000 // 5 minutes
 const POLLING_INTERVAL = 500 // 500ms
 const MAX_RETRY_ATTEMPTS = 3
 
+// Explicit Wait Strategy - wait until session exists before polling
+const SESSION_WAIT_TIMEOUT = 10000 // Wait up to 10 seconds for session to exist
+const SESSION_WAIT_INTERVAL = 200 // Check every 200ms if session exists
+
 export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps) {
   const { toast } = useToast()
 
@@ -158,8 +162,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         
         scanSessionIdRef.current = startResponse.scan_session_id
         
-        // Start polling for progress
-        startProgressPolling()
+        // Start polling for progress (with explicit wait for session)
+        await startProgressPolling()
 
       } catch (error) {
         if (signal.aborted) return
@@ -242,7 +246,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       }
     }
 
-    const startProgressPolling = () => {
+    const startProgressPolling = async () => {
       // CRITICAL: Prevent multiple polling intervals
       if (pollingIntervalRef.current) {
         console.warn("Polling already in progress, skipping new interval")
@@ -253,12 +257,45 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         console.error("No scan session ID available for polling")
         return
       }
+
+      const sessionId = scanSessionIdRef.current
+      
+      // EXPLICIT WAIT: Wait until session actually exists before starting regular polling
+      console.log(`Waiting for session ${sessionId} to be available...`)
+      const waitStartTime = Date.now()
+      let sessionExists = false
+      
+      while (!sessionExists && (Date.now() - waitStartTime) < SESSION_WAIT_TIMEOUT) {
+        try {
+          // Try to get status - if it succeeds, session exists
+          await AuditApiService.getQuickScanStatus(sessionId)
+          sessionExists = true
+          console.log(`Session ${sessionId} confirmed to exist after ${Date.now() - waitStartTime}ms`)
+          break
+        } catch (error: any) {
+          // If error is "Scan session not found", wait and retry
+          if (error?.status === 404 || error?.message?.includes('not found')) {
+            // Session not ready yet, wait and retry
+            await new Promise(resolve => setTimeout(resolve, SESSION_WAIT_INTERVAL))
+            continue
+          } else {
+            // Different error - still wait and retry (might be temporary network issue)
+            await new Promise(resolve => setTimeout(resolve, SESSION_WAIT_INTERVAL))
+          }
+        }
+      }
+      
+      if (!sessionExists) {
+        console.error(`Session ${sessionId} not found after ${SESSION_WAIT_TIMEOUT}ms timeout`)
+        handleScanFailure("Scan session could not be initialized. Please try again.")
+        return
+      }
       
       // Track when polling started
       pollingStartTimeRef.current = Date.now()
       retryCountRef.current = 0
       
-      // Poll immediately, then every 500ms
+      // Start regular polling now that session is confirmed to exist
       pollStatus()
       pollingIntervalRef.current = setInterval(pollStatus, POLLING_INTERVAL)
     }
