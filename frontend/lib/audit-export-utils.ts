@@ -10,6 +10,7 @@ import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 
 // Extend jsPDF type to include autoTable
+// NOSONAR: Interface name must match the external library's class name (jsPDF)
 declare module 'jspdf' {
   interface jsPDF {
     autoTable: (options: any) => jsPDF;
@@ -128,12 +129,20 @@ export function transformAuditData(
     
     if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
       scenario.evidence.forEach((ev) => {
-        const evidenceType = ev.includes('http') ? 'URL' :
-                          ev.includes('script') ? 'Script' :
-                          ev.includes('AppMeasurement') ? 'Analytics Code' :
-                          ev.includes('RSID') ? 'RSID' :
-                          ev.includes('form') ? 'Form Element' :
-                          'Other';
+        let evidenceType: string;
+        if (ev.includes('http')) {
+          evidenceType = 'URL';
+        } else if (ev.includes('script')) {
+          evidenceType = 'Script';
+        } else if (ev.includes('AppMeasurement')) {
+          evidenceType = 'Analytics Code';
+        } else if (ev.includes('RSID')) {
+          evidenceType = 'RSID';
+        } else if (ev.includes('form')) {
+          evidenceType = 'Form Element';
+        } else {
+          evidenceType = 'Other';
+        }
         evidence.push({
           scenarioId,
           scenarioTitle,
@@ -157,11 +166,18 @@ export function transformAuditData(
   const recommendations: AuditExportData['recommendations'] = [];
   if (auditData.recommendations && Array.isArray(auditData.recommendations)) {
     auditData.recommendations.forEach((rec) => {
-      const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
-                      rec.includes('❌') ? 'HIGH' :
-                      rec.includes('🟡') ? 'MEDIUM' :
-                      rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
-                      'NORMAL';
+      let priority: string;
+      if (rec.includes('CRITICAL') || rec.includes('⚠️')) {
+        priority = 'CRITICAL';
+      } else if (rec.includes('❌')) {
+        priority = 'HIGH';
+      } else if (rec.includes('🟡')) {
+        priority = 'MEDIUM';
+      } else if (rec.includes('🟢') || rec.includes('✅')) {
+        priority = 'LOW';
+      } else {
+        priority = 'NORMAL';
+      }
       recommendations.push({
         priority,
         text: rec,
@@ -182,8 +198,8 @@ export function transformAuditData(
       generated: new Date().toLocaleString(),
       url: auditData.url || 'N/A',
       healthScore: auditData.health_score ?? 0,
-      status: auditData.status_label || auditData.overall_status || 'Unknown',
-      statusDescription: auditData.status_description || auditData.recommendations?.[0] || 'N/A',
+      status: auditData.status_label ?? auditData.overall_status ?? 'Unknown',
+      statusDescription: auditData.status_description ?? auditData.recommendations?.[0] ?? 'N/A',
     },
     summary: {
       totalPagesScanned: totalPagesScanned ?? auditData.evidence_summary?.total_pages_scanned ?? 0,
@@ -209,7 +225,7 @@ export function transformAuditData(
  */
 function normalizeUrl(raw?: string): string {
   try {
-    let u = String(raw || '').trim();
+    let u = String(raw ?? '').trim();
     if (!u) return '/';
     if (!u.startsWith('http')) u = 'https://' + u;
     const parsed = new URL(u);
@@ -218,7 +234,7 @@ function normalizeUrl(raw?: string): string {
     if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
     return `https://${host}${path}`;
   } catch {
-    return raw || '/';
+    return raw ?? '/';
   }
 }
 
@@ -341,8 +357,8 @@ function groupDataByUrl(data: AuditExportData): Array<{
   const evidenceByUrl = getEvidenceByUrl(data, scenarioIdToUrl, pagesByUrl);
 
   // Step 5: Only return URLs that have actual page data (were actually analyzed)
-  // Sort URLs to maintain consistent order
-  const analyzedUrls = Object.keys(pagesByUrl).sort();
+  // Sort URLs to maintain consistent order using localeCompare for reliable alphabetical sorting
+  const analyzedUrls = Object.keys(pagesByUrl).sort((a, b) => a.localeCompare(b));
 
   // Build grouped data - ONLY for URLs that have pages
   return analyzedUrls.map((url) => {
@@ -500,7 +516,6 @@ export function generateXLSXReport(data: AuditExportData): Blob {
  */
 export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   const pdf = new jsPDF();
-  const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 20;
   let yPosition = margin;

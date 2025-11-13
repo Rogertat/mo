@@ -19,7 +19,7 @@ import {
   ChevronUp,
   ChevronDown
 } from "lucide-react"
-import { useState, useEffect } from "react"
+import React, { useState, useEffect, useMemo, useCallback } from "react"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
@@ -29,7 +29,6 @@ import {
   formatAuditDate
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
-import React, { useMemo, useCallback } from 'react';
 
 // Advanced type definitions with strict typing
 export interface TagPerformance {
@@ -102,7 +101,7 @@ function DetailsRenderer({
   title,
   renderContent,
 }: {
-  title: string;
+  readonly title: string;
   renderContent: () => RenderableContent;
 }): React.ReactElement | null {
   const content = useMemo(() => {
@@ -126,46 +125,49 @@ function DetailsRenderer({
   );
 }
 
-// Rendering hooks with advanced type safety
-const useTagPerformanceRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+// Rendering functions (not hooks) with advanced type safety
+const createTagPerformanceRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const tagPerformance = page.details?.tagPerformance || [];
     if (tagPerformance.length === 0) return null;
 
     return tagPerformance.map((tag: TagPerformance, idx: number) => (
       <div 
-        key={idx} 
+        key={`tag-${idx}-${tag.tool}-${tag.score}`} 
         className="flex justify-between items-center rounded-lg border p-2"
       >
         <span className="text-sm font-medium">{tag.tool}</span>
         <Badge 
-          variant={
-            tag.score >= 80 ? 'default' : 
-            tag.score >= 60 ? 'secondary' : 'destructive'
-          }
+          variant={(() => {
+            if (tag.score >= 80) return 'default'
+            if (tag.score >= 60) return 'secondary'
+            return 'destructive'
+          })()}
         >
           {tag.status} ({tag.score}%)
         </Badge>
       </div>
     ));
-  }, [page.details?.tagPerformance]);
+  };
+};
 
-const useIssuesRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+const createIssuesRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const issues = page.details?.issues || [];
     if (issues.length === 0) return null;
 
     return issues.map((issue: Issue, idx: number) => (
       <div 
-        key={idx} 
+        key={`issue-${idx}-${issue.id ?? issue.scenario_id ?? issue.message.substring(0, 20)}`} 
         className="flex items-center justify-between rounded-lg border p-2"
       >
         <div className="flex items-center space-x-2">
           <Badge 
-            variant={
-              issue.severity === 'high' ? 'destructive' : 
-              issue.severity === 'medium' ? 'default' : 'secondary'
-            }
+            variant={(() => {
+              if (issue.severity === 'high') return 'destructive'
+              if (issue.severity === 'medium') return 'default'
+              return 'secondary'
+            })()}
           >
             {issue.severity.toUpperCase()}
           </Badge>
@@ -173,22 +175,24 @@ const useIssuesRenderer = (page: PageData) =>
         </div>
       </div>
     ));
-  }, [page.details?.issues]);
+  };
+};
 
-const useRecommendationsRenderer = (page: PageData) => 
-  useCallback((): RenderableContent => {
+const createRecommendationsRenderer = (page: PageData): (() => RenderableContent) => {
+  return (): RenderableContent => {
     const recommendations = page.details?.recommendations || [];
     if (recommendations.length === 0) return null;
 
     return recommendations.map((rec: string, idx: number) => (
       <div 
-        key={idx} 
+        key={`recommendation-${idx}-${rec.substring(0, 30)}`} 
         className="text-sm text-gray-600 rounded-lg border p-2"
       >
         {rec}
       </div>
     ));
-  }, [page.details?.recommendations]);
+  };
+};
 
 interface IssueCategory {
   name: string;
@@ -197,9 +201,9 @@ interface IssueCategory {
 }
 
 interface AuditResultsProps {
-  onBack: () => void
-  auditId?: number
-  projectId?: number
+  readonly onBack: () => void
+  readonly auditId?: number
+  readonly projectId?: number
 }
 
 // Comprehensive Audit Data Transformation Utility
@@ -274,20 +278,38 @@ const transformAuditData = (
   const evidence = auditData.evidence_summary as any || {};
 
   // Transform scenarios to issues
-  const issuesData: Issue[] = scenarios.map(scenario => ({
-    id: scenario.scenario_id,
-    type: scenario.status === 'FAIL' ? 'error' : 
-           scenario.status === 'WARN' ? 'warning' : 'info',
-    message: scenario.scenario_title,
-    severity: scenario.status === 'FAIL' ? 'high' : 
-              scenario.status === 'WARN' ? 'medium' : 'low',
-    page: auditData.url,
-    evidence: scenario.evidence || [],
-    details: scenario.details || '',
-    recommendation: scenario.recommendation || '',
-    scenario_id: scenario.scenario_id,
-    category: scenario.category
-  }));
+  const issuesData: Issue[] = scenarios.map(scenario => {
+    let type: 'error' | 'warning' | 'info';
+    if (scenario.status === 'FAIL') {
+      type = 'error';
+    } else if (scenario.status === 'WARN') {
+      type = 'warning';
+    } else {
+      type = 'info';
+    }
+
+    let severity: 'high' | 'medium' | 'low';
+    if (scenario.status === 'FAIL') {
+      severity = 'high';
+    } else if (scenario.status === 'WARN') {
+      severity = 'medium';
+    } else {
+      severity = 'low';
+    }
+
+    return {
+      id: scenario.scenario_id,
+      type,
+      message: scenario.scenario_title,
+      severity,
+      page: auditData.url,
+      evidence: scenario.evidence || [],
+      details: scenario.details || '',
+      recommendation: scenario.recommendation || '',
+      scenario_id: scenario.scenario_id,
+      category: scenario.category
+    };
+  });
 
   // Group issues by Adobe Analytics categories
   const requestedCategories = [
@@ -345,16 +367,16 @@ const transformAuditData = (
   const pageData: PageData[] = [{
     url: auditData.url,
     score: auditData.health_score,
-    tags_found: (evidence as any).tags_detected || 0,
+    tags_found: evidence.tags_detected || 0,
     issues: auditData.failed_scenarios + auditData.warning_scenarios,
     status: auditData.overall_status,
     details: {
-      tagPerformance: (evidence as any).tags_detected ? 
+      tagPerformance: evidence.tags_detected ? 
         [{ 
-          tool: (evidence as any).analytics_tool || 'Unknown', 
+          tool: evidence.analytics_tool || 'Unknown', 
           status: 'Active', 
           score: auditData.health_score,
-          loadTime: (evidence as any).tag_load_speed?.toString() 
+          loadTime: evidence.tag_load_speed?.toString() 
         }] : 
         [],
       issues: issuesData,
@@ -365,29 +387,29 @@ const transformAuditData = (
   // Comprehensive summary metrics
   const summaryMetrics = {
     overallHealthScore: auditData.health_score || 0,
-    totalPagesScanned: (evidence as any).total_pages_scanned || 0,
-    scanningTime: (evidence as any).scanning_time || "0s",
-    totalIssuesFound: (evidence as any).total_issues_found || 0,
-    tagsDetected: (evidence as any).tags_detected || 0,
-    activeTags: (evidence as any).active_tags || 0,
-    failedTags: (evidence as any).failed_tags || 0,
-    coverageRate: (evidence as any).coverage_rate || 0,
+    totalPagesScanned: evidence.total_pages_scanned || 0,
+    scanningTime: evidence.scanning_time || "0s",
+    totalIssuesFound: evidence.total_issues_found || 0,
+    tagsDetected: evidence.tags_detected || 0,
+    activeTags: evidence.active_tags || 0,
+    failedTags: evidence.failed_tags || 0,
+    coverageRate: evidence.coverage_rate || 0,
     lastAudit: formatAuditDate(auditData.created_date),
-    dataQuality: (evidence as any).data_quality || 0,
-    tagLoadSpeed: (evidence as any).tag_load_speed || 0,
-    errorRate: (evidence as any).error_rate || 0,
-    totalEventsTracked: (evidence as any).total_events_tracked || 0,
-    missingParameters: (evidence as any).missing_parameters || 0,
-    analyticsTool: (evidence as any).analytics_tool || "Unknown",
-    tagManager: (evidence as any).tag_manager || "Unknown",
+    dataQuality: evidence.data_quality || 0,
+    tagLoadSpeed: evidence.tag_load_speed || 0,
+    errorRate: evidence.error_rate || 0,
+    totalEventsTracked: evidence.total_events_tracked || 0,
+    missingParameters: evidence.missing_parameters || 0,
+    analyticsTool: evidence.analytics_tool || "Unknown",
+    tagManager: evidence.tag_manager || "Unknown",
     // CTA Tracking metrics
-    ctaTotalInteractions: (evidence as any).cta_total_interactions || 0,
-    ctaSuccessfulInteractions: (evidence as any).cta_successful_interactions || 0,
-    ctaFailedInteractions: (evidence as any).cta_failed_interactions || 0,
-    ctaTrackingCallsWithLinkParams: (evidence as any).cta_tracking_calls_with_link_params || 0,
-    ctaNavigationEvents: (evidence as any).cta_navigation_events || 0,
-    ctaPopupEvents: (evidence as any).cta_popup_events || 0,
-    ctaTimeoutEvents: (evidence as any).cta_timeout_events || 0
+    ctaTotalInteractions: evidence.cta_total_interactions || 0,
+    ctaSuccessfulInteractions: evidence.cta_successful_interactions || 0,
+    ctaFailedInteractions: evidence.cta_failed_interactions || 0,
+    ctaTrackingCallsWithLinkParams: evidence.cta_tracking_calls_with_link_params || 0,
+    ctaNavigationEvents: evidence.cta_navigation_events || 0,
+    ctaPopupEvents: evidence.cta_popup_events || 0,
+    ctaTimeoutEvents: evidence.cta_timeout_events || 0
   };
 
   return { 
@@ -399,7 +421,6 @@ const transformAuditData = (
 };
 
 export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) {
-  const [showLogDialog, setShowLogDialog] = useState(false)
   const [viewMode, setViewMode] = useState<"overall" | "pagewise">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -409,6 +430,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showLogDialog, setShowLogDialog] = useState(false)
   
   // WebSocket realtime updates state
   const [realtimeProgress, setRealtimeProgress] = useState<{
@@ -670,12 +692,20 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
       
       if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
         scenario.evidence.forEach((evidence) => {
-          const evidenceType = evidence.includes('http') ? 'URL' : 
-                              evidence.includes('script') ? 'Script' :
-                              evidence.includes('AppMeasurement') ? 'Analytics Code' :
-                              evidence.includes('RSID') ? 'RSID' :
-                              evidence.includes('form') ? 'Form Element' :
-                              'Other';
+          let evidenceType: string;
+          if (evidence.includes('http')) {
+            evidenceType = 'URL';
+          } else if (evidence.includes('script')) {
+            evidenceType = 'Script';
+          } else if (evidence.includes('AppMeasurement')) {
+            evidenceType = 'Analytics Code';
+          } else if (evidence.includes('RSID')) {
+            evidenceType = 'RSID';
+          } else if (evidence.includes('form')) {
+            evidenceType = 'Form Element';
+          } else {
+            evidenceType = 'Other';
+          }
           const foundCode = `"${evidence.replace(/"/g, '""')}"`;
           
           csvData.push(`${scenarioId},${scenarioTitle},${status},${evidenceType},${foundCode}`);
@@ -691,11 +721,18 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     csvData.push("Priority,Recommendation");
     if (auditData.recommendations && Array.isArray(auditData.recommendations)) {
       auditData.recommendations.forEach((rec) => {
-        const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
-                        rec.includes('❌') ? 'HIGH' :
-                        rec.includes('🟡') ? 'MEDIUM' :
-                        rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
-                        'NORMAL';
+        let priority: string;
+        if (rec.includes('CRITICAL') || rec.includes('⚠️')) {
+          priority = 'CRITICAL';
+        } else if (rec.includes('❌')) {
+          priority = 'HIGH';
+        } else if (rec.includes('🟡')) {
+          priority = 'MEDIUM';
+        } else if (rec.includes('🟢') || rec.includes('✅')) {
+          priority = 'LOW';
+        } else {
+          priority = 'NORMAL';
+        }
         const recText = `"${rec.replace(/"/g, '""')}"`;
         csvData.push(`${priority},${recText}`);
       });
@@ -846,15 +883,22 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
               <div className="mt-3 pt-3 border-t border-blue-200">
                 <div className="text-xs text-blue-600 mb-2">Recent Updates:</div>
                 <div className="space-y-1 max-h-20 overflow-y-auto">
-                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario, idx) => (
-                    <div key={idx} className="text-xs text-blue-700 flex items-center gap-2">
-                      <div className={`w-2 h-2 rounded-full ${
-                        scenario.status === 'PASS' ? 'bg-green-500' : 
-                        scenario.status === 'FAIL' ? 'bg-red-500' : 'bg-yellow-500'
-                      }`} />
-                      <span className="truncate">{scenario.scenario_id}: {scenario.status}</span>
-                    </div>
-                  ))}
+                  {Array.from(realtimeScenarios.values()).slice(-3).map((scenario) => {
+                    let statusColor: string;
+                    if (scenario.status === 'PASS') {
+                      statusColor = 'bg-green-500';
+                    } else if (scenario.status === 'FAIL') {
+                      statusColor = 'bg-red-500';
+                    } else {
+                      statusColor = 'bg-yellow-500';
+                    }
+                    return (
+                      <div key={`scenario-${scenario.scenario_id}-${scenario.status}`} className="text-xs text-blue-700 flex items-center gap-2">
+                        <div className={`w-2 h-2 rounded-full ${statusColor}`} />
+                        <span className="truncate">{scenario.scenario_id}: {scenario.status}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -880,7 +924,11 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     <path
                       d={getArcPath(0, scoreAngle)}
                       fill="none"
-                      stroke={overallScore >= 80 ? "#22c55e" : overallScore >= 40 ? "#eab308" : "#ef4444"}
+                      stroke={(() => {
+                        if (overallScore >= 80) return "#22c55e"
+                        if (overallScore >= 40) return "#eab308"
+                        return "#ef4444"
+                      })()}
                       strokeWidth="24"
                       strokeLinecap="round"
                     />
@@ -1123,9 +1171,9 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {filteredIssues.map((issue, idx) => (
+                    {filteredIssues.map((issue) => (
                       <tr 
-                        key={idx} 
+                        key={`issue-${issue.id ?? issue.scenario_id ?? issue.page}-${issue.scenario_id}`} 
                         className="hover:bg-gray-50 cursor-pointer transition-colors group"
                         onClick={() => {
                           console.log('Row clicked, issue:', issue);
@@ -1462,14 +1510,15 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {pageData.map((page, index) => {
-                        const tagPerformanceRenderer = useTagPerformanceRenderer(page);
-                        const issuesRenderer = useIssuesRenderer(page);
-                        const recommendationsRenderer = useRecommendationsRenderer(page);
+                      {pageData.map((page) => {
                         const isExpanded = expandedRows.has(page.url);
+                        // Create renderer functions (not hooks)
+                        const tagPerformanceRenderer = createTagPerformanceRenderer(page);
+                        const issuesRenderer = createIssuesRenderer(page);
+                        const recommendationsRenderer = createRecommendationsRenderer(page);
 
                         return (
-                          <React.Fragment key={index}>
+                          <React.Fragment key={`page-${page.url}-${page.score}`}>
                             <tr 
                               className="hover:bg-gray-50 cursor-pointer transition-colors"
                               onClick={() => toggleRow(page.url)}
@@ -1499,14 +1548,22 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                               </td>
                               <td className="py-3">
                                 <Badge 
-                                  variant={page.score >= 80 ? 'default' : page.score >= 40 ? 'secondary' : 'destructive'}
+                                  variant={(() => {
+                                    if (page.score >= 80) return 'default'
+                                    if (page.score >= 40) return 'secondary'
+                                    return 'destructive'
+                                  })()}
                                 >
                                   {page.score}/100
                                 </Badge>
                               </td>
                               <td className="py-3">
                                 <Badge 
-                                  variant={page.status === 'PASS' ? 'default' : page.status === 'FAIL' ? 'destructive' : 'secondary'}
+                                  variant={(() => {
+                                    if (page.status === 'PASS') return 'default'
+                                    if (page.status === 'FAIL') return 'destructive'
+                                    return 'secondary'
+                                  })()}
                                 >
                                   {page.status}
                                 </Badge>

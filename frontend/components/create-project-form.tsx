@@ -85,7 +85,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const { toast } = useToast()
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
-  const [createdProjectId, setCreatedProjectId] = useState<number | null>(null)
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null)
   const [scanResults, setScanResults] = useState<any>(null)
   const [industries, setIndustries] = useState<SelectOption[]>([])
@@ -143,10 +142,9 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         industryId: values.industryId,
         analyticsTool: "Adobe Analytics", // Default value since field is commented out
       })
-      setCreatedProjectId(project.id)
       setCreatedProject({
         id: project.id,
-        name: project.name || project.project_name || values.projectName,
+        name: project.name ?? project.project_name ?? values.projectName,
         url: project.project_domain_url || values.prodUrl,
       })
       toast({
@@ -249,7 +247,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         onSuccess()
         
         // Redirect to audit page with all necessary parameters
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
         router.push(auditPageUrl)
       }, 500)
     } catch (error: any) {

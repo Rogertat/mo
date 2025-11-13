@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   CheckCircle,
-  AlertTriangle,
   AlertCircle,
   XCircle,
   ArrowLeft,
@@ -13,12 +12,7 @@ import {
   ScrollText,
   Code2,
   FormInput,
-  Calculator,
-  LogIn,
-  Link2,
   MousePointer,
-  Wrench,
-  Activity,
   TrendingUp,
   Tag,
   ChevronUp,
@@ -32,16 +26,12 @@ import {
 } from "@/components/ui/dropdown-menu"
 import React, { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate,
-  getHealthScoreColor,
-  getHealthScoreBadge,
-  getStatusColor
+  formatAuditDate
 } from "@/lib/audit-api"
 import {
   transformAuditData,
@@ -121,10 +111,10 @@ const testWebSocketConnection = async (baseUrl: string = getDefaultBaseUrl()) =>
 };
 
 interface AuditResultsProps {
-  onBack: () => void
-  auditId?: number
-  auditSessionId?: string
-  projectId?: number
+  readonly onBack: () => void
+  readonly auditId?: number
+  readonly auditSessionId?: string
+  readonly projectId?: number
 }
 
 // Issue categories mapping (reduced to requested six cards)
@@ -140,7 +130,6 @@ const issueCategories = [
 // Removed mock datasets; pagewise view is disabled until per-page data is available
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
-  const [viewMode, setViewMode] = useState<"overall">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   
@@ -403,9 +392,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         for (const item of scenario.evidence) {
           if (typeof item === 'string' && item.includes('__METADATA_SOURCE_URL__:')) {
             const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-            if (match && match[1]) return match[1];
+            if (match?.[1]) return match[1];
             const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-            if (altMatch && altMatch[1]) return altMatch[1].replace(/__$/, '');
+            if (altMatch?.[1]) return altMatch[1].replace(/__$/, '');
           }
         }
       }
@@ -426,7 +415,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Normalize URL to match backend normalization: https, strip www, remove default trailing slash
   const normalizeUrl = (raw?: string): string => {
     try {
-      let u = String(raw || '').trim();
+      let u = String(raw ?? '').trim();
       if (!u) return '/';
       if (!u.startsWith('http')) u = 'https://' + u;
       const parsed = new URL(u);
@@ -435,7 +424,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
       return `https://${host}${path}`;
     } catch {
-      return raw || '/';
+      return raw ?? '/';
     }
   };
 
@@ -565,30 +554,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }
 
-  const getSeverityColor = (severity: string) => {
-    switch (severity) {
-      case "Critical":
-        return "bg-red-100 text-red-700 border-red-200"
-      case "High":
-        return "bg-orange-100 text-orange-700 border-orange-200"
-      case "Medium":
-        return "bg-yellow-100 text-yellow-700 border-yellow-200"
-      case "Low":
-        return "bg-blue-100 text-blue-700 border-blue-200"
-      default:
-        return "bg-gray-100 text-gray-700 border-gray-200"
-    }
-  }
-
-  const toggleRow = (url: string) => {
-    const newExpanded = new Set(expandedRows)
-    if (newExpanded.has(url)) {
-      newExpanded.delete(url)
-    } else {
-      newExpanded.add(url)
-    }
-    setExpandedRows(newExpanded)
-  }
 
   const router = useRouter()
   // Preserve null/undefined for cancelled audits - don't default to 0
@@ -749,7 +714,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       .map(g => ({
         tag: g.category,
         issue: g.displayTitle,
-        severity: g.groupStatus === 'FAIL' ? 'High' : g.groupStatus === 'WARN' ? 'Medium' : 'Low',
+        severity: (() => {
+          if (g.groupStatus === 'FAIL') return 'High'
+          if (g.groupStatus === 'WARN') return 'Medium'
+          return 'Low'
+        })(),
         page: '',
         status: 'Issue',
         evidence: Array.from(new Set(g.iterations.flatMap(i => i.evidence || []))).slice(0, 10),
@@ -837,18 +806,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
         , 'PASS');
 
-        const displayTitle =
-          category === 'Button Click Tracking'
-            ? 'Button Click Analytics not tracked properly'
-            : category === 'Form Tracking'
-              ? 'Form Analytics not tracked properly'
-              : category === 'Scroll Depth'
-                ? 'Scroll Depth tracking not configured properly'
-                : category === '404 Error Tagging'
-                  ? '404 Error page tagging not configured properly'
-                  : category === 'Multiple Report Suite'
-                    ? 'Multiple report suite configuration issues'
-                    : 'Analytics issues detected';
+        let displayTitle: string;
+        if (category === 'Button Click Tracking') {
+          displayTitle = 'Button Click Analytics not tracked properly';
+        } else if (category === 'Form Tracking') {
+          displayTitle = 'Form Analytics not tracked properly';
+        } else if (category === 'Scroll Depth') {
+          displayTitle = 'Scroll Depth tracking not configured properly';
+        } else if (category === '404 Error Tagging') {
+          displayTitle = '404 Error page tagging not configured properly';
+        } else if (category === 'Multiple Report Suite') {
+          displayTitle = 'Multiple report suite configuration issues';
+        } else {
+          displayTitle = 'Analytics issues detected';
+        }
 
         return {
             category, 
@@ -912,15 +883,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   useEffect(() => {
     if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
 
+    const handleLoadMore = () => {
+      setIsLoadingMore(true);
+      // Simulate slight delay for smooth UX
+      setTimeout(() => {
+        setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
+        setIsLoadingMore(false);
+      }, 300);
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting && !isLoadingMore && visibleUrlCount < urlGroups.length) {
-          setIsLoadingMore(true);
-          // Simulate slight delay for smooth UX
-          setTimeout(() => {
-            setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
-            setIsLoadingMore(false);
-          }, 300);
+          handleLoadMore();
         }
       },
       { threshold: 0.1, rootMargin: '100px' }
@@ -952,8 +927,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   };
 
   const normalizeCategoryName = (name?: string): string => {
-    const key = String(name || '').trim().toLowerCase();
-    return CATEGORY_ALIASES[key] || (name ? name.trim() : 'Other');
+    const key = String(name ?? '').trim().toLowerCase();
+    return CATEGORY_ALIASES[key] ?? (name ? name.trim() : 'Other');
   };
 
   // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
@@ -1003,14 +978,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     // Check all_issues for RSID mentions
     const allIssues = (auditData as any)?.all_issues || [];
+    const extractRsids = (evidence: string) => {
+      const rsidRegex = /rsid[:\s]+([a-zA-Z0-9_,-]+)/i;
+      const rsidMatch = rsidRegex.exec(evidence);
+      if (rsidMatch) {
+        const rsidList = rsidMatch[1].split(',');
+        rsidList.forEach(rsid => rsids.add(rsid.trim()));
+      }
+    };
+
     allIssues.forEach((issue: any) => {
       if (Array.isArray(issue.evidence)) {
         issue.evidence.forEach((evidence: string) => {
-          const rsidMatch = evidence.match(/rsid[:\s]+([a-zA-Z0-9-_,]+)/i);
-          if (rsidMatch) {
-            const rsidList = rsidMatch[1].split(',');
-            rsidList.forEach(rsid => rsids.add(rsid.trim()));
-          }
+          extractRsids(evidence);
         });
       }
     });
@@ -1027,10 +1007,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // This ensures we count unique (URL, category) pairs, not just unique category types
     // For single URL: counts categories correctly
     // For multiple URLs: counts total failing categories across all URLs
-    const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
-      // Count failing categories for this URL
-      return total + urlGroup.categories.length;
-    }, 0);
+    const countTotalIssues = () => {
+      return urlGroups.reduce((total, urlGroup) => {
+        // Count failing categories for this URL
+        return total + urlGroup.categories.length;
+      }, 0);
+    };
+    
+    const totalIssuesCount = countTotalIssues();
     
     return {
       totalPagesScanned: evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
@@ -1054,9 +1038,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
     return getBenefitsFromRecommendations(auditData.recommendations)
   }, [auditData?.recommendations])
-
-  const filteredIssues =
-    selectedCategory === "All" ? categoryIssues : categoryIssues.filter((issue) => issue.tag === selectedCategory)
 
   if (loading) {
     return (
@@ -1307,7 +1288,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-blue">
                 {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
                   auditData!.recommendations.map((rec, idx) => (
-                    <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
+                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
                       <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
                       <div className="text-sm text-blue-700">{rec}</div>
                     </div>
@@ -1328,7 +1309,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-green">
                 {computedBenefits.length > 0 ? (
                   computedBenefits.map((benefit: string, idx: number) => (
-                    <div key={idx} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
+                    <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
                       <TrendingUp className="h-5 w-5 flex-shrink-0 text-green-600" />
                       <div className="text-sm text-green-700">{benefit}</div>
                     </div>

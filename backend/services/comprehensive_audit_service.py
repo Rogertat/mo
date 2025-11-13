@@ -606,7 +606,7 @@ class ComprehensiveAuditService:
             
             # Check if audit was cancelled before saving - if so, skip all database updates
             if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit was cancelled - skipping database save to preserve CANCELLED status")
+                audit_logger.info("🛑 Audit was cancelled - skipping database save to preserve CANCELLED status")
                 # Return early without saving anything
                 return audit_data
             
@@ -631,7 +631,7 @@ class ComprehensiveAuditService:
                 
                 # CRITICAL: If audit is already CANCELLED, don't overwrite anything
                 if audit and audit.overall_status == "CANCELLED":
-                    audit_logger.info(f"🛑 Audit is CANCELLED - preserving status and not overwriting any data")
+                    audit_logger.info("🛑 Audit is CANCELLED - preserving status and not overwriting any data")
                     return audit
                 
                 if audit:

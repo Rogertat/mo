@@ -11,7 +11,7 @@ interface Step {
 }
 
 interface ProjectSetupSidebarProps {
-  currentStep: number
+  readonly currentStep: number
 }
 
 const steps: Step[] = [
@@ -57,19 +57,27 @@ export function ProjectSetupSidebar({ currentStep }: ProjectSetupSidebarProps) {
             <div key={step.id} className="relative pb-8">
               <div className="flex items-start gap-4">
                 <div className="relative flex-shrink-0 z-10">
-                  {isCompleted ? (
-                    <div className="w-10 h-10 rounded-full bg-[#22c55e] border-2 border-white flex items-center justify-center">
-                      <CheckCircle2 className="w-5 h-5 text-white" />
-                    </div>
-                  ) : isActive ? (
-                    <div className="w-10 h-10 rounded-full bg-[#22c55e] border-2 border-white flex items-center justify-center">
-                      <Icon className="w-5 h-5 text-white" />
-                    </div>
-                  ) : (
-                    <div className="w-10 h-10 rounded-full border-2 border-white/30 flex items-center justify-center bg-transparent">
-                      <Icon className="w-5 h-5 text-white/50" />
-                    </div>
-                  )}
+                  {(() => {
+                    if (isCompleted) {
+                      return (
+                        <div className="w-10 h-10 rounded-full bg-[#22c55e] border-2 border-white flex items-center justify-center">
+                          <CheckCircle2 className="w-5 h-5 text-white" />
+                        </div>
+                      );
+                    }
+                    if (isActive) {
+                      return (
+                        <div className="w-10 h-10 rounded-full bg-[#22c55e] border-2 border-white flex items-center justify-center">
+                          <Icon className="w-5 h-5 text-white" />
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="w-10 h-10 rounded-full border-2 border-white/30 flex items-center justify-center bg-transparent">
+                        <Icon className="w-5 h-5 text-white/50" />
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex-1 pt-1">
                   <h3

@@ -136,7 +136,8 @@ class PythonApiClient {
         
         const getPortFromUrl = (url: string): string => {
           try {
-            const match = url.match(/:(\d+)/);
+            const regex = /:(\d+)/;
+            const match = regex.exec(url);
             return match ? match[1] : '8000';
           } catch {
             return '8000';

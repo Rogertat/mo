@@ -323,7 +323,7 @@ export default function AuditPage() {
       }, 1000)
       
       // Open new tab with audit loading view
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedProject.id}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
       window.open(newTabUrl, '_blank')
       
       // Close dialog in current tab but don't switch view (stay on dashboard)
@@ -347,7 +347,7 @@ export default function AuditPage() {
             if (window.opener) {
               // Notify parent window that we're done (if needed)
               try {
-                window.opener.postMessage({ type: 'auditTabClosed' }, '*')
+                window.opener.postMessage({ type: 'auditTabClosed' }, window.location.origin)
               } catch (e) {
                 console.log('Could not communicate with parent window')
               }

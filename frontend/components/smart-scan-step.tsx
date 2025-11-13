@@ -6,9 +6,9 @@ import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
 import { useToast } from "@/components/ui/use-toast"
 
 interface SmartScanStepProps {
-  projectId: number
-  url: string
-  onComplete: (results: QuickScanResponse) => void
+  readonly projectId: number
+  readonly url: string
+  readonly onComplete: (results: QuickScanResponse) => void
 }
 
 type TaskStatus = "pending" | "scanning" | "completed"
@@ -171,6 +171,77 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       }
     }
 
+    // Extract pollStatus function to reduce nesting levels
+    const pollStatus = async () => {
+      // Check if aborted
+      if (signal.aborted) {
+        stopProgressPolling()
+        return
+      }
+
+      try {
+        // Check for timeout
+        if (pollingStartTimeRef.current) {
+          const elapsed = Date.now() - pollingStartTimeRef.current
+          if (elapsed > MAX_POLLING_DURATION) {
+            console.error("Polling timeout reached, stopping poll")
+            handleScanFailure("Scan took too long to complete. Please try again.")
+            return
+          }
+        }
+
+        const scanSessionId = scanSessionIdRef.current;
+        if (!scanSessionId) {
+          console.error('Scan session ID is not available');
+          return;
+        }
+        const status = await AuditApiService.getQuickScanStatus(scanSessionId)
+        
+        // Reset retry count on success
+        retryCountRef.current = 0
+        
+        // Update progress - only increase, never decrease
+        const newProgress = Math.max(currentProgressRef.current, status.progress_percentage)
+        if (newProgress > currentProgressRef.current) {
+          currentProgressRef.current = newProgress
+          setScanProgress(newProgress)
+        }
+        setCurrentActivity(status.current_activity)
+        
+        // Update task statuses based on phase
+        updateTasksFromPhase(status.current_phase, currentProgressRef.current)
+        
+        // Check if completed
+        if (status.status === "COMPLETED") {
+          // Get final results
+          const scanSessionIdForResults = scanSessionIdRef.current;
+          if (!scanSessionIdForResults) {
+            console.error('Scan session ID is not available');
+            return;
+          }
+          const results = await AuditApiService.getQuickScanResults(scanSessionIdForResults)
+          handleScanComplete(results)
+        } else if (status.status === "FAILED") {
+          handleScanFailure(status.error ?? "Scan failed unexpectedly")
+        }
+        // If status is still "RUNNING", continue polling
+      } catch (error) {
+        console.error("Error polling scan status:", error)
+        
+        // Increment retry count
+        retryCountRef.current += 1
+        
+        // Stop polling after max retries
+        if (retryCountRef.current >= MAX_RETRY_ATTEMPTS) {
+          console.error("Max retry attempts reached, stopping poll")
+          handleScanFailure("Failed to get scan status after multiple attempts. Please try again.")
+          return
+        }
+        
+        // Continue polling on error (might be temporary)
+      }
+    }
+
     const startProgressPolling = () => {
       // CRITICAL: Prevent multiple polling intervals
       if (pollingIntervalRef.current) {
@@ -186,66 +257,6 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       // Track when polling started
       pollingStartTimeRef.current = Date.now()
       retryCountRef.current = 0
-      
-      const pollStatus = async () => {
-        // Check if aborted
-        if (signal.aborted) {
-          stopProgressPolling()
-          return
-        }
-
-        try {
-          // Check for timeout
-          if (pollingStartTimeRef.current) {
-            const elapsed = Date.now() - pollingStartTimeRef.current
-            if (elapsed > MAX_POLLING_DURATION) {
-              console.error("Polling timeout reached, stopping poll")
-              handleScanFailure("Scan took too long to complete. Please try again.")
-              return
-            }
-          }
-
-          const status = await AuditApiService.getQuickScanStatus(scanSessionIdRef.current!)
-          
-          // Reset retry count on success
-          retryCountRef.current = 0
-          
-          // Update progress - only increase, never decrease
-          const newProgress = Math.max(currentProgressRef.current, status.progress_percentage)
-          if (newProgress > currentProgressRef.current) {
-            currentProgressRef.current = newProgress
-            setScanProgress(newProgress)
-          }
-          setCurrentActivity(status.current_activity)
-          
-          // Update task statuses based on phase
-          updateTasksFromPhase(status.current_phase, currentProgressRef.current)
-          
-          // Check if completed
-          if (status.status === "COMPLETED") {
-            // Get final results
-            const results = await AuditApiService.getQuickScanResults(scanSessionIdRef.current!)
-            handleScanComplete(results)
-          } else if (status.status === "FAILED") {
-            handleScanFailure(status.error || "Scan failed unexpectedly")
-          }
-          // If status is still "RUNNING", continue polling
-        } catch (error) {
-          console.error("Error polling scan status:", error)
-          
-          // Increment retry count
-          retryCountRef.current += 1
-          
-          // Stop polling after max retries
-          if (retryCountRef.current >= MAX_RETRY_ATTEMPTS) {
-            console.error("Max retry attempts reached, stopping poll")
-            handleScanFailure("Failed to get scan status after multiple attempts. Please try again.")
-            return
-          }
-          
-          // Continue polling on error (might be temporary)
-        }
-      }
       
       // Poll immediately, then every 500ms
       pollStatus()
@@ -348,21 +359,25 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
               key={task.id}
               className="flex items-center gap-4 p-4 bg-gray-50 rounded-lg border border-gray-200"
             >
-              {task.status === "completed" ? (
-                <CheckCircle2 className="w-5 h-5 text-[#22c55e] flex-shrink-0" />
-              ) : task.status === "scanning" ? (
-                <Loader2 className="w-5 h-5 text-[#22c55e] flex-shrink-0 animate-spin" />
-              ) : (
-                <div className="w-5 h-5 rounded-full border-2 border-gray-300 flex-shrink-0" />
-              )}
+              {(() => {
+                if (task.status === "completed") {
+                  return <CheckCircle2 className="w-5 h-5 text-[#22c55e] flex-shrink-0" />;
+                }
+                if (task.status === "scanning") {
+                  return <Loader2 className="w-5 h-5 text-[#22c55e] flex-shrink-0 animate-spin" />;
+                }
+                return <div className="w-5 h-5 rounded-full border-2 border-gray-300 flex-shrink-0" />;
+              })()}
               <span
-                className={`text-sm ${
-                  task.status === "completed"
-                    ? "text-gray-600"
-                    : task.status === "scanning"
-                    ? "text-gray-900 font-medium"
-                    : "text-gray-400"
-                }`}
+                className={(() => {
+                  if (task.status === "completed") {
+                    return "text-sm text-gray-600";
+                  }
+                  if (task.status === "scanning") {
+                    return "text-sm text-gray-900 font-medium";
+                  }
+                  return "text-sm text-gray-400";
+                })()}
               >
                 {task.name}
               </span>

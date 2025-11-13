@@ -15,11 +15,11 @@ import { Label } from "@/components/ui/label"
 import { Upload, X, Plus, FileText } from "lucide-react"
 
 interface CustomUrlAuditDialogProps {
-  open: boolean
-  onClose: () => void
-  onConfirm: (urls: string[]) => void
-  environmentName: string
-  defaultUrl?: string
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly onConfirm: (urls: string[]) => void
+  readonly environmentName: string
+  readonly defaultUrl?: string
 }
 
 export function CustomUrlAuditDialog({ 
@@ -29,9 +29,8 @@ export function CustomUrlAuditDialog({
   environmentName,
   defaultUrl 
 }: CustomUrlAuditDialogProps) {
-  const [urls, setUrls] = useState<string[]>([defaultUrl || ""])
+  const [urls, setUrls] = useState<string[]>([defaultUrl ?? ""])
   const [bulkMode, setBulkMode] = useState(false)
-  const [bulkText, setBulkText] = useState("")
   const [uploadedFile, setUploadedFile] = useState<File | null>(null)
 
   const handleAddUrl = () => {
@@ -46,10 +45,6 @@ export function CustomUrlAuditDialog({
     const newUrls = [...urls]
     newUrls[index] = value
     setUrls(newUrls)
-  }
-
-  const handleBulkTextChange = (value: string) => {
-    setBulkText(value)
   }
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -109,9 +104,8 @@ export function CustomUrlAuditDialog({
   }
 
   const handleClose = () => {
-    setUrls([defaultUrl || ""])
+    setUrls([defaultUrl ?? ""])
     setBulkMode(false)
-    setBulkText("")
     setUploadedFile(null)
     onClose()
   }
@@ -133,7 +127,7 @@ export function CustomUrlAuditDialog({
                 <Label className="text-sm font-medium mb-2 block">Add URLs individually</Label>
                 <div className="space-y-2">
                   {urls.map((url, index) => (
-                    <div key={index} className="flex gap-2">
+                    <div key={`url-${index}-${url.substring(0, 20)}`} className="flex gap-2">
                       <Input
                         type="url"
                         placeholder="https://example.com/page"

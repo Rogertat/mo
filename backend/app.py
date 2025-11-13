@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, validator
 from typing import List, Optional, Dict, Any
 import httpx
@@ -40,8 +41,34 @@ app = FastAPI(
 response_logger = ResponseLogger()
 file_manager = LogFileManager()
 
+# Add CORS middleware
+# Note: When allow_credentials=True, we cannot use allow_origins=["*"]
+# So we specify common development origins explicitly
+# For production, set CORS_ORIGINS environment variable
+cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+).split(",")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in cors_origins],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["*"],
+    expose_headers=["*"],
+)
+
 # Add response logging middleware
 app.add_middleware(ResponseMiddleware, response_logger=response_logger)
+
+# Include base routes (login, register, etc.) if available
+try:
+    from routers import base_routes
+    app.include_router(base_routes.router)
+    logger.info("✅ Base routes (login, register) included successfully")
+except ImportError as e:
+    logger.warning(f"⚠️ Base routes not available: {e}. Login endpoint will not be available.")
 
 # Lifespan context manager to handle startup/shutdown gracefully
 @asynccontextmanager

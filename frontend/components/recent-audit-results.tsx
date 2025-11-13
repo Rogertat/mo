@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Eye, ExternalLink } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { AuditApiService, type AnalyticsPresenceAudit, getHealthScoreColor, getHealthScoreBadge, getStatusColor, formatAuditDate } from "@/lib/audit-api";
 import Link from "next/link";
 
@@ -35,12 +35,6 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
 
     fetchRecentAudits();
   }, [limit]);
-
-  // Get project name from audit data (if available)
-  const getProjectName = (audit: AnalyticsPresenceAudit) => {
-    // Try to get project name from audit data
-    return audit.url || "Unknown Project";
-  };
 
   if (loading) {
     return (
@@ -144,12 +138,18 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Link href={`/audit?auditId=${audit.id}&auditSessionId=${audit.audit_session_id}${audit.project_id ? `&projectId=${audit.project_id}` : ''}`}>
-                    <Button variant="ghost" size="sm" className="text-primary">
-                      <Eye className="mr-2 h-4 w-4" />
-                      View Details
-                    </Button>
-                  </Link>
+                  {(() => {
+                    const projectIdParam = audit.project_id ? `&projectId=${audit.project_id}` : '';
+                    const href = `/audit?auditId=${audit.id}&auditSessionId=${audit.audit_session_id}${projectIdParam}`;
+                    return (
+                      <Link href={href}>
+                        <Button variant="ghost" size="sm" className="text-primary">
+                          <Eye className="mr-2 h-4 w-4" />
+                          View Details
+                        </Button>
+                      </Link>
+                    );
+                  })()}
                 </TableCell>
               </TableRow>
             ))}

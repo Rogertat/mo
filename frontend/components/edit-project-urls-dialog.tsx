@@ -17,14 +17,14 @@ import { ProjectsApi } from "@/lib/api/projects-api"
 import { useToast } from "@/components/ui/use-toast"
 
 interface EditProjectUrlsDialogProps {
-  open: boolean
-  onClose: () => void
-  onSuccess: () => void
-  projectId: number
-  projectName: string
-  currentProdUrl?: string
-  currentDevUrl?: string
-  currentQaUrl?: string
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly onSuccess: () => void
+  readonly projectId: number
+  readonly projectName: string
+  readonly currentProdUrl?: string
+  readonly currentDevUrl?: string
+  readonly currentQaUrl?: string
 }
 
 export function EditProjectUrlsDialog({ 
@@ -38,16 +38,16 @@ export function EditProjectUrlsDialog({
   currentQaUrl
 }: EditProjectUrlsDialogProps) {
   const { toast } = useToast()
-  const [prodUrl, setProdUrl] = useState(currentProdUrl || "")
-  const [devUrl, setDevUrl] = useState(currentDevUrl || "")
-  const [qaUrl, setQaUrl] = useState(currentQaUrl || "")
+  const [prodUrl, setProdUrl] = useState(currentProdUrl ?? "")
+  const [devUrl, setDevUrl] = useState(currentDevUrl ?? "")
+  const [qaUrl, setQaUrl] = useState(currentQaUrl ?? "")
   const [isLoading, setIsLoading] = useState(false)
 
   useEffect(() => {
     if (open) {
-      setProdUrl(currentProdUrl || "")
-      setDevUrl(currentDevUrl || "")
-      setQaUrl(currentQaUrl || "")
+      setProdUrl(currentProdUrl ?? "")
+      setDevUrl(currentDevUrl ?? "")
+      setQaUrl(currentQaUrl ?? "")
     }
   }, [open, currentProdUrl, currentDevUrl, currentQaUrl])
 

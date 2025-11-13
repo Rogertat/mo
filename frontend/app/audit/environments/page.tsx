@@ -232,7 +232,8 @@ export default function EnvironmentDetailsPage() {
       return Number.isFinite(score) ? score : -1
     }
 
-    const sorted = filtered.sort((a, b) => {
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
       const sa = getHealthScore(a)
       const sb = getHealthScore(b)
       if (sa === -1 && sb === -1) return 0
@@ -278,7 +279,7 @@ export default function EnvironmentDetailsPage() {
       console.log('✅ Audit request sent with audit_depth:', cleanDepth)
 
       // Open new tab with audit loading view (include depth in URL)
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
       window.open(newTabUrl, '_blank')
 
       // Reload data after starting audit
@@ -308,7 +309,7 @@ export default function EnvironmentDetailsPage() {
       })
 
       // Open new tab with audit loading view (custom URLs always use 'single' depth)
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id || ''}&auditSessionId=${result.audit_session_id || ''}&auditDepth=${encodeURIComponent('single')}`
+      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}`
       window.open(newTabUrl, '_blank')
 
       // If multiple URLs, they will be queued/handled by the audit system
@@ -478,7 +479,13 @@ export default function EnvironmentDetailsPage() {
                   <button
                     type="button"
                     className="inline-flex items-center gap-1 text-left"
-                    onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
+                    onClick={() => {
+                      setHealthSort(prev => {
+                        if (prev === 'none') return 'desc'
+                        if (prev === 'desc') return 'asc'
+                        return 'none'
+                      })
+                    }}
                     title="Sort by Tag Health"
                   >
                     Tag Health
@@ -511,11 +518,11 @@ export default function EnvironmentDetailsPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={
-                          env.id === 'prod' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                          env.id === 'dev' ? 'bg-green-50 text-green-700 border-green-200' :
-                          'bg-yellow-50 text-yellow-700 border-yellow-200'
-                        }>
+                        <Badge variant="outline" className={(() => {
+                          if (env.id === 'prod') return 'bg-blue-50 text-blue-700 border-blue-200'
+                          if (env.id === 'dev') return 'bg-green-50 text-green-700 border-green-200'
+                          return 'bg-yellow-50 text-yellow-700 border-yellow-200'
+                        })()}>
                           {env.name}
                         </Badge>
                       </TableCell>

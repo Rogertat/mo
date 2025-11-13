@@ -25,8 +25,6 @@ export default function XrapperResultsPage() {
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
   const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
-  const [logsDisplayCompleted, setLogsDisplayCompleted] = useState(false)
-  const [pendingResults, setPendingResults] = useState<any>(null)
 
 
 
@@ -48,8 +46,6 @@ export default function XrapperResultsPage() {
     setShowCTAs(false)
     setIsProcessRunning(true)
     setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
     lastLogIndexRef.current = 0;
     startPollingLogs()
     return () => {
@@ -181,8 +177,6 @@ export default function XrapperResultsPage() {
         
         // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {
-          console.log(' Setting logsDisplayCompleted to true')
-          setLogsDisplayCompleted(true)
           // Add a small delay to ensure logs are fully displayed before fetching results
           setTimeout(() => {
             console.log('📊 Logs finished, now fetching results')
@@ -226,7 +220,6 @@ export default function XrapperResultsPage() {
       console.log('📊 Logs completed, showing results immediately')
       setResults(resultsData)
       setShowCTAs(true)
-      setPendingResults(null) // Clear any pending results
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
@@ -241,8 +234,6 @@ export default function XrapperResultsPage() {
     setIsProcessRunning(true)
     setShowCTAs(false)
     setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
     lastLogIndexRef.current = 0;
     
     if (pollingRef.current) {

@@ -6,8 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Globe, Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, ScrollText, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon, Eye } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon, Eye } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,7 +24,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
-import { AnalyticsPresenceAudit } from "./analytics-presence-audit"
 import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
 import {
   transformAuditData,
@@ -38,11 +36,11 @@ import {
 import { ProjectPagination } from "@/components/project-pagination"
 
 interface AuditDashboardProps {
-  onStartAudit: (projectName?: string, url?: string) => void
-  projectId?: number
-  projectName?: string
-  projects?: any[]
-  onProjectRefresh?: () => void
+  readonly onStartAudit: (projectName?: string, url?: string) => void
+  readonly projectId?: number
+  readonly projectName?: string
+  readonly projects?: unknown[]
+  readonly onProjectRefresh?: () => void
 }
 
 // Removed hardcoded auditProjects - now using real data from API
@@ -50,16 +48,15 @@ interface AuditDashboardProps {
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], onProjectRefresh }: AuditDashboardProps) {
   const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   const [loadingSummary, setLoadingSummary] = useState(true)
-  const [errorSummary, setErrorSummary] = useState<string | null>(null)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
   const [actionNeededFilter, setActionNeededFilter] = useState<boolean>(false)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
-  const [projectToCancel, setProjectToCancel] = useState<any | null>(null)
+  const [projectToCancel, setProjectToCancel] = useState<unknown | null>(null)
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
-  const [projectForUrls, setProjectForUrls] = useState<any | null>(null)
+  const [projectForUrls, setProjectForUrls] = useState<unknown | null>(null)
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
@@ -179,6 +176,55 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Handle cancel audit click - show dialog
+  // Helper function to handle viewing audit with session ID
+  const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      // Try to get audit ID for better navigation
+      let auditId = '';
+      try {
+        const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
+        if (audit?.id) {
+          auditId = `&auditId=${audit.id}`;
+        }
+      } catch (err) {
+        // If we can't get audit ID, continue with just session ID
+        console.log('Could not fetch audit ID, using session ID only');
+      }
+      
+      const projectIdParam = project.id ? `&projectId=${project.id}` : '';
+      const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      console.error('Error opening audit results:', error);
+      // Fallback: open with just session ID
+      const projectIdParam = project.id ? `&projectId=${project.id}` : '';
+      const fallbackUrl = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${projectIdParam}`;
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  // Helper function to handle viewing audit by fetching from project
+  const handleViewAuditByProject = (project: any) => async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      // Fetch the latest audit for this project
+      const projectAudits = await AuditApiService.getProjectAudits(project.id);
+      const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
+      if (audits.length > 0 && audits[0].audit_session_id) {
+        const latestAudit = audits[0];
+        const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
+        const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } else {
+        alert('No audit results available for this project');
+      }
+    } catch (error) {
+      console.error('Error fetching audit:', error);
+      alert('Failed to load audit results');
+    }
+  };
+
   const handleCancelAuditClick = (project: any, e: React.MouseEvent) => {
     e.stopPropagation()
     setProjectToCancel(project)
@@ -590,7 +636,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 </SelectContent>
               </Select>
               <Select 
-                value={actionNeededFilter ? 'action-needed' : statusFilter} 
+                value={(() => {
+                  if (actionNeededFilter) return 'action-needed'
+                  return statusFilter
+                })()}
                 onValueChange={(value) => {
                   if (value === 'action-needed') {
                     setActionNeededFilter(true)
@@ -715,8 +764,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                         </TableCell>
                         <TableCell className="text-center">
                           {(() => {
-                            const status = project.latest_status || 'Yet to start'
-                            
                             // Show "--" if no health score available (either no audit or new project with in-progress audit)
                             if (project.latest_health_score === undefined || project.latest_health_score === null) {
                               return (
@@ -758,30 +805,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                       size="sm" 
                                       className="text-primary h-8 w-8 p-0" 
                                       title="View Latest Audit Result"
-                                      onClick={async (e) => {
-                                        e.stopPropagation();
-                                        try {
-                                          // Try to get audit ID for better navigation
-                                          let auditId = '';
-                                          try {
-                                            const audit = await AuditApiService.getAuditBySessionId(project.latest_audit_session_id);
-                                            if (audit?.id) {
-                                              auditId = `&auditId=${audit.id}`;
-                                            }
-                                          } catch (err) {
-                                            // If we can't get audit ID, continue with just session ID
-                                            console.log('Could not fetch audit ID, using session ID only');
-                                          }
-                                          
-                                          const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
-                                          window.open(url, '_blank', 'noopener,noreferrer');
-                                        } catch (error) {
-                                          console.error('Error opening audit results:', error);
-                                          // Fallback: open with just session ID
-                                          const url = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${project.id ? `&projectId=${project.id}` : ''}`;
-                                          window.open(url, '_blank', 'noopener,noreferrer');
-                                        }
-                                      }}
+                                      onClick={handleViewAuditWithSessionId(project)}
                                     >
                                       <Eye className="h-4 w-4" />
                                     </Button>
@@ -797,25 +821,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                                       size="sm" 
                                       className="text-primary h-8 w-8 p-0" 
                                       title="View Latest Audit Result"
-                                      onClick={async (e) => {
-                                        e.stopPropagation();
-                                        try {
-                                          // Fetch the latest audit for this project
-                                          const projectAudits = await AuditApiService.getProjectAudits(project.id);
-                                          const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
-                                          if (audits.length > 0 && audits[0].audit_session_id) {
-                                            const latestAudit = audits[0];
-                                            const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
-                                            const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
-                                            window.open(url, '_blank', 'noopener,noreferrer');
-                                          } else {
-                                            alert('No audit results available for this project');
-                                          }
-                                        } catch (error) {
-                                          console.error('Error fetching audit:', error);
-                                          alert('Failed to load audit results');
-                                        }
-                                      }}
+                                      onClick={handleViewAuditByProject(project)}
                                     >
                                       <Eye className="h-4 w-4" />
                                     </Button>
@@ -831,7 +837,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                           })()}
                         </TableCell>
                         <TableCell className="text-center">
-                          <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex gap-2 justify-center">
                             {/* Audit/Re-Audit button - disabled when any audit is in progress */}
                             <Button 
                               size="sm" 
@@ -931,7 +937,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                               <span className="text-sm text-muted-foreground">--</span>
                             </TableCell>
                             <TableCell className="text-center">
-                              <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex gap-2 justify-center">
                                 {/* Audit button for Dev URL */}
                                 <Button 
                                   size="sm" 
@@ -1008,7 +1014,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                               <span className="text-sm text-muted-foreground">--</span>
                             </TableCell>
                             <TableCell className="text-center">
-                              <div className="flex gap-2 justify-center" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex gap-2 justify-center">
                                 {/* Audit button for Test URL */}
                                 <Button 
                                   size="sm" 

@@ -6,18 +6,16 @@ export class AuditWebSocketService {
   private socket: WebSocket | null = null;
   private auditSessionId: string | null = null;
   private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
+  private readonly maxReconnectAttempts = 5;
   private reconnectTimer: any = null;
   private isPollingActive: boolean = false; // Track if polling fallback is active
-  private listeners: {
+  private readonly listeners: {
     onStatusUpdate?: (status: any) => void;
     onScenarioUpdate?: (scenario: any) => void;
     onComplete?: (finalResults: any) => void;
     onError?: (error: any) => void;
     onConnectionStatusChange?: (status: 'connected' | 'disconnected' | 'polling') => void;
   } = {};
-
-  constructor() {}
 
   connect(auditSessionId: string) {
     if (this.socket) {
@@ -87,10 +85,29 @@ export class AuditWebSocketService {
     this.socket.onerror = (error) => {
       // WebSocket error events don't provide detailed info, so we extract from readyState
       const readyState = this.socket?.readyState;
-      const readyStateText = readyState === WebSocket.CONNECTING ? 'CONNECTING' :
-                            readyState === WebSocket.OPEN ? 'OPEN' :
-                            readyState === WebSocket.CLOSING ? 'CLOSING' :
-                            readyState === WebSocket.CLOSED ? 'CLOSED' : 'UNKNOWN';
+      
+      // Helper function to extract nested ternary for readyStateText
+      const getReadyStateText = (state: number | undefined): string => {
+        if (state === WebSocket.CONNECTING) return 'CONNECTING';
+        if (state === WebSocket.OPEN) return 'OPEN';
+        if (state === WebSocket.CLOSING) return 'CLOSING';
+        if (state === WebSocket.CLOSED) return 'CLOSED';
+        return 'UNKNOWN';
+      };
+      
+      // Helper function to extract nested ternary for likelyCause
+      const getLikelyCause = (state: number | undefined): string => {
+        if (state === WebSocket.CLOSED) {
+          return 'Server unreachable, network issue, or connection refused';
+        }
+        if (state === WebSocket.CONNECTING) {
+          return 'Connection timeout or server not responding';
+        }
+        return 'Unknown WebSocket error';
+      };
+      
+      const readyStateText = getReadyStateText(readyState);
+      const likelyCause = getLikelyCause(readyState);
       
       const errorInfo = {
         readyState: readyState,
@@ -99,11 +116,7 @@ export class AuditWebSocketService {
         auditSessionId: this.auditSessionId,
         timestamp: new Date().toISOString(),
         // Common causes based on readyState
-        likelyCause: readyState === WebSocket.CLOSED ? 
-          'Server unreachable, network issue, or connection refused' :
-          readyState === WebSocket.CONNECTING ?
-          'Connection timeout or server not responding' :
-          'Unknown WebSocket error'
+        likelyCause: likelyCause
       };
       
       // Use console.warn instead of console.error to avoid Next.js error interception

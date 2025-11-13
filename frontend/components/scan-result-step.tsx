@@ -1,15 +1,14 @@
 "use client"
 
-import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
-import { CheckCircle, XCircle, AlertCircle, ChevronDown } from "lucide-react"
+import { CheckCircle, XCircle, AlertCircle } from "lucide-react"
 
 interface ScanResultStepProps {
-  scanResults: QuickScanResponse | null
-  onRunAudit: () => void
-  onStartKPIs: () => void
+  readonly scanResults: QuickScanResponse | null
+  readonly onRunAudit: () => void
+  readonly onStartKPIs: () => void
 }
 
 /**
@@ -19,7 +18,8 @@ function formatErrorMessage(error: string): { title: string; message: string; su
   const errorLower = error.toLowerCase()
   
   // Extract URL if present (format: "error at https://example.com/")
-  const urlMatch = error.match(/at\s+(https?:\/\/[^\s]+)/i)
+  const urlRegex = /at\s+(https?:\/\/[^\s]+)/i;
+  const urlMatch = urlRegex.exec(error);
   let url: URL | null = null
   let hostname = 'the website'
   
@@ -29,7 +29,8 @@ function formatErrorMessage(error: string): { title: string; message: string; su
       hostname = url.hostname
     } catch {
       // If URL parsing fails, try to extract hostname from the match
-      const hostMatch = urlMatch[1].match(/(?:https?:\/\/)?([^\/\s]+)/)
+      const hostRegex = /(?:https?:\/\/)?([^/\s]+)/;
+      const hostMatch = hostRegex.exec(urlMatch[1]);
       if (hostMatch) {
         hostname = hostMatch[1]
       }
@@ -147,20 +148,27 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
   // Format error message if present
   const errorInfo = scanResults.error ? formatErrorMessage(scanResults.error) : null
   
-  // Calculate overall scan status and get counts for messaging
+  // Calculate overall scan status
   const scanStatus = calculateScanStatus(scanResults)
-  
-  // Calculate passed count for messaging
-  const scenarios = [
-    scanResults.adobe_beacons_detected,
-    scanResults.launch_container_detected,
-    scanResults.rsids_found.length > 0,
-    scanResults.js_objects.hasS,
-    scanResults.js_objects.hasSatellite,
-    scanResults.js_objects.hasAppMeasurement,
-  ]
-  const passedCount = scenarios.filter(Boolean).length
-  const totalCount = scenarios.length
+
+  // Helper functions to extract nested ternary operations
+  const getCardClassName = (status: typeof scanStatus): string => {
+    if (status === 'PASS') return 'p-4 border-2 overflow-visible max-h-[500px] border-green-300 bg-green-50/30'
+    if (status === 'FAIL') return 'p-4 border-2 overflow-visible max-h-[500px] border-red-300 bg-red-50/30'
+    return 'p-4 border-2 overflow-visible max-h-[500px] border-yellow-300 bg-yellow-50/30'
+  }
+
+  const getBadgeClassName = (status: typeof scanStatus): string => {
+    if (status === 'PASS') return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-50 border border-green-200'
+    if (status === 'FAIL') return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 border border-red-200'
+    return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-yellow-50 border border-yellow-200'
+  }
+
+  const getStatusTextClassName = (status: typeof scanStatus): string => {
+    if (status === 'PASS') return 'text-sm font-semibold text-green-700'
+    if (status === 'FAIL') return 'text-sm font-semibold text-red-700'
+    return 'text-sm font-semibold text-yellow-700'
+  }
 
   return (
     <div className="flex-1 bg-white p-8 overflow-hidden flex flex-col">
@@ -170,30 +178,18 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
         </div>
 
         {/* Scan Results */}
-        <Card className={`p-4 border-2 overflow-visible max-h-[500px] ${
-          scanStatus === 'PASS' ? 'border-green-300 bg-green-50/30' :
-          scanStatus === 'FAIL' ? 'border-red-300 bg-red-50/30' :
-          'border-yellow-300 bg-yellow-50/30'
-        }`}>
+        <Card className={getCardClassName(scanStatus)}>
           <div className="space-y-3">
             {/* Simplified Adobe Analytics Status with Badge and Icon */}
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-gray-900">
                 Adobe Analytics:
               </span>
-              <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${
-                scanStatus === 'PASS' ? 'bg-green-50 border border-green-200' :
-                scanStatus === 'FAIL' ? 'bg-red-50 border border-red-200' :
-                'bg-yellow-50 border border-yellow-200'
-              }`}>
+              <div className={getBadgeClassName(scanStatus)}>
                 {scanStatus === 'PASS' && <CheckCircle className="h-4 w-4 text-green-600" />}
                 {scanStatus === 'FAIL' && <XCircle className="h-4 w-4 text-red-600" />}
                 {scanStatus === 'PARTIALLY PASSED' && <AlertCircle className="h-4 w-4 text-yellow-600" />}
-                <span className={`text-sm font-semibold ${
-                  scanStatus === 'PASS' ? 'text-green-700' :
-                  scanStatus === 'FAIL' ? 'text-red-700' :
-                  'text-yellow-700'
-                }`}>
+                <span className={getStatusTextClassName(scanStatus)}>
                   {scanStatus}
                 </span>
               </div>

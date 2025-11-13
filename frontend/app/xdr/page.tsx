@@ -11,9 +11,6 @@ import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXd
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog" // Added Dialog imports
 import { CreateProjectForm } from "@/components/create-project-form" // Added CreateProjectForm import

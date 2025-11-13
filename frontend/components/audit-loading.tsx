@@ -18,9 +18,9 @@ import {
 } from "@/components/ui/alert-dialog"
 
 interface AuditLoadingProps {
-  depth?: string
-  auditSessionId?: string
-  auditId?: number
+  readonly depth?: string
+  readonly auditSessionId?: string
+  readonly auditId?: number
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
@@ -80,7 +80,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
             type: 'audit_cancelled', 
             auditSessionId: auditSessionId,
             auditId: auditId 
-          }, '*')
+          }, window.location.origin)
         }
         window.dispatchEvent(new CustomEvent('auditCancelled', { 
           detail: { 
@@ -112,8 +112,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
   useEffect(() => {
     const isMultiUrl = depth !== "single"
+    const auditType = isMultiUrl ? 'multi-URL' : 'single-page'
+    const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
+    const startingMessage = `[${fmtUtc()}] Starting ${auditType} audit${pageCount}`
     setLogs([
-      `[${fmtUtc()}] Starting ${isMultiUrl ? `multi-URL` : `single-page`} audit${isMultiUrl ? ` (${depth} pages)` : ""}`,
+      startingMessage,
       `[${fmtUtc()}] Initializing audit engine...`
     ])
     // Start at 5% immediately; remaining progress will range 5–99 until finalization
@@ -189,8 +192,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                     window.parent.postMessage({
                       type: 'audit_completed',
                       progress: 100,
-                      auditId: auditId
-                    }, '*')
+                      auditId: auditId 
+                    }, window.location.origin)
                   }
                   window.dispatchEvent(new CustomEvent('auditCompleted', {
                     detail: {
@@ -233,8 +236,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     let completedUrlsDetected = 0
 
     // Prefer explicit "Completed X/Y URLs" lines
+    const completedRegex = /completed (\d+)\/(\d+) urls/i;
     for (const line of logs) {
-      const m = line.toLowerCase().match(/completed (\d+)\/(\d+) urls/i)
+      const m = completedRegex.exec(line.toLowerCase());
       if (m) {
         const c = parseInt(m[1])
         const t = parseInt(m[2])
@@ -249,9 +253,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     const singleUrlDoneMatches = logs.filter(l => /successfully completed url (\d+)\/(\d+)/i.test(l))
     if (singleUrlDoneMatches.length > 0) {
       const last = singleUrlDoneMatches[singleUrlDoneMatches.length - 1]
-      const mm = last.toLowerCase().match(/successfully completed url (\d+)\/(\d+)/i)
+      const urlRegex = /successfully completed url (\d+)\/(\d+)/i;
+      const mm = urlRegex.exec(last.toLowerCase())
       if (mm) {
-        const idx = parseInt(mm[1])
         const t = parseInt(mm[2])
         if (!Number.isNaN(t) && t > 0) {
           totalUrlsDetected = totalUrlsDetected ?? t
@@ -263,7 +267,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
     // If we still don't know total URLs, try to infer from any "of N" patterns
     if (totalUrlsDetected === null) {
-      const anyOfN = logs.map(l => l.toLowerCase().match(/\/(\d+)\b/)).filter(Boolean) as RegExpMatchArray[]
+      const numberRegex = /\/(\d+)\b/;
+      const anyOfN = logs.map(l => {
+        const match = numberRegex.exec(l.toLowerCase());
+        return match;
+      }).filter(Boolean) as RegExpMatchArray[]
       const candidates = anyOfN.map(m => parseInt(m[1])).filter(n => !Number.isNaN(n) && n > 0)
       if (candidates.length > 0) totalUrlsDetected = Math.max(...candidates)
     }
@@ -326,7 +334,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                   type: 'audit_completed', 
                   progress: 100, 
                   auditId: auditId 
-                }, '*')
+                }, window.location.origin)
               }
               window.dispatchEvent(new CustomEvent('auditCompleted', { 
                 detail: { 
@@ -335,12 +343,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                 } 
               }))
             }
-          } else {
-            if (99 > currentProgressRef.current) {
-              currentProgressRef.current = 99
-              setProgress(99)
-              setActivity("Finalizing results...")
-            }
+          } else if (99 > currentProgressRef.current) {
+            currentProgressRef.current = 99
+            setProgress(99)
+            setActivity("Finalizing results...")
           }
           return
         }
@@ -402,24 +408,28 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
   // Start polling when component mounts
   useEffect(() => {
+    const handlePollingTick = () => {
+      if (auditSessionId) {
+        fetchLogs()
+        fetchStatus()
+      } else {
+        // Update waiting message
+        setLogs(prev => {
+          if (prev.length <= 2) {
+            const depthText = depth === "single" ? "1 page (single)" : `${depth} pages`
+            const timeString = new Date().toLocaleTimeString()
+            return [
+              `[${timeString}] Starting audit with depth: ${depthText}`,
+              `[${timeString}] Waiting for session ID...`
+            ]
+          }
+          return prev
+        })
+      }
+    }
+
     const startPolling = () => {
-      pollingRef.current = setInterval(() => {
-        if (auditSessionId) {
-    fetchLogs()
-          fetchStatus()
-        } else {
-          // Update waiting message
-          setLogs(prev => {
-            if (prev.length <= 2) {
-              return [
-                `[${new Date().toLocaleTimeString()}] Starting audit with depth: ${depth === "single" ? "1 page (single)" : `${depth} pages`}`,
-                `[${new Date().toLocaleTimeString()}] Waiting for session ID...`
-              ]
-            }
-            return prev
-          })
-        }
-      }, 2000)
+      pollingRef.current = setInterval(handlePollingTick, 2000)
       
       // Initial fetch if session ID is available
       if (auditSessionId) {
@@ -504,7 +514,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           <ScrollArea ref={scrollAreaRef} className="h-64 rounded-lg border bg-gray-50 p-4">
             <div className="space-y-1 font-mono text-xs">
               {logs.map((log, index) => (
-                <div key={index} className="text-gray-700">
+                <div key={`log-${index}-${log.substring(0, 30)}`} className="text-gray-700">
                   {log}
                 </div>
               ))}

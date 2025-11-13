@@ -15,10 +15,10 @@ import { Label } from "@/components/ui/label"
 import { FileSearch, Clock } from "lucide-react"
 
 interface AuditDepthDialogProps {
-  open: boolean
-  onClose: () => void
-  onConfirm: (depth: string) => void
-  projectName?: string
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly onConfirm: (depth: string) => void
+  readonly projectName?: string
 }
 
 export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: AuditDepthDialogProps) {

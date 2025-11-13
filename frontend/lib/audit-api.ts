@@ -264,7 +264,7 @@ export class AuditApiService {
     } catch (e: any) {
       // If the backend instance does not expose /status, return a soft stub
       const isApiError = e && typeof e === 'object' && 'status' in e
-      const statusCode = isApiError ? (e as any).status : 0
+      const statusCode = isApiError ? e.status : 0
       if (statusCode === 404) {
         return {
           status: 'RUNNING',
@@ -355,7 +355,8 @@ export const formatAuditDate = (dateString: string): string => {
   let date: Date;
   
   // If the date string doesn't end with Z or have timezone offset, assume it's UTC from backend
-  if (dateString && !dateString.endsWith('Z') && !dateString.match(/[+-]\d{2}:\d{2}$/)) {
+  const timezoneRegex = /[+-]\d{2}:\d{2}$/;
+  if (dateString && !dateString.endsWith('Z') && !timezoneRegex.exec(dateString)) {
     // Treat as UTC by appending Z, then JavaScript will convert to local time
     date = new Date(dateString.endsWith('T') ? dateString + '00:00:00Z' : dateString + 'Z');
   } else {

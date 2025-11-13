@@ -17,13 +17,13 @@ import { ProjectsApi } from "@/lib/api/projects-api"
 import { useToast } from "@/components/ui/use-toast"
 
 interface AddDevTestUrlsDialogProps {
-  open: boolean
-  onClose: () => void
-  onSuccess: () => void
-  projectId: number
-  projectName: string
-  currentDevUrl?: string
-  currentTestUrl?: string
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly onSuccess: () => void
+  readonly projectId: number
+  readonly projectName: string
+  readonly currentDevUrl?: string
+  readonly currentTestUrl?: string
 }
 
 export function AddDevTestUrlsDialog({ 
@@ -36,16 +36,16 @@ export function AddDevTestUrlsDialog({
   currentTestUrl
 }: AddDevTestUrlsDialogProps) {
   const { toast } = useToast()
-  const [devUrl, setDevUrl] = useState(currentDevUrl || "")
-  const [testUrl, setTestUrl] = useState(currentTestUrl || "")
+  const [devUrl, setDevUrl] = useState(currentDevUrl ?? "")
+  const [testUrl, setTestUrl] = useState(currentTestUrl ?? "")
   const [isLoading, setIsLoading] = useState(false)
   const [devUrlError, setDevUrlError] = useState<string>("")
   const [testUrlError, setTestUrlError] = useState<string>("")
 
   useEffect(() => {
     if (open) {
-      setDevUrl(currentDevUrl || "")
-      setTestUrl(currentTestUrl || "")
+      setDevUrl(currentDevUrl ?? "")
+      setTestUrl(currentTestUrl ?? "")
       setDevUrlError("")
       setTestUrlError("")
     }
@@ -67,7 +67,7 @@ export function AddDevTestUrlsDialog({
         const existingProdUrl = project.project_domain_url?.toLowerCase()
         
         // Don't check against the current dev URL (when editing)
-        if (normalizedDevUrl === existingDevUrl && normalizedDevUrl !== (currentDevUrl?.toLowerCase() || "")) {
+        if (normalizedDevUrl === existingDevUrl && normalizedDevUrl !== (currentDevUrl?.toLowerCase() ?? "")) {
           setDevUrlError("Dev URL already exists for this project")
           return false
         }
@@ -90,7 +90,7 @@ export function AddDevTestUrlsDialog({
         const existingProdUrl = project.project_domain_url?.toLowerCase()
         
         // Don't check against the current test URL (when editing)
-        if (normalizedTestUrl === existingTestUrl && normalizedTestUrl !== (currentTestUrl?.toLowerCase() || "")) {
+        if (normalizedTestUrl === existingTestUrl && normalizedTestUrl !== (currentTestUrl?.toLowerCase() ?? "")) {
           setTestUrlError("Test URL already exists for this project")
           return false
         }

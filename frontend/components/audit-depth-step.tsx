@@ -7,10 +7,10 @@ import { Label } from "@/components/ui/label"
 import { FileSearch, Clock } from "lucide-react"
 
 interface AuditDepthStepProps {
-  projectName?: string
-  onConfirm: (depth: string) => void
-  onCancel: () => void
-  isLoading?: boolean
+  readonly projectName?: string
+  readonly onConfirm: (depth: string) => void
+  readonly onCancel: () => void
+  readonly isLoading?: boolean
 }
 
 export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = false }: AuditDepthStepProps) {
