@@ -46,8 +46,9 @@ interface AuditDashboardProps {
 // Removed hardcoded auditProjects - now using real data from API
 
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], onProjectRefresh }: AuditDashboardProps) {
-  const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
-  const [loadingSummary, setLoadingSummary] = useState(true)
+  // Commented out - summary feature not currently used (referenced in commented-out UI sections)
+  // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
+  // const [loadingSummary, setLoadingSummary] = useState(true)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
   const [actionNeededFilter, setActionNeededFilter] = useState<boolean>(false)
@@ -61,23 +62,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
 
-  useEffect(() => {
-    loadSummary()
-  }, [])
+  // Commented out - summary feature not currently used (referenced in commented-out UI sections)
+  // useEffect(() => {
+  //   loadSummary()
+  // }, [])
 
-  const loadSummary = async () => {
-    try {
-      setLoadingSummary(true)
-      setErrorSummary(null)
-      const summaryData = await AuditApiService.getAuditSummary()
-      setSummary(summaryData)
-    } catch (err) {
-      console.error("Error loading audit summary:", err)
-      setErrorSummary("Failed to load audit summary.")
-    } finally {
-      setLoadingSummary(false)
-    }
-  }
+  // const loadSummary = async () => {
+  //   try {
+  //     setLoadingSummary(true)
+  //     setErrorSummary(null)
+  //     const summaryData = await AuditApiService.getAuditSummary()
+  //     setSummary(summaryData)
+  //   } catch (err) {
+  //     console.error("Error loading audit summary:", err)
+  //     setErrorSummary("Failed to load audit summary.")
+  //   } finally {
+  //     setLoadingSummary(false)
+  //   }
+  // }
 
   const getHealthColor = (score: number) => {
     if (score >= 80) return "text-green-600"
