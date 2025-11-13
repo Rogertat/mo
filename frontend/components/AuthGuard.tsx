@@ -39,6 +39,30 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
         }
       }
 
+      // Check if this is an auto-tag page with audit session ID or audit ID
+      // Allow access to auto-tag pages when coming from audit/XDR results
+      if (pathname.startsWith('/auto-tag')) {
+        const auditSessionId = searchParams.get('auditSessionId');
+        const auditId = searchParams.get('auditId');
+        if (auditSessionId || auditId) {
+          // Allow access to auto-tag pages when coming from audit/XDR results
+          setIsAuthenticated(true);
+          return;
+        }
+      }
+
+      // Check if this is a xrapper page with audit session ID or audit ID
+      // Allow access to xrapper pages when coming from audit/XDR/auto-tag results
+      if (pathname.startsWith('/xrapper')) {
+        const auditSessionId = searchParams.get('auditSessionId');
+        const auditId = searchParams.get('auditId');
+        if (auditSessionId || auditId) {
+          // Allow access to xrapper pages when coming from audit/XDR/auto-tag results
+          setIsAuthenticated(true);
+          return;
+        }
+      }
+
       // Check sessionStorage first (more secure)
       let authToken = sessionStorage.getItem('authToken');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');

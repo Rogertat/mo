@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import React, { useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -556,6 +556,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
 
   const router = useRouter()
+  const searchParams = useSearchParams()
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
   const overallScore = auditData?.health_score ?? null
@@ -1234,7 +1235,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         size="sm"
                         className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
                         onClick={() => {
-                          router.push('/xdr');
+                          // Build URL with audit context params for AuthGuard bypass
+                          // Get audit params from props first, then fallback to URL params
+                          const params = new URLSearchParams();
+                          
+                          // Try props first, then fallback to URL params
+                          const sessionId = auditSessionId || searchParams.get('auditSessionId');
+                          const id = auditId?.toString() || searchParams.get('auditId');
+                          
+                          if (sessionId) {
+                            params.append('auditSessionId', sessionId);
+                          }
+                          if (id) {
+                            params.append('auditId', id);
+                          }
+                          
+                          const queryString = params.toString();
+                          router.push(`/xdr${queryString ? `?${queryString}` : ''}`);
                         }}
                       >
                         Design Now
