@@ -5872,3 +5872,213 @@ Exception: Connection error
 2025-11-11 15:18:51 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
 2025-11-11 15:18:58 - main - ERROR - Health check failed: Database connection failed
 2025-11-11 15:18:58 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-12 10:21:20 - database - ERROR - 🔄 Database session rolled back due to error: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on 'localhost' ([WinError 10061] No connection could be made because the target machine actively refused it)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 10:22:35 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:37 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:37 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:52 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:52 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:25:15 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 10:25:15 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 10:25:15 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 10:38:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:38:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:12 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:12 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:14 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:14 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:34 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:35 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:09:02 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 12:09:02 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:09:02 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Non-retryable database error: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Error type: <class 'sqlalchemy.orm.exc.DetachedInstanceError'>
+2025-11-12 12:16:54 - routers.base_routes - ERROR - Background audit failed: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:56 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 12:16:56 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:16:56 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:21:58 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:21:58 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:22:01 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:22:01 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:30 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:30 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:34 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:34 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:19 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:33:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:37:08 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:38:58 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:38:58 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:39:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:56 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:44:04 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:44:17 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:04:38 - routers.autotag_routes - ERROR - Error verifying project: (pymysql.err.OperationalError) (1054, "Unknown column 'autotag.environment_id' in 'field list'")
+[SQL: SELECT autotag.id, autotag.project_id, autotag.property_id, autotag.company_id, autotag.name, autotag.description, autotag.is_active, autotag.ims, autotag.client_id, autotag.client_secret, autotag.scopes, autotag.report_suite_dev, autotag.report_suite_staging, autotag.report_suite_prod, autotag.extension_id, autotag.analytics_extension_id, autotag.plugins_extension_id, autotag.datalayer_extension_id, autotag.status, autotag.progress, autotag.report_suites, autotag.bearer_token, autotag.org_id, autotag.data_elements_created, autotag.rules_created, autotag.logs, autotag.environment_id, autotag.environment_name, autotag.environment_stage, autotag.library_url, autotag.head_tag_script, autotag.data_elements_count, autotag.rules_count, autotag.script_async, autotag.implementation_completed_at, autotag.script_extracted, autotag.created_at, autotag.updated_at 
+FROM autotag 
+WHERE autotag.project_id = %(project_id_1)s]
+[parameters: {'project_id_1': 629}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 18:04:38 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:04:38 - routers.autotag_routes - ERROR - Error verifying project: (pymysql.err.OperationalError) (1054, "Unknown column 'autotag.environment_id' in 'field list'")
+[SQL: SELECT autotag.id, autotag.project_id, autotag.property_id, autotag.company_id, autotag.name, autotag.description, autotag.is_active, autotag.ims, autotag.client_id, autotag.client_secret, autotag.scopes, autotag.report_suite_dev, autotag.report_suite_staging, autotag.report_suite_prod, autotag.extension_id, autotag.analytics_extension_id, autotag.plugins_extension_id, autotag.datalayer_extension_id, autotag.status, autotag.progress, autotag.report_suites, autotag.bearer_token, autotag.org_id, autotag.data_elements_created, autotag.rules_created, autotag.logs, autotag.environment_id, autotag.environment_name, autotag.environment_stage, autotag.library_url, autotag.head_tag_script, autotag.data_elements_count, autotag.rules_count, autotag.script_async, autotag.implementation_completed_at, autotag.script_extracted, autotag.created_at, autotag.updated_at 
+FROM autotag 
+WHERE autotag.project_id = %(project_id_1)s]
+[parameters: {'project_id_1': 629}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 18:04:38 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:30:34 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:30:34 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:34:56 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:35:33 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:35:33 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 19:11:21 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:21 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:22 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:22 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:33 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 19:11:33 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:11:33 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Non-retryable database error: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Error type: <class 'sqlalchemy.orm.exc.DetachedInstanceError'>
+2025-11-12 19:13:36 - routers.base_routes - ERROR - Background audit failed: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:37 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 19:13:37 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:13:37 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:06:19 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:19 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:21 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:21 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:20 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:33 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:08:33 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:33 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:36 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:08:36 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:37 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:14:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:51 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:51 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:18:24 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:24 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:28 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:18:28 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:28 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:22:50 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:50 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:54 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:54 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:13 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:13 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:19 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:23:19 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:19 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:22 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:23:22 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:22 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:26:50 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:50 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:53 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:53 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:06 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:06 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:31:06 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:06 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:06 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:11 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:31:11 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:11 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:09 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:34:09 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:09 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:13 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:34:13 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:13 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:08 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:08 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:11 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:11 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:26 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:37:27 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:27 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:30 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:37:30 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:30 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:55 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:58:55 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:55 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:59 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:58:59 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:59 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 12:35:06 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:06 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:07 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:07 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:16 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:42 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:10:42 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:10:42 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:10:47 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:47 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:48 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:48 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:18:55 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:18:55 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:55 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:57 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:18:57 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:57 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:32 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:19:32 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:32 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:34 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:19:34 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:34 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:46:51 - services.quick_analytics_scan_service - ERROR - Quick scan failed: net::ERR_NAME_NOT_RESOLVED at https://www.itiban.ae/
+2025-11-13 15:46:51 - services.quick_analytics_scan_service - ERROR - Quick scan failed: net::ERR_NAME_NOT_RESOLVED at https://www.itiban.ae/
+2025-11-13 16:19:18 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:19:18 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:19:18 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:23 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:20:23 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:23 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:25 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:20:25 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:25 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

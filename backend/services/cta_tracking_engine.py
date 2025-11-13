@@ -13,8 +13,8 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-NUM_WORKERS = 3  # Number of parallel browser instances
-MAX_ITERATIONS = 6  # Total iterations to distribute across workers
+NUM_WORKERS = 1  # Number of parallel browser instances
+MAX_ITERATIONS = 1  # Total iterations to distribute across workers
 
 # ============================================================================
 # DATA STRUCTURES
