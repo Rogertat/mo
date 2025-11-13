@@ -255,7 +255,7 @@ const fetchDashboardData = async () => {
               </Button>
             </DialogTrigger>
             <DialogContent 
-              className="sm:max-w-[900px] max-h-[90vh] p-0 overflow-hidden"
+              className="sm:max-w-[750px] w-[90vw] h-[85vh] max-h-[85vh] p-0 overflow-hidden"
               onInteractOutside={(e) => {
                 // Prevent closing when clicking outside
                 e.preventDefault()

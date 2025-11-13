@@ -37,7 +37,7 @@ const steps: Step[] = [
 
 export function ProjectSetupSidebar({ currentStep }: ProjectSetupSidebarProps) {
   return (
-    <div className="bg-[#166534] text-white p-8 flex flex-col h-full min-h-[600px] justify-center">
+    <div className="bg-[#166534] text-white p-8 flex flex-col h-full min-h-[600px] justify-start pt-12">
       <div className="mb-12">
         <h2 className="text-2xl font-semibold mb-2">Project Setup</h2>
         <p className="text-sm text-white/80">

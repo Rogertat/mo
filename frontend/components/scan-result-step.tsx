@@ -179,7 +179,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
             {/* Simplified Adobe Analytics Status with Badge and Icon */}
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-gray-900">
-                Adobe Analytics:
+                Analytics:
               </span>
               <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${
                 scanStatus === 'PASS' ? 'bg-green-50 border border-green-200' :
