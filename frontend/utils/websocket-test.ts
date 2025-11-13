@@ -21,7 +21,7 @@ export class WebSocketTest {
   }> {
     return new Promise((resolve) => {
       try {
-        const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';
+        const wsUrl = baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://') + '/ws/test';
         console.log('Testing WebSocket connection to:', wsUrl);
         
         this.socket = new WebSocket(wsUrl);
@@ -84,7 +84,7 @@ export class WebSocketTest {
   }> {
     return new Promise((resolve) => {
       try {
-        const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
+        const wsUrl = `${baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://')}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
         console.log('Testing audit WebSocket connection to:', wsUrl);
         
         this.socket = new WebSocket(wsUrl);

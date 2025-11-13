@@ -33,9 +33,9 @@ export class AuditWebSocketService {
     
     // Construct WebSocket URL with API key using env config
     const baseHttp = API_CONFIG.PYTHON_API_URL; // e.g., http://localhost:8000
-    // Determine ws protocol based on current page protocol
-    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    const wsBase = baseHttp.replace(/^http/, isHttps ? 'wss' : 'ws');
+    // Determine ws protocol based on API URL's protocol (not page protocol)
+    // If API is HTTPS, use WSS; if API is HTTP, use WS
+    const wsBase = baseHttp.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
     const wsUrl = apiKey 
       ? `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`
       : `${wsBase}/ws/audit/${auditSessionId}`;
@@ -47,7 +47,8 @@ export class AuditWebSocketService {
       wsUrl,
       auditSessionId,
       apiKey: apiKey ? 'present' : 'missing',
-      isHttps,
+      apiProtocol: baseHttp.startsWith('https://') ? 'https' : 'http',
+      wsProtocol: wsBase.startsWith('wss://') ? 'wss' : 'ws',
       timestamp: new Date().toISOString()
     });
 

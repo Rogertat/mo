@@ -58,7 +58,7 @@ const getDefaultBaseUrl = (): string => {
 const testWebSocketConnection = async (baseUrl: string = getDefaultBaseUrl()) => {
   return new Promise((resolve) => {
     try {
-      const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';
+      const wsUrl = baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://') + '/ws/test';
       console.log('Testing WebSocket connection to:', wsUrl);
       
       const socket = new WebSocket(wsUrl);
