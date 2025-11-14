@@ -16,6 +16,7 @@ import logging
 from enum import Enum
 import uuid
 import os
+import re
 from urllib.parse import quote
 
 from sqlmodel import Session
@@ -98,6 +99,46 @@ class AutotagService:
     def __init__(self):
         self.base_url = "https://reactor.adobe.io"
         self.ims_url = "https://ims-na1.adobelogin.com"
+    
+    @staticmethod
+    def clean_domain(domain: str) -> str:
+        """
+        Clean domain string to match Adobe API requirements.
+        
+        Removes:
+        - Protocol (http://, https://)
+        - Trailing slashes
+        - Paths after domain
+        - Whitespace
+        
+        Converts to lowercase.
+        
+        Args:
+            domain: Raw domain string (may contain protocol, slashes, paths)
+            
+        Returns:
+            Cleaned domain string (e.g., "example.com")
+            
+        Examples:
+            "https://example.com/" -> "example.com"
+            "http://www.example.com/path" -> "www.example.com"
+            "EXAMPLE.COM" -> "example.com"
+        """
+        if not domain:
+            return domain
+        
+        # Remove whitespace
+        clean_domain = domain.strip()
+        # Remove protocol (http:// or https://)
+        clean_domain = re.sub(r'^https?://', '', clean_domain)
+        # Remove trailing slashes
+        clean_domain = clean_domain.rstrip('/')
+        # Remove any path after domain (keep only domain part)
+        clean_domain = clean_domain.split('/')[0]
+        # Convert to lowercase
+        clean_domain = clean_domain.lower()
+        
+        return clean_domain
     
     def _get_config_data(self, xdr_config: Dict[str, Any]) -> Dict[str, Any]:
         """Helper method to extract config data from nested structure"""
@@ -375,10 +416,13 @@ class AutotagService:
             result = response.json()
             return result.get("access_token")
     
-    async def create_property(self, access_token: str, credentials: AdobeCredentials, 
+    async def create_property(self, access_token: str, credentials: AdobeCredentials,
                             property_name: str, domain: str) -> Dict[str, Any]:
         """Create Adobe Launch property"""
         url = f"{self.base_url}/companies/{credentials.company_id}/properties"
+        
+        # Clean the domain using utility method
+        clean_domain = self.clean_domain(domain)
         
         headers = {
             "Accept": "application/vnd.api+json;revision=1",
@@ -392,7 +436,7 @@ class AutotagService:
             "data": {
                 "attributes": {
                     "name": property_name,
-                    "domains": [domain],
+                    "domains": [clean_domain],
                     "platform": "web"
                 },
                 "type": "properties"
@@ -400,7 +444,7 @@ class AutotagService:
         }
         
         # Log the request details for debugging
-        logger.info(f"Creating property: {property_name} for domain: {domain}")
+        logger.info(f"Creating property: {property_name} for domain: {clean_domain} (original: {domain})")
         logger.info(f"Company ID: {credentials.company_id}")
         logger.info(f"IMS Org: {credentials.ims_org}")
         logger.info(f"API Key: {credentials.api_key[:10]}...")
