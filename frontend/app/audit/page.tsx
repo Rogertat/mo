@@ -18,10 +18,14 @@ export default function AuditPage() {
   const initialAuditSessionId = searchParams.get('auditSessionId')
   const initialProjectId = searchParams.get('projectId')
   const initialDepth = searchParams.get('auditDepth') // Get depth from URL
+  const skipLoading = searchParams.get('skipLoading') === 'true' // Skip loading view for completed audits
   
   const [view, setView] = useState<"dashboard" | "loading" | "results">(
-    isOpenedInNewTab && initialAuditSessionId ? "loading" : "dashboard"
+    isOpenedInNewTab && initialAuditSessionId 
+      ? (skipLoading ? "results" : "loading") 
+      : "dashboard"
   )
+  const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
@@ -64,6 +68,83 @@ export default function AuditPage() {
       console.log('📊 Depth loaded from URL:', initialDepth)
     }
   }, [projects, initialProjectId, initialDepth])
+
+  // Check audit status when opened from new tab (e.g., via eye icon) to skip loading if already completed
+  useEffect(() => {
+    if (isOpenedInNewTab && initialAuditSessionId && !isCheckingAuditStatus) {
+      // If skipLoading is true, we already know it's completed, just set the IDs and go to results
+      if (skipLoading) {
+        if (initialAuditId) {
+          setCurrentAuditId(parseInt(initialAuditId))
+        }
+        setCurrentAuditSessionId(initialAuditSessionId)
+        setView("results")
+        return
+      }
+      
+      // Otherwise, check audit status
+      setIsCheckingAuditStatus(true)
+      
+      // Check if audit is already completed
+      const checkAuditStatus = async () => {
+        try {
+          // Define completed statuses
+          const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
+          
+          let audit: any = null
+          let isCompleted = false
+          
+          // If we have auditId, try to get audit by ID first (faster)
+          if (initialAuditId) {
+            try {
+              audit = await AuditApiService.getAuditById(parseInt(initialAuditId))
+              if (audit) {
+                isCompleted = audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+              }
+            } catch (err) {
+              // Fallback to session ID if ID lookup fails
+              console.log('Could not fetch audit by ID, trying session ID...')
+            }
+          }
+          
+          // If we don't have audit yet, fetch by session ID
+          if (!audit) {
+            audit = await AuditApiService.getAuditBySessionId(initialAuditSessionId)
+            if (audit) {
+              isCompleted = audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+            }
+          }
+          
+          if (isCompleted) {
+            // Audit is completed, go directly to results view
+            if (audit.id) {
+              setCurrentAuditId(audit.id)
+            }
+            setCurrentAuditSessionId(initialAuditSessionId)
+            setView("results")
+          } else {
+            // Audit is still in progress, show loading view
+            if (audit?.id) {
+              setCurrentAuditId(audit.id)
+            }
+            setCurrentAuditSessionId(initialAuditSessionId)
+            // View is already set to "loading" by default
+          }
+        } catch (error) {
+          console.error('Error checking audit status:', error)
+          // On error, default to loading view
+          setCurrentAuditSessionId(initialAuditSessionId)
+          if (initialAuditId) {
+            setCurrentAuditId(parseInt(initialAuditId))
+          }
+        } finally {
+          setIsCheckingAuditStatus(false)
+        }
+      }
+      
+      checkAuditStatus()
+    }
+  }, [isOpenedInNewTab, initialAuditSessionId, initialAuditId, isCheckingAuditStatus, skipLoading])
 
   // Auto-show results if auditId or auditSessionId is in URL (for saved audit results)
   useEffect(() => {

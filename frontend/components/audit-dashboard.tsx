@@ -182,6 +182,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
+      // Check if audit is completed based on project status
+      const isCompleted = project.latest_status === 'Completed';
+      const skipLoadingParam = isCompleted ? '&skipLoading=true' : '';
+      
       // Try to get audit ID for better navigation
       let auditId = '';
       try {
@@ -195,7 +199,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       }
       
       const projectIdParam = project.id ? `&projectId=${project.id}` : '';
-      const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}`;
+      const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}${skipLoadingParam}`;
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (error) {
       console.error('Error opening audit results:', error);
@@ -215,8 +219,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : [];
       if (audits.length > 0 && audits[0].audit_session_id) {
         const latestAudit = audits[0];
+        
+        // Check if audit is completed
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"];
+        const isCompleted = latestAudit.overall_status && completedStatuses.includes(latestAudit.overall_status.toUpperCase());
+        const skipLoadingParam = isCompleted ? '&skipLoading=true' : '';
+        
         const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
-        const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}`;
+        const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}${skipLoadingParam}`;
         window.open(url, '_blank', 'noopener,noreferrer');
       } else {
         alert('No audit results available for this project');
