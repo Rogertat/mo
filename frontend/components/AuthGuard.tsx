@@ -15,52 +15,33 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
 
   useEffect(() => {
     const checkAuth = () => {
-      // Check if this is an audit results page with audit session ID or audit ID
-      // Allow access to audit results without authentication
-      if (pathname === '/audit') {
-        const auditSessionId = searchParams.get('auditSessionId');
-        const auditId = searchParams.get('auditId');
-        if (auditSessionId || auditId) {
-          // Allow access to audit results without authentication
-          setIsAuthenticated(true);
-          return;
+      // Get audit session IDs from URL params
+      const auditSessionId = searchParams.get('auditSessionId');
+      const auditId = searchParams.get('auditId');
+      
+      // If audit session IDs are present in URL, store a flag in sessionStorage
+      // This allows navigation to any app route without authentication
+      if (auditSessionId || auditId) {
+        sessionStorage.setItem('hasAuditSession', 'true');
+        // Store the session IDs for potential future use
+        if (auditSessionId) {
+          sessionStorage.setItem('auditSessionId', auditSessionId);
         }
+        if (auditId) {
+          sessionStorage.setItem('auditId', auditId);
+        }
+        setIsAuthenticated(true);
+        return;
       }
 
-      // Check if this is an XDR page with audit session ID or audit ID (from Fix Now button)
-      // Allow access to XDR pages when coming from audit results
-      if (pathname.startsWith('/xdr')) {
-        const auditSessionId = searchParams.get('auditSessionId');
-        const auditId = searchParams.get('auditId');
-        if (auditSessionId || auditId) {
-          // Allow access to XDR pages when coming from audit results
-          setIsAuthenticated(true);
-          return;
-        }
-      }
-
-      // Check if this is an auto-tag page with audit session ID or audit ID
-      // Allow access to auto-tag pages when coming from audit/XDR results
-      if (pathname.startsWith('/auto-tag')) {
-        const auditSessionId = searchParams.get('auditSessionId');
-        const auditId = searchParams.get('auditId');
-        if (auditSessionId || auditId) {
-          // Allow access to auto-tag pages when coming from audit/XDR results
-          setIsAuthenticated(true);
-          return;
-        }
-      }
-
-      // Check if this is a xrapper page with audit session ID or audit ID
-      // Allow access to xrapper pages when coming from audit/XDR/auto-tag results
-      if (pathname.startsWith('/xrapper')) {
-        const auditSessionId = searchParams.get('auditSessionId');
-        const auditId = searchParams.get('auditId');
-        if (auditSessionId || auditId) {
-          // Allow access to xrapper pages when coming from audit/XDR/auto-tag results
-          setIsAuthenticated(true);
-          return;
-        }
+      // Check if user has an active audit session from previous navigation
+      // This allows navigation between app routes without URL params
+      const hasAuditSession = sessionStorage.getItem('hasAuditSession');
+      if (hasAuditSession === 'true') {
+        // User has an active audit session, allow access to any app route
+        // Skip login page redirect if they're already authenticated via audit session
+        setIsAuthenticated(true);
+        return;
       }
 
       // Check sessionStorage first (more secure)
