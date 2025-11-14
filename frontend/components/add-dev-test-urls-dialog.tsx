@@ -51,59 +51,80 @@ export function AddDevTestUrlsDialog({
     }
   }, [open, currentDevUrl, currentTestUrl])
 
+  // Helper: Check if a URL conflicts with existing project URLs
+  const checkUrlConflict = (
+    urlToCheck: string,
+    existingDevUrl: string | undefined,
+    existingTestUrl: string | undefined,
+    existingProdUrl: string | undefined,
+    currentUrl: string | undefined,
+    urlType: 'dev' | 'test'
+  ): string | null => {
+    if (!urlToCheck) return null
+
+    const normalizedCurrent = currentUrl?.toLowerCase() ?? ""
+    const normalizedCheck = urlToCheck.toLowerCase()
+
+    // Check against existing URLs based on type
+    if (urlType === 'dev') {
+      if (normalizedCheck === existingDevUrl?.toLowerCase() && normalizedCheck !== normalizedCurrent) {
+        return "Dev URL already exists for this project"
+      }
+      if (normalizedCheck === existingTestUrl?.toLowerCase()) {
+        return "Dev URL cannot be the same as Test URL"
+      }
+      if (normalizedCheck === existingProdUrl?.toLowerCase()) {
+        return "Dev URL cannot be the same as Production URL"
+      }
+    } else {
+      if (normalizedCheck === existingTestUrl?.toLowerCase() && normalizedCheck !== normalizedCurrent) {
+        return "Test URL already exists for this project"
+      }
+      if (normalizedCheck === existingDevUrl?.toLowerCase()) {
+        return "Test URL cannot be the same as Dev URL"
+      }
+      if (normalizedCheck === existingProdUrl?.toLowerCase()) {
+        return "Test URL cannot be the same as Production URL"
+      }
+    }
+
+    return null
+  }
+
   // Validate URLs for duplicates within the same project
   const validateUrls = async (devUrlToCheck: string, testUrlToCheck: string): Promise<boolean> => {
     try {
-      // Get the current project to check against existing URLs
       const project = await ProjectsApi.getProjectById(projectId)
       
       const normalizedDevUrl = devUrlToCheck.trim().toLowerCase()
       const normalizedTestUrl = testUrlToCheck.trim().toLowerCase()
       
-      // Check if dev URL matches existing URLs in the same project
-      if (normalizedDevUrl) {
-        const existingDevUrl = project.project_dev_url?.toLowerCase()
-        const existingTestUrl = project.project_qa_url?.toLowerCase()
-        const existingProdUrl = project.project_domain_url?.toLowerCase()
-        
-        // Don't check against the current dev URL (when editing)
-        if (normalizedDevUrl === existingDevUrl && normalizedDevUrl !== (currentDevUrl?.toLowerCase() ?? "")) {
-          setDevUrlError("Dev URL already exists for this project")
-          return false
-        }
-        
-        if (normalizedDevUrl === existingTestUrl) {
-          setDevUrlError("Dev URL cannot be the same as Test URL")
-          return false
-        }
-        
-        if (normalizedDevUrl === existingProdUrl) {
-          setDevUrlError("Dev URL cannot be the same as Production URL")
-          return false
-        }
+      // Validate dev URL
+      const devError = checkUrlConflict(
+        normalizedDevUrl,
+        project.project_dev_url,
+        project.project_qa_url,
+        project.project_domain_url,
+        currentDevUrl,
+        'dev'
+      )
+      if (devError) {
+        setDevUrlError(devError)
+        return false
       }
       
-      // Check if test URL matches existing URLs in the same project
-      if (normalizedTestUrl) {
-        const existingDevUrl = project.project_dev_url?.toLowerCase()
-        const existingTestUrl = project.project_qa_url?.toLowerCase()
-        const existingProdUrl = project.project_domain_url?.toLowerCase()
-        
-        // Don't check against the current test URL (when editing)
-        if (normalizedTestUrl === existingTestUrl && normalizedTestUrl !== (currentTestUrl?.toLowerCase() ?? "")) {
-          setTestUrlError("Test URL already exists for this project")
-          return false
-        }
-        
-        if (normalizedTestUrl === existingDevUrl) {
-          setTestUrlError("Test URL cannot be the same as Dev URL")
-          return false
-        }
-        
-        if (normalizedTestUrl === existingProdUrl) {
-          setTestUrlError("Test URL cannot be the same as Production URL")
-          return false
-        }
+      // Validate test URL
+      const testError = checkUrlConflict(
+        normalizedTestUrl,
+        project.project_dev_url,
+        project.project_qa_url,
+        project.project_domain_url,
+        currentTestUrl,
+        'test'
+      )
+      if (testError) {
+        setTestUrlError(testError)
+        return false
       }
       
       // Check if dev and test URLs are the same

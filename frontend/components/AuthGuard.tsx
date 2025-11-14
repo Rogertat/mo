@@ -14,97 +14,125 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const checkAuth = () => {
-      // Get audit session IDs from URL params
+    // Helper: Check if session is expired
+    const isSessionExpired = (sessionExpiry: string | null): boolean => {
+      if (!sessionExpiry) return false;
+      const expiryTime = new Date(sessionExpiry);
+      const currentTime = new Date();
+      return currentTime > expiryTime;
+    };
+
+    // Helper: Clear authentication storage
+    const clearAuthStorage = () => {
+      sessionStorage.clear();
+      localStorage.removeItem('authToken');
+    };
+
+    // Helper: Handle audit session from URL params
+    const handleAuditSessionFromUrl = (): boolean => {
       const auditSessionId = searchParams.get('auditSessionId');
       const auditId = searchParams.get('auditId');
       
-      // If audit session IDs are present in URL, store a flag in sessionStorage
-      // This allows navigation to any app route without authentication
-      if (auditSessionId || auditId) {
-        sessionStorage.setItem('hasAuditSession', 'true');
-        // Store the session IDs for potential future use
-        if (auditSessionId) {
-          sessionStorage.setItem('auditSessionId', auditSessionId);
-        }
-        if (auditId) {
-          sessionStorage.setItem('auditId', auditId);
-        }
-        setIsAuthenticated(true);
-        return;
+      if (!auditSessionId && !auditId) {
+        return false;
       }
 
-      // Check if user has an active audit session from previous navigation
-      // This allows navigation between app routes without URL params
+      sessionStorage.setItem('hasAuditSession', 'true');
+      if (auditSessionId) {
+        sessionStorage.setItem('auditSessionId', auditSessionId);
+      }
+      if (auditId) {
+        sessionStorage.setItem('auditId', auditId);
+      }
+      setIsAuthenticated(true);
+      return true;
+    };
+
+    // Helper: Check for existing audit session
+    const hasExistingAuditSession = (): boolean => {
       const hasAuditSession = sessionStorage.getItem('hasAuditSession');
       if (hasAuditSession === 'true') {
-        // User has an active audit session, allow access to any app route
-        // Skip login page redirect if they're already authenticated via audit session
         setIsAuthenticated(true);
-        return;
+        return true;
       }
+      return false;
+    };
 
-      // Check sessionStorage first (more secure)
+    // Helper: Get auth token from storage
+    const getAuthToken = (): { token: string | null; expiry: string | null } => {
       let authToken = sessionStorage.getItem('authToken');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');
       
-      // If no session, check localStorage (remember me)
       if (!authToken) {
         authToken = localStorage.getItem('authToken');
       }
       
-      // If user is on login page but already authenticated, redirect to dashboard
-      if (pathname === '/login' && authToken) {
-        // Check session expiry if available
-        if (sessionExpiry) {
-          const expiryTime = new Date(sessionExpiry);
-          const currentTime = new Date();
-          
-          if (currentTime > expiryTime) {
-            // Session expired, clear storage and allow login
-            sessionStorage.clear();
-            localStorage.removeItem('authToken');
-            setIsAuthenticated(true);
-            return;
-          }
-        }
-        
-        // User is authenticated, redirect away from login
-        router.replace('/');
-        setIsAuthenticated(true);
-        return;
+      return { token: authToken, expiry: sessionExpiry };
+    };
+
+    // Helper: Handle login page authentication logic
+    const handleLoginPageAuth = (authToken: string | null, sessionExpiry: string | null): boolean => {
+      if (pathname !== '/login') {
+        return false;
       }
-      
-      // Allow login page to render without authentication
-      if (pathname === '/login') {
-        setIsAuthenticated(true);
-        return;
-      }
-      
+
       if (!authToken) {
-        // No token found, redirect to login
+        setIsAuthenticated(true);
+        return true;
+      }
+
+      // User is on login page but has token - check expiry
+      if (isSessionExpired(sessionExpiry)) {
+        clearAuthStorage();
+        setIsAuthenticated(true);
+        return true;
+      }
+
+      // User is authenticated, redirect away from login
+      router.replace('/');
+      setIsAuthenticated(true);
+      return true;
+    };
+
+    // Helper: Handle protected route authentication
+    const handleProtectedRouteAuth = (authToken: string | null, sessionExpiry: string | null): void => {
+      if (!authToken) {
         router.push('/login');
         setIsAuthenticated(false);
         return;
       }
-      
-      // Check session expiry if available
-      if (sessionExpiry) {
-        const expiryTime = new Date(sessionExpiry);
-        const currentTime = new Date();
-        
-        if (currentTime > expiryTime) {
-          // Session expired, clear storage and redirect
-          sessionStorage.clear();
-          localStorage.removeItem('authToken');
-          router.push('/login');
-          setIsAuthenticated(false);
-          return;
-        }
+
+      if (isSessionExpired(sessionExpiry)) {
+        clearAuthStorage();
+        router.push('/login');
+        setIsAuthenticated(false);
+        return;
       }
-      
-      // Token found and valid, user is authenticated
+
       setIsAuthenticated(true);
+    };
+
+    const checkAuth = () => {
+      // Check audit session from URL first
+      if (handleAuditSessionFromUrl()) {
+        return;
+      }
+
+      // Check for existing audit session
+      if (hasExistingAuditSession()) {
+        return;
+      }
+
+      // Get authentication token
+      const { token: authToken, expiry: sessionExpiry } = getAuthToken();
+
+      // Handle login page separately
+      if (handleLoginPageAuth(authToken, sessionExpiry)) {
+        return;
+      }
+
+      // Handle protected routes
+      handleProtectedRouteAuth(authToken, sessionExpiry);
     };
 
     checkAuth();

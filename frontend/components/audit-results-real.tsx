@@ -144,6 +144,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
 
+  // Helper: Find matching benefit for a recommendation
+  const findMatchingBenefit = (recLower: string, benefitMap: Record<string, string>, seenBenefits: Set<string>): string | null => {
+    for (const [key, benefit] of Object.entries(benefitMap)) {
+      if (recLower.includes(key) && !seenBenefits.has(benefit)) {
+        return benefit;
+      }
+    }
+    return null;
+  };
+
+  // Helper: Get default benefits when no matches found
+  const getDefaultBenefits = (recommendations: string[]): string[] => {
+    const benefits: string[] = [];
+    benefits.push('Implementing these recommendations will improve your analytics data quality');
+    benefits.push('Better analytics implementation leads to more accurate business insights');
+    if (recommendations.length > 3) {
+      benefits.push('Comprehensive improvements will enhance overall tracking reliability');
+    }
+    return benefits;
+  };
+
   // Recommendation to Benefit mapping
   const getBenefitsFromRecommendations = (recommendations: string[]): string[] => {
     const benefitMap: Record<string, string> = {
@@ -195,24 +216,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
     recommendations.forEach((rec) => {
       const recLower = rec.toLowerCase()
-      
-      // Check for matches in the benefit map
-      for (const [key, benefit] of Object.entries(benefitMap)) {
-        if (recLower.includes(key) && !seenBenefits.has(benefit)) {
-          benefits.push(benefit)
-          seenBenefits.add(benefit)
-          break // Only add one benefit per recommendation
-        }
+      const benefit = findMatchingBenefit(recLower, benefitMap, seenBenefits)
+      if (benefit) {
+        benefits.push(benefit)
+        seenBenefits.add(benefit)
       }
     })
 
-    // If no specific matches found, add general benefits based on recommendation count
+    // If no specific matches found, add general benefits
     if (benefits.length === 0 && recommendations.length > 0) {
-      benefits.push('Implementing these recommendations will improve your analytics data quality')
-      benefits.push('Better analytics implementation leads to more accurate business insights')
-      if (recommendations.length > 3) {
-        benefits.push('Comprehensive improvements will enhance overall tracking reliability')
-      }
+      return getDefaultBenefits(recommendations)
     }
 
     return benefits
@@ -386,18 +399,42 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }
     });
 
+    // Helper: Extract URL from evidence item
+    const extractUrlFromEvidenceItem = (item: string): string | null => {
+      if (!item.includes('__METADATA_SOURCE_URL__:')) {
+        return null;
+      }
+      
+      const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
+      if (match?.[1]) {
+        return match[1];
+      }
+      
+      const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
+      if (altMatch?.[1]) {
+        return altMatch[1].replace(/__$/, '');
+      }
+      
+      return null;
+    };
+
     // Extract source_url from evidence array
     const extractSourceUrlFromEvidence = (): string | null => {
-      if (scenario.evidence && Array.isArray(scenario.evidence)) {
-        for (const item of scenario.evidence) {
-          if (typeof item === 'string' && item.includes('__METADATA_SOURCE_URL__:')) {
-            const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-            if (match?.[1]) return match[1];
-            const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-            if (altMatch?.[1]) return altMatch[1].replace(/__$/, '');
-          }
+      if (!scenario.evidence || !Array.isArray(scenario.evidence)) {
+        return null;
+      }
+
+      for (const item of scenario.evidence) {
+        if (typeof item !== 'string') {
+          continue;
+        }
+        
+        const url = extractUrlFromEvidenceItem(item);
+        if (url) {
+          return url;
         }
       }
+      
       return null;
     };
 
@@ -741,6 +778,79 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
     const statusPriority: Record<string, number> = { FAIL: 3, WARN: 2, PASS: 1 };
 
+    // Helper: Extract interaction lines from aggregated details text
+    const extractInteractionLines = (detailsText: string): string[] => {
+      return detailsText
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.startsWith('• Interaction:'));
+    };
+
+    // Helper: Process aggregated scenario and add iterations
+    const processAggregatedScenario = (
+      s: AnalyticsPresenceScenario,
+      cat: string,
+      urlForScenario: string,
+      byCat: Record<string, { iterations: Array<{
+        scenario_id?: string;
+        scenario_title?: string;
+        status: string;
+        source_url?: string;
+        details?: string;
+        ui_details?: string;
+        evidence?: string[];
+        recommendation?: string;
+      }> }>
+    ): boolean => {
+      const detailsText = (s.details || '').toString();
+      const lines = extractInteractionLines(detailsText);
+
+      if (lines.length === 0) {
+        return false;
+      }
+
+      lines.forEach((line, idx) => {
+        const text = line.replace(/^•\s*Interaction:\s*/i, '').trim();
+        byCat[cat].iterations.push({
+          scenario_id: `${s.scenario_id || cat}_iter_${idx + 1}`,
+          scenario_title: s.scenario_title,
+          status: s.status,
+          source_url: urlForScenario,
+          details: text,
+          ui_details: text,
+          evidence: Array.isArray(s.evidence) ? s.evidence : [],
+          recommendation: s.recommendation,
+        });
+      });
+
+      return true;
+    };
+
+    // Helper: Calculate worst status from iterations
+    const calculateWorstStatus = (iterations: Array<{ status?: string }>): string => {
+      const statuses = iterations.map(i => i.status || 'UNKNOWN');
+      return statuses.reduce((acc, s) =>
+        (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
+      , 'PASS');
+    };
+
+    // Helper: Get display title for category
+    const getDisplayTitle = (category: string): string => {
+      if (category === 'Button Click Tracking') {
+        return 'Button Click Analytics not tracked properly';
+      } else if (category === 'Form Tracking') {
+        return 'Form Analytics not tracked properly';
+      } else if (category === 'Scroll Depth') {
+        return 'Scroll Depth tracking not configured properly';
+      } else if (category === '404 Error Tagging') {
+        return '404 Error page tagging not configured properly';
+      } else if (category === 'Multiple Report Suite') {
+        return 'Multiple report suite configuration issues';
+      } else {
+        return 'Analytics issues detected';
+      }
+    };
+
     const groups = Object.entries(byUrl).map(([url, list]) => {
       // Build category groups for a single URL
       const byCat: Record<string, { iterations: Array<{
@@ -764,26 +874,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
 
         if (isTargetCategory && looksAggregated) {
-          // Expand aggregated block: each “• Interaction:” becomes one iteration row
-          const lines = detailsText
-            .split('\n')
-            .map(l => l.trim())
-            .filter(l => l.startsWith('• Interaction:'));
-
-          if (lines.length > 0) {
-            lines.forEach((line, idx) => {
-              const text = line.replace(/^•\s*Interaction:\s*/i, '').trim();
-              byCat[cat].iterations.push({
-                scenario_id: `${s.scenario_id || cat}_iter_${idx + 1}`,
-                scenario_title: s.scenario_title,
-                status: s.status,
-                source_url: urlForScenario,
-                details: text,
-                ui_details: text,
-                evidence: Array.isArray(s.evidence) ? s.evidence : [],
-                recommendation: s.recommendation,
-         });
-      });
+          // Expand aggregated block: each "• Interaction:" becomes one iteration row
+          const processed = processAggregatedScenario(s, cat, urlForScenario, byCat);
+          if (processed) {
             return; // done handling this aggregated scenario
           }
         }
@@ -802,28 +895,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       });
 
       const categories = Object.entries(byCat).map(([category, data]) => {
-        const statuses = data.iterations.map(i => i.status || 'UNKNOWN');
-        const worst = statuses.reduce((acc, s) =>
-          (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
-        , 'PASS');
-
-        let displayTitle: string;
-        if (category === 'Button Click Tracking') {
-          displayTitle = 'Button Click Analytics not tracked properly';
-        } else if (category === 'Form Tracking') {
-          displayTitle = 'Form Analytics not tracked properly';
-        } else if (category === 'Scroll Depth') {
-          displayTitle = 'Scroll Depth tracking not configured properly';
-        } else if (category === '404 Error Tagging') {
-          displayTitle = '404 Error page tagging not configured properly';
-        } else if (category === 'Multiple Report Suite') {
-          displayTitle = 'Multiple report suite configuration issues';
-        } else {
-          displayTitle = 'Analytics issues detected';
-        }
+        const worst = calculateWorstStatus(data.iterations);
+        const displayTitle = getDisplayTitle(category);
 
         return {
-            category, 
+          category, 
           displayTitle,
           groupStatus: worst,
           iterations: data.iterations,
@@ -847,10 +923,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
 
   const toggleUrl = (url: string) => {
-    const next = new Set(expandedUrls);
-    if (next.has(url)) next.delete(url);
-    else next.add(url);
-    setExpandedUrls(next);
+    setExpandedUrls(prev => {
+      const next = new Set(prev);
+      if (next.has(url)) {
+        next.delete(url);
+      } else {
+        next.add(url);
+      }
+      return next;
+    });
   };
 
   // Toggle all URL groups (expand/collapse)
@@ -932,20 +1013,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return CATEGORY_ALIASES[key] ?? (name ? name.trim() : 'Other');
   };
 
-  // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
-  const dynamicIssueCategories = React.useMemo(() => {
-    // Count unique (url, normalized-category) occurrences across urlGroups
+  // Helper: Count categories per URL group
+  const countCategoriesPerUrl = (urlGroups: Array<{ url: string; categories: Array<{ category: string }> }>): Record<string, number> => {
     const categoryCounts: Record<string, number> = {};
 
-    urlGroups.forEach(ug => {
+    urlGroups.forEach((ug) => {
       const categoriesInUrl = new Set<string>();
-      ug.categories.forEach(cat => {
+      ug.categories.forEach((cat) => {
         categoriesInUrl.add(normalizeCategoryName(cat.category));
       });
-      categoriesInUrl.forEach(catName => {
+      categoriesInUrl.forEach((catName) => {
         categoryCounts[catName] = (categoryCounts[catName] || 0) + 1;
       });
     });
+
+    return categoryCounts;
+  };
+
+  // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
+  const dynamicIssueCategories = React.useMemo(() => {
+    const categoryCounts = countCategoriesPerUrl(urlGroups);
 
     return issueCategories.map(cat => ({
       ...cat,
