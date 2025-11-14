@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getEnvironmentInfo } from '@/lib/api-config';
+import { getEnvironmentInfo, API_CONFIG } from '@/lib/api-config';
 
 interface ApiConfig {
   baseUrl: string;
@@ -10,10 +10,29 @@ interface ApiConfig {
   isReady: boolean;
 }
 
+// Helper to get default URLs from API_CONFIG
+const getDefaultUrls = () => {
+  try {
+    const config = API_CONFIG;
+    return {
+      baseUrl: config.BASE_URL || 'http://localhost:8000/api',
+      pythonApiUrl: config.PYTHON_API_URL || 'http://localhost:8000',
+    };
+  } catch {
+    // Fallback if API_CONFIG not available
+    const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    return {
+      baseUrl: `http://localhost:${port}/api`,
+      pythonApiUrl: `http://localhost:${port}`,
+    };
+  }
+};
+
 export function useApiConfig(): ApiConfig {
+  const defaultUrls = getDefaultUrls();
   const [config, setConfig] = useState<ApiConfig>({
-    baseUrl: 'http://localhost:8000/api',
-    pythonApiUrl: 'http://localhost:8000',
+    baseUrl: defaultUrls.baseUrl,
+    pythonApiUrl: defaultUrls.pythonApiUrl,
     environment: 'local',
     isReady: false
   });

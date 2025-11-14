@@ -100,6 +100,47 @@ export interface AuditSummary {
   recent_audits: AnalyticsPresenceAudit[]
 }
 
+// Quick Analytics Scan Types
+export interface QuickScanRequest {
+  project_id: number
+  url: string
+}
+
+export interface QuickScanStartResponse {
+  scan_session_id: string
+  status: string
+  message: string
+}
+
+export interface QuickScanStatus {
+  scan_session_id: string
+  status: "RUNNING" | "COMPLETED" | "FAILED"
+  progress_percentage: number
+  current_phase: string
+  current_activity: string
+  error?: string
+  results?: QuickScanResponse
+}
+
+export interface QuickScanResponse {
+  success: boolean
+  url: string
+  adobe_beacons_detected: boolean
+  launch_container_detected: boolean
+  rsids_found: string[]
+  beacon_count: number
+  scan_duration_seconds: number
+  scan_duration_formatted: string
+  js_objects: {
+    hasS: boolean
+    hasSatellite: boolean
+    hasAppMeasurement: boolean
+  }
+  error?: string
+  scan_start_time?: string
+  scan_end_time?: string
+}
+
 // Alias for backward compatibility
 export type AnalyticsPresenceAuditSummary = AuditSummary
 
@@ -144,6 +185,21 @@ export class AuditApiService {
   // Get scenarios for a specific audit
   static async getAuditScenarios(auditId: number): Promise<AnalyticsPresenceScenario[]> {
     return ApiClient.get<AnalyticsPresenceScenario[]>(`/analytics-presence-audit/${auditId}/scenarios`)
+  }
+
+  // Quick Analytics Scan - Start scan (returns session ID immediately)
+  static async quickAnalyticsScan(request: QuickScanRequest): Promise<QuickScanStartResponse> {
+    return ApiClient.post<QuickScanStartResponse>('/quick-analytics-scan', request)
+  }
+
+  // Get scan status
+  static async getQuickScanStatus(scanSessionId: string): Promise<QuickScanStatus> {
+    return ApiClient.get<QuickScanStatus>(`/quick-analytics-scan/${scanSessionId}/status`)
+  }
+
+  // Get scan results
+  static async getQuickScanResults(scanSessionId: string): Promise<QuickScanResponse> {
+    return ApiClient.get<QuickScanResponse>(`/quick-analytics-scan/${scanSessionId}/results`)
   }
 
   // Get audit summary
@@ -208,7 +264,7 @@ export class AuditApiService {
     } catch (e: any) {
       // If the backend instance does not expose /status, return a soft stub
       const isApiError = e && typeof e === 'object' && 'status' in e
-      const statusCode = isApiError ? (e as any).status : 0
+      const statusCode = isApiError ? e.status : 0
       if (statusCode === 404) {
         return {
           status: 'RUNNING',
@@ -293,12 +349,29 @@ export class LegacyAuditApiService {
 
 // Utility functions
 export const formatAuditDate = (dateString: string): string => {
-  return new Date(dateString).toLocaleDateString('en-US', {
+  if (!dateString) return '';
+  
+  // Parse the date string - ensure UTC dates are properly converted to local time
+  let date: Date;
+  
+  // If the date string doesn't end with Z or have timezone offset, assume it's UTC from backend
+  const timezoneRegex = /[+-]\d{2}:\d{2}$/;
+  if (dateString && !dateString.endsWith('Z') && !timezoneRegex.exec(dateString)) {
+    // Treat as UTC by appending Z, then JavaScript will convert to local time
+    date = new Date(dateString.endsWith('T') ? dateString + '00:00:00Z' : dateString + 'Z');
+  } else {
+    // Already has timezone info, parse directly
+    date = new Date(dateString);
+  }
+  
+  // toLocaleString automatically converts UTC to local timezone
+  return date.toLocaleString(undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12: true
   })
 }
 

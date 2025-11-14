@@ -59,9 +59,9 @@ const menuItems = [
   },
   {
     title: "Settings",
-    url: "https://demoadmin.xerago.com/admin/login",
+    url: "http://localhost:8000/admin/login",
     icon: Settings,
-    matchPaths: ["https://demoadmin.xerago.com/admin/login"] // Internal settings page
+    matchPaths: ["http://localhost:8000/admin/login"] // Internal settings page
   },
 ]
 
@@ -138,13 +138,13 @@ export function AppSidebar() {
               <Menu className="h-4 w-4" />
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
-            <div className="flex items-center gap-2">
+            <Link href="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
               <img 
                 src="/tagkpi_logo.png" 
                 alt="TagKPI Logo" 
                 className="rounded-lg object-contain"
               />
-            </div>
+            </Link>
           </div>
         )}
       </SidebarHeader>

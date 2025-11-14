@@ -11,9 +11,6 @@ import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXd
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog" // Added Dialog imports
 import { CreateProjectForm } from "@/components/create-project-form" // Added CreateProjectForm import
@@ -234,11 +231,11 @@ const fetchDashboardData = async () => {
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center justify-between space-y-2 relative">
         <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-3xl font-bold tracking-tight">Design Dashboard</h2>
+          <h2 className="text-xl md:text-2xl font-bold tracking-tight">Design Dashboard</h2>
         </div>
         <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
@@ -254,12 +251,18 @@ const fetchDashboardData = async () => {
                 Create Design
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>Fill in the details below to create a new analytics project.</DialogDescription>
-              </DialogHeader>         
-                <CreateProjectForm onSuccess={handleProjectCreated} />
+            <DialogContent 
+              className="sm:max-w-[750px] w-[90vw] h-[85vh] max-h-[85vh] p-0 overflow-hidden"
+              onInteractOutside={(e) => {
+                // Prevent closing when clicking outside
+                e.preventDefault()
+              }}
+              onEscapeKeyDown={(e) => {
+                // Prevent closing on Escape key
+                e.preventDefault()
+              }}
+            >
+              <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog>
           <TipCard
@@ -281,7 +284,7 @@ const fetchDashboardData = async () => {
             <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_projects}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_projects}</div>
           </CardContent>
         </Card>
         <Card>
@@ -290,7 +293,7 @@ const fetchDashboardData = async () => {
             <Target className="w-7 h-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_goals_mapped}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_goals_mapped}</div>
           </CardContent>
         </Card>
         <Card>
@@ -299,16 +302,16 @@ const fetchDashboardData = async () => {
             <BarChart3 className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
+            <div className="text-xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
           </CardContent>
         </Card>
       </div>
 
       {/* Projects List */}
-      <div className="space-y-4 relative">
+      <div className="space-y-4 relative border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Projects</h3>
+            <h3 className="text-lg font-semibold tracking-tight">Projects</h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1">
@@ -426,34 +429,34 @@ const fetchDashboardData = async () => {
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border">
+        <div className="rounded-md border border-gray-200">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Project Name</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Stage</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="pl-7">Project Name</TableHead>
+                <TableHead className="text-center">Analytics Tool</TableHead>
+                <TableHead className="text-center">Platform</TableHead>
+                <TableHead className="text-center">Industry</TableHead>
+                <TableHead className="text-center">Stage</TableHead>
+                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.industry}</TableCell>
-                  <TableCell>
+                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                  <TableCell className="text-center">{project.analyticsTool}</TableCell>
+                  <TableCell className="text-center">{project.platform}</TableCell>
+                  <TableCell className="text-center">{project.industry}</TableCell>
+                  <TableCell className="text-center">
                     <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="text-center">
                     <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
                   </TableCell>
-                  <TableCell>
-                    <div className="flex items-center space-x-2">
+                  <TableCell className="text-center">
+                    <div className="flex items-center justify-center space-x-2">
                       <Link href={`/xdr/goals/${project.id}`}>
                         <Button variant="ghost" size="sm" className="text-primary">
                           Define Goals

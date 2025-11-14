@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useEffect, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
@@ -10,10 +10,40 @@ interface AuthGuardProps {
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
 
   useEffect(() => {
     const checkAuth = () => {
+      // Get audit session IDs from URL params
+      const auditSessionId = searchParams.get('auditSessionId');
+      const auditId = searchParams.get('auditId');
+      
+      // If audit session IDs are present in URL, store a flag in sessionStorage
+      // This allows navigation to any app route without authentication
+      if (auditSessionId || auditId) {
+        sessionStorage.setItem('hasAuditSession', 'true');
+        // Store the session IDs for potential future use
+        if (auditSessionId) {
+          sessionStorage.setItem('auditSessionId', auditSessionId);
+        }
+        if (auditId) {
+          sessionStorage.setItem('auditId', auditId);
+        }
+        setIsAuthenticated(true);
+        return;
+      }
+
+      // Check if user has an active audit session from previous navigation
+      // This allows navigation between app routes without URL params
+      const hasAuditSession = sessionStorage.getItem('hasAuditSession');
+      if (hasAuditSession === 'true') {
+        // User has an active audit session, allow access to any app route
+        // Skip login page redirect if they're already authenticated via audit session
+        setIsAuthenticated(true);
+        return;
+      }
+
       // Check sessionStorage first (more secure)
       let authToken = sessionStorage.getItem('authToken');
       let sessionExpiry = sessionStorage.getItem('sessionExpiry');
@@ -78,7 +108,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     };
 
     checkAuth();
-  }, [router, pathname]);
+  }, [router, pathname, searchParams]);
 
   // Show loading or nothing while checking authentication
   if (isAuthenticated === null) {

@@ -598,6 +598,9 @@ class ExactValidationService:
     # Constant for validation trigger field
     DATALAYER_TRIGGER_KEY = "Datalayer Trigger"
     
+    # Constant for event name to avoid duplication
+    PAGE_LOAD_EVENT = "Page Load"
+    
     # Error message constants to avoid duplication
     PAGELOAD_MISSING_ERROR = "PageLoad is missing in the Url"
     FORMLOAD_MISSING_ERROR = "Formload is missing since it is form page"
@@ -713,14 +716,14 @@ class ExactValidationService:
         if data_layer and excel_layer:
             # Full validation with database config
             print(" INFO: Running full validation with database config")
-            print(f"🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
+            print("🔍 DEBUG [ENV]: Environment check - Running EXACT validation")
             print(f"🔍 Sample data_layer items: {data_layer[:2] if len(data_layer) > 0 else 'None'}")
             print(f"🔍 Sample excel_layer items: {excel_layer[:2] if len(excel_layer) > 0 else 'None'}")
             self._run_exact_validation(web_data_layers, data_layer, excel_layer)
         else:
             # Basic validation without database config
             print("⚠️ WARNING: Missing database config, running basic validation")
-            print(f"🔍 DEBUG [ENV]: Environment check - Running BASIC validation")
+            print("🔍 DEBUG [ENV]: Environment check - Running BASIC validation")
             data_layer_status = self._get_data_layer_status(data_layer)
             excel_layer_status = self._get_excel_layer_status(excel_layer)
             print(f"🔍 data_layer is {data_layer_status}")
@@ -753,7 +756,7 @@ class ExactValidationService:
             return False
         
         for console_data_value in value["console_data"]:
-            if console_data_value.get("event") == "Page Load":
+            if console_data_value.get("event") == self.PAGE_LOAD_EVENT:
                 return True
         return False
 
@@ -785,7 +788,7 @@ class ExactValidationService:
             
         for console_data_value in value["console_data"]:
             event_name = console_data_value.get("event")
-            if event_name == "Page Load":
+            if event_name == self.PAGE_LOAD_EVENT:
                 data = {"url": key, "issue": f"Dimension is missing from the Website Since dimension is in the Data layer for {event_name}"}
                 self.negative_log.append(data)
 
@@ -900,10 +903,10 @@ class ExactValidationService:
 
         except Exception as e:
             print("❌ VALIDATION ERROR: %s" % str(e))
-            print(f"🔍 DEBUG [ENV]: Validation failed, falling back to default summary")
+            print("🔍 DEBUG [ENV]: Validation failed, falling back to default summary")
             print(f"🔍 DEBUG [ENV]: negative_log before fallback: {len(self.negative_log)} items")
             print(f"🔍 DEBUG [ENV]: Exception type: {type(e).__name__}")
-            print(f"🔍 DEBUG [ENV]: Exception traceback:")
+            print("🔍 DEBUG [ENV]: Exception traceback:")
             import traceback
             traceback.print_exc()
             logging.error("Error in validation: %s", e)
@@ -1035,7 +1038,7 @@ class ExactValidationService:
                         if all(str(k).lower() in str(console_data_value["form"]).lower() for k in page_load_dimension.keys()):
                             if all(str(v).strip() != "" for v in console_data_value["pageInfo"].values()):
                                 for xdr_coredb_value in excel_layer:
-                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == "Page Load":
+                                    if xdr_coredb_value[self.DATALAYER_TRIGGER_KEY] == self.PAGE_LOAD_EVENT:
                                         if (xdr_coredb_value["Event"]) in value["event_name_tracking"]:
                                             # Event found in tracking - validation successful
                                             continue
@@ -1091,7 +1094,7 @@ class ExactValidationService:
             # PageLoad validation
             if "page load" in str(value["console_data"]).lower():
                 for console_data_value in value["console_data"]:
-                    if console_data_value["event"] == "Page Load":
+                    if console_data_value["event"] == self.PAGE_LOAD_EVENT:
                         self._validate_page_load(key, value, data_layer, excel_layer, console_data_value)
             else:
                 data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}

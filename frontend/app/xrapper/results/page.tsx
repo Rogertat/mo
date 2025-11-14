@@ -25,8 +25,6 @@ export default function XrapperResultsPage() {
   const lastLogIndexRef = useRef(0);
   const [storedProjectId, setStoredProjectId] = useState<number | null>(null)
   const [projectDomainUrl, setProjectDomainUrl] = useState<string>("")
-  const [logsDisplayCompleted, setLogsDisplayCompleted] = useState(false)
-  const [pendingResults, setPendingResults] = useState<any>(null)
 
 
 
@@ -48,8 +46,6 @@ export default function XrapperResultsPage() {
     setShowCTAs(false)
     setIsProcessRunning(true)
     setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
     lastLogIndexRef.current = 0;
     startPollingLogs()
     return () => {
@@ -80,10 +76,25 @@ export default function XrapperResultsPage() {
     
     // Add https:// if no protocol specified
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      return `https://${trimmed}`;
+      trimmed = `https://${trimmed}`;
     }
-    
-    return trimmed;
+
+    try {
+      const u = new URL(trimmed);
+      const host = u.hostname.toLowerCase();
+      if (!host.startsWith('www.')) {
+        const labels = host.split('.');
+        const compoundSuffixes = new Set([
+          'co.uk','com.au','co.in','com.sg','com.hk','com.vn','com.kh','com.my','co.nz','com.ph','com.id'
+        ]);
+        if (labels.length === 2 || (labels.length === 3 && compoundSuffixes.has(`${labels[1]}.${labels[2]}`))) {
+          u.hostname = `www.${host}`;
+        }
+      }
+      return u.toString();
+    } catch {
+      return trimmed;
+    }
   };
 
   const startPollingLogs = () => {
@@ -166,8 +177,6 @@ export default function XrapperResultsPage() {
         
         // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {
-          console.log(' Setting logsDisplayCompleted to true')
-          setLogsDisplayCompleted(true)
           // Add a small delay to ensure logs are fully displayed before fetching results
           setTimeout(() => {
             console.log('📊 Logs finished, now fetching results')
@@ -211,7 +220,6 @@ export default function XrapperResultsPage() {
       console.log('📊 Logs completed, showing results immediately')
       setResults(resultsData)
       setShowCTAs(true)
-      setPendingResults(null) // Clear any pending results
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
@@ -226,8 +234,6 @@ export default function XrapperResultsPage() {
     setIsProcessRunning(true)
     setShowCTAs(false)
     setValidationCompleted(false)
-    setLogsDisplayCompleted(false)
-    setPendingResults(null)
     lastLogIndexRef.current = 0;
     
     if (pollingRef.current) {
@@ -300,7 +306,7 @@ export default function XrapperResultsPage() {
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <h2 className="text-3xl font-bold tracking-tight mb-2">
         Validate Process{projectName ? `: ${projectName}` : ""}
       </h2>

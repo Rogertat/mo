@@ -187,6 +187,11 @@ export default function Dashboard() {
     setProjects(updatedProjects);
   };
 
+  const refreshProjectsList = async () => {
+    const updatedProjects = await getProjects();
+    setProjects(updatedProjects);
+  };
+
   const handleViewProject = async (projectId: number) => {
     setLoadingDetails(true);
     setDetailsError(null);
@@ -394,7 +399,7 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
         {/* Welcome Card - Large section (8 columns) */}
@@ -446,14 +451,19 @@ export default function Dashboard() {
 
       {/* Hidden Create Project Modal */}
           <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Create New Project</DialogTitle>
-                <DialogDescription>
-                  Fill in the details below to create a new analytics project.
-                </DialogDescription>
-              </DialogHeader>
-              <CreateProjectForm onSuccess={handleProjectCreated} />
+            <DialogContent 
+              className="sm:max-w-[750px] w-[90vw] h-[85vh] max-h-[85vh] p-0 overflow-hidden"
+              onInteractOutside={(e) => {
+                // Prevent closing when clicking outside
+                e.preventDefault()
+              }}
+              onEscapeKeyDown={(e) => {
+                // Prevent closing on Escape key
+                e.preventDefault()
+              }}
+            >
+              <DialogTitle className="sr-only">Create New Project</DialogTitle>
+              <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
             </DialogContent>
           </Dialog>
 

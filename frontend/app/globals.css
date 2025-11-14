@@ -88,8 +88,25 @@ body {
   * {
     @apply border-border;
   }
+  html {
+    overflow-x: hidden;
+    overflow-y: hidden;
+    max-width: 100vw;
+    height: 100%;
+    font-size: 80%; /* Reduces all rem-based sizing to 80% */
+  }
   body {
     @apply bg-background text-foreground;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    max-width: 100vw;
+    height: 100%;
+    position: relative;
+    font-size: 0.875rem; /* Base font size scaled down */
+  }
+  #__next {
+    height: 100%;
+    overflow: hidden;
   }
 }
 
@@ -194,4 +211,46 @@ body {
   background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
   border: 2px solid #3b82f6;
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.15);
+}
+
+/* Sleeker custom scrollbar styling */
+.scrollbar-thin::-webkit-scrollbar {
+  width: 1px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  border-radius: 10px;
+  transition: background-color 0.2s;
+}
+
+/* Standard scrollbar color for all cards */
+.scrollbar-thin-blue::-webkit-scrollbar-thumb,
+.scrollbar-thin-green::-webkit-scrollbar-thumb {
+  background-color: rgb(156 163 175); /* gray-400 - standard scrollbar color */
+}
+
+.scrollbar-thin-blue:hover::-webkit-scrollbar-thumb,
+.scrollbar-thin-green:hover::-webkit-scrollbar-thumb {
+  background-color: rgb(107 114 128); /* gray-500 - darker on hover */
+}
+
+.scrollbar-thin-blue:active::-webkit-scrollbar-thumb,
+.scrollbar-thin-green:active::-webkit-scrollbar-thumb {
+  background-color: rgb(75 85 99); /* gray-600 - active state */
+}
+
+/* Firefox support */
+.scrollbar-thin-blue,
+.scrollbar-thin-green {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(156 163 175) transparent;
+}
+
+.scrollbar-thin-blue:hover,
+.scrollbar-thin-green:hover {
+  scrollbar-color: rgb(107 114 128) transparent;
 }

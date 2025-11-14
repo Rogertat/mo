@@ -389,11 +389,11 @@ export default function AutoTagPage() {
   };
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center justify-between space-y-2">
         <div>
           <div className="flex items-center space-x-2">
-            <h2 className="text-3xl font-bold tracking-tight">
+            <h2 className="text-xl md:text-2xl font-bold tracking-tight">
               Deploy Dashboard
             </h2>
           </div>
@@ -449,7 +449,7 @@ export default function AutoTagPage() {
             <Tag className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.auto_tags_initiated}</div>
+            <div className="text-xl font-bold">{autotagStats.auto_tags_initiated}</div>
           </CardContent>
         </Card>
         <Card>
@@ -460,7 +460,7 @@ export default function AutoTagPage() {
             <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.integration_errors}</div>
+            <div className="text-xl font-bold">{autotagStats.integration_errors}</div>
           </CardContent>
         </Card>
         <Card>
@@ -471,13 +471,13 @@ export default function AutoTagPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{autotagStats.successful_integrations}</div>
+            <div className="text-xl font-bold">{autotagStats.successful_integrations}</div>
           </CardContent>
         </Card>
       </div>
 
       {/* Projects List */}
-      <div className="space-y-4">
+      <div className="space-y-4 border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-2xl font-semibold tracking-tight">
@@ -635,34 +635,34 @@ export default function AutoTagPage() {
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border">
+        <div className="rounded-md border border-gray-200">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Project Name</TableHead>
-                <TableHead>Analytics Tool</TableHead>
-                <TableHead>Platform</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created Date</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="pl-7">Project Name</TableHead>
+                <TableHead className="text-center">Analytics Tool</TableHead>
+                <TableHead className="text-center">Platform</TableHead>
+                <TableHead className="text-center">Industry</TableHead>
+                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Created Date</TableHead>
+                <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
-                  <TableCell className="font-medium">{project.name}</TableCell>
-                  <TableCell>{project.analyticsTool}</TableCell>
-                  <TableCell>{project.platform}</TableCell>
-                  <TableCell>{project.industry}</TableCell>
-                  <TableCell>
+                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                  <TableCell className="text-center">{project.analyticsTool}</TableCell>
+                  <TableCell className="text-center">{project.platform}</TableCell>
+                  <TableCell className="text-center">{project.industry}</TableCell>
+                  <TableCell className="text-center">
                     <Badge className={getStatusColor(project.status)}>
                       {project.status}
                     </Badge>
                   </TableCell>
-                  <TableCell>{project.createdDate}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center space-x-2">
+                  <TableCell className="text-center">{project.createdDate}</TableCell>
+                  <TableCell className="text-center">
+                    <div className="flex items-center justify-center space-x-2">
                       <Button
                         variant="ghost"
                         size="sm"

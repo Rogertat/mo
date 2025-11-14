@@ -59,9 +59,14 @@ export interface ValidationStatus {
 class PythonApiClient {
   private static getPythonApiUrl(): string {
     // Ensure we get fresh config on the client side
+    const getDefaultUrl = (): string => {
+      const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+      return `http://localhost:${port}`;
+    };
+    
     const apiConfig = typeof window !== 'undefined' ? 
       { ...API_CONFIG } : 
-      { PYTHON_API_URL: 'http://localhost:8000', ENVIRONMENT: 'local' };
+      { PYTHON_API_URL: getDefaultUrl(), ENVIRONMENT: 'local' };
     
     const url = apiConfig.PYTHON_API_URL;
     
@@ -129,8 +134,19 @@ class PythonApiClient {
         const envInfo = getEnvironmentInfo();
         console.error('🔧 Environment Debug Info:', envInfo);
         
+        const getPortFromUrl = (url: string): string => {
+          try {
+            const regex = /:(\d+)/;
+            const match = regex.exec(url);
+            return match ? match[1] : '8000';
+          } catch {
+            return '8000';
+          }
+        };
+        
+        const port = getPortFromUrl(API_CONFIG.PYTHON_API_URL);
         const guidance = API_CONFIG.ENVIRONMENT === 'local' 
-          ? 'Make sure the backend server is running locally on port 8000'
+          ? `Make sure the backend server is running locally on port ${port}`
           : `Check if the ${API_CONFIG.ENVIRONMENT} backend server is accessible`;
           
         throw new Error(`Network error connecting to Python validation service (${API_CONFIG.ENVIRONMENT}): ${guidance}`);

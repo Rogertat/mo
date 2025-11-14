@@ -25,7 +25,7 @@ export function EnvironmentDebug() {
     if (projectId) {
       const payload = {
         project_id: Number(projectId),
-        website_url: projectDomain || projectName,
+        website_url: projectDomain ?? projectName,
         headless: true
       };
       setValidationPayload(payload);

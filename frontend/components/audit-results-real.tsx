@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   CheckCircle,
-  AlertTriangle,
   AlertCircle,
   XCircle,
   ArrowLeft,
@@ -13,35 +12,53 @@ import {
   ScrollText,
   Code2,
   FormInput,
-  Calculator,
-  LogIn,
-  Link2,
   MousePointer,
-  Wrench,
-  Activity,
   TrendingUp,
   Tag,
   ChevronUp,
   ChevronDown,
 } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import React, { useState, useEffect } from "react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
   AnalyticsPresenceAudit, 
   AnalyticsPresenceScenario,
-  formatAuditDate,
-  getHealthScoreColor,
-  getHealthScoreBadge,
-  getStatusColor
+  formatAuditDate
 } from "@/lib/audit-api"
+import {
+  transformAuditData,
+  generateCSVReport,
+  generateXLSXReport,
+  generatePDFReport,
+  downloadFile,
+  generateFilename,
+} from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
+import { API_CONFIG } from "@/lib/api-config"
+
+// Helper to get default base URL dynamically
+const getDefaultBaseUrl = (): string => {
+  try {
+    return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
+  } catch {
+    const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    return `http://localhost:${port}`;
+  }
+};
+
 // WebSocket test utility (inline for now)
-const testWebSocketConnection = async (baseUrl: string = 'http://localhost:8000') => {
+const testWebSocketConnection = async (baseUrl: string = getDefaultBaseUrl()) => {
   return new Promise((resolve) => {
     try {
-      const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';
+      const wsUrl = baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://') + '/ws/test';
       console.log('Testing WebSocket connection to:', wsUrl);
       
       const socket = new WebSocket(wsUrl);
@@ -94,10 +111,10 @@ const testWebSocketConnection = async (baseUrl: string = 'http://localhost:8000'
 };
 
 interface AuditResultsProps {
-  onBack: () => void
-  auditId?: number
-  auditSessionId?: string
-  projectId?: number
+  readonly onBack: () => void
+  readonly auditId?: number
+  readonly auditSessionId?: string
+  readonly projectId?: number
 }
 
 // Issue categories mapping (reduced to requested six cards)
@@ -113,7 +130,6 @@ const issueCategories = [
 // Removed mock datasets; pagewise view is disabled until per-page data is available
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
-  const [viewMode, setViewMode] = useState<"overall">("overall")
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   
@@ -122,6 +138,85 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  
+  // Lazy loading state for Issue List
+  const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
+
+  // Recommendation to Benefit mapping
+  const getBenefitsFromRecommendations = (recommendations: string[]): string[] => {
+    const benefitMap: Record<string, string> = {
+      // Analytics code presence
+      'analytics code': 'Improved data accuracy and comprehensive tracking across all pages',
+      'appmeasurement': 'Enhanced analytics coverage ensuring all user interactions are captured',
+      'launch': 'Better tag management with centralized control and easier updates',
+      'dtm': 'Streamlined tag deployment and reduced implementation errors',
+      
+      // 404 Error Tagging
+      '404': 'Better error tracking helps identify broken links and improve user experience',
+      'error page': 'Enhanced error monitoring enables faster issue resolution and reduced bounce rates',
+      'error tagging': 'Improved understanding of user pain points leading to better site navigation',
+      
+      // Multiple Report Suite
+      'report suite': 'Optimized data collection reduces redundancy and improves reporting efficiency',
+      'rsid': 'Better data organization enables more accurate cross-property analysis',
+      'multiple report': 'Consolidated reporting provides clearer insights and reduces data fragmentation',
+      
+      // Button Click Tracking
+      'button click': 'Enhanced conversion tracking helps optimize user journey and improve ROI',
+      'click tracking': 'Better understanding of user interactions enables data-driven design decisions',
+      'cta': 'Improved call-to-action performance measurement leads to higher conversion rates',
+      
+      // Scroll Depth
+      'scroll': 'Better content engagement metrics help optimize page layout and content placement',
+      'scroll depth': 'Enhanced user behavior insights enable content optimization and improved engagement',
+      
+      // Form Tracking
+      'form': 'Improved form analytics helps identify drop-off points and optimize conversion funnels',
+      'form tracking': 'Better form performance insights enable optimization of user experience',
+      'form complete': 'Enhanced conversion tracking helps measure and improve form completion rates',
+      'form error': 'Better error tracking enables faster issue resolution and improved user experience',
+      
+      // General recommendations
+      'health score': 'Improved analytics implementation leads to more reliable data and better business decisions',
+      'health needs improvement': 'Enhanced analytics setup provides better insights for strategic planning',
+      'optimize': 'Performance optimization reduces page load time and improves user experience',
+      'performance': 'Better performance leads to improved user satisfaction and higher conversion rates',
+      'error handling': 'Robust error handling ensures data reliability and prevents tracking gaps',
+      'gdpr': 'Compliance with data privacy regulations builds user trust and avoids legal issues',
+      'consent': 'Proper consent management ensures legal compliance and maintains user trust',
+      'monitoring': 'Regular monitoring helps catch issues early and maintain analytics accuracy',
+      'maintenance': 'Ongoing maintenance ensures analytics setup remains optimal and data quality stays high',
+    }
+
+    const benefits: string[] = []
+    const seenBenefits = new Set<string>()
+
+    recommendations.forEach((rec) => {
+      const recLower = rec.toLowerCase()
+      
+      // Check for matches in the benefit map
+      for (const [key, benefit] of Object.entries(benefitMap)) {
+        if (recLower.includes(key) && !seenBenefits.has(benefit)) {
+          benefits.push(benefit)
+          seenBenefits.add(benefit)
+          break // Only add one benefit per recommendation
+        }
+      }
+    })
+
+    // If no specific matches found, add general benefits based on recommendation count
+    if (benefits.length === 0 && recommendations.length > 0) {
+      benefits.push('Implementing these recommendations will improve your analytics data quality')
+      benefits.push('Better analytics implementation leads to more accurate business insights')
+      if (recommendations.length > 3) {
+        benefits.push('Comprehensive improvements will enhance overall tracking reliability')
+      }
+    }
+
+    return benefits
+  }
 
   // Fetch audit data on mount
   useEffect(() => {
@@ -174,7 +269,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     })
 
     auditWebSocket.onError((error) => {
-      console.error('WebSocket error:', error)
+      // Filter out expected errors when polling fallback is active
+      const isExpectedError = error?.message?.includes('polling fallback') || 
+                             error?.message?.includes('using polling fallback');
+      
+      if (isExpectedError) {
+        // Expected error (polling fallback is handling it) - log as info
+        console.info('WebSocket using polling fallback:', error?.message);
+      } else {
+        // Real error that needs attention
+        console.error('WebSocket error:', {
+          errorType: error?.type || 'unknown',
+          message: error?.message || 'Unknown WebSocket error',
+          code: error?.code,
+          reason: error?.reason,
+          details: error?.details,
+          timestamp: new Date().toISOString()
+        });
+      }
       // Don't show WebSocket errors to user as polling fallback handles updates
       // Only log for debugging purposes
     })
@@ -253,202 +365,108 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }
 
-  const handleDownloadReport = () => {
-  try { console.log('[CSV] Download started'); } catch {}
-    // Generate comprehensive CSV report with page-based, issues-based, and found code
-    const timestamp = new Date().toISOString().split("T")[0];
-    const csvData: string[] = [];
-    
-    // Header Section
-    const q = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
-    csvData.push(`Generated:,${q(new Date().toLocaleString())}`);
-    csvData.push(`URL:,${q(auditData?.url || 'N/A')}`);
-    csvData.push(`Health Score:,${auditData?.health_score ?? 0}/100`);
-    csvData.push(`Status:,${q(auditData?.status_label || 'Unknown')}`);
-    csvData.push(`Status Description:,${q(auditData?.status_description || 'N/A')}`);
-    csvData.push("");
-    
-    // === SUMMARY SECTION ===
-    csvData.push("=== AUDIT SUMMARY ===");
-    csvData.push("Metric,Value");
-    csvData.push(`Total Scenarios,${auditData?.total_scenarios || 0}`);
-    csvData.push(`Passed Scenarios,${auditData?.passed_scenarios || 0}`);
-    csvData.push(`Failed Scenarios,${auditData?.failed_scenarios || 0}`);
-    csvData.push(`Warning Scenarios,${auditData?.warning_scenarios || 0}`);
-    csvData.push(`Total Pages Scanned,${auditMetrics.totalPagesScanned}`);
-    csvData.push(`Scanning Time,${q(auditMetrics.scanningTime)}`);
-    csvData.push(`Total Issues Found,${auditMetrics.totalIssuesFound}`);
-    csvData.push(`Tracking IDs (RSID),${q(auditMetrics.trackingIds)}`);
-    csvData.push(`Tags Detected,${auditMetrics.tagsDetected}`);
-    const es: any = (auditData as any)?.evidence_summary || {};
-    if (typeof es.active_tags_pages === 'number') {
-      csvData.push(`Pages With Tags,${es.active_tags_pages}`);
-    }
-    csvData.push(`Active Tags,${auditMetrics.activeTags}`);
-    csvData.push(`Failed Tags,${auditMetrics.failedTags}`);
-    csvData.push(`Coverage Rate,${auditMetrics.coverageRate}%`);
-    csvData.push(`Data Quality,${auditMetrics.dataQuality}%`);
-    csvData.push(`Tag Load Speed,${auditMetrics.tagLoadSpeed}s`);
-    csvData.push(`Error Rate,${auditMetrics.errorRate}%`);
-    csvData.push("");
-    
-    // === CATEGORY BREAKDOWN ===
-    csvData.push("=== CATEGORY SCORES ===");
-    csvData.push("Category,Score (%)");
-    const categoryScores = (auditData as any)?.evidence_summary?.category_scores || {};
-    Object.entries(categoryScores).forEach(([category, score]) => {
-      csvData.push(`${category},${score}`);
-    });
-    csvData.push("");
-    
-    // === PAGE-BASED REPORT ===
-    csvData.push("=== PAGE-BASED AUDIT RESULTS ===");
-    csvData.push("Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Evidence Count");
-    scenarios.forEach(scenario => {
-      const srcUrl = (scenario as any).source_url || auditData?.url || '/';
-      const scenarioId = q(scenario.scenario_id || 'N/A');
-      const scenarioTitle = q(scenario.scenario_title || '');
-      const status = q(scenario.status || 'UNKNOWN');
-      const details = q(scenario.details || '');
-      const recommendation = q(scenario.recommendation || '');
-      const evidenceCount = Array.isArray(scenario.evidence) ? scenario.evidence.length : 0;
-      csvData.push(`${q(srcUrl)},${scenarioId},${scenarioTitle},${status},${details},${recommendation},${evidenceCount}`);
-    });
-    csvData.push("");
-    
-    // === ISSUES-BASED REPORT === (Category-level)
-    csvData.push("=== ISSUES-BASED REPORT ===");
-    csvData.push("Issue Category,Issue Description,Status,Page URL,Evidence,Recommendation,Scenario ID");
-    categoryIssues.forEach((issue: any) => {
-      const category = q(issue.tag || 'Other');
-      const description = q(issue.issue || '');
-      const status = q(issue.status || 'Issue');
-      const page = q(issue.page || '/');
-      const evidence = q(((issue as any).evidence || []).join('; '));
-      const recommendation = q(((issue as any).recommendation || ''));
-      const scenarioId = q((issue as any).scenarioId || 'N/A');
-      csvData.push(`${category},${description},${status},${page},${evidence},${recommendation},${scenarioId}`);
-    });
-    csvData.push("");
-    
-    // === FOUND CODE / EVIDENCE DETAILS ===
-    csvData.push("=== FOUND CODE AND EVIDENCE DETAILS ===");
-    csvData.push("Scenario ID,Scenario Title,Status,Evidence Type,Found Code/Evidence");
-    scenarios.forEach(scenario => {
-      const scenarioId = q(scenario.scenario_id || 'N/A');
-      const scenarioTitle = q(scenario.scenario_title || '');
-      const status = q(scenario.status || 'UNKNOWN');
-      if (Array.isArray(scenario.evidence) && scenario.evidence.length > 0) {
-        scenario.evidence.forEach((ev) => {
-          const evidenceType = ev.includes('http') ? 'URL' : 
-                              ev.includes('script') ? 'Script' :
-                              ev.includes('AppMeasurement') ? 'Analytics Code' :
-                              ev.includes('RSID') ? 'RSID' :
-                              ev.includes('form') ? 'Form Element' :
-                              'Other';
-          const foundCode = q(ev);
-          csvData.push(`${scenarioId},${scenarioTitle},${status},${q(evidenceType)},${foundCode}`);
-        });
-      } else {
-        csvData.push(`${scenarioId},${scenarioTitle},${status},${q('No Evidence')},${q('N/A')}`);
-      }
-    });
-    csvData.push("");
-    
-    // === RECOMMENDATIONS ===
-    csvData.push("=== RECOMMENDATIONS ===");
-    csvData.push("Priority,Recommendation");
-    if (auditData?.recommendations && Array.isArray(auditData.recommendations)) {
-      auditData.recommendations.forEach((rec, idx) => {
-        const priority = rec.includes('CRITICAL') || rec.includes('⚠️') ? 'CRITICAL' :
-                        rec.includes('❌') ? 'HIGH' :
-                        rec.includes('🟡') ? 'MEDIUM' :
-                        rec.includes('🟢') || rec.includes('✅') ? 'LOW' :
-                        'NORMAL';
-        const recText = `"${rec.replace(/"/g, '""')}"`;
-        csvData.push(`${priority},${recText}`);
-      });
-    }
-    csvData.push("");
-    
-    // === TECHNICAL DETAILS ===
-    csvData.push("=== TECHNICAL DETAILS ===");
+  // Helper function to extract source_url from a scenario
+  const getSourceUrlForScenario = (scenario: AnalyticsPresenceScenario, index: number): string => {
+    // Get scenario URL mapping from technical_details
     const technicalDetails = (auditData as any)?.technical_details || {};
-    
-    if (technicalDetails.issues_by_category) {
-      csvData.push("Issues by Category:");
-      Object.entries(technicalDetails.issues_by_category).forEach(([cat, count]) => {
-        csvData.push(`${cat},${count}`);
-      });
-    }
-    
-      // Create and download CSV with proper headers and encoding (use CRLF for Excel)
-      try {
-        const csvContent = csvData.join("\r\n");
-        const BOM = "\uFEFF"; // UTF-8 BOM for Excel compatibility
-        // Prepare filename and environment checks
-        let host = 'site';
-        try {
-          if (auditData?.url) {
-            const raw = auditData.url.startsWith('http') ? auditData.url : `https://${auditData.url}`;
-            host = new URL(raw).hostname;
-          }
-        } catch (_) { host = 'site'; }
-        const safeHost = host.replace(/[^a-z0-9.-]/gi, '-');
-        const filename = `quantix-audit-${safeHost}-${timestamp}.csv`;
+    const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
 
-        const ua = navigator.userAgent || '';
-        const needsDataUrl = typeof (document.createElement('a') as HTMLAnchorElement).download === 'undefined' || /iPad|iPhone|iPod/.test(ua);
+    // Build lookup maps from technical_details mapping
+    const mappingByPosition = new Map<number, string>();
+    const mappingByScenarioId = new Map<string, string>();
 
-        // IE/Legacy Edge support
-        const navAny = navigator as any;
-        if (navAny && typeof navAny.msSaveOrOpenBlob === 'function') {
-          const blobIE = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
-          navAny.msSaveOrOpenBlob(blobIE, filename);
-          console.log('CSV downloaded via msSaveOrOpenBlob');
-          return;
-        }
-
-        if (needsDataUrl) {
-          // Fallback for Safari/iOS: open data URL (user may need to Save As)
-          const dataUrl = 'data:text/csv;charset=utf-8,' + encodeURIComponent(BOM + csvContent);
-          const win = window.open(dataUrl);
-          if (!win) {
-            // Last resort: set location
-            window.location.href = dataUrl;
-          }
-          console.log('CSV opened via data URL fallback');
-          return;
-        }
-
-        // Default path: Blob + ObjectURL download
-        const blob = new Blob([BOM, csvContent], { type: 'text/csv;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.style.display = 'none';
-        a.setAttribute('type', 'text/csv');
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          try { URL.revokeObjectURL(url); } catch {}
-          if (a && a.parentNode) a.parentNode.removeChild(a);
-        }, 3000);
-        console.log('CSV report downloaded successfully');
-    } catch (err) {
-        console.error('CSV generation/download failed, attempting data URL fallback...', err);
-        try {
-          const csvContent = csvData.join("\r\n");
-          const BOM = "\uFEFF";
-          const dataUrl = 'data:text/csv;charset=utf-8,' + encodeURIComponent(BOM + csvContent);
-          const win = window.open(dataUrl);
-          if (!win) window.location.href = dataUrl;
-        } catch (err2) {
-          console.error('CSV data URL fallback also failed:', err2);
+    scenarioUrlMapping.forEach((mapping: any) => {
+      if (mapping.position !== undefined && mapping.source_url) {
+        mappingByPosition.set(mapping.position, mapping.source_url);
+      }
+      if (mapping.scenario_id && mapping.source_url) {
+        if (!mappingByScenarioId.has(mapping.scenario_id)) {
+          mappingByScenarioId.set(mapping.scenario_id, mapping.source_url);
         }
       }
+    });
+
+    // Extract source_url from evidence array
+    const extractSourceUrlFromEvidence = (): string | null => {
+      if (scenario.evidence && Array.isArray(scenario.evidence)) {
+        for (const item of scenario.evidence) {
+          if (typeof item === 'string' && item.includes('__METADATA_SOURCE_URL__:')) {
+            const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
+            if (match?.[1]) return match[1];
+            const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
+            if (altMatch?.[1]) return altMatch[1].replace(/__$/, '');
+          }
+        }
+      }
+      return null;
+    };
+
+    // Priority: explicit scenario.source_url -> evidence marker -> mapping by scenario_id -> mapping by position -> audit root URL
+    return (
+      (scenario as any).source_url ||
+      extractSourceUrlFromEvidence() ||
+      mappingByScenarioId.get(scenario.scenario_id || '') ||
+      mappingByPosition.get(index) ||
+      auditData?.url ||
+      '/'
+    );
+  };
+
+  // Normalize URL to match backend normalization: https, strip www, remove default trailing slash
+  const normalizeUrl = (raw?: string): string => {
+    try {
+      let u = String(raw ?? '').trim();
+      if (!u) return '/';
+      if (!u.startsWith('http')) u = 'https://' + u;
+      const parsed = new URL(u);
+      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+      let path = parsed.pathname || '/';
+      if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
+      return `https://${host}${path}`;
+    } catch {
+      return raw ?? '/';
+    }
+  };
+
+  const handleDownloadReport = async (format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
+    if (!auditData) {
+      alert('No audit data available to download');
+      return;
+    }
+
+    try {
+      // Transform audit data to unified format
+      const exportData = transformAuditData(
+        auditData,
+        scenarios,
+        categoryIssues,
+        getSourceUrlForScenario,
+        auditMetrics.totalPagesScanned,
+        auditMetrics.totalIssuesFound
+      );
+
+      // Generate report based on format
+      let blob: Blob;
+      if (format === 'csv') {
+        blob = generateCSVReport(exportData);
+      } else if (format === 'xlsx') {
+        blob = generateXLSXReport(exportData);
+      } else {
+        // PDF
+        blob = await generatePDFReport(exportData);
+      }
+
+      // Generate filename
+      const filename = generateFilename(auditData.url || '', format);
+
+      // Download file
+      downloadFile(blob, filename);
+      
+      console.log(`${format.toUpperCase()} report downloaded successfully`);
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error);
+      alert(`Failed to download ${format.toUpperCase()} report`);
+    }
   }
 
   // PRD-based scoring function with detailed interpretation
@@ -536,40 +554,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }
 
-  const getSeverityColor = (severity: string) => {
-    switch (severity) {
-      case "Critical":
-        return "bg-red-100 text-red-700 border-red-200"
-      case "High":
-        return "bg-orange-100 text-orange-700 border-orange-200"
-      case "Medium":
-        return "bg-yellow-100 text-yellow-700 border-yellow-200"
-      case "Low":
-        return "bg-blue-100 text-blue-700 border-blue-200"
-      default:
-        return "bg-gray-100 text-gray-700 border-gray-200"
-    }
-  }
 
-  const toggleRow = (url: string) => {
-    const newExpanded = new Set(expandedRows)
-    if (newExpanded.has(url)) {
-      newExpanded.delete(url)
-    } else {
-      newExpanded.add(url)
-    }
-    setExpandedRows(newExpanded)
-  }
-
-  const overallScore = auditData?.health_score || 87
-  const scoreStatus = getScoreStatus(overallScore)
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  // Preserve null/undefined for cancelled audits - don't default to 0
+  // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
+  const overallScore = auditData?.health_score ?? null
+  const scoreStatus = getScoreStatus(overallScore ?? 0) // Pass 0 for status calculation if null
 
   const getArcPath = (startAngle: number, endAngle: number) => {
     const startRad = (startAngle * Math.PI) / 180
     const endRad = (endAngle * Math.PI) / 180
-    const radius = 100
-    const centerX = 140
-    const centerY = 140
+    const radius = 70
+    const centerX = 120
+    const centerY = 85
 
     const startX = centerX + radius * Math.cos(startRad - Math.PI)
     const startY = centerY + radius * Math.sin(startRad - Math.PI)
@@ -581,7 +579,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return `M ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY}`
   }
 
-  const scoreAngle = (overallScore / 100) * 180
+  const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
 
   // Comprehensive category mapping function
   const mapScenarioToCategory = (scenarioTitle: string, scenarioId: string): string => {
@@ -717,7 +715,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       .map(g => ({
         tag: g.category,
         issue: g.displayTitle,
-        severity: g.groupStatus === 'FAIL' ? 'High' : g.groupStatus === 'WARN' ? 'Medium' : 'Low',
+        severity: (() => {
+          if (g.groupStatus === 'FAIL') return 'High'
+          if (g.groupStatus === 'WARN') return 'Medium'
+          return 'Low'
+        })(),
         page: '',
         status: 'Issue',
         evidence: Array.from(new Set(g.iterations.flatMap(i => i.evidence || []))).slice(0, 10),
@@ -730,8 +732,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Group by URL first, then category
   const urlGroups = React.useMemo(() => {
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
-    (scenarios || []).forEach((s) => {
-      const url = (s as any).source_url || auditData?.url || '/';
+    
+    (scenarios || []).forEach((s, index) => {
+      const url = normalizeUrl(getSourceUrlForScenario(s, index));
       if (!byUrl[url]) byUrl[url] = [];
       byUrl[url].push(s);
     });
@@ -743,19 +746,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       const byCat: Record<string, { iterations: Array<{
         scenario_id?: string;
         scenario_title?: string;
-        status: string;
+      status: string;
         source_url?: string;
         details?: string;
         ui_details?: string;
-        evidence?: string[];
-        recommendation?: string;
+      evidence?: string[];
+      recommendation?: string;
       }> }> = {};
 
       list.forEach((s) => {
         const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
         if (!byCat[cat]) byCat[cat] = { iterations: [] };
 
-        const urlForScenario = (s as any).source_url || url;
+        const urlForScenario = normalizeUrl(((s as any).source_url || url));
         const isTargetCategory = cat === 'Button Click Tracking' || cat === 'Scroll Depth';
         const detailsText = (s.details || '').toString();
         const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
@@ -779,8 +782,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 ui_details: text,
                 evidence: Array.isArray(s.evidence) ? s.evidence : [],
                 recommendation: s.recommendation,
-              });
-            });
+         });
+      });
             return; // done handling this aggregated scenario
           }
         }
@@ -804,21 +807,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           (statusPriority[s] ?? 0) > (statusPriority[acc] ?? 0) ? s : acc
         , 'PASS');
 
-        const displayTitle =
-          category === 'Button Click Tracking'
-            ? 'Button Click Analytics not tracked properly'
-            : category === 'Form Tracking'
-              ? 'Form Analytics not tracked properly'
-              : category === 'Scroll Depth'
-                ? 'Scroll Depth tracking not configured properly'
-                : category === '404 Error Tagging'
-                  ? '404 Error page tagging not configured properly'
-                  : category === 'Multiple Report Suite'
-                    ? 'Multiple report suite configuration issues'
-                    : 'Analytics issues detected';
+        let displayTitle: string;
+        if (category === 'Button Click Tracking') {
+          displayTitle = 'Button Click Analytics not tracked properly';
+        } else if (category === 'Form Tracking') {
+          displayTitle = 'Form Analytics not tracked properly';
+        } else if (category === 'Scroll Depth') {
+          displayTitle = 'Scroll Depth tracking not configured properly';
+        } else if (category === '404 Error Tagging') {
+          displayTitle = '404 Error page tagging not configured properly';
+        } else if (category === 'Multiple Report Suite') {
+          displayTitle = 'Multiple report suite configuration issues';
+        } else {
+          displayTitle = 'Analytics issues detected';
+        }
 
         return {
-          category,
+            category, 
           displayTitle,
           groupStatus: worst,
           iterations: data.iterations,
@@ -848,17 +853,105 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setExpandedUrls(next);
   };
 
-  // Update issue categories dynamically based on categoryIssues
+  // Toggle all URL groups (expand/collapse)
+  const toggleAllUrls = () => {
+    // Check if all URLs are expanded
+    const allUrls = urlGroups.map((g) => g.url);
+    const allExpanded = allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
+    
+    if (allExpanded) {
+      // Collapse all
+      setExpandedUrls(new Set());
+    } else {
+      // Expand all URLs
+      const allUrlsSet = new Set<string>(allUrls);
+      setExpandedUrls(allUrlsSet);
+    }
+  };
+
+  // Check if all URLs are expanded
+  const areAllExpanded = React.useMemo(() => {
+    const allUrls = urlGroups.map((g) => g.url);
+    return allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
+  }, [urlGroups, expandedUrls]);
+
+  // Reset visible count when urlGroups changes (new audit data loaded)
+  useEffect(() => {
+    setVisibleUrlCount(10); // Reset to initial count when data changes
+  }, [urlGroups.length]);
+
+  // Intersection Observer for lazy loading Issue List
+  useEffect(() => {
+    if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
+
+    const handleLoadMore = () => {
+      setIsLoadingMore(true);
+      // Simulate slight delay for smooth UX
+      setTimeout(() => {
+        setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
+        setIsLoadingMore(false);
+      }, 300);
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !isLoadingMore && visibleUrlCount < urlGroups.length) {
+          handleLoadMore();
+        }
+      },
+      { threshold: 0.1, rootMargin: '100px' }
+    );
+
+    observer.observe(loadMoreTriggerRef.current);
+
+    return () => {
+      if (loadMoreTriggerRef.current) {
+        observer.unobserve(loadMoreTriggerRef.current);
+      }
+    };
+  }, [visibleUrlCount, urlGroups.length, isLoadingMore]);
+
+  // Get visible URL groups for lazy loading
+  const visibleUrlGroups = React.useMemo(() => {
+    return urlGroups.slice(0, visibleUrlCount);
+  }, [urlGroups, visibleUrlCount]);
+
+  // Category normalization to group synonymous names
+  const CATEGORY_ALIASES: Record<string, string> = {
+    'scroll depth': 'Scroll Depth',
+    'scroll tracking': 'Scroll Depth',
+    'page interaction': 'Scroll Depth', // if backend uses this for scroll
+    'button tracking': 'Button Click Tracking',
+    'button click tracking': 'Button Click Tracking',
+    'analytical code presence': 'Analytical code presence',
+    'analytics code presence': 'Analytical code presence',
+  };
+
+  const normalizeCategoryName = (name?: string): string => {
+    const key = String(name ?? '').trim().toLowerCase();
+    return CATEGORY_ALIASES[key] ?? (name ? name.trim() : 'Other');
+  };
+
+  // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
   const dynamicIssueCategories = React.useMemo(() => {
+    // Count unique (url, normalized-category) occurrences across urlGroups
     const categoryCounts: Record<string, number> = {};
-    categoryIssues.forEach(issue => {
-      categoryCounts[issue.tag] = (categoryCounts[issue.tag] || 0) + 1;
+
+    urlGroups.forEach(ug => {
+      const categoriesInUrl = new Set<string>();
+      ug.categories.forEach(cat => {
+        categoriesInUrl.add(normalizeCategoryName(cat.category));
+      });
+      categoriesInUrl.forEach(catName => {
+        categoryCounts[catName] = (categoryCounts[catName] || 0) + 1;
+      });
     });
+
     return issueCategories.map(cat => ({
       ...cat,
-      count: categoryCounts[cat.name] || 0
+      count: categoryCounts[normalizeCategoryName(cat.name)] || 0
     }));
-  }, [categoryIssues]);
+  }, [urlGroups]);
 
   // Extract tracking IDs (RSIDs) from scenarios
   const trackingIds = React.useMemo(() => {
@@ -886,14 +979,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     // Check all_issues for RSID mentions
     const allIssues = (auditData as any)?.all_issues || [];
+    const extractRsids = (evidence: string) => {
+      const rsidRegex = /rsid[:\s]+([a-zA-Z0-9_,-]+)/i;
+      const rsidMatch = rsidRegex.exec(evidence);
+      if (rsidMatch) {
+        const rsidList = rsidMatch[1].split(',');
+        rsidList.forEach(rsid => rsids.add(rsid.trim()));
+      }
+    };
+
     allIssues.forEach((issue: any) => {
       if (Array.isArray(issue.evidence)) {
         issue.evidence.forEach((evidence: string) => {
-          const rsidMatch = evidence.match(/rsid[:\s]+([a-zA-Z0-9-_,]+)/i);
-          if (rsidMatch) {
-            const rsidList = rsidMatch[1].split(',');
-            rsidList.forEach(rsid => rsids.add(rsid.trim()));
-          }
+          extractRsids(evidence);
         });
       }
     });
@@ -906,10 +1004,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const evidenceSummary = (auditData as any)?.evidence_summary || {};
     const technicalDetails = (auditData as any)?.technical_details || {};
     
+    // Count total issues across all URLs (count failing categories per URL)
+    // This ensures we count unique (URL, category) pairs, not just unique category types
+    // For single URL: counts categories correctly
+    // For multiple URLs: counts total failing categories across all URLs
+    const countTotalIssues = () => {
+      return urlGroups.reduce((total, urlGroup) => {
+        // Count failing categories for this URL
+        return total + urlGroup.categories.length;
+      }, 0);
+    };
+    
+    const totalIssuesCount = countTotalIssues();
+    
     return {
       totalPagesScanned: evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: categoryIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
@@ -919,10 +1030,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       errorRate: evidenceSummary.error_rate || 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, categoryIssues, trackingIds]);
+  }, [auditData, categoryIssues, trackingIds, urlGroups]);
 
-  const filteredIssues =
-    selectedCategory === "All" ? categoryIssues : categoryIssues.filter((issue) => issue.tag === selectedCategory)
+  // Compute benefits from recommendations
+  const computedBenefits = React.useMemo(() => {
+    if (!auditData?.recommendations || auditData.recommendations.length === 0) {
+      return []
+    }
+    return getBenefitsFromRecommendations(auditData.recommendations)
+  }, [auditData?.recommendations])
 
   if (loading) {
     return (
@@ -930,7 +1046,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-center py-12">
         <div className="text-center">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-green-600 border-t-transparent"></div>
-            <p className="mt-4 text-gray-600">Loading audit results...</p>
+            <p className="mt-4 text-sm text-gray-600">Loading audit results...</p>
           </div>
         </div>
       </div>
@@ -943,8 +1059,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-center py-12">
         <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
-            <p className="mt-4 text-gray-900 font-semibold">Error Loading Results</p>
-            <p className="mt-2 text-gray-600">{error}</p>
+            <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
+            <p className="mt-2 text-sm text-gray-600">{error}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
         </div>
         </div>
@@ -963,32 +1079,51 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="flex items-center justify-between">
             <div>
             <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
-            <p className="text-gray-600">Complete analysis of your website's analytics implementation</p>
+            <p className="text-sm text-gray-600">Complete analysis of your website's analytics implementation</p>
             </div>
           <div className="flex gap-3">
-            <Button onClick={handleDownloadReport} className="bg-green-600 hover:bg-green-700">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button className="bg-green-600 hover:bg-green-700">
               <FileDown className="mr-2 h-4 w-4" />
               Download Report
+                  <ChevronDown className="ml-2 h-4 w-4" />
             </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => handleDownloadReport('csv')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as CSV
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleDownloadReport('xlsx')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as Excel (XLSX)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleDownloadReport('pdf')}>
+                  <FileDown className="mr-2 h-4 w-4" />
+                  Download as PDF
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-[350px_1fr]">
-        {/* Left Column - Summary Metrics */}
-        <div className="space-y-6">
-          {/* Overall Health Score Card */}
-        <Card>
-            <CardContent className="p-6">
-              <div className="flex flex-col items-center">
-                <h2 className="mb-6 text-xl font-bold text-gray-900">Overall Health Score</h2>
+      {/* Row 1: Overall Health Score (left) and Analytical Issues by Category (right) - Same Height */}
+      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
+        {/* Left: Overall Health Score */}
+        <Card className="h-full">
+          <CardContent className="p-4">
+            <div className="flex flex-col items-center">
+              <h2 className="mb-4 text-lg font-bold text-gray-900">Overall Health Score</h2>
 
-                <div className="relative mb-6">
-                  <svg width="280" height="160" viewBox="0 0 280 160" className="overflow-visible">
-                    {/* Background arc */}
-                    <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="24" strokeLinecap="round" />
+              <div className="relative mb-4">
+                <svg width="240" height="120" viewBox="0 0 240 120" className="overflow-visible">
+                  {/* Background arc */}
+                  <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
-                    {/* Active score arc with PRD-based color coding */}
+                  {/* Active score arc with PRD-based color coding */}
+                  {overallScore !== null && (
                     <path
                       d={getArcPath(0, scoreAngle)}
                       fill="none"
@@ -999,128 +1134,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         overallScore >= 40 ? "#f97316" :  // Poor - Orange
                         "#ef4444"                         // Critical - Red
                       }
-                      strokeWidth="24"
+                      strokeWidth="20"
                       strokeLinecap="round"
                     />
+                  )}
 
-                    {/* Score text */}
-                    <text x="140" y="120" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
-                      {overallScore}
-                    </text>
-                    <text x="140" y="145" textAnchor="middle" className="text-sm" fill="#6b7280">
-                      out of 100
-                    </text>
-                  </svg>
+                  {/* Score text */}
+                  <text x="120" y="82" textAnchor="middle" className="text-3xl font-bold" fill="#1f2937">
+                    {overallScore !== null ? overallScore : '--'}
+                  </text>
+                  <text x="120" y="100" textAnchor="middle" className="text-xs" fill="#6b7280">
+                    {overallScore !== null ? 'out of 100' : ''}
+                  </text>
+                </svg>
               </div>
 
-                <Badge className={`mb-3 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
-                
-                {/* PRD-based status description */}
-                {scoreStatus.description && (
-                  <p className="mb-6 text-center text-sm text-gray-600 px-4">
-                    {scoreStatus.description}
-                  </p>
-                )}
-
-                {/* Pagewise toggle disabled until per-page crawl data is surfaced in UI */}
+              <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+              
+              {/* PRD-based status description */}
+              {scoreStatus.description && (
+                <p className="mb-0 text-center text-xs text-gray-600 px-2">
+                  {scoreStatus.description}
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-              <CardTitle className="text-lg">Audit Summary</CardTitle>
-          </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
-                    </div>
-              {/* Scanning Time - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Scanning Time</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.scanningTime}</span>
-              </div> */}
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Total Issues Found</span>
-                <span className="text-lg font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
-            </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Tags Detected</span>
-                <span className="text-lg font-bold text-gray-900">{auditMetrics.tagsDetected}</span>
-                </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Active Tags</span>
-                <span className="text-lg font-bold text-green-600">{auditMetrics.activeTags}</span>
-              </div>
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Failed Tags</span>
-                <span className="text-lg font-bold text-red-600">{auditMetrics.failedTags}</span>
-                </div>
-              {/* Coverage Rate - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Coverage Rate</span>
-                <span className="text-lg font-bold text-green-600">{auditMetrics.coverageRate}%</span>
-              </div> */}
-              {/* Tracking ID (RSID) - Commented out for future reuse */}
-              {/* <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
-                <span className="text-sm font-mono text-gray-900" title={auditMetrics.trackingIds}>
-                  {auditMetrics.trackingIds.length > 30 ? `${auditMetrics.trackingIds.substring(0, 30)}...` : auditMetrics.trackingIds}
-                </span>
-              </div> */}
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600">Last Audit</span>
-                <span className="text-sm font-medium text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Performance Metrics - Commented out for future reuse */}
-          {/* <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">Performance Metrics</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Data Quality</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.dataQuality >= 80 ? 'text-green-600' : 
-                    auditMetrics.dataQuality >= 40 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{Math.round(auditMetrics.dataQuality)}%</span>
-                </div>
-                <Progress value={auditMetrics.dataQuality} className="h-2" />
-              </div>
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Tag Load Speed</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.tagLoadSpeed <= 2 ? 'text-green-600' : 
-                    auditMetrics.tagLoadSpeed <= 4 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{auditMetrics.tagLoadSpeed.toFixed(1)}s</span>
-                </div>
-                <Progress value={Math.min(100, (5 - auditMetrics.tagLoadSpeed) * 20)} className="h-2" />
-              </div>
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-sm text-gray-600">Error Rate</span>
-                  <span className={`text-sm font-semibold ${
-                    auditMetrics.errorRate <= 5 ? 'text-green-600' : 
-                    auditMetrics.errorRate <= 15 ? 'text-yellow-600' : 'text-red-600'
-                  }`}>{Math.round(auditMetrics.errorRate)}%</span>
-                </div>
-                <Progress value={auditMetrics.errorRate} className="h-2" />
-              </div>
-            </CardContent>
-          </Card> */}
-              </div>
-
-        {/* Right Column - Main Content */}
-        <div className="space-y-8">
-          {/* Issues by Category */}
-          <div>
-            <h2 className="mb-4 text-xl font-bold text-gray-900">Issues by Category</h2>
+        {/* Right: Analytical Issues by Category */}
+        <Card className="h-full">
+          <CardContent className="p-6">
+            <h2 className="mb-1 text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
+            <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {dynamicIssueCategories.map((category) => {
                 const Icon = category.icon
@@ -1131,350 +1176,280 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         <div className="flex items-center gap-3">
                           <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.color}`}>
                             <Icon className="h-5 w-5" />
-              </div>
+                          </div>
                           <div>
                             <p className="text-sm text-gray-600">{category.name}</p>
-                            <p className="text-2xl font-bold text-gray-900">{category.count}</p>
-              </div>
-              </div>
-              </div>
-            </CardContent>
-          </Card>
+                            <div className="flex items-baseline gap-2" title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}>
+                              <span className="text-lg font-bold text-gray-900">{category.count}</span>
+                              <span className="text-sm text-gray-600">{category.count === 1 ? 'issue' : 'issues'}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
                 )
               })}
             </div>
-        </div>
+          </CardContent>
+        </Card>
+      </div>
 
-        {/* Issue List */}
-        <Card>
-          <CardHeader>
-            <CardTitle>ISSUE LIST</CardTitle>
+      {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
+      {/* Summary matches Health Score (280px), Recommendations and Benefits together match Issues section width (1fr) */}
+      {/* Each of Recommendations and Benefits matches the width of one issue card above */}
+      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
+        {/* Left: Audit Summary - matches Health Score width */}
+        <Card className="h-[200px]">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg">Audit Summary</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            {urlGroups.length === 0 && (
-              <div className="text-sm text-gray-500">Issues found across URLs.</div>
-            )}
-
-            {urlGroups.map((ug, uIdx) => (
-              <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
-                {/* URL header */}
-                <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleUrl(ug.url)}
-                      aria-expanded={expandedUrls.has(ug.url)}
-                      aria-controls={`url-box-${uIdx}`}
-                      className="rounded p-1 hover:bg-gray-100"
-                      title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
-                    >
-                      {expandedUrls.has(ug.url) ? (
-                        <ChevronUp className="h-4 w-4 text-gray-600" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-gray-600" />
-                      )}
-                    </button>
-                    <a
-                      href={ug.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
-                    >
-                      {ug.url}
-                    </a>
-                  </div>
-                  <div className="text-xs text-gray-500">
-                    {ug.categories.length} failing category(ies)
-                  </div>
-                </div>
-
-                {/* URL content */}
-                {expandedUrls.has(ug.url) && (
-                  <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
-                    {ug.categories.length === 0 && (
-                      <div className="px-4 py-3 text-sm text-gray-500">
-                        No failing categories for this URL.
-                      </div>
-                    )}
-
-                    {ug.categories.map((cat, cIdx) => {
-                      return (
-                        <div key={cat.category + '-' + cIdx} className="px-4 py-3">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                              <Badge variant="outline" className="font-normal">
-                                {cat.category}
-                              </Badge>
-                              <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
-                                {cat.groupStatus}
-                              </span>
-                            </div>
-                            <div className="text-sm text-gray-900">{cat.displayTitle}</div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ))}
+          <CardContent className="p-4 pt-0 space-y-3">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+              <span className="text-sm text-gray-600">Total Pages Scanned</span>
+              <span className="text-base font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
+            </div>
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+              <span className="text-sm text-gray-600">Total Issues Found</span>
+              <span className="text-base font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-gray-600">Last Audit</span>
+              <span className="text-xs font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
+            </div>
           </CardContent>
         </Card>
 
-          {/* Overall View */}
-          <div className="grid gap-8 lg:grid-cols-2">
-              {/* Left Column */}
-              <div className="space-y-6">
-                {/* Log Data Analysis - Commented out for future reuse */}
-        {/* <Card>
-          <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-100">
-                        <Activity className="h-5 w-5 text-blue-600" />
-                      </div>
-                      <CardTitle>Log Data Analysis</CardTitle>
-                    </div>
-          </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Events Tracked</span>
-                      <span className="font-semibold text-gray-900">{typeof (auditData as any)?.technical_details?.total_events_tracked === 'number' ? (auditData as any).technical_details.total_events_tracked : 'N/A'}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Data Quality Score</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.dataQuality}%</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                  </div>
+        {/* Right: Recommendations and Benefits - together match the full width of Issues section above */}
+        <div className="grid gap-4 lg:grid-cols-2">
+          {/* Recommendations - takes 1/2 of the container width */}
+          <Card className="h-[200px] flex flex-col">
+            <CardHeader className="pb-3 pt-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-base">Recommendations</CardTitle>
+                <div className="flex items-center gap-2">
+                  {overallScore !== null && overallScore <= 50 && (
+                    <>
+                      <span className="text-xs text-gray-600">For new implementation</span>
+                      <Button 
+                        size="sm"
+                        className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                        onClick={() => {
+                          // Build URL with audit context params for AuthGuard bypass
+                          // Get audit params from props first, then fallback to URL params
+                          const params = new URLSearchParams();
+                          
+                          // Try props first, then fallback to URL params
+                          const sessionId = auditSessionId || searchParams.get('auditSessionId');
+                          const id = auditId?.toString() || searchParams.get('auditId');
+                          
+                          if (sessionId) {
+                            params.append('auditSessionId', sessionId);
+                          }
+                          if (id) {
+                            params.append('auditId', id);
+                          }
+                          
+                          const queryString = params.toString();
+                          router.push(`/xdr${queryString ? `?${queryString}` : ''}`);
+                        }}
+                      >
+                        Design Now
+                      </Button>
+                    </>
+                  )}
+                  {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
+                    <Button 
+                      size="sm"
+                      className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
+                      onClick={() => {
+                        // Extract categories with FAIL/WARN issues
+                        const categoriesWithIssues = categoryGroups
+                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                          .map(group => group.category);
+
+                        if (categoriesWithIssues.length === 0) {
+                          console.warn('No categories with issues found');
+                          return;
+                        }
+
+                        // Build URL with query params - include audit context for AuthGuard
+                        const params = new URLSearchParams({
+                          autoSelect: 'true',
+                          auditCategories: categoriesWithIssues.join(',')
+                        });
+
+                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
+                        if (auditSessionId) {
+                          params.append('auditSessionId', auditSessionId);
+                        }
+                        if (auditId) {
+                          params.append('auditId', auditId.toString());
+                        }
+
+                        // Open in new tab based on projectId availability
+                        if (projectId) {
+                          window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        } else {
+                          window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        }
+                      }}
+                    >
+                      Fix Now
+                    </Button>
+                  )}
                 </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Missing Parameters</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{(auditData as any)?.technical_details?.missing_parameters?.length || 0}</span>
-                        <AlertTriangle className="h-4 w-4 text-yellow-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Error Rate</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.errorRate}%</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                      </div>
-            </div>
-          </CardContent>
-        </Card> */}
-
-                {/* Page Coverage - Moved from original position */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Page Coverage</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const total = Number(auditMetrics.totalPagesScanned || 0);
-                      const coveragePct = Number(auditMetrics.coverageRate || 0);
-                      const es: any = (auditData as any)?.evidence_summary || {};
-                      const pagesWithTags = typeof es.active_tags_pages === 'number'
-                        ? Number(es.active_tags_pages)
-                        : Math.round((total * coveragePct) / 100);
-                      return (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                            <span className="font-semibold text-gray-900">{total}</span>
-            </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Pages with Tags</span>
-                            <span className="font-semibold text-gray-900">{pagesWithTags}</span>
               </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Coverage Rate</span>
-                            <span className="font-semibold text-green-600">{coveragePct}%</span>
-              </div>
-                          <Progress value={coveragePct} className="mt-2" />
-                        </>
-                      );
-                    })()}
-                  </CardContent>
-                </Card> */}
-
-
-                {/* Analytics Configuration - Commented out for future reuse */}
-          {/* <Card>
-            <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100">
-                        <TrendingUp className="h-5 w-5 text-purple-600" />
-                      </div>
-                      <CardTitle>Analytics Configuration</CardTitle>
-                    </div>
             </CardHeader>
-            <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Analytics Tool</span>
-                      <Badge variant="outline">{(auditData as any).technical_details.analytics_tool}</Badge>
+            <CardContent className="flex-1 overflow-hidden">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-blue">
+                {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
+                  auditData!.recommendations.map((rec, idx) => (
+                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
+                      <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
+                      <div className="text-sm text-blue-700">{rec}</div>
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tracking ID (RSID)</span>
-                      <span className="font-mono text-sm text-gray-900" title={auditMetrics.trackingIds}>
-                        {auditMetrics.trackingIds !== 'N/A' ? auditMetrics.trackingIds : 'Not Detected'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.tagsDetected > 0 ? 'Detected' : 'Not Found'}
-                        </span>
-                        {auditMetrics.tagsDetected > 0 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                      <XCircle className="h-4 w-4 text-red-600" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Data Layer</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm text-gray-900">
-                          {auditMetrics.dataQuality >= 70 ? 'Configured' : 'Issues Found'}
-                        </span>
-                        {auditMetrics.dataQuality >= 70 ? (
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                        ) : (
-                          <AlertCircle className="h-4 w-4 text-yellow-600" />
-                    )}
-                  </div>
-                  </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Custom Events</span>
-                        <span className="font-semibold text-gray-900">{(auditData as any).technical_details.custom_events}</span>
-                </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-gray-500">No recommendations available.</div>
+                )}
+              </div>
             </CardContent>
-          </Card> */}
+          </Card>
 
-                {/* Removed mock Issues Found block (details are shown in the table above) */}
+          {/* Benefits - takes 1/2 of the container width */}
+          <Card className="h-[200px] flex flex-col">
+            <CardHeader className="pb-3 pt-3">
+              <CardTitle className="text-base">Benefits</CardTitle>
+            </CardHeader>
+            <CardContent className="flex-1 overflow-hidden">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-green">
+                {computedBenefits.length > 0 ? (
+                  computedBenefits.map((benefit: string, idx: number) => (
+                    <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
+                      <TrendingUp className="h-5 w-5 flex-shrink-0 text-green-600" />
+                      <div className="text-sm text-green-700">{benefit}</div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
+                )}
               </div>
-
-               {/* Right Column */}
-               <div className="space-y-6">
-
-                {/* Tag Integration Status - Commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-100">
-                        <Tag className="h-5 w-5 text-green-600" />
+            </CardContent>
+          </Card>
         </div>
-                      <CardTitle>Tag Integration Status</CardTitle>
       </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Total Tags</span>
-                      <span className="font-semibold text-gray-900">{auditMetrics.tagsDetected}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Active Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.activeTags}</span>
-                        <CheckCircle className="h-4 w-4 text-green-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Failed Tags</span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-gray-900">{auditMetrics.failedTags}</span>
-                        <XCircle className="h-4 w-4 text-red-600" />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-gray-600">Tag Manager</span>
-                      <Badge variant="outline">{auditMetrics.tagsDetected > 0 ? 'Detected' : 'Unknown'}</Badge>
-                    </div>
-                  </CardContent>
-                </Card> */}
 
-                {/* Recommendations - Moved to Tag Integration Status position */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Recommendations</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                      auditData!.recommendations.map((rec, idx) => (
-                        <div key={idx} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                          <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                          <div className="text-sm text-blue-700">{rec}</div>
-              </div>
-                      ))
-                    ) : (
-                      <div className="text-sm text-gray-500">No recommendations available.</div>
-                    )}
-                  </CardContent>
-                </Card>
-
-                {/* Category Scores - Commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Category Scores</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const scores = (auditData as any)?.evidence_summary?.category_scores || {}
-                      const entries = Object.entries(scores)
-                      if (!entries.length) return <div className="text-sm text-gray-500">No category scores available.</div>
-                      return entries.map(([name, score]) => (
-                        <div key={name}>
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-sm text-gray-600">{name}</span>
-                            <span className="text-sm font-medium text-gray-900">{Number(score)}%</span>
-              </div>
-                          <Progress value={Number(score)} className="h-2" />
-            </div>
-                      ))
-                    })()}
-                  </CardContent>
-                </Card> */}
-
-
-                {/* Page Coverage - Old position, commented out for future reuse */}
-                {/* <Card>
-                  <CardHeader>
-                    <CardTitle>Page Coverage</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {(() => {
-                      const total = Number(auditMetrics.totalPagesScanned || 0);
-                      const coveragePct = Number(auditMetrics.coverageRate || 0);
-                      const es: any = (auditData as any)?.evidence_summary || {};
-                      const pagesWithTags = typeof es.active_tags_pages === 'number'
-                        ? Number(es.active_tags_pages)
-                        : Math.round((total * coveragePct) / 100);
-                      return (
-                        <>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                            <span className="font-semibold text-gray-900">{total}</span>
-            </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Pages with Tags</span>
-                            <span className="font-semibold text-gray-900">{pagesWithTags}</span>
-              </div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-600">Coverage Rate</span>
-                            <span className="font-semibold text-green-600">{coveragePct}%</span>
-              </div>
-                          <Progress value={coveragePct} className="mt-2" />
-                        </>
-                      );
-                    })()}
-                  </CardContent>
-                </Card> */}
-              </div>
-            </div>
+      {/* Row 3: Issue List - Full Width with Lazy Loading */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-lg">Issue List</CardTitle>
+            <Button variant="outline" size="sm" onClick={toggleAllUrls}>
+              {areAllExpanded ? "Collapse All" : "Expand All"}
+            </Button>
           </div>
-      </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {urlGroups.length === 0 && (
+            <div className="text-sm text-gray-500">No issues found across URLs.</div>
+          )}
+
+          {visibleUrlGroups.map((ug, uIdx) => (
+            <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
+              {/* URL header */}
+              <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleUrl(ug.url)}
+                    aria-expanded={expandedUrls.has(ug.url)}
+                    aria-controls={`url-box-${uIdx}`}
+                    className="rounded p-1 hover:bg-gray-100"
+                    title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
+                  >
+                    {expandedUrls.has(ug.url) ? (
+                      <ChevronUp className="h-4 w-4 text-gray-600" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-gray-600" />
+                    )}
+                  </button>
+              <a
+                    href={(() => {
+                      try {
+                    const raw = String(ug.url || '');
+                        if (!raw) return '#';
+                        return raw.startsWith('http') ? raw : `https://${raw}`;
+                      } catch {
+                        return '#';
+                      }
+                    })()}
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
+                    title={ug.url}
+                  >
+                    {(() => {
+                      const MAX_LEN = 45;
+                      const urlStr = String(ug.url || '');
+                      if (urlStr.length <= MAX_LEN) return urlStr;
+                      return urlStr.slice(0, MAX_LEN) + '...';
+                    })()}
+                  </a>
+                </div>
+                <div className="text-sm text-gray-500">
+                  {ug.categories.length} failing category(ies)
+                </div>
+              </div>
+
+              {/* URL content */}
+              {expandedUrls.has(ug.url) && (
+                <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
+                  {ug.categories.length === 0 && (
+                    <div className="px-4 py-3 text-sm text-gray-500">
+                      No failing categories for this URL.
+                    </div>
+                  )}
+
+                  {ug.categories.map((cat, cIdx) => {
+                    return (
+                      <div key={cat.category + '-' + cIdx} className="px-4 py-3">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <Badge variant="outline" className="font-normal">
+                              {cat.category}
+                            </Badge>
+                            <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
+                          </div>
+                          <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
+                            {cat.groupStatus}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+
+          {/* Lazy Loading Trigger */}
+          {visibleUrlCount < urlGroups.length && (
+            <div ref={loadMoreTriggerRef} className="flex items-center justify-center py-4">
+              {isLoadingMore ? (
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600"></div>
+                  <span>Loading more URLs...</span>
+                </div>
+              ) : (
+                <div className="text-sm text-gray-500">
+                  Scroll to load more ({urlGroups.length - visibleUrlCount} remaining)
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
     </div>
   )

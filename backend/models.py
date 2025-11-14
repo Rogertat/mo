@@ -67,8 +67,10 @@ class ProjectDB(SQLModel, table=True):
     project_description: Optional[str] = Field(default=None, max_length=1000)
     project_industry: Optional[str] = Field(default=None, max_length=100)
     project_platform: Optional[str] = Field(default=None, max_length=100)
-    project_domain_url: Optional[str] = Field(default=None, max_length=255)
-    project_environment: Optional[str] = Field(default=None, max_length=50)
+    project_domain_url: Optional[str] = Field(default=None, max_length=255)  # Production URL
+    project_dev_url: Optional[str] = Field(default=None, max_length=255)  # Dev URL
+    project_qa_url: Optional[str] = Field(default=None, max_length=255)  # QA URL
+    project_environment: Optional[str] = Field(default=None, max_length=50)  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
     project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     tag_management_type: Optional[str] = Field(default="Manual", max_length=100)
@@ -774,6 +776,7 @@ class AnalyticsPresenceScenarioDB(SQLModel, table=True):
     evidence: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     details: Optional[str] = Field(default=None, max_length=1000)
     recommendation: Optional[str] = Field(default=None, max_length=1000)
+    source_url: Optional[str] = Field(default=None, max_length=500)
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships

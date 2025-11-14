@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""
+Quick Adobe Analytics Scan Service
+Lightweight service for fast Adobe Analytics presence detection
+"""
+
+import asyncio
+import re
+import time
+import logging
+from datetime import datetime
+from typing import Dict, Any, Optional
+from playwright.async_api import async_playwright
+
+logger = logging.getLogger(__name__)
+
+
+class QuickAnalyticsScanService:
+    """Lightweight Adobe Analytics scanner service"""
+    
+    def __init__(self):
+        self.browser = None
+        self.context = None
+        self.page = None
+        self.playwright = None
+    
+    async def scan(self, url: str, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Quick scan for Adobe Analytics presence
+        
+        Args:
+            url: Website URL to scan
+            scan_session_id: Optional session ID for progress tracking
+            
+        Returns:
+            Dict containing scan results
+        """
+        # Import status manager
+        from services.quick_scan_status_manager import scan_status_manager
+        
+        # Track start time
+        start_time = time.time()
+        start_datetime = datetime.now()
+        
+        logger.info(f"Starting quick analytics scan for URL: {url}")
+        
+        try:
+            # Phase 1: Initialize browser (0-15%)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 5, "initializing", "Initializing browser..."
+                )
+            
+            # Normalize URL (handle missing protocol, www, etc.)
+            original_url = url
+            url = self._normalize_url(url)
+            if url != original_url:
+                logger.info(f"Normalized URL: {original_url} → {url}")
+            
+            # Initialize browser
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 10, "initializing", "Starting browser..."
+                )
+            
+            await self._initialize_browser()
+            
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 15, "loading", "Browser ready, loading page..."
+                )
+            
+            # Phase 2: Load page and detect analytics (15-70%)
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 20, "loading", "Loading page and detecting analytics..."
+                )
+            
+            results = await self._detect_adobe_analytics(url, scan_session_id)
+            
+            # Phase 3: Analyze JavaScript objects (70-90%)
+            # Note: JS object checking is now done in _check_javascript_objects() method
+            # which is called at the end of _detect_adobe_analytics()
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 80, "analyzing", "Phase 3 complete: JavaScript analysis finished"
+                )
+            
+            # Calculate duration
+            end_time = time.time()
+            duration_seconds = end_time - start_time
+            duration_formatted = self._format_duration(duration_seconds)
+            
+            # Add timing information to results
+            results['scan_duration_seconds'] = round(duration_seconds, 2)
+            results['scan_duration_formatted'] = duration_formatted
+            results['scan_start_time'] = start_datetime.isoformat()
+            results['scan_end_time'] = datetime.now().isoformat()
+            
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 90, "finalizing", "Finalizing results..."
+                )
+            
+            logger.info(f"Quick scan completed successfully in {duration_formatted}")
+            
+            return results
+            
+        except Exception as e:
+            # Calculate duration even on failure
+            end_time = time.time()
+            duration_seconds = end_time - start_time
+            duration_formatted = self._format_duration(duration_seconds)
+            
+            logger.error(f"Quick scan failed: {str(e)}")
+            
+            if scan_session_id:
+                from services.quick_scan_status_manager import scan_status_manager
+                scan_status_manager.fail_scan(scan_session_id, str(e))
+            
+            return {
+                "success": False,
+                "error": str(e),
+                "url": url,
+                "adobe_beacons_detected": False,
+                "launch_container_detected": False,
+                "rsids_found": [],
+                "beacon_count": 0,
+                "scan_duration_seconds": round(duration_seconds, 2),
+                "scan_duration_formatted": duration_formatted,
+                "scan_start_time": start_datetime.isoformat(),
+                "scan_end_time": datetime.now().isoformat(),
+                "js_objects": {
+                    "hasS": False,
+                    "hasSatellite": False,
+                    "hasAppMeasurement": False
+                }
+            }
+        finally:
+            await self._cleanup()
+            if scan_session_id:
+                from services.quick_scan_status_manager import scan_status_manager
+                scan_status_manager.update_progress(
+                    scan_session_id, 100, "completed", "Scan complete"
+                )
+    
+    def _normalize_url(self, url: str) -> str:
+        """
+        Normalize URL to handle missing protocol, www, and other common issues
+        
+        Args:
+            url: Raw URL string that may be missing protocol or www
+            
+        Returns:
+            Normalized URL with protocol and www if needed
+        """
+        if not url:
+            raise ValueError("URL cannot be empty")
+        
+        # Strip whitespace from both ends
+        url = url.strip()
+        
+        # Remove any leading/trailing slashes (except protocol slashes)
+        url = url.lstrip('/').rstrip('/')
+        
+        # Check if URL already has protocol
+        has_protocol = url.startswith(('http://', 'https://'))
+        protocol = ''
+        
+        if has_protocol:
+            # Extract protocol and domain separately
+            if url.startswith('https://'):
+                protocol = 'https://'
+                url_without_protocol = url[8:]  # Remove 'https://'
+            else:
+                protocol = 'http://'
+                url_without_protocol = url[7:]  # Remove 'http://'
+        else:
+            url_without_protocol = url
+        
+        # Extract domain part to check for www (before any path)
+        domain_part = url_without_protocol.split('/')[0]  # Get domain before any path
+        original_domain = domain_part  # Store original for replacement
+        
+        # Check if www. is missing from domain (only for top-level domains)
+        if '.' in domain_part and not domain_part.startswith('www.') and 'www.' not in domain_part:
+            # Check if it looks like a top-level domain (has TLD like .com, .org, etc.)
+            parts = domain_part.split('.')
+            if len(parts) == 2:  # example.com format (not subdomain.example.com)
+                # Add www. prefix to domain
+                domain_part = f'www.{domain_part}'
+                # Replace original domain with www version in the URL
+                url_without_protocol = url_without_protocol.replace(original_domain, domain_part, 1)
+        
+        # Add protocol if missing (prefer https://)
+        if not has_protocol:
+            protocol = 'https://'
+        
+        # Reconstruct the full URL
+        url = f"{protocol}{url_without_protocol}"
+        
+        return url
+    
+    async def _initialize_browser(self):
+        """Initialize Playwright browser"""
+        logger.debug("Initializing browser...")
+        
+        try:
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(
+                headless=True,
+                args=[
+                    '--ignore-certificate-errors',
+                    '--ignore-certificate-errors-spki-list',
+                    '--disable-web-security',
+                    '--disable-features=IsolateOrigins,site-per-process',
+                ]
+            )
+            
+            self.context = await self.browser.new_context(
+                ignore_https_errors=True,
+                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                viewport={'width': 1920, 'height': 1080}
+            )
+            
+            self.page = await self.context.new_page()
+            logger.debug("Browser ready")
+        except Exception as e:
+            error_msg = str(e)
+            if "Executable doesn't exist" in error_msg or "playwright install" in error_msg.lower():
+                logger.error("Playwright browsers not installed. Please run: playwright install chromium")
+                raise Exception(
+                    "Playwright browsers are not installed. "
+                    "Please run 'playwright install chromium' in your backend directory. "
+                    f"Original error: {error_msg}"
+                )
+            raise
+    
+    async def _detect_adobe_analytics(self, url: str, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
+        """Detect Adobe Analytics implementation"""
+        from services.quick_scan_status_manager import scan_status_manager
+        
+        # Storage for detection
+        beacon_urls = []
+        launch_scripts = []
+        dtm_scripts = []
+        all_requests = []
+        rsids_found = set()
+        
+        # Network request handler - capture ALL requests
+        async def handle_request(request):
+            url_str = request.url
+            resource_type = request.resource_type
+            all_requests.append({'url': url_str, 'type': resource_type})
+            
+            # Detect Adobe Analytics beacons (/b/ss/)
+            if '/b/ss/' in url_str:
+                beacon_urls.append(url_str)
+                
+                # Extract RSID from beacon URL
+                try:
+                    match = re.search(r'/b/ss/([^/]+)/', url_str)
+                    if match:
+                        rsid = match.group(1)
+                        rsid_list = [r.strip() for r in rsid.split(',')]
+                        rsids_found.update(rsid_list)
+                except:
+                    pass
+            
+            # Detect Adobe Launch scripts
+            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+                launch_scripts.append(url_str)
+            
+            # Detect DTM (Dynamic Tag Management)
+            if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', url_str):
+                dtm_scripts.append(url_str)
+        
+        self.page.on("request", handle_request)
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 30, "loading", "Page loaded, waiting for network..."
+            )
+        
+        logger.debug(f"Loading page: {url}")
+        await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        logger.debug("Page loaded")
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 40, "loading", "Network idle, handling cookies..."
+            )
+        
+        # Wait for network to settle
+        try:
+            await self.page.wait_for_load_state("networkidle", timeout=5000)
+        except:
+            pass
+        
+        # Additional buffer for delayed scripts after network idle
+        await asyncio.sleep(2)
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 50, "loading", "Cookie consent handled, waiting for analytics..."
+            )
+        
+        # Handle cookie consent
+        await self._handle_cookies()
+        
+        # Wait for scripts to load after cookie consent
+        await asyncio.sleep(3)
+        
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 60, "loading", "Waiting for analytics scripts..."
+            )
+        
+        # Wait for specific analytics scripts to load (if available)
+        try:
+            await self.page.wait_for_function(
+                "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined'",
+                timeout=10000
+            )
+            logger.debug("Analytics scripts detected")
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 65, "loading", "Analytics scripts detected"
+                )
+        except:
+            # Continue even if scripts not found yet
+            pass
+        
+        # Simulate user interactions to trigger delayed analytics
+        logger.debug("Simulating user interactions...")
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 67, "loading", "Simulating user interactions..."
+            )
+        
+        await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
+        await asyncio.sleep(1)
+        
+        # Scroll back to top
+        await self.page.evaluate("window.scrollTo(0, 0)")
+        await asyncio.sleep(1)
+        
+        try:
+            await self.page.mouse.move(100, 100)
+            await self.page.mouse.move(500, 500)
+        except:
+            pass
+        
+        # Final wait for any delayed beacons
+        await asyncio.sleep(5)
+        
+        # Search through all requests for beacon patterns (catch any missed beacons)
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 69, "loading", "Finalizing beacon detection..."
+            )
+        
+        for req in all_requests:
+            req_url = req['url']
+            if '/b/ss/' in req_url and req_url not in beacon_urls:
+                beacon_urls.append(req_url)
+                # Extract RSID if not already found
+                try:
+                    match = re.search(r'/b/ss/([^/]+)/', req_url)
+                    if match:
+                        rsid = match.group(1)
+                        rsid_list = [r.strip() for r in rsid.split(',')]
+                        rsids_found.update(rsid_list)
+                except:
+                    pass
+        
+        # Phase 2 complete - end at 70%
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 70, "loading", "Phase 2 complete: Analytics detection finished"
+            )
+        
+        # Check JavaScript objects (moved to Phase 3)
+        js_check = await self._check_javascript_objects(scan_session_id)
+        
+        # Compile results
+        adobe_detected = len(beacon_urls) > 0 or js_check['hasS'] or js_check['hasAppMeasurement']
+        launch_detected = len(launch_scripts) > 0 or js_check['hasSatellite']
+        
+        return {
+            "success": True,
+            "url": url,
+            "adobe_beacons_detected": len(beacon_urls) > 0,
+            "launch_container_detected": launch_detected,
+            "rsids_found": list(rsids_found),
+            "beacon_count": len(beacon_urls),
+            "beacon_urls": beacon_urls,
+            "launch_scripts": launch_scripts,
+            "dtm_scripts": dtm_scripts,
+            "js_objects": js_check,
+            "scan_timestamp": datetime.now().isoformat()
+        }
+    
+    async def _check_javascript_objects(self, scan_session_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Phase 3: Check JavaScript objects for Adobe Analytics (70-90%)
+        
+        This method performs comprehensive JavaScript object analysis to detect
+        Adobe Analytics implementations including:
+        - AppMeasurement.js (window.s)
+        - Adobe Launch (window._satellite)
+        - Legacy AppMeasurement (window.AppMeasurement)
+        
+        Args:
+            scan_session_id: Optional session ID for progress tracking
+            
+        Returns:
+            Dict containing JavaScript object check results with version information
+        """
+        from services.quick_scan_status_manager import scan_status_manager
+        
+        # Phase 3 start - Begin JavaScript object analysis
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 72, "analyzing", "Starting JavaScript object analysis..."
+            )
+        
+        logger.debug("Phase 3: Checking JavaScript objects for Adobe Analytics...")
+        
+        # Evaluate JavaScript objects in the page context
+        js_check = await self.page.evaluate("""
+            () => {
+                return {
+                    hasS: typeof window.s !== 'undefined',
+                    hasSatellite: typeof window._satellite !== 'undefined',
+                    hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
+                    sVersion: window.s && window.s.version ? window.s.version : null,
+                    satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                }
+            }
+        """)
+        
+        # Phase 3 progress update
+        if scan_session_id:
+            scan_status_manager.update_progress(
+                scan_session_id, 78, "analyzing", "JavaScript objects analyzed, compiling results..."
+            )
+        
+        logger.debug(f"JavaScript check results: {js_check}")
+        
+        return js_check
+    
+    async def _handle_cookies(self):
+        """Handle cookie consent popups"""
+        logger.debug("Handling cookie consent...")
+        
+        cookie_selectors = [
+            'button:has-text("Accept")',
+            'button:has-text("accept")',
+            'button:has-text("Agree")',
+            'button:has-text("I agree")',
+            'button:has-text("Allow")',
+            '[id*="accept"]',
+            '[class*="accept"]',
+            '.cookie-accept',
+            '#cookie-accept'
+        ]
+        
+        for selector in cookie_selectors:
+            try:
+                button = self.page.locator(selector).first
+                if await button.is_visible(timeout=1000):
+                    await button.click()
+                    logger.debug("Cookie consent accepted")
+                    await asyncio.sleep(2)
+                    return
+            except:
+                continue
+        
+        logger.debug("No cookie consent popup found")
+    
+    def _format_duration(self, seconds: float) -> str:
+        """
+        Format duration in seconds to human-readable format
+        
+        Args:
+            seconds: Duration in seconds
+            
+        Returns:
+            Formatted duration string (e.g., "1m 23s", "45s", "2.5s")
+        """
+        if seconds < 60:
+            return f"{seconds:.1f}s"
+        elif seconds < 3600:
+            minutes = int(seconds // 60)
+            secs = seconds % 60
+            return f"{minutes}m {secs:.1f}s"
+        else:
+            hours = int(seconds // 3600)
+            minutes = int((seconds % 3600) // 60)
+            secs = seconds % 60
+            return f"{hours}h {minutes}m {secs:.1f}s"
+    
+    async def _cleanup(self):
+        """Cleanup browser resources with detailed error handling"""
+        cleanup_errors = []
+        
+        try:
+            if self.page:
+                await self.page.close()
+        except Exception as e:
+            cleanup_errors.append(f"Page close error: {e}")
+        
+        try:
+            if self.context:
+                await self.context.close()
+        except Exception as e:
+            cleanup_errors.append(f"Context close error: {e}")
+        
+        try:
+            if self.browser:
+                await self.browser.close()
+        except Exception as e:
+            cleanup_errors.append(f"Browser close error: {e}")
+        
+        try:
+            if self.playwright:
+                await self.playwright.stop()
+        except Exception as e:
+            cleanup_errors.append(f"Playwright stop error: {e}")
+        
+        if cleanup_errors:
+            logger.warning(f"Cleanup warnings: {'; '.join(cleanup_errors)}")
+

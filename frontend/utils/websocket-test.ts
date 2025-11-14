@@ -1,15 +1,27 @@
 // WebSocket connectivity test utility
+import { API_CONFIG } from '@/lib/api-config';
+
+// Helper to get default base URL dynamically
+const getDefaultBaseUrl = (): string => {
+  try {
+    return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
+  } catch {
+    const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    return `http://localhost:${port}`;
+  }
+};
+
 export class WebSocketTest {
   private socket: WebSocket | null = null;
 
-  async testConnection(baseUrl: string = 'http://localhost:8000'): Promise<{
+  async testConnection(baseUrl: string = getDefaultBaseUrl()): Promise<{
     success: boolean;
     error?: string;
     details?: any;
   }> {
     return new Promise((resolve) => {
       try {
-        const wsUrl = baseUrl.replace(/^http/, 'ws') + '/ws/test';
+        const wsUrl = baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://') + '/ws/test';
         console.log('Testing WebSocket connection to:', wsUrl);
         
         this.socket = new WebSocket(wsUrl);
@@ -65,14 +77,14 @@ export class WebSocketTest {
     });
   }
 
-  async testAuditWebSocket(auditSessionId: string, apiKey: string, baseUrl: string = 'http://localhost:8000'): Promise<{
+  async testAuditWebSocket(auditSessionId: string, apiKey: string, baseUrl: string = getDefaultBaseUrl()): Promise<{
     success: boolean;
     error?: string;
     details?: any;
   }> {
     return new Promise((resolve) => {
       try {
-        const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
+        const wsUrl = `${baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://')}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
         console.log('Testing audit WebSocket connection to:', wsUrl);
         
         this.socket = new WebSocket(wsUrl);

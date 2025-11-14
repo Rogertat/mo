@@ -5483,3 +5483,602 @@ asyncio.exceptions.InvalidStateError: invalid state
 2025-10-24 17:32:45 - websocket_auth - ERROR - WebSocket authentication error: 
 2025-10-24 17:32:45 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-10-24 17:32:45 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-11 13:02:15 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 13:02:15 - database - ERROR - 📋 Full stack trace:
+2025-11-11 13:02:15 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 13:02:15 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 13:02:15 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 13:19:42 - app - ERROR - ❌ Error processing request f25de48b-482a-4a79-9fb0-4fd7bd3eadf0: Test error
+2025-11-11 13:19:42 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 13:19:43 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 13:19:57 - app - ERROR - ❌ Error processing request 1dfba664-db70-438d-9de7-5edde29d59bd: Test error
+2025-11-11 13:19:57 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 13:19:58 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 13:20:02 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:20:03 - app - ERROR - ❌ Failed extensions:
+2025-11-11 13:20:03 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:20:03 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:20:57 - app - ERROR - ❌ Error processing request 2d72d700-b556-4e18-a6f8-ec1cd419a194: Test error
+2025-11-11 13:20:57 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 13:20:58 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 13:21:03 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:21:03 - app - ERROR - ❌ Failed extensions:
+2025-11-11 13:21:03 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:21:03 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:21:05 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 13:21:05 - database - ERROR - 📋 Full stack trace:
+2025-11-11 13:21:05 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 13:21:05 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 13:21:05 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 13:23:28 - app - ERROR - ❌ Error processing request d1407daa-4394-430d-b444-ba22b68b5ec7: Test error
+2025-11-11 13:23:28 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 13:23:29 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 13:23:33 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:23:33 - app - ERROR - ❌ Failed extensions:
+2025-11-11 13:23:33 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:23:33 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 13:23:34 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 13:23:35 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpolwclywn\\responses'
+2025-11-11 13:23:35 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpgy_ak6mo\\responses'
+2025-11-11 13:23:35 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 13:23:35 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:04:09 - app - ERROR - ❌ Error processing request db105bab-16c3-4ff0-b581-fa308ad002b1: Test error
+2025-11-11 14:04:09 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:04:10 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:04:14 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:04:14 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:04:14 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:04:14 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:04:16 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:04:16 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:04:16 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:04:16 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:04:16 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:04:17 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp7q8p2f_u\\responses'
+2025-11-11 14:04:17 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmppbzhqms2\\responses'
+2025-11-11 14:04:17 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:04:18 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:04:18 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:05:53 - app - ERROR - ❌ Error processing request 85507137-afae-4999-8352-c9e563d14176: Test error
+2025-11-11 14:05:53 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:05:54 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:05:57 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:05:58 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:05:58 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:05:58 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:05:58 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:05:59 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp6852b_oh\\responses'
+2025-11-11 14:05:59 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpcem3etg_\\responses'
+2025-11-11 14:05:59 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:05:59 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:29:24 - app - ERROR - ❌ Error processing request fb43f7b6-f9b8-41b0-b4e5-f92991c0ccbf: Test error
+2025-11-11 14:29:24 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:29:25 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:29:29 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:29:29 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:29:29 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:29:29 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:29:31 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:29:31 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:29:31 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:29:31 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:29:31 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:29:32 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp7oz39wk_\\responses'
+2025-11-11 14:29:32 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpn0lis9wp\\responses'
+2025-11-11 14:29:32 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:29:32 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:29:33 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:34:17 - root - ERROR - Error in extract_links: 'coroutine' object has no attribute 'count'
+2025-11-11 14:34:17 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:35:24 - root - ERROR - Error in extract_links: 'coroutine' object has no attribute 'count'
+2025-11-11 14:36:07 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:36:07 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:36:56 - app - ERROR - ❌ Error processing request b28b55a6-f49f-4958-9400-b24cfb2e7849: Test error
+2025-11-11 14:36:56 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:36:57 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:37:01 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:37:02 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:37:02 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:37:02 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:37:02 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:37:02 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:37:04 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:37:04 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:37:04 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:37:04 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:37:04 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:37:07 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmplrnx8rwy\\responses'
+2025-11-11 14:37:07 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmponkjzdvo\\responses'
+2025-11-11 14:37:08 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:37:08 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:37:16 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:39:45 - asyncio - ERROR - Task was destroyed but it is pending!
+task: <Task pending name='Task-18' coro=<Connection.run() running at C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\site-packages\playwright\_impl\_connection.py:312> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+2025-11-11 14:39:46 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:39:46 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:40:42 - asyncio - ERROR - Task was destroyed but it is pending!
+task: <Task pending name='Task-18' coro=<Connection.run() running at C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\site-packages\playwright\_impl\_connection.py:312> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+2025-11-11 14:40:44 - app - ERROR - ❌ Error processing request 29e8e863-c6be-4749-a669-b106c28513bd: Test error
+2025-11-11 14:40:44 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:40:45 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:40:49 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:40:49 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:40:49 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:40:49 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:40:49 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:40:50 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:40:51 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:40:51 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:40:51 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:40:51 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:40:51 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:40:53 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp88s744f1\\responses'
+2025-11-11 14:40:53 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpankjy3xv\\responses'
+2025-11-11 14:40:53 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:40:53 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:41:01 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:42:34 - asyncio - ERROR - Task was destroyed but it is pending!
+task: <Task pending name='Task-18' coro=<Connection.run() running at C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\site-packages\playwright\_impl\_connection.py:312> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+2025-11-11 14:42:34 - app - ERROR - ❌ Error processing request eacce1bf-0d19-45ad-94c0-797fa73b846f: Test error
+2025-11-11 14:42:34 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:42:35 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:42:39 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:42:40 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:42:40 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:42:40 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:42:40 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:42:40 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:42:41 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:42:41 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:42:41 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:42:41 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:42:41 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:42:44 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpf00ztenb\\responses'
+2025-11-11 14:42:44 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpl5xa3nd6\\responses'
+2025-11-11 14:42:45 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:42:45 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:42:53 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:53:01 - app - ERROR - ❌ Error processing request d2c6b72d-cdb7-4b39-b053-9ea216ce0970: Test error
+2025-11-11 14:53:01 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:53:02 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:53:06 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:53:06 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:53:06 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:53:06 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:53:06 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:53:06 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:53:08 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:53:08 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:53:08 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:53:08 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:53:08 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:53:10 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpiqwc1pfs\\responses'
+2025-11-11 14:53:10 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmprgg61azz\\responses'
+2025-11-11 14:53:10 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:53:10 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:53:19 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:55:16 - app - ERROR - ❌ Error processing request cc103275-4663-4246-8cdf-9314afbaf4cc: Test error
+2025-11-11 14:55:16 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:55:17 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:55:20 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:55:21 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:55:21 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:55:21 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:55:21 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:55:21 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:55:23 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:55:23 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:55:23 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:55:23 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:55:23 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:55:25 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpa4fsw62a\\responses'
+2025-11-11 14:55:25 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpn2rgs2j8\\responses'
+2025-11-11 14:55:25 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:55:25 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:55:32 - main - ERROR - Health check failed: Database connection failed
+2025-11-11 14:55:33 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 14:58:58 - app - ERROR - ❌ Error processing request 93527d93-4214-4f47-8307-96796dcd64c2: Test error
+2025-11-11 14:58:58 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 14:58:59 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 14:59:03 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:59:03 - app - ERROR - ❌ Failed extensions:
+2025-11-11 14:59:03 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:59:03 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 14:59:04 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 14:59:04 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 14:59:05 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 14:59:05 - database - ERROR - 📋 Full stack trace:
+2025-11-11 14:59:05 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 14:59:05 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 14:59:05 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 14:59:07 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpvgemq6ti\\responses'
+2025-11-11 14:59:07 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpn_uwdp6b\\responses'
+2025-11-11 14:59:07 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 14:59:07 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 14:59:14 - main - ERROR - Health check failed: Database connection failed
+2025-11-11 14:59:14 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 15:02:32 - app - ERROR - ❌ Error processing request 93f84ef3-012f-45bf-9edc-4db78d321872: Test error
+2025-11-11 15:02:32 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 15:02:34 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 15:02:37 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:02:37 - app - ERROR - ❌ Failed extensions:
+2025-11-11 15:02:37 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:02:37 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:02:38 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 15:02:38 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 15:02:39 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 15:02:39 - database - ERROR - 📋 Full stack trace:
+2025-11-11 15:02:39 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 15:02:39 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 15:02:39 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 15:02:41 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp6nn8v091\\responses'
+2025-11-11 15:02:41 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpk7frzjbb\\responses'
+2025-11-11 15:02:41 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 15:02:41 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 15:02:47 - main - ERROR - Health check failed: Database connection failed
+2025-11-11 15:02:48 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-11 15:18:41 - app - ERROR - ❌ Error processing request f797702c-7764-455b-ab9d-b0f6d349d534: Test error
+2025-11-11 15:18:41 - app - ERROR - ❌ Unhandled exception: Test error
+NoneType: None
+2025-11-11 15:18:43 - app - ERROR - ❌ Property creation failed - Status: 400, Response: Bad Request
+2025-11-11 15:18:47 - app - ERROR - ❌ Extension 1 failed: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:18:47 - app - ERROR - ❌ Failed extensions:
+2025-11-11 15:18:47 - app - ERROR -    - adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:18:47 - app - ERROR - Failed to create extension adobe_client_data_layer: Failed after 3 attempts: 'dict' object has no attribute 'success'
+2025-11-11 15:18:48 - root - ERROR - Error in extract_links: Mock browser error
+2025-11-11 15:18:48 - root - ERROR - Error in extract_links: Browser error
+2025-11-11 15:18:49 - database - ERROR - ❌ Unexpected database error: Connection error
+2025-11-11 15:18:49 - database - ERROR - 📋 Full stack trace:
+2025-11-11 15:18:49 - database - ERROR - Traceback (most recent call last):
+  File "E:\Acclerator-XDR-Web-App\backend\database.py", line 136, in __enter__
+    self.session = Session(engine)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1114, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1118, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "C:\Users\harshini.b\AppData\Local\Programs\Python\Python310\lib\unittest\mock.py", line 1173, in _execute_mock_call
+    raise effect
+Exception: Connection error
+
+2025-11-11 15:18:49 - database - ERROR - 🔄 Database session rolled back due to error: Commit error
+2025-11-11 15:18:49 - database - ERROR - ❌ Database operation failed: Operation error
+2025-11-11 15:18:51 - file_manager - ERROR - ❌ Failed to export logs: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmpajl0d7ax\\responses'
+2025-11-11 15:18:51 - file_manager - ERROR - ❌ Failed to get log statistics: [WinError 3] The system cannot find the path specified: 'C:\\Users\\harshini.b\\AppData\\Local\\Temp\\tmp8_crrnls\\responses'
+2025-11-11 15:18:51 - file_manager - ERROR - ❌ Failed to analyze date logs: Test error
+2025-11-11 15:18:51 - file_manager - ERROR - ❌ Failed to analyze log file \invalid\path\test.json: Test error
+2025-11-11 15:18:58 - main - ERROR - Health check failed: Database connection failed
+2025-11-11 15:18:58 - response_logger - ERROR - ❌ Middleware logging error: Logging error
+2025-11-12 10:21:20 - database - ERROR - 🔄 Database session rolled back due to error: (pymysql.err.OperationalError) (2003, "Can't connect to MySQL server on 'localhost' ([WinError 10061] No connection could be made because the target machine actively refused it)")
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 10:22:35 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:37 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:22:37 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:52 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:24:52 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:25:15 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 10:25:15 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 10:25:15 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 10:38:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 10:38:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:12 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:12 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:14 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:06:14 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:34 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:07:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:35 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:08:35 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:09:02 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 12:09:02 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:09:02 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Non-retryable database error: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:54 - services.comprehensive_audit_service - ERROR - Error type: <class 'sqlalchemy.orm.exc.DetachedInstanceError'>
+2025-11-12 12:16:54 - routers.base_routes - ERROR - Background audit failed: Instance <AnalyticsPresenceAuditDB at 0x18844a58af0> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 12:16:56 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 12:16:56 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:16:56 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 12:21:58 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:21:58 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:22:01 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:22:01 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:30 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:30 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:31 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:31 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:34 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:34 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 12:46:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:19 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 17:33:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:33:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:37:08 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:38:58 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:38:58 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:39:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:35 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:47 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:43:56 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:44:04 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 17:44:17 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:04:38 - routers.autotag_routes - ERROR - Error verifying project: (pymysql.err.OperationalError) (1054, "Unknown column 'autotag.environment_id' in 'field list'")
+[SQL: SELECT autotag.id, autotag.project_id, autotag.property_id, autotag.company_id, autotag.name, autotag.description, autotag.is_active, autotag.ims, autotag.client_id, autotag.client_secret, autotag.scopes, autotag.report_suite_dev, autotag.report_suite_staging, autotag.report_suite_prod, autotag.extension_id, autotag.analytics_extension_id, autotag.plugins_extension_id, autotag.datalayer_extension_id, autotag.status, autotag.progress, autotag.report_suites, autotag.bearer_token, autotag.org_id, autotag.data_elements_created, autotag.rules_created, autotag.logs, autotag.environment_id, autotag.environment_name, autotag.environment_stage, autotag.library_url, autotag.head_tag_script, autotag.data_elements_count, autotag.rules_count, autotag.script_async, autotag.implementation_completed_at, autotag.script_extracted, autotag.created_at, autotag.updated_at 
+FROM autotag 
+WHERE autotag.project_id = %(project_id_1)s]
+[parameters: {'project_id_1': 629}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 18:04:38 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:04:38 - routers.autotag_routes - ERROR - Error verifying project: (pymysql.err.OperationalError) (1054, "Unknown column 'autotag.environment_id' in 'field list'")
+[SQL: SELECT autotag.id, autotag.project_id, autotag.property_id, autotag.company_id, autotag.name, autotag.description, autotag.is_active, autotag.ims, autotag.client_id, autotag.client_secret, autotag.scopes, autotag.report_suite_dev, autotag.report_suite_staging, autotag.report_suite_prod, autotag.extension_id, autotag.analytics_extension_id, autotag.plugins_extension_id, autotag.datalayer_extension_id, autotag.status, autotag.progress, autotag.report_suites, autotag.bearer_token, autotag.org_id, autotag.data_elements_created, autotag.rules_created, autotag.logs, autotag.environment_id, autotag.environment_name, autotag.environment_stage, autotag.library_url, autotag.head_tag_script, autotag.data_elements_count, autotag.rules_count, autotag.script_async, autotag.implementation_completed_at, autotag.script_extracted, autotag.created_at, autotag.updated_at 
+FROM autotag 
+WHERE autotag.project_id = %(project_id_1)s]
+[parameters: {'project_id_1': 629}]
+(Background on this error at: https://sqlalche.me/e/20/e3q8)
+2025-11-12 18:04:38 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:30:34 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:30:34 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:34:56 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:35:33 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 18:35:33 - database - ERROR - 🔄 Database session rolled back due to error: 
+2025-11-12 19:11:21 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:21 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:22 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:22 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-12 19:11:33 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 19:11:33 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:11:33 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Non-retryable database error: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Error creating comprehensive audit: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:36 - services.comprehensive_audit_service - ERROR - Error type: <class 'sqlalchemy.orm.exc.DetachedInstanceError'>
+2025-11-12 19:13:36 - routers.base_routes - ERROR - Background audit failed: Instance <AnalyticsPresenceAuditDB at 0x1f295fbbd90> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)
+2025-11-12 19:13:37 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-12 19:13:37 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-12 19:13:37 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:06:19 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:19 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:21 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:06:21 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:20 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:20 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:08:33 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:08:33 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:33 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:36 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:08:36 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:08:37 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:14:49 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:49 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:51 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:14:51 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:18:24 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:18:24 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:24 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:28 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:18:28 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:18:28 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:22:50 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:50 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:54 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:22:54 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:13 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:13 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:23:19 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:23:19 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:19 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:22 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:23:22 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:23:22 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:26:50 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:50 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:53 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:26:53 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:06 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:06 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:31:06 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:06 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:06 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:31:11 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:31:11 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:31:11 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:09 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:34:09 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:09 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:13 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:34:13 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:34:13 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:08 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:08 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:11 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:11 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 11:37:26 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:37:27 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:27 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:30 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:37:30 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:37:30 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:55 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:58:55 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:55 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:59 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 11:58:59 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 11:58:59 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 12:35:06 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:06 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:07 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 12:35:07 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:52:38 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:15 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 14:59:16 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:42 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:10:42 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:10:42 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:10:47 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:47 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:48 - services.comprehensive_audit_service - ERROR - Error getting audit summary: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:10:48 - database - ERROR - 🔄 Database session rolled back due to error: unsupported operand type(s) for +: 'int' and 'NoneType'
+2025-11-13 15:18:55 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:18:55 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:55 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:57 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:18:57 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:18:57 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:32 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:19:32 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:32 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:34 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 15:19:34 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:19:34 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 15:46:51 - services.quick_analytics_scan_service - ERROR - Quick scan failed: net::ERR_NAME_NOT_RESOLVED at https://www.itiban.ae/
+2025-11-13 15:46:51 - services.quick_analytics_scan_service - ERROR - Quick scan failed: net::ERR_NAME_NOT_RESOLVED at https://www.itiban.ae/
+2025-11-13 16:19:18 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:19:18 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:19:18 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:23 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:20:23 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:23 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:25 - websocket_auth - ERROR - WebSocket authentication error: 
+2025-11-13 16:20:25 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
+2025-11-13 16:20:25 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.

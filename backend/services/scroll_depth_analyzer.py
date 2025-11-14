@@ -1,6 +1,7 @@
 import asyncio
 import json
 from playwright.async_api import async_playwright
+from .cta_tracking_engine import handle_cookie_consent
 
 class ScrollDepthAnalyzer:
     def __init__(self, url):
@@ -45,7 +46,7 @@ class ScrollDepthAnalyzer:
     async def analyze_scroll(self):
         """Main analysis function"""
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=False)
+            browser = await p.chromium.launch(headless=True)
             context = await browser.new_context(viewport={'width': 1920, 'height': 1080})
             page = await context.new_page()
             
@@ -192,6 +193,14 @@ async def run_scroll_depth_analysis(page, url, logger=None):
                 await page.wait_for_load_state("networkidle", timeout=10000)
             except Exception:
                 pass
+
+        # attempt cookie consent before scroll so analytics can fire
+        try:
+            if logger:
+                logger.info("[ScrollDepth] Attempting cookie consent")
+            await handle_cookie_consent(page)
+        except Exception:
+            pass
 
         # small buffer before starting scroll
         await asyncio.sleep(3)

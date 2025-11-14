@@ -20,7 +20,9 @@ from schemas import (
     Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
-    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary
+    AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
+    QuickAnalyticsScanRequest, QuickAnalyticsScanResponse, QuickAnalyticsScanStartResponse,
+    QuickAnalyticsScanStatusResponse
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -529,6 +531,8 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
         'project_industry': project.project_industry,
         'project_platform': project.project_platform,
         'project_domain_url': project.project_domain_url,
+        'project_dev_url': project.project_dev_url,
+        'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
         'tag_management_type': project.tag_management_type,
@@ -602,6 +606,8 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
         'project_industry': project.project_industry,
         'project_platform': project.project_platform,
         'project_domain_url': project.project_domain_url,
+        'project_dev_url': project.project_dev_url,
+        'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
         'tag_management_type': project.tag_management_type
@@ -610,14 +616,42 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
-    # Strip http:// and https:// from domain URL if present
-    domain_url = project.project_domain_url
-    if domain_url:
-        domain_url = domain_url.strip()
-        if domain_url.startswith('http://'):
-            domain_url = domain_url[7:]  # Remove 'http://'
-        elif domain_url.startswith('https://'):
-            domain_url = domain_url[8:]  # Remove 'https://'
+    # Debug logging
+    logger.info(f"📝 Creating project - Received data:")
+    logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
+    logger.info(f"  project_dev_url (raw): {project.project_dev_url}")
+    logger.info(f"  project_qa_url (raw): {project.project_qa_url}")
+    
+    # Helper function to normalize URLs
+    def normalize_url(url: Optional[str]) -> Optional[str]:
+        if not url:
+            return None
+        # Handle empty strings explicitly
+        if isinstance(url, str) and url.strip() == '':
+            return None
+        url = url.strip()
+        # If after stripping it's empty, return None
+        if not url:
+            return None
+        if url.startswith('http://'):
+            url = url[7:]  # Remove 'http://'
+        elif url.startswith('https://'):
+            url = url[8:]  # Remove 'https://'
+        # Also strip leading 'www.' to store canonical host
+        if url.startswith('www.'):
+            url = url[4:]
+        return url
+    
+    # Normalize all URL fields
+    domain_url = normalize_url(project.project_domain_url)
+    dev_url = normalize_url(project.project_dev_url)
+    qa_url = normalize_url(project.project_qa_url)
+    
+    # Debug logging after normalization
+    logger.info(f"📝 After normalization:")
+    logger.info(f"  domain_url: {domain_url}")
+    logger.info(f"  dev_url: {dev_url}")
+    logger.info(f"  qa_url: {qa_url}")
     
     db_project = ProjectDB(
         title=project.title,
@@ -630,6 +664,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         project_industry=project.project_industry,
         project_platform=project.project_platform,
         project_domain_url=domain_url,
+        project_dev_url=dev_url,
+        project_qa_url=qa_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
         tag_management_type=project.tag_management_type,
@@ -654,6 +690,8 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
         'project_industry': db_project.project_industry,
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
+        'project_dev_url': db_project.project_dev_url,
+        'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
         'tag_management_type': db_project.tag_management_type,
@@ -663,6 +701,20 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
 
 def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
     """Update project fields based on provided data"""
+    # Helper function to normalize URLs
+    def normalize_url(url: Optional[str]) -> Optional[str]:
+        if not url:
+            return None
+        url = url.strip()
+        if url.startswith('http://'):
+            url = url[7:]  # Remove 'http://'
+        elif url.startswith('https://'):
+            url = url[8:]  # Remove 'https://'
+        # Also strip leading 'www.' to store canonical host
+        if url.startswith('www.'):
+            url = url[4:]
+        return url
+    
     field_mappings = [
         ('title', 'title'),
         ('owner', 'owner'),
@@ -674,23 +726,24 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
         ('project_industry', 'project_industry'),
         ('project_platform', 'project_platform'),
         ('project_domain_url', 'project_domain_url'),
+        ('project_dev_url', 'project_dev_url'),
+        ('project_qa_url', 'project_qa_url'),
         ('project_environment', 'project_environment'),
         ('project_analytics_tool', 'project_analytics_tool'),
         ('tag_management_type', 'tag_management_type'),
         ('is_active', 'is_active'),
     ]
     
+    # URL fields that need normalization
+    url_fields = {'project_domain_url', 'project_dev_url', 'project_qa_url'}
+    
     for update_field, db_field in field_mappings:
         update_value = getattr(project_update, update_field)
         if update_value is not None:
-            # Strip http:// and https:// from domain URL if present
-            if db_field == 'project_domain_url':
-                domain_url = update_value.strip()
-                if domain_url.startswith('http://'):
-                    domain_url = domain_url[7:]  # Remove 'http://'
-                elif domain_url.startswith('https://'):
-                    domain_url = domain_url[8:]  # Remove 'https://'
-                setattr(db_project, db_field, domain_url)
+            # Normalize URL fields
+            if db_field in url_fields:
+                normalized_url = normalize_url(update_value)
+                setattr(db_project, db_field, normalized_url)
             else:
                 setattr(db_project, db_field, update_value)
 
@@ -721,6 +774,8 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
         'project_industry': db_project.project_industry,
         'project_platform': db_project.project_platform,
         'project_domain_url': db_project.project_domain_url,
+        'project_dev_url': db_project.project_dev_url,
+        'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
         'tag_management_type': db_project.tag_management_type
@@ -1872,6 +1927,43 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
+    # Normalize URL for crawling: ensure https and add www for apex domains
+    from urllib.parse import urlsplit, urlunsplit
+
+    def ensure_https_www(input_url: str) -> str:
+        if not input_url:
+            return input_url
+        raw = input_url.strip()
+        # Ensure scheme
+        if not raw.startswith(("http://", "https://")):
+            raw = f"https://{raw}"
+        parts = urlsplit(raw)
+        netloc = parts.netloc
+        # If parser mis-placed host into path, reparse
+        if not netloc and parts.path:
+            reparsed = urlsplit(f"https://{parts.path}")
+            parts = reparsed
+            netloc = reparsed.netloc
+
+        host = netloc.lower()
+        # Add www for apex domains, including multi-part public suffixes
+        if host and not host.startswith("www."):
+            labels = host.split('.')
+            # Common compound public suffixes we support
+            compound_suffixes = {
+                'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
+            }
+            if len(labels) == 2:
+                # example.com → www.example.com
+                host = f"www.{host}"
+            elif len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes:
+                # hlb.com.my → www.hlb.com.my
+                host = f"www.{host}"
+        # Rebuild with https scheme and normalized host
+        return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
+
+    normalized_url = ensure_https_www(request.url)
+
     try:
         print('-------------------------------------------------------------')
         # Generate session ID immediately
@@ -1883,7 +1975,7 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         audit_record = AnalyticsPresenceAuditDB(
             audit_session_id=audit_session_id,
             project_id=request.project_id,
-            url=request.url,
+            url=normalized_url,
             overall_status="RUNNING",
             health_score=0,
             total_scenarios=0,
@@ -1906,7 +1998,8 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         )
         # Start audit in background (don't await)
         import asyncio
-        asyncio.create_task(run_audit_background(db, request, audit_session_id, audit_record.id))
+        req_with_normalized = request.copy(update={'url': normalized_url})
+        asyncio.create_task(run_audit_background(db, req_with_normalized, audit_session_id, audit_record.id))
         
         return response
     except Exception as e:
@@ -1926,8 +2019,10 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
         from database import get_db_session
         
         # Log audit depth for debugging
-        logger.info(f"🚀 Starting background audit with depth: {request.audit_depth}")
-        logger.info(f"📊 Multi-URL audit: {'Yes' if request.audit_depth != 'single' else 'No (single page)'}")
+        audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
+        logger.info(f"🚀 Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
+        logger.info(f"📊 Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
+        logger.info(f"📋 Full request audit_depth field: '{request.audit_depth}'")
         
         with get_db_session() as background_db:
             # Check for cancellation before creating service
@@ -1937,10 +2032,13 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
             
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
+            # Ensure audit_depth is passed correctly - use the value we logged
+            passed_depth = audit_depth_value if audit_depth_value else "single"
+            logger.info(f"🔍 Passing audit_depth to service: '{passed_depth}'")
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
-                audit_depth=request.audit_depth,  # 🚨 Pass original depth
+                audit_depth=passed_depth,  # 🚨 Pass depth value explicitly
                 audit_session_id=audit_session_id,
                 audit_id=audit_id
             )
@@ -1951,32 +2049,140 @@ async def run_audit_background(db: Session, request: AnalyticsPresenceAuditReque
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
         print(f"------------------------------------Background audit failed: {e}")
-        # Update existing audit record to failed status using proper session management
-        try:
-            from models import AnalyticsPresenceAuditDB
-            from sqlmodel import select
-            
-            with get_db_session() as error_db:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                )
-                audit_record = error_db.exec(statement).first()
-                if audit_record:
-                    # Only mark as failed if not already completed/successfully processed
-                    # Don't overwrite recommendations if audit already has real results
-                    if audit_record.overall_status not in ("COMPLETED", "PASS", "WARN", "FAIL"):
-                        audit_record.overall_status = "FAILED"
-                        # Only set failure recommendation if recommendations are still placeholder
-                        if not audit_record.recommendations or audit_record.recommendations == ["Audit in progress..."]:
-                            audit_record.recommendations = ["Audit failed to complete"]
-                        error_db.commit()
-                        logger.info(f"Updated audit record to failed for session: {audit_session_id}")
-                    else:
-                        # Audit was already completed - log the exception but don't overwrite results
-                        logger.warning(f"Audit {audit_session_id} already completed but exception occurred: {e}")
-                    
-        except Exception as db_error:
-            logger.error(f"Failed to update audit record: {db_error}")
+
+
+# ============================================================================
+# Quick Analytics Scan Endpoint
+# ============================================================================
+
+@router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse, tags=["QuickScan"])
+async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session = Depends(get_db)):
+    """
+    Start a quick Adobe Analytics scan for a given URL
+    
+    Returns scan_session_id immediately, then scan runs in background.
+    Use /api/quick-analytics-scan/{scan_session_id}/status to poll for progress.
+    
+    This is a lightweight, fast scan that detects:
+    - Adobe Analytics beacons
+    - Adobe Launch container
+    - Report Suite IDs (RSIDs)
+    - JavaScript objects (window.s, window._satellite, window.AppMeasurement)
+    """
+    try:
+        # Verify project exists
+        project = db.get(ProjectDB, request.project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+        
+        logger.info(f"Starting quick analytics scan for project {request.project_id}, URL: {request.url}")
+        
+        # Import status manager and scan service
+        from services.quick_scan_status_manager import scan_status_manager
+        from services.quick_analytics_scan_service import QuickAnalyticsScanService
+        
+        # Create scan session
+        scan_session_id = scan_status_manager.create_scan_session(
+            request.project_id,
+            request.url
+        )
+        
+        # Ensure URL has protocol
+        scan_url = request.url.strip()
+        if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
+            scan_url = f"https://{scan_url}"
+        
+        # Start scan in background
+        async def run_scan_background():
+            try:
+                scanner = QuickAnalyticsScanService()
+                results = await scanner.scan(scan_url, scan_session_id)
+                
+                # Store results
+                scan_status_manager.complete_scan(scan_session_id, results)
+            except Exception as e:
+                logger.error(f"Background scan failed: {e}")
+                scan_status_manager.fail_scan(scan_session_id, str(e))
+        
+        # Run scan in background
+        asyncio.create_task(run_scan_background())
+        
+        # Return session ID immediately
+        return QuickAnalyticsScanStartResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            message="Scan started successfully"
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Quick scan failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to start quick scan: {str(e)}")
+
+@router.get("/api/quick-analytics-scan/{scan_session_id}/status", response_model=QuickAnalyticsScanStatusResponse, tags=["QuickScan"])
+def get_quick_scan_status(scan_session_id: str):
+    """Get real-time quick scan status and progress"""
+    from services.quick_scan_status_manager import scan_status_manager
+    
+    status = scan_status_manager.get_status(scan_session_id)
+    
+    if not status:
+        raise HTTPException(status_code=404, detail="Scan session not found")
+    
+    # If completed, include results
+    response_data = {
+        "scan_session_id": status["scan_session_id"],
+        "status": status["status"],
+        "progress_percentage": status["progress_percentage"],
+        "current_phase": status["current_phase"],
+        "current_activity": status["current_activity"],
+        "error": status.get("error")
+    }
+    
+    if status["status"] == "COMPLETED":
+        results = scan_status_manager.get_results(scan_session_id)
+        if results:
+            response_data["results"] = results
+    
+    return QuickAnalyticsScanStatusResponse(**response_data)
+
+@router.get("/api/quick-analytics-scan/{scan_session_id}/results", response_model=QuickAnalyticsScanResponse, tags=["QuickScan"])
+def get_quick_scan_results(scan_session_id: str):
+    """Get final scan results"""
+    from services.quick_scan_status_manager import scan_status_manager
+    
+    status = scan_status_manager.get_status(scan_session_id)
+    
+    if not status:
+        raise HTTPException(status_code=404, detail="Scan session not found")
+    
+    if status["status"] != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Scan not completed yet")
+    
+    results = scan_status_manager.get_results(scan_session_id)
+    if not results:
+        raise HTTPException(status_code=404, detail="Results not found")
+    
+    # Convert to response format
+    return QuickAnalyticsScanResponse(
+        success=results.get("success", False),
+        url=results.get("url", ""),
+        adobe_beacons_detected=results.get("adobe_beacons_detected", False),
+        launch_container_detected=results.get("launch_container_detected", False),
+        rsids_found=results.get("rsids_found", []),
+        beacon_count=results.get("beacon_count", 0),
+        scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
+        scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
+        js_objects=results.get("js_objects", {
+            "hasS": False,
+            "hasSatellite": False,
+            "hasAppMeasurement": False
+        }),
+        error=results.get("error"),
+        scan_start_time=results.get("scan_start_time"),
+        scan_end_time=results.get("scan_end_time")
+    )
 
 
 @router.get("/api/analytics-presence-audit/status/{task_id}", tags=["AnalyticsPresenceAudit"])

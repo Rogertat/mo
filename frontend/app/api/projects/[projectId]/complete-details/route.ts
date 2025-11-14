@@ -1,5 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+// Helper to get backend URL dynamically
+const getBackendUrl = (): string => {
+  // Priority: BACKEND_URL > NEXT_PUBLIC_API_URL > NEXT_PUBLIC_PYTHON_API_URL > default with port
+  if (process.env.BACKEND_URL) {
+    return process.env.BACKEND_URL;
+  }
+  
+  // Check for API URL (remove /api suffix if present for base URL)
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
+  }
+  
+  if (process.env.NEXT_PUBLIC_PYTHON_API_URL) {
+    return process.env.NEXT_PUBLIC_PYTHON_API_URL;
+  }
+  
+  // Fallback to localhost with dynamic port
+  const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  return `http://localhost:${port}`;
+};
+
 export async function GET(
   request: NextRequest,
   { params }: { params: { projectId: string } }
@@ -15,7 +36,8 @@ export async function GET(
     }
 
     // Fetch project complete details from backend
-    const response = await fetch(`${process.env.BACKEND_URL || 'http://localhost:8000'}/api/projects/${projectId}/complete-details`, {
+    const backendUrl = getBackendUrl();
+    const response = await fetch(`${backendUrl}/api/projects/${projectId}/complete-details`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',

@@ -28,9 +28,6 @@ export function ProjectPagination({
   onPageChange,
   onPageSizeChange,
 }: ProjectPaginationProps) {
-  const startItem = (currentPage - 1) * pageSize + 1
-  const endItem = Math.min(currentPage * pageSize, totalCount)
-
   const getPageNumbers = () => {
     const pages = []
     const maxVisiblePages = 5
@@ -66,32 +63,26 @@ export function ProjectPagination({
 
   return (
     <div className="flex flex-col sm:flex-row items-center justify-between space-y-4 sm:space-y-0">
-      <div className="flex items-center space-x-2 text-sm text-muted-foreground">
-        <span>
-          Showing {startItem} to {endItem} of {totalCount} projects
-        </span>
+      <div className="flex items-center space-x-2">
+        <span className="text-sm text-muted-foreground">Show:</span>
+        <Select
+          value={pageSize.toString()}
+          onValueChange={(value) => onPageSizeChange(parseInt(value))}
+        >
+          <SelectTrigger className="w-20">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="5">5</SelectItem>
+            <SelectItem value="10">10</SelectItem>
+            <SelectItem value="20">20</SelectItem>
+            <SelectItem value="50">50</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
-      
-      <div className="flex items-center space-x-4">
-        <div className="flex items-center space-x-2">
-          <span className="text-sm text-muted-foreground">Show:</span>
-          <Select
-            value={pageSize.toString()}
-            onValueChange={(value) => onPageSizeChange(parseInt(value))}
-          >
-            <SelectTrigger className="w-20">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="5">5</SelectItem>
-              <SelectItem value="10">10</SelectItem>
-              <SelectItem value="20">20</SelectItem>
-              <SelectItem value="50">50</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
 
-        <Pagination>
+      <div className="ml-auto">
+        <Pagination className="w-auto justify-end">
           <PaginationContent>
             <PaginationItem>
               <PaginationPrevious
@@ -116,6 +107,7 @@ export function ProjectPagination({
                       onPageChange(page as number)
                     }}
                     isActive={currentPage === page}
+                    className={currentPage === page ? "bg-green-600 text-white hover:bg-green-700 border-green-600" : ""}
                   >
                     {page}
                   </PaginationLink>

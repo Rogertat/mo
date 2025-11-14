@@ -7,16 +7,23 @@ interface EnvironmentConfig {
   name: string;
 }
 
+// Helper function to get default local port from environment or use 8000 as fallback
+const getDefaultLocalPort = (): string => {
+  // Check for explicit port in environment variables
+  const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  return `http://localhost:${port}`;
+};
+
 // Environment-specific API endpoints
 const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
   local: {
-    apiUrl: 'http://localhost:8000/api',
-    pythonApiUrl: 'http://localhost:8000',
+    apiUrl: `${getDefaultLocalPort()}/api`,
+    pythonApiUrl: getDefaultLocalPort(),
     name: 'Local Development'
   },
   development: {
-    apiUrl: 'https://tagkpidev.xerago.com/api',
-    pythonApiUrl: 'https://tagkpidev.xerago.com',
+    apiUrl: 'https://tagkpidev-api.xerago.com/api',
+    pythonApiUrl: 'https://tagkpidev-api.xerago.com',
     name: 'Development'
   },
   test: {
@@ -88,7 +95,7 @@ const getBaseUrl = (): string => {
   
   // For server-side rendering, default to local development
   if (typeof window === 'undefined') {
-    return 'http://localhost:8000/api';
+    return `${getDefaultLocalPort()}/api`;
   }
   
   // Use environment-specific configuration for client-side
@@ -109,7 +116,7 @@ const getPythonApiUrl = (): string => {
   
   // For server-side rendering, default to local development
   if (typeof window === 'undefined') {
-    return 'http://localhost:8000';
+    return getDefaultLocalPort();
   }
   
   // Use environment-specific configuration for client-side

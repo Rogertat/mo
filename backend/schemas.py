@@ -173,8 +173,10 @@ class ProjectBase(BaseModel):
     project_description: Optional[str] = None
     project_industry: Optional[str] = None
     project_platform: Optional[str] = None
-    project_domain_url: Optional[str] = None
-    project_environment: Optional[str] = None
+    project_domain_url: Optional[str] = None  # Production URL
+    project_dev_url: Optional[str] = None  # Dev URL
+    project_qa_url: Optional[str] = None  # QA URL
+    project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
     tag_management_type: Optional[str] = "Manual"
     is_active: Optional[bool] = None
@@ -194,8 +196,10 @@ class ProjectUpdate(BaseModel):
     project_description: Optional[str] = None
     project_industry: Optional[str] = None
     project_platform: Optional[str] = None
-    project_domain_url: Optional[str] = None
-    project_environment: Optional[str] = None
+    project_domain_url: Optional[str] = None  # Production URL
+    project_dev_url: Optional[str] = None  # Dev URL
+    project_qa_url: Optional[str] = None  # QA URL
+    project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
     tag_management_type: Optional[str] = None
     is_active: Optional[bool] = None
@@ -962,6 +966,39 @@ class AnalyticsPresenceAuditSummary(BaseModel):
     average_health_score: float = Field(..., description="Average health score across all audits")
     most_common_issues: List[str] = Field(..., description="Most common issues found")
     recent_audits: List[AnalyticsPresenceAudit] = Field(..., description="Recent audit results")
+
+# Quick Analytics Scan Schemas
+class QuickAnalyticsScanRequest(BaseModel):
+    project_id: int = Field(..., description="Project ID")
+    url: str = Field(..., max_length=500, description="Domain URL to scan")
+
+class QuickAnalyticsScanStartResponse(BaseModel):
+    scan_session_id: str = Field(..., description="Scan session ID for polling status")
+    status: str = Field(..., description="Initial scan status")
+    message: str = Field(..., description="Status message")
+
+class QuickAnalyticsScanStatusResponse(BaseModel):
+    scan_session_id: str = Field(..., description="Scan session ID")
+    status: str = Field(..., description="Scan status: RUNNING, COMPLETED, or FAILED")
+    progress_percentage: int = Field(..., ge=0, le=100, description="Progress percentage (0-100)")
+    current_phase: str = Field(..., description="Current scan phase")
+    current_activity: str = Field(..., description="Current activity description")
+    error: Optional[str] = Field(None, description="Error message if scan failed")
+    results: Optional[Dict[str, Any]] = Field(None, description="Scan results if completed")
+
+class QuickAnalyticsScanResponse(BaseModel):
+    success: bool = Field(..., description="Whether the scan was successful")
+    url: str = Field(..., description="Scanned URL")
+    adobe_beacons_detected: bool = Field(..., description="Whether Adobe Analytics beacons were detected")
+    launch_container_detected: bool = Field(..., description="Whether Adobe Launch container was detected")
+    rsids_found: List[str] = Field(default_factory=list, description="List of Report Suite IDs found")
+    beacon_count: int = Field(..., description="Number of beacons detected")
+    scan_duration_seconds: float = Field(..., description="Scan duration in seconds")
+    scan_duration_formatted: str = Field(..., description="Human-readable scan duration")
+    js_objects: Dict[str, Any] = Field(..., description="JavaScript objects detected")
+    error: Optional[str] = Field(None, description="Error message if scan failed")
+    scan_start_time: Optional[str] = Field(None, description="Scan start timestamp")
+    scan_end_time: Optional[str] = Field(None, description="Scan end timestamp")
 
 # CTA Tracking Pydantic models
 class CtaTrackingResults(BaseModel):

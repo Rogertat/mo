@@ -149,45 +149,56 @@ _novnc_path_cache = None
 _novnc_path_cache_time = 0
 
 def cleanup_processes():
-    """Enhanced cleanup function using platform-specific commands"""
+    """
+    Enhanced cleanup function using platform-specific commands.
+    
+    Note: On Windows, noVNC processes don't exist, so cleanup is skipped silently.
+    This function is primarily for Linux environments where these processes may run.
+    """
+    # Skip cleanup on Windows - these processes don't exist there
+    if platform.system() == "Windows":
+        # Just clear tracked processes if any
+        for process in novnc_processes:
+            try:
+                if process and process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+            except Exception:
+                pass  # Silently ignore errors
+        novnc_processes.clear()
+        return  # Early return - no need to run cleanup commands on Windows
+    
+    # Linux cleanup - only run on Linux systems
     print("🧹 Cleaning up noVNC processes...")
     
-    if platform.system() == "Windows":
-        # Windows-specific cleanup using taskkill
-        cleanup_commands = [
-            "taskkill /F /IM Xvfb.exe /T 2>NUL",
-            "taskkill /F /IM x11vnc.exe /T 2>NUL",
-            "taskkill /F /IM fluxbox.exe /T 2>NUL",
-            "taskkill /F /IM novnc_proxy.exe /T 2>NUL",
-            "taskkill /F /IM websockify.exe /T 2>NUL"
-        ]
-    else:
-        # Linux-specific cleanup using pkill
-        cleanup_commands = [
-            "pkill -f Xvfb",
-            "pkill -f x11vnc",
-            "pkill -f fluxbox", 
-            "pkill -f novnc_proxy",
-            "pkill -f websockify"
-        ]
+    cleanup_commands = [
+        "pkill -f Xvfb",
+        "pkill -f x11vnc",
+        "pkill -f fluxbox", 
+        "pkill -f novnc_proxy",
+        "pkill -f websockify"
+    ]
     
     for cmd in cleanup_commands:
         try:
-            if platform.system() == "Windows":
-                # Use shell=True for Windows commands
-                result = subprocess.run(cmd, shell=True, check=False, timeout=10, capture_output=True)
-            else:
-                # Use split() for Linux commands
-                result = subprocess.run(cmd.split(), check=False, timeout=10, capture_output=True)
-                
+            # Use split() for Linux commands, redirect stderr to /dev/null
+            result = subprocess.run(
+                cmd.split(), 
+                check=False, 
+                timeout=10, 
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+            # Only log successful executions
             if result.returncode == 0:
-                print(" Executed: %s" % cmd)
-            else:
-                print("⚠️ Command returned non-zero: %s" % cmd)
+                print(f" Executed: {cmd}")
         except subprocess.TimeoutExpired:
-            print("⚠️ Timeout executing: %s" % cmd)
+            print(f"⚠️ Timeout executing: {cmd}")
         except Exception as e:
-            print("❌ Failed to execute %s: %s" % (cmd, e))
+            print(f"❌ Failed to execute {cmd}: {e}")
     
     # Also terminate tracked processes
     for process in novnc_processes:
@@ -199,7 +210,7 @@ def cleanup_processes():
                 except subprocess.TimeoutExpired:
                     process.kill()
         except Exception as e:
-            print("❌ Error terminating process: %s" % e)
+            print(f"❌ Error terminating process: {e}")
     
     # Clear the process list
     novnc_processes.clear()

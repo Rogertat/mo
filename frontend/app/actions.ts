@@ -345,11 +345,13 @@ export async function getUsers(): Promise<User[]> {
 export async function addProject(projectData: {
   projectName: string;
   platform: string;
-  domainUrl: string;
+  prodUrl: string;  // Production URL (renamed from domainUrl)
+  devUrl?: string;  // Dev URL (new)
+  qaUrl?: string;   // QA URL (new)
   analyticsTool: string;
   description?: string;
   industry?: string;
-  environment?: string;
+  industryId?: number;
 }) {
   try {
     const createdProject = await ProjectsApi.createProject(projectData)
@@ -607,8 +609,15 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
     console.log('Unexpected response structure:', Object.keys(details));
     return { success: true, data: null };
     
-  } catch (error) {
-    console.error(`Fetching complete details for project ${projectId} failed:`, error);
+  } catch (error: any) {
+    // Handle 404 as expected (no details exist yet for new projects)
+    if (error?.status === 404 || error?.message?.includes("No complete details found") || error?.message?.includes("not found")) {
+      console.log(`Project ${projectId} has no complete details yet (expected for new projects)`);
+      return { success: true, data: null };
+    }
+    
+    // Log unexpected errors for debugging
+    console.error(`Unexpected error fetching complete details for project ${projectId}:`, error);
     return { success: true, data: null };
   }
 }

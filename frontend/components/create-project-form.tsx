@@ -6,12 +6,17 @@ import * as z from "zod"
 import { Button } from "@/components/ui/button"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ProjectsApi } from "@/lib/api/projects-api"
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback } from "react"
+import { useRouter } from "next/navigation"
 import { useToast } from "@/components/ui/use-toast"
-import { getAnalyticsTools, getEnvironments, getIndustries, getPlatforms, getProjects} from "@/app/actions"
+import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/app/actions"
+import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
+import { SmartScanStep } from "@/components/smart-scan-step"
+import { ScanResultStep } from "@/components/scan-result-step"
+import { AuditDepthStep } from "@/components/audit-depth-step"
+import { AuditApiService } from "@/lib/audit-api"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -55,23 +60,19 @@ const formSchema = z.object({
     }, {
       message: "A project with this name already exists. Please choose a different name.",
     }),
-  platform: z.string().min(1, "Please select a platform"),
-  domainUrl: z.string()
+  prodUrl: z.string()
     .min(1, "Domain URL is required"),
-  analyticsTool: z.string().min(1, "Please select an analytics tool"),
-  tagManagementType: z.string().min(1, "Please select a tag management type"),
-  description: z.string()
-    .max(200, "Description must be less than 200 characters")
-    .optional(),
+  // platform: z.string().min(1, "Please select a platform"),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
-  environment: z.string().min(1, "Please select an environment"),
+  // analyticsTool: z.string().min(1, "Please select an analytics tool"),
 })
 
 type ProjectFormValues = z.infer<typeof formSchema>
 
 interface CreateProjectFormProps {
   readonly onSuccess: () => void
+  readonly onProjectCreated?: () => void
 }
 
 interface SelectOption {
@@ -79,12 +80,15 @@ interface SelectOption {
   name: string
 }
 
-export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
+export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
+  const router = useRouter()
   const { toast } = useToast()
+  const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
+  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null)
+  const [scanResults, setScanResults] = useState<any>(null)
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
-  const [environments, setEnvironments] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
 
   useEffect(() => {
@@ -93,17 +97,14 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
         const [
             fetchedIndustries,
             fetchedPlatforms,
-            fetchedEnvironments,
             fetchedAnalyticsTools
         ] = await Promise.all([
             getIndustries(),
             getPlatforms(),
-            getEnvironments(),
             getAnalyticsTools()
         ]);
         setIndustries(fetchedIndustries || []);
         setPlatforms(fetchedPlatforms || []);
-        setEnvironments(fetchedEnvironments || []);
         setAnalyticsTools(fetchedAnalyticsTools || []);
       } catch (error) {
         console.error("Failed to fetch form data:", error)
@@ -119,29 +120,43 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
 
   const form = useForm<ProjectFormValues>({
     resolver: zodResolver(formSchema),
-    mode: "onChange",
+    mode: "onBlur",
     defaultValues: {
       projectName: "",
-      platform: "",
-      domainUrl: "",
-      analyticsTool: "",
-      tagManagementType: "",
-      description: "",
+      prodUrl: "",
+      // platform: "",
       industry: "",
       industryId: undefined,
-      environment: "",
+      // analyticsTool: "",
     },
   })
 
   async function onSubmit(values: ProjectFormValues) {
     setIsLoading(true)
     try {
-      await ProjectsApi.createProject(values)
+      const project = await ProjectsApi.createProject({
+        projectName: values.projectName,
+        platform: "Web", // Default value since field is commented out
+        prodUrl: values.prodUrl,
+        industry: values.industry,
+        industryId: values.industryId,
+        analyticsTool: "Adobe Analytics", // Default value since field is commented out
+      })
+      setCreatedProject({
+        id: project.id,
+        name: project.name ?? project.project_name ?? values.projectName,
+        url: project.project_domain_url || values.prodUrl,
+      })
       toast({
         title: "Success!",
         description: "Project created successfully.",
       })
-      onSuccess()
+      // Refresh projects list in background
+      if (onProjectCreated) {
+        onProjectCreated()
+      }
+      // Move to step 2 (Smart Scan)
+      setCurrentStep(2)
     } catch (error) {
       console.error("Failed to create project:", error)
       toast({
@@ -154,214 +169,284 @@ export function CreateProjectForm({ onSuccess }: CreateProjectFormProps) {
     }
   }
 
+  const handleSmartScanComplete = useCallback((results: any) => {
+    // Store scan results
+    setScanResults(results)
+    // Move to step 3 (Scan Result)
+    setCurrentStep(3)
+  }, []) // Empty deps since it only uses setState functions
+
+  const handleRunAudit = () => {
+    // Validate project exists
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+    
+    // Move to step 4 (Audit Depth Selection)
+    setCurrentStep(4)
+  }
+
+  const handleAuditDepthConfirm = async (depth: string) => {
+    // Validate inputs
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    // Validate depth
+    const cleanDepth = String(depth).trim()
+    if (!cleanDepth) {
+      toast({
+        title: "Error",
+        description: "Please select an audit depth.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    // Prevent multiple submissions
+    if (isLoading) {
+      return
+    }
+
+    setIsLoading(true)
+    try {
+      // Prepare the audit URL - add https:// if not present
+      let auditUrl = createdProject.url
+      if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
+        auditUrl = `https://${auditUrl}`
+      }
+
+      // Start the audit
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: createdProject.id,
+        url: auditUrl,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: cleanDepth,
+      })
+
+      // Show success message
+      toast({
+        title: "Audit Started!",
+        description: "Your audit has been started successfully. Redirecting...",
+      })
+
+      // Small delay to show toast, then close modal and redirect
+      setTimeout(() => {
+        // Close modal first
+        onSuccess()
+        
+        // Redirect to audit page with all necessary parameters
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+        router.push(auditPageUrl)
+      }, 500)
+    } catch (error: any) {
+      console.error("Failed to start audit:", error)
+      const errorMessage = error?.message || error?.response?.data?.detail || "Unknown error occurred"
+      toast({
+        title: "Error",
+        description: `Failed to start audit: ${errorMessage}. Please try again.`,
+        variant: "destructive",
+      })
+      setIsLoading(false)
+    }
+  }
+
+  const handleAuditDepthCancel = () => {
+    // Go back to step 3
+    setCurrentStep(3)
+  }
+
+  const handleStartKPIs = () => {
+    // Navigate to Design page (XDR)
+    // Close modal first
+    onSuccess()
+    // Redirect to Design page
+    router.push('/xdr')
+  }
+
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <FormField
-          control={form.control}
-          name="projectName"
-          render={({ field }) => (
-            <FormItem className="relative mb-8">
-              <FormLabel>Project Name</FormLabel>
-              <FormControl>
-                <Input placeholder="Enter project name" {...field} />
-              </FormControl>
-              <div className="flex justify-between items-center">
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-                <span className="text-xs text-muted-foreground">
-                  {field.value?.length || 0}/100
-                </span>
-              </div>
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name="description"
-          render={({ field }) => (
-            <FormItem className="relative mb-8">
-              <FormLabel>Description</FormLabel>
-              <FormControl>
-                <Textarea 
-                  placeholder="Enter project description (optional)" 
-                  {...field} 
-                  rows={3}
-                />
-              </FormControl>
-              <div className="flex justify-between items-center">
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-                <span className="text-xs text-muted-foreground">
-                  {field.value?.length || 0}/200
-                </span>
-              </div>
-            </FormItem>
-          )}
-        />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="industry"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Industry</FormLabel>
-                <Select
-                  onValueChange={(value) => {
-                    const selectedIndustry = industries.find(ind => ind.name === value);
-                    field.onChange(value);
-                    form.setValue('industryId', selectedIndustry?.id);
-                  }}
-                  defaultValue={field.value}
-                >
+    <div className="flex h-full overflow-hidden">
+      <div className="w-80 flex-shrink-0 border-r border-border">
+        <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
+      </div>
+      {currentStep === 1 && (
+        <div className="flex-1 bg-white p-8 overflow-hidden">
+          <div className="mb-8">
+            <h2 className="text-2xl font-semibold mb-2">Create New Project</h2>
+            <p className="text-sm text-muted-foreground">
+              Enter your website details to begin.
+            </p>
+          </div>
+          <Form {...form}>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            <FormField
+              control={form.control}
+              name="projectName"
+              render={({ field }) => (
+                <FormItem className="relative">
+                  <FormLabel className="text-gray-900 font-medium">Enter Project Name</FormLabel>
                   <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select industry" />
-                    </SelectTrigger>
+                    <Input placeholder="Enter project name" {...field} />
                   </FormControl>
-                  <SelectContent>
-                    {industries.map((industry) => (
-                      <SelectItem 
-                        key={industry.id} 
-                        value={industry.name}
-                        disabled={industry.name !== "Banking"}
-                      >
-                        {industry.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
+                  <div className="flex justify-between items-center">
+                    <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                    <span className="text-xs text-muted-foreground">
+                      {field.value?.length || 0}/100
+                    </span>
+                  </div>
+                </FormItem>
+              )}
+            />
 
-          <FormField
-            control={form.control}
-            name="platform"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Platform</FormLabel>
-                <FormControl>
+            <FormField
+              control={form.control}
+              name="prodUrl"
+              render={({ field }) => (
+                <FormItem className="relative">
+                  <FormLabel className="text-gray-900 font-medium">Enter Domain URL</FormLabel>
+                  <FormControl>
+                    <Input placeholder="Enter Domain URL" {...field} />
+                  </FormControl>
+                  <FormMessage className="mt-1 text-xs" />
+                </FormItem>
+              )}
+            />
+
+            {/* <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <FormField
+                control={form.control}
+                name="platform"
+                render={({ field }) => (
+                  <FormItem className="relative">
+                    <FormLabel className="text-gray-900 font-medium">Choose Platform</FormLabel>
+                    <FormControl>
+                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue placeholder="Enter Platform" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {platforms.map((platform) => (
+                            <SelectItem key={platform.id} value={platform.name}>
+                              {platform.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FormControl>
+                    <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                  </FormItem>
+                )}
+              />
+            </div> */}
+
+            <FormField
+                control={form.control}
+                name="industry"
+                render={({ field }) => (
+                  <FormItem className="relative">
+                    <FormLabel className="text-gray-900 font-medium">Choose Industry</FormLabel>
+                    <Select
+                      onValueChange={(value) => {
+                        const selectedIndustry = industries.find(ind => ind.name === value);
+                        field.onChange(value);
+                        form.setValue('industryId', selectedIndustry?.id);
+                      }}
+                      defaultValue={field.value}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Enter Industry" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {industries.map((industry) => (
+                          <SelectItem 
+                            key={industry.id} 
+                            value={industry.name}
+                          >
+                            {industry.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                  </FormItem>
+                )}
+            />
+
+            {/* <FormField
+              control={form.control}
+              name="analyticsTool"
+              render={({ field }) => (
+                <FormItem className="relative">
+                  <FormLabel className="text-gray-900 font-medium">Choose Analytics Tool</FormLabel>
                   <Select onValueChange={field.onChange} defaultValue={field.value}>
                     <FormControl>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select platform" />
+                        <SelectValue placeholder="Select analytics tool" />
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {platforms.map((platform) => (
-                        <SelectItem key={platform.id} value={platform.name} disabled={platform.name !== "Web"}>
-                          {platform.name}
+                      {analyticsTools.map((tool) => (
+                        <SelectItem key={tool.id} value={tool.name}>
+                          {tool.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                </FormControl>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-        </div>
+                  <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
+                </FormItem>
+              )}
+            /> */}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="tagManagementType"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Tag Management Type</FormLabel>
-                <FormControl>
-                  <Select onValueChange={field.onChange} defaultValue={field.value}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select type" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="new">New Tag Management</SelectItem>
-                      <SelectItem value="existing">Existing Tag Management</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </FormControl>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <FormField
-          control={form.control}
-          name="domainUrl"
-          render={({ field }) => (
-            <FormItem className="relative mb-8">
-              <FormLabel className="text-gray-900">Domain URL</FormLabel>
-              <FormControl>
-                <Input placeholder="hlb.com.my/en/personal-banking/home.html" {...field} />
-              </FormControl>
-              <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-            </FormItem>
-          )}
+            <div className="flex justify-end">
+              <Button 
+                type="submit" 
+                disabled={isLoading} 
+                className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-8 py-2 h-10 rounded-md shadow-sm transition-colors"
+              >
+                {isLoading ? "Creating..." : "Proceed"}
+              </Button>
+            </div>
+          </form>
+        </Form>
+      </div>
+      )}
+      {currentStep === 2 && createdProject && (
+        <SmartScanStep 
+          projectId={createdProject.id}
+          url={createdProject.url}
+          onComplete={handleSmartScanComplete}
         />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <FormField
-            control={form.control}
-            name="environment"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Environment</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select environment" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {environments.map((env) => (
-                      <SelectItem key={env.id} value={env.name}>
-                        {env.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="analyticsTool"
-            render={({ field }) => (
-              <FormItem className="relative mb-8">
-                <FormLabel className="text-gray-900">Analytics Tool</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select analytics tool" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {analyticsTools.map((tool) => (
-                      <SelectItem key={tool.id} value={tool.name} disabled={tool.name !== "Adobe Analytics"}>
-                        {tool.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage className="absolute left-0 top-full mt-1 text-xs" />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="flex justify-end">
-          <Button type="submit" disabled={isLoading}>
-            {isLoading ? "Creating..." : "Create Project"}
-          </Button>
-        </div>
-      </form>
-    </Form>
+      )}
+      {currentStep === 3 && (
+        <ScanResultStep 
+          scanResults={scanResults}
+          onRunAudit={handleRunAudit}
+          onStartKPIs={handleStartKPIs}
+        />
+      )}
+      {currentStep === 4 && createdProject && (
+        <AuditDepthStep
+          projectName={createdProject.name}
+          onConfirm={handleAuditDepthConfirm}
+          onCancel={handleAuditDepthCancel}
+          isLoading={isLoading}
+        />
+      )}
+    </div>
   )
 }
