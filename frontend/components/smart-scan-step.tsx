@@ -300,41 +300,50 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       pollingIntervalRef.current = setInterval(pollStatus, POLLING_INTERVAL)
     }
 
+    // Helper function to update task 1 status
+    const updateTask1Status = (task: Task, phase: string, progress: number): Task => {
+      if (task.status === "completed" || progress >= 15) {
+        return { ...task, status: "completed" as TaskStatus }
+      }
+      if (phase === "initializing") {
+        return { ...task, status: "scanning" as TaskStatus }
+      }
+      return task
+    }
+
+    // Helper function to update task 2 status
+    const updateTask2Status = (task: Task, phase: string, progress: number): Task => {
+      if (task.status === "completed" || progress >= 70) {
+        return { ...task, status: "completed" as TaskStatus }
+      }
+      if (phase === "loading" && progress >= 15) {
+        return { ...task, status: "scanning" as TaskStatus }
+      }
+      return task
+    }
+
+    // Helper function to update task 3 status
+    const updateTask3Status = (task: Task, phase: string, progress: number): Task => {
+      if (task.status === "completed" || progress >= 90) {
+        return { ...task, status: "completed" as TaskStatus }
+      }
+      if (phase === "analyzing" && progress >= 70) {
+        return { ...task, status: "scanning" as TaskStatus }
+      }
+      return task
+    }
+
     const updateTasksFromPhase = (phase: string, progress: number) => {
       setTasks(prev => prev.map(task => {
-        // Task 1: Initializing browser
         if (task.id === 1) {
-          if (task.status === "completed" || progress >= 15) {
-            return { ...task, status: "completed" as TaskStatus }
-          }
-          if (phase === "initializing") {
-            return { ...task, status: "scanning" as TaskStatus }
-          }
-          return task
+          return updateTask1Status(task, phase, progress)
         }
-        
-        // Task 2: Loading page and detecting analytics
         if (task.id === 2) {
-          if (task.status === "completed" || progress >= 70) {
-            return { ...task, status: "completed" as TaskStatus }
-          }
-          if (phase === "loading" && progress >= 15) {
-            return { ...task, status: "scanning" as TaskStatus }
-          }
-          return task
+          return updateTask2Status(task, phase, progress)
         }
-        
-        // Task 3: Analyzing JavaScript objects
         if (task.id === 3) {
-          if (task.status === "completed" || progress >= 90) {
-            return { ...task, status: "completed" as TaskStatus }
-          }
-          if (phase === "analyzing" && progress >= 70) {
-            return { ...task, status: "scanning" as TaskStatus }
-          }
-          return task
+          return updateTask3Status(task, phase, progress)
         }
-        
         return task
       }))
     }

@@ -82,6 +82,82 @@ export default function AuditPage() {
     }
   }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view])
 
+  // Helper: Map database status to clean UI status
+  const getCleanStatus = (dbStatus: string): string => {
+    if (!dbStatus) return 'Yet to start'
+    const status = dbStatus.toUpperCase()
+    if (status === 'COMPLETED') return 'Completed'
+    if (status === 'CANCELLED') return 'Cancelled'
+    if (status === 'FAILED') return 'Failed'
+    // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
+    if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
+        status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
+      return 'Completed'
+    }
+    if (status === 'RUNNING') return 'In Progress'
+    return 'Yet to start'
+  }
+
+  // Helper: Determine health score based on audit status
+  const determineHealthScore = (
+    cleanStatus: string,
+    latest: any,
+    audits: any[],
+    projectXdrStatus: number | undefined
+  ): number | undefined => {
+    let healthScore: number | undefined = undefined
+    
+    if (cleanStatus === 'Completed') {
+      healthScore = latest?.health_score
+    } else if (cleanStatus === 'In Progress') {
+      const completedAudit = audits.find(audit => {
+        const auditStatus = getCleanStatus(audit.overall_status)
+        return auditStatus === 'Completed'
+      })
+      if (completedAudit) {
+        healthScore = completedAudit.health_score
+      }
+    }
+    
+    // Fallback to xdr_status for edge cases
+    if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress' && cleanStatus !== 'Cancelled') {
+      healthScore = projectXdrStatus
+    }
+    
+    return healthScore
+  }
+
+  // Helper: Get audit session ID for project
+  const getAuditSessionId = (cleanStatus: string, latest: any, audits: any[], projectId: number): string | undefined => {
+    let auditSessionId: string | undefined = undefined
+    
+    if (cleanStatus === 'In Progress') {
+      if (latest?.audit_session_id) {
+        auditSessionId = latest.audit_session_id
+      } else {
+        const runningAudit = audits.find(audit => {
+          const status = audit.overall_status?.toUpperCase()
+          return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
+        })
+        if (runningAudit?.audit_session_id) {
+          auditSessionId = runningAudit.audit_session_id
+        }
+      }
+      
+      if (!auditSessionId) {
+        console.warn(`⚠️ No audit_session_id found for project ${projectId} with status "In Progress"`, {
+          projectId: projectId,
+          latestAudit: latest,
+          allAudits: audits.map(a => ({ id: a.id, status: a.overall_status, sessionId: a.audit_session_id }))
+        })
+      }
+    } else if (cleanStatus === 'Completed' && latest?.audit_session_id) {
+      auditSessionId = latest.audit_session_id
+    }
+    
+    return auditSessionId
+  }
+
   const loadProjects = async () => {
     try {
       const projectData = await AuditApiService.getProjects()
@@ -96,85 +172,9 @@ export default function AuditPage() {
           const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
           const latest = audits.length > 0 ? audits[0] : null
           
-          // Map database status to clean UI status
-          const getCleanStatus = (dbStatus: string) => {
-            if (!dbStatus) return 'Yet to start'
-            const status = dbStatus.toUpperCase()
-            if (status === 'COMPLETED') return 'Completed'
-            if (status === 'CANCELLED') return 'Cancelled'
-            if (status === 'FAILED') return 'Failed'
-            // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
-            if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
-                status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
-              return 'Completed'
-            }
-            if (status === 'RUNNING') return 'In Progress' // RUNNING means audit is in progress
-            return 'Yet to start'
-          }
-
           const cleanStatus = latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
-          
-          // Determine health score:
-          // - If audit is completed, use its health_score
-          // - If audit is in progress, look for previous completed audit's health_score
-          // - If no previous completed audit exists, set to undefined (will show "--")
-          let healthScore: number | undefined = undefined
-          
-          if (cleanStatus === 'Completed') {
-            // Use the completed audit's health score
-            healthScore = latest?.health_score
-          } else if (cleanStatus === 'In Progress') {
-            // Look for the most recent completed audit
-            const completedAudit = audits.find(audit => {
-              const auditStatus = getCleanStatus(audit.overall_status)
-              return auditStatus === 'Completed'
-            })
-            
-            if (completedAudit) {
-              // Use previous completed audit's health score
-              healthScore = completedAudit.health_score
-            }
-            // If no previous completed audit, healthScore remains undefined (will show "--")
-          }
-          
-          // If still undefined and not "Yet to start", "In Progress", or "Cancelled", fallback to xdr_status (for edge cases)
-          // Note: Cancelled audits should preserve their original health_score (even if null/undefined)
-          if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress' && cleanStatus !== 'Cancelled') {
-            healthScore = p.xdr_status
-          }
-
-          // Store audit_session_id for in-progress audits (needed for cancellation)
-          // Check both latest audit and look for any RUNNING audit if latest doesn't have session ID
-          let auditSessionId: string | undefined = undefined
-          
-          // Get audit session ID for both in-progress and completed audits
-          if (cleanStatus === 'In Progress') {
-            // First try to get from latest audit
-            if (latest?.audit_session_id) {
-              auditSessionId = latest.audit_session_id
-            } else {
-              // Fallback: look for any audit with RUNNING status that has a session ID
-              const runningAudit = audits.find(audit => {
-                const status = audit.overall_status?.toUpperCase()
-                return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
-              })
-              if (runningAudit?.audit_session_id) {
-                auditSessionId = runningAudit.audit_session_id
-              }
-            }
-            
-            // Debug logging
-            if (!auditSessionId) {
-              console.warn(`⚠️ No audit_session_id found for project ${p.id} with status "In Progress"`, {
-                projectId: p.id,
-                latestAudit: latest,
-                allAudits: audits.map(a => ({ id: a.id, status: a.overall_status, sessionId: a.audit_session_id }))
-              })
-            }
-          } else if (cleanStatus === 'Completed' && latest?.audit_session_id) {
-            // For completed audits, use the latest audit's session ID
-            auditSessionId = latest.audit_session_id
-          }
+          const healthScore = determineHealthScore(cleanStatus, latest, audits, p.xdr_status)
+          const auditSessionId = getAuditSessionId(cleanStatus, latest, audits, p.id)
 
           return { 
             ...p, 
@@ -506,6 +506,68 @@ function useAuditStatusPolling(
   auditSessionId: string | null,
   onCompleted: () => void
 ): void {
+  // Helper: Check if audit is completed
+  const checkAuditCompletion = (audit: any, completedStatuses: string[]): boolean => {
+    if (!audit) return false
+    
+    if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
+      console.log('Audit completed - detected via audit record:', audit.overall_status)
+      return true
+    }
+    
+    if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
+      console.log('Audit completed - detected via status field:', (audit as any).status)
+      return true
+    }
+    
+    return false
+  }
+
+  // Helper: Check status endpoint for completion
+  const checkStatusCompletion = (status: any, completedStatuses: string[]): boolean => {
+    if (!status) return false
+    
+    const isCompleted = status?.status === 'COMPLETED' || 
+                       completedStatuses.includes(status?.status) ||
+                       (status?.progress_percentage === 100 && status?.status !== 'RUNNING')
+    
+    if (isCompleted) {
+      console.log('Audit completed via status endpoint:', status)
+      return true
+    }
+    
+    return false
+  }
+
+  // Helper: Handle polling error with fallback
+  const handlePollError = async (
+    error: any,
+    auditSessionId: string,
+    completedStatuses: string[],
+    active: boolean,
+    onCompleted: () => void,
+    backoffMs: number
+  ): Promise<number> => {
+    console.error('Error polling audit status:', error)
+    
+    // Fallback: try to get audit by session ID one more time
+    try {
+      const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
+      if (audit && active) {
+        if (checkAuditCompletion(audit, completedStatuses)) {
+          console.log('Audit completed via fallback check:', audit)
+          onCompleted()
+          return 0 // Signal to stop polling
+        }
+      }
+    } catch (auditError) {
+      console.log('Audit not found yet, continuing to poll...', auditError)
+    }
+    
+    // Slower backoff for errors
+    return Math.min(backoffMs * 1.5, 15000)
+  }
+
   useEffect(() => {
     if (view !== 'loading' || !auditSessionId) return
 
@@ -520,25 +582,15 @@ function useAuditStatusPolling(
     const poll = async () => {
       try {
         // First, try to get the audit directly to check overall_status
-        // This is more reliable than the status endpoint
         try {
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (audit && active) {
-            // Check if audit is completed using business statuses
-            if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
-              console.log('Audit completed - detected via audit record:', audit.overall_status)
-              onCompleted()
-              return
-            }
-            // Also check technical status field
-            if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
-              console.log('Audit completed - detected via status field:', (audit as any).status)
+            if (checkAuditCompletion(audit, completedStatuses)) {
               onCompleted()
               return
             }
           }
         } catch (auditError) {
-          // Audit might not exist yet, continue to check status endpoint
           console.log('Audit record not found yet, checking status endpoint...')
         }
         
@@ -548,45 +600,17 @@ function useAuditStatusPolling(
         
         console.log('Polling audit status:', status)
         
-        // Check for completion - handle both COMPLETED status and completed audit states
-        // Also check if status is in business completion statuses
-        if (status?.status === 'COMPLETED' || 
-            completedStatuses.includes(status?.status) ||
-            (status?.progress_percentage === 100 && status?.status !== 'RUNNING')) {
-          console.log('Audit completed via status endpoint:', status)
+        if (checkStatusCompletion(status, completedStatuses)) {
           onCompleted()
           return
         }
         
-        // Don't use progress percentage alone - wait for explicit completion status
         console.log('Audit still running:', status)
         
       } catch (e: any) {
-        console.error('Error polling audit status:', e)
-        
-        // Fallback: try to get audit by session ID one more time
-        try {
-          const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
-          if (audit && active) {
-            // Check if audit is completed using business statuses
-            if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
-              console.log('Audit completed via fallback check:', audit)
-              onCompleted()
-              return
-            }
-            // Also check if audit has a status field indicating completion
-            if ((audit as any).status && completedStatuses.includes((audit as any).status)) {
-              console.log('Audit completed via status field:', audit)
-              onCompleted()
-              return
-            }
-          }
-        } catch (auditError) {
-          console.log('Audit not found yet, continuing to poll...', auditError)
-        }
-        
-        // Slower backoff for errors
-        backoffMs = Math.min(backoffMs * 1.5, 15000)
+        const newBackoff = await handlePollError(e, auditSessionId, completedStatuses, active, onCompleted, backoffMs)
+        if (newBackoff === 0) return // Stop polling if completed
+        backoffMs = newBackoff
       }
       
       // Continue polling with exponential backoff
