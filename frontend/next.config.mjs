@@ -12,6 +12,41 @@ const nextConfig = {
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
   
+  // Optimize chunk loading and reduce chunk errors
+  webpack: (config, { isServer, dev }) => {
+    // Only optimize in production builds
+    if (!dev && !isServer) {
+      config.optimization = {
+        ...config.optimization,
+        // Better chunk splitting to reduce loading errors
+        splitChunks: {
+          chunks: 'all',
+          cacheGroups: {
+            default: {
+              minChunks: 2,
+              priority: -20,
+              reuseExistingChunk: true,
+            },
+            vendor: {
+              test: /[\\/]node_modules[\\/]/,
+              name: 'vendors',
+              priority: -10,
+              chunks: 'all',
+            },
+            framework: {
+              test: /[\\/]node_modules[\\/](react|react-dom|next)[\\/]/,
+              name: 'framework',
+              priority: 10,
+              chunks: 'all',
+              enforce: true,
+            },
+          },
+        },
+      }
+    }
+    return config
+  },
+
   async headers() {
     return [
       {

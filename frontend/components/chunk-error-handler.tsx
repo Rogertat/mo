@@ -4,59 +4,118 @@ import { useEffect } from 'react'
 
 /**
  * Global error handler for ChunkLoadError
- * Only handles chunk loading errors and reloads the page automatically
- * Does not interfere with other error handling
+ * Handles chunk loading errors from webpack, Next.js, and React Server Components
+ * Automatically reloads the page with retry logic
  */
 export function ChunkErrorHandler() {
+  const MAX_RELOAD_ATTEMPTS = 3
+
   useEffect(() => {
-    // Very specific detection function to avoid false positives
+    // Enhanced detection function for all chunk error types
     const isChunkLoadError = (error: any): boolean => {
       if (!error) return false
       
       const errorName = error.name || ''
       const errorMessage = error.message || error.toString() || ''
+      const errorStack = error.stack || ''
       
       // Check for ChunkLoadError by name
       if (errorName === 'ChunkLoadError') return true
       
-      // Check for specific chunk-related error messages
+      // Check for webpack chunk errors
       const chunkErrorPatterns = [
         /Loading chunk .* failed/i,
         /Failed to fetch dynamically imported module/i,
         /Loading CSS chunk .* failed/i,
         /ChunkLoadError/i,
+        /Chunk.*failed to load/i,
+        /Failed to load chunk/i,
+        /Error loading chunk/i,
+        /webpack.*chunk/i,
+        /react-server-dom-webpack/i, // React Server Component chunk errors
       ]
       
-      // Check if error message contains chunk path
-      const hasChunkPath = /_next\/static\/chunks/.test(errorMessage)
+      // Check if error message or stack contains chunk path
+      const hasChunkPath = /_next\/static\/chunks/.test(errorMessage + errorStack)
       
       // Check if error message contains chunk error patterns
       const hasChunkErrorPattern = chunkErrorPatterns.some(pattern => 
-        pattern.test(errorMessage)
+        pattern.test(errorMessage + errorStack)
       )
       
-      // Only return true if we have BOTH chunk path AND error pattern
-      // This prevents false positives from other network errors
-      return hasChunkPath && hasChunkErrorPattern
+      // Also check for webpack.js errors (from the error stack trace)
+      const hasWebpackError = /webpack\.js.*chunk/i.test(errorMessage + errorStack)
+      
+      // Return true if we have chunk path OR webpack error OR chunk error pattern
+      return hasChunkPath || hasWebpackError || hasChunkErrorPattern
     }
 
     const handleError = (event: ErrorEvent) => {
       const error = event.error
       
       if (isChunkLoadError(error)) {
-        console.warn('[ChunkErrorHandler] ChunkLoadError detected, reloading page...', {
+        // Get current attempt count from sessionStorage
+        let attempt = 1
+        try {
+          const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+          attempt = storedAttempts + 1
+        } catch {
+          // If we can't read, start at 1
+        }
+        
+        console.warn('[ChunkErrorHandler] ChunkLoadError detected', {
           errorName: error?.name,
           errorMessage: error?.message,
+          errorStack: error?.stack,
+          attempt,
+          maxAttempts: MAX_RELOAD_ATTEMPTS,
           timestamp: new Date().toISOString()
         })
         
         // Prevent default error handling only for chunk errors
         event.preventDefault()
         
-        // Small delay to ensure error is logged
+        // Check if we've exceeded max reload attempts
+        if (attempt > MAX_RELOAD_ATTEMPTS) {
+          console.error('[ChunkErrorHandler] Max reload attempts reached. Showing error to user.')
+          // Could show a user-friendly error message here
+          return
+        }
+        
+        // Store reload attempt in sessionStorage to track across reloads
+        try {
+          const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+          if (storedAttempts >= MAX_RELOAD_ATTEMPTS) {
+            console.error('[ChunkErrorHandler] Max reload attempts reached in session.')
+            sessionStorage.removeItem('chunkReloadAttempts')
+            return
+          }
+          sessionStorage.setItem('chunkReloadAttempts', String(storedAttempts + 1))
+        } catch (e) {
+          // sessionStorage might not be available
+          console.warn('[ChunkErrorHandler] Could not access sessionStorage:', e)
+        }
+        
+        // Exponential backoff: wait longer on each retry
+        const delay = Math.min(100 * Math.pow(2, attempt - 1), 2000)
+        
         setTimeout(() => {
-          window.location.reload()
-        }, 100)
+          // Clear cache and reload
+          if ('caches' in globalThis) {
+            caches.keys().then(names => {
+              for (const name of names) {
+                caches.delete(name).catch(() => {
+                  // Ignore cache deletion errors
+                })
+              }
+            }).catch(() => {
+              // Ignore cache deletion errors
+            })
+          }
+          
+          // Force reload with cache bypass
+          globalThis.location.reload()
+        }, delay)
       }
       // For all other errors, let them propagate normally
     }
@@ -64,30 +123,100 @@ export function ChunkErrorHandler() {
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason = event.reason
       const errorMessage = reason?.message || reason?.toString() || ''
+      const errorStack = reason?.stack || ''
       
       if (isChunkLoadError(reason)) {
-        console.warn('[ChunkErrorHandler] ChunkLoadError in promise rejection, reloading page...', {
+        // Get current attempt count from sessionStorage
+        let attempt = 1
+        try {
+          const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+          attempt = storedAttempts + 1
+        } catch {
+          // If we can't read, start at 1
+        }
+        
+        console.warn('[ChunkErrorHandler] ChunkLoadError in promise rejection', {
           reason: errorMessage,
+          errorStack,
+          attempt,
+          maxAttempts: MAX_RELOAD_ATTEMPTS,
           timestamp: new Date().toISOString()
         })
         
         // Prevent default handling only for chunk errors
         event.preventDefault()
         
+        // Check if we've exceeded max reload attempts
+        if (attempt > MAX_RELOAD_ATTEMPTS) {
+          console.error('[ChunkErrorHandler] Max reload attempts reached.')
+          return
+        }
+        
+        // Store reload attempt
+        try {
+          const storedAttempts = Number.parseInt(sessionStorage.getItem('chunkReloadAttempts') || '0', 10)
+          if (storedAttempts >= MAX_RELOAD_ATTEMPTS) {
+            console.error('[ChunkErrorHandler] Max reload attempts reached in session.')
+            sessionStorage.removeItem('chunkReloadAttempts')
+            return
+          }
+          sessionStorage.setItem('chunkReloadAttempts', String(storedAttempts + 1))
+        } catch (e) {
+          console.warn('[ChunkErrorHandler] Could not access sessionStorage:', e)
+        }
+        
+        // Exponential backoff
+        const delay = Math.min(100 * Math.pow(2, attempt - 1), 2000)
+        
         setTimeout(() => {
-          window.location.reload()
-        }, 100)
+          // Clear cache and reload
+          if ('caches' in globalThis) {
+            caches.keys().then(names => {
+              for (const name of names) {
+                caches.delete(name).catch(() => {})
+              }
+            }).catch(() => {})
+          }
+          
+          globalThis.location.reload()
+        }, delay)
       }
       // For all other rejections, let them propagate normally
     }
+    
+    // Clear reload attempts counter on successful page load
+    const clearReloadAttempts = () => {
+      try {
+        sessionStorage.removeItem('chunkReloadAttempts')
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    }
+    
+    // Clear attempts after a successful load (wait a bit to ensure page is stable)
+    const clearAttemptsTimeout = setTimeout(clearReloadAttempts, 5000)
 
     // Add listeners with capture: false (default) so other handlers can still run
-    window.addEventListener('error', handleError, false)
-    window.addEventListener('unhandledrejection', handleUnhandledRejection, false)
+    globalThis.addEventListener('error', handleError, false)
+    globalThis.addEventListener('unhandledrejection', handleUnhandledRejection, false)
+    
+    // Also listen for React Server Component errors
+    // These might not always trigger the standard error handlers
+    const originalConsoleError = console.error
+    console.error = (...args) => {
+      const errorString = args.join(' ')
+      if (isChunkLoadError({ message: errorString, stack: errorString })) {
+        console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
+        handleError(new ErrorEvent('error', { error: new Error(errorString) }))
+      }
+      originalConsoleError.apply(console, args)
+    }
 
     return () => {
-      window.removeEventListener('error', handleError, false)
-      window.removeEventListener('unhandledrejection', handleUnhandledRejection, false)
+      globalThis.removeEventListener('error', handleError, false)
+      globalThis.removeEventListener('unhandledrejection', handleUnhandledRejection, false)
+      console.error = originalConsoleError
+      clearTimeout(clearAttemptsTimeout)
     }
   }, [])
 

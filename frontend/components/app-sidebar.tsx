@@ -3,7 +3,8 @@
 import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
+import { useApiConfig } from "@/hooks/use-api-config"
 
 import {
   Sidebar,
@@ -26,52 +27,60 @@ interface User {
   role: string
 }
 
-const menuItems = [
-  {
-    title: "Dashboard",
-    url: "/",
-    icon: Home,
-    matchPaths: ["/"] // Exact match for dashboard
-  },
-  {
-    title: "Design",
-    url: "/xdr",
-    icon: FileText,
-    matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
-  },
-  {
-    title: "Deploy",
-    url: "/auto-tag",
-    icon: Tag,
-    matchPaths: ["/auto-tag"] // Match auto-tag pages
-  },
-  {
-    title: "Validate",
-    url: "/xrapper",
-    icon: CheckCircle,
-    matchPaths: ["/xrapper"] // Match xrapper pages
-  },
-  {
-    title: "Audit",
-    url: "/audit",
-    icon: FileSearch,
-    matchPaths: ["/audit"] // Match audit pages
-  },
-  {
-    title: "Settings",
-    url: "http://localhost:8000/admin/login",
-    icon: Settings,
-    matchPaths: ["http://localhost:8000/admin/login"] // Internal settings page
-  },
-]
-
 export function AppSidebar() {
   const pathname = usePathname()
   const { toggleSidebar, state, setOpen } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
+  const apiConfig = useApiConfig()
   
   // Check if sidebar is collapsed
   const collapsed = state === "collapsed"
+
+  // Dynamically generate menu items with admin URL from API config
+  const menuItems = useMemo(() => {
+    const adminUrl = apiConfig.isReady && apiConfig.pythonApiUrl 
+      ? `${apiConfig.pythonApiUrl}/admin/login`
+      : 'http://localhost:8000/admin/login' // Fallback during loading
+    
+    return [
+      {
+        title: "Dashboard",
+        url: "/",
+        icon: Home,
+        matchPaths: ["/"] // Exact match for dashboard
+      },
+      {
+        title: "Design",
+        url: "/xdr",
+        icon: FileText,
+        matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
+      },
+      {
+        title: "Deploy",
+        url: "/auto-tag",
+        icon: Tag,
+        matchPaths: ["/auto-tag"] // Match auto-tag pages
+      },
+      {
+        title: "Validate",
+        url: "/xrapper",
+        icon: CheckCircle,
+        matchPaths: ["/xrapper"] // Match xrapper pages
+      },
+      {
+        title: "Audit",
+        url: "/audit",
+        icon: FileSearch,
+        matchPaths: ["/audit"] // Match audit pages
+      },
+      {
+        title: "Settings",
+        url: adminUrl,
+        icon: Settings,
+        matchPaths: [adminUrl] // Internal settings page
+      },
+    ]
+  }, [apiConfig.isReady, apiConfig.pythonApiUrl])
 
   // Handle navigation item click - only expand if collapsed, don't auto-close
   const handleNavItemClick = (item: typeof menuItems[0]) => {
