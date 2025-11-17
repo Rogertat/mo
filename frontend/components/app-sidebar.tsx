@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/sidebar"
 import { Button } from "@/components/ui/button"
 import Logout from "@/components/logout" // Import your Logout component
+import { getAdminUrl } from "@/lib/api-config"
 
 interface User {
   name: string
@@ -26,49 +27,11 @@ interface User {
   role: string
 }
 
-const menuItems = [
-  {
-    title: "Dashboard",
-    url: "/",
-    icon: Home,
-    matchPaths: ["/"] // Exact match for dashboard
-  },
-  {
-    title: "Design",
-    url: "/xdr",
-    icon: FileText,
-    matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
-  },
-  {
-    title: "Deploy",
-    url: "/auto-tag",
-    icon: Tag,
-    matchPaths: ["/auto-tag"] // Match auto-tag pages
-  },
-  {
-    title: "Validate",
-    url: "/xrapper",
-    icon: CheckCircle,
-    matchPaths: ["/xrapper"] // Match xrapper pages
-  },
-  {
-    title: "Audit",
-    url: "/audit",
-    icon: FileSearch,
-    matchPaths: ["/audit"] // Match audit pages
-  },
-  {
-    title: "Settings",
-    url: "http://localhost:8000/admin/login",
-    icon: Settings,
-    matchPaths: ["http://localhost:8000/admin/login"] // Internal settings page
-  },
-]
-
 export function AppSidebar() {
   const pathname = usePathname()
   const { toggleSidebar, state, setOpen } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
+  const [adminUrl, setAdminUrl] = useState<string>('https://demoadmin.xerago.com/admin/')
   
   // Check if sidebar is collapsed
   const collapsed = state === "collapsed"
@@ -99,6 +62,58 @@ export function AppSidebar() {
       }
     }
   }, [])
+
+  // Get admin URL from environment config
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const url = getAdminUrl()
+        setAdminUrl(url)
+      } catch (error) {
+        console.error('Error loading admin URL:', error)
+      }
+    }
+  }, [])
+
+  // Define menu items with dynamic admin URL
+  const menuItems = [
+    {
+      title: "Dashboard",
+      url: "/",
+      icon: Home,
+      matchPaths: ["/"] // Exact match for dashboard
+    },
+    {
+      title: "Design",
+      url: "/xdr",
+      icon: FileText,
+      matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
+    },
+    {
+      title: "Deploy",
+      url: "/auto-tag",
+      icon: Tag,
+      matchPaths: ["/auto-tag"] // Match auto-tag pages
+    },
+    {
+      title: "Validate",
+      url: "/xrapper",
+      icon: CheckCircle,
+      matchPaths: ["/xrapper"] // Match xrapper pages
+    },
+    {
+      title: "Audit",
+      url: "/audit",
+      icon: FileSearch,
+      matchPaths: ["/audit"] // Match audit pages
+    },
+    {
+      title: "Settings",
+      url: adminUrl,
+      icon: Settings,
+      matchPaths: [adminUrl] // External admin settings page
+    },
+  ]
 
   // Function to check if a menu item should be active
   const isMenuItemActive = (item: typeof menuItems[0]) => {

@@ -21,6 +21,14 @@ __pycache__/
 # Log files
 backend/logs/
 *.log
+adobe_aep_intergration.log
+adobe_aep_intergration.jsonl
+adobe_aep_integration.log
+adobe_aep_integration.jsonl
+backend/logs/system/adobe_aep_integration.log
+backend/logs/system/adobe_aep_integration.jsonl
+**/adobe_aep_integration.log
+**/adobe_aep_integration.jsonl
 
 # IDE and editor files
 .vscode/
