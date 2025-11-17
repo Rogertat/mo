@@ -4,6 +4,7 @@ type Environment = 'local' | 'development' | 'test' | 'production';
 interface EnvironmentConfig {
   apiUrl: string;
   pythonApiUrl: string;
+  adminUrl: string;
   name: string;
 }
 
@@ -19,21 +20,25 @@ const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
   local: {
     apiUrl: `${getDefaultLocalPort()}/api`,
     pythonApiUrl: getDefaultLocalPort(),
+    adminUrl: 'https://demoadmin.xerago.com/admin/',
     name: 'Local Development'
   },
   development: {
     apiUrl: 'https://tagkpidev-api.xerago.com/api',
     pythonApiUrl: 'https://tagkpidev-api.xerago.com',
+    adminUrl: 'https://demoadmin.xerago.com/admin/',
     name: 'Development'
   },
   test: {
-    apiUrl: 'https://testxelera-api.xerago.com/api',
-    pythonApiUrl: 'https://testxelera-api.xerago.com',
+    apiUrl: 'https://tagkpitest-api.xerago.com/api',
+    pythonApiUrl: 'https://tagkpitest-api.xerago.com',
+    adminUrl: 'https://demoadmin.xerago.com/admin/',
     name: 'Test'
   },
   production: {
     apiUrl: 'https://xelera-api.xerago.com/api',
     pythonApiUrl: 'https://xelera-api.xerago.com',
+    adminUrl: 'https://demoadmin.xerago.com/admin/',
     name: 'Production'
   }
 };
@@ -57,7 +62,7 @@ const detectEnvironment = (): Environment => {
       return 'local';
     } else if (hostname.includes('tagkpidev') || hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
       return 'development';
-    } else if (hostname.includes('testxelera') || hostname.includes('test-xelera')) {
+    } else if (hostname.includes('tagkpitest') || hostname.includes('testxelera') || hostname.includes('test-xelera')) {
       return 'test';
     } else if (hostname.includes('xelera') && !hostname.includes('dev') && !hostname.includes('test')) {
       return 'production';
@@ -77,6 +82,7 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
     console.log(`🔧 Using ${config.name} environment configuration`);
     console.log(`📡 API URL: ${config.apiUrl}`);
     console.log(`🐍 Python API URL: ${config.pythonApiUrl}`);
+    console.log(`⚙️ Admin URL: ${config.adminUrl}`);
   }
   
   return config;
@@ -124,10 +130,32 @@ const getPythonApiUrl = (): string => {
   return config.pythonApiUrl;
 };
 
+// Get Admin URL with environment-specific overrides and SSR safety
+export const getAdminUrl = (): string => {
+  // Always prioritize explicit environment variable
+  const envAdminUrl = process.env.NEXT_PUBLIC_ADMIN_URL;
+  if (envAdminUrl) {
+    if (typeof window !== 'undefined') {
+      console.log(`⚙️ Using explicit Admin URL from environment: ${envAdminUrl}`);
+    }
+    return envAdminUrl;
+  }
+  
+  // For server-side rendering, default to production admin URL
+  if (typeof window === 'undefined') {
+    return 'https://demoadmin.xerago.com/admin/';
+  }
+  
+  // Use environment-specific configuration for client-side
+  const config = getEnvironmentConfig();
+  return config.adminUrl;
+};
+
 // Create a function to get API config to avoid SSR issues
 const getApiConfig = () => ({
   BASE_URL: getBaseUrl(),
   PYTHON_API_URL: getPythonApiUrl(),
+  ADMIN_URL: getAdminUrl(),
   ENVIRONMENT: detectEnvironment(),
   TIMEOUT: 10000,
   HEADERS: {
@@ -151,6 +179,7 @@ export const getEnvironmentInfo = () => {
     envVars: {
       NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'not set',
       NEXT_PUBLIC_PYTHON_API_URL: process.env.NEXT_PUBLIC_PYTHON_API_URL || 'not set',
+      NEXT_PUBLIC_ADMIN_URL: process.env.NEXT_PUBLIC_ADMIN_URL || 'not set',
       NEXT_PUBLIC_APP_ENVIRONMENT: process.env.NEXT_PUBLIC_APP_ENVIRONMENT || 'not set'
     }
   };
