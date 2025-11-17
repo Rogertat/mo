@@ -460,11 +460,15 @@ class AdobePropertyService:
         
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
+        # Clean domain before sending to Adobe API
+        from autotag_main import AutotagService
+        clean_domain = AutotagService.clean_domain(domain)
+        
         property_data = {
             "data": {
                 "attributes": {
                     "name": property_name,
-                    "domains": [domain],
+                    "domains": [clean_domain],
                     "platform": platform
                 },
                 "type": "properties"
@@ -531,11 +535,15 @@ class AdobePropertyService:
         
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
+        # Clean domain before sending to Adobe API
+        from autotag_main import AutotagService
+        clean_domain = AutotagService.clean_domain(domain)
+        
         property_data = {
             "data": {
                 "attributes": {
                     "name": property_name,
-                    "domains": [domain],
+                    "domains": [clean_domain],
                     "platform": platform
                 },
                 "type": "properties"
@@ -1460,11 +1468,15 @@ async def create_adobe_property(
         if x_gw_ims_org_id:
             headers["X-Gw-Ims-Org-Id"] = x_gw_ims_org_id
         
+        # Clean domains before sending to Adobe API
+        from autotag_main import AutotagService
+        cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
+        
         payload = {
             "data": {
                 "attributes": {
                     "name": property_data.name,
-                    "domains": property_data.domains,
+                    "domains": cleaned_domains,
                     "platform": property_data.platform
                 },
                 "type": "properties"

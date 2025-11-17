@@ -290,11 +290,15 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
             'X-Gw-Ims-Org-Id': property_data.organization_id
         }
         
+        # Clean domains before sending to Adobe API
+        from autotag_main import AutotagService
+        cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
+        
         payload = {
             "data": {
                 "attributes": {
                     "name": property_data.property_name,
-                    "domains": property_data.domains,
+                    "domains": cleaned_domains,
                     "platform": "web"
                 },
                 "type": "properties"
