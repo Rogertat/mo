@@ -6082,3 +6082,39 @@ WHERE autotag.project_id = %(project_id_1)s]
 2025-11-13 16:20:25 - websocket_auth - ERROR - WebSocket authentication error: 
 2025-11-13 16:20:25 - websocket_auth - ERROR - Unexpected WebSocket authentication error: Cannot call "send" once a close message has been sent.
 2025-11-13 16:20:25 - websocket_manager - ERROR - WebSocket error: Cannot call "send" once a close message has been sent.
+2025-11-17 16:50:50 - root - ERROR - Error in extract_links: BrowserType.launch: Executable doesn't exist at C:\Users\harshini.b\AppData\Local\ms-playwright\chromium_headless_shell-1194\chrome-win\headless_shell.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+2025-11-17 16:50:55 - root - ERROR - Error in extract_links: BrowserType.launch: Executable doesn't exist at C:\Users\harshini.b\AppData\Local\ms-playwright\chromium_headless_shell-1194\chrome-win\headless_shell.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+2025-11-17 16:50:59 - root - ERROR - Error in extract_links: BrowserType.launch: Executable doesn't exist at C:\Users\harshini.b\AppData\Local\ms-playwright\chromium_headless_shell-1194\chrome-win\headless_shell.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+2025-11-17 16:51:05 - root - ERROR - Error in extract_links: BrowserType.launch: Executable doesn't exist at C:\Users\harshini.b\AppData\Local\ms-playwright\chromium_headless_shell-1194\chrome-win\headless_shell.exe
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
