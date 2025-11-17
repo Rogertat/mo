@@ -4,7 +4,6 @@ import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lu
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useState, useEffect, useMemo } from "react"
-import { useApiConfig } from "@/hooks/use-api-config"
 
 import {
   Sidebar,
@@ -32,7 +31,11 @@ export function AppSidebar() {
   const pathname = usePathname()
   const { toggleSidebar, state, setOpen } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
-  const [adminUrl, setAdminUrl] = useState<string>('https://demoadmin.xerago.com/admin/')
+  
+  // Get admin URL directly from environment variable with fallback
+  const adminUrl = useMemo(() => {
+    return process.env.NEXT_PUBLIC_ADMIN_URL || getAdminUrl()
+  }, [])
   
   // Check if sidebar is collapsed
   const collapsed = state === "collapsed"
@@ -60,18 +63,6 @@ export function AppSidebar() {
         setUser(parsedUser)
       } catch (error) {
         console.error('Error parsing user data:', error)
-      }
-    }
-  }, [])
-
-  // Get admin URL from environment config
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const url = getAdminUrl()
-        setAdminUrl(url)
-      } catch (error) {
-        console.error('Error loading admin URL:', error)
       }
     }
   }, [])
