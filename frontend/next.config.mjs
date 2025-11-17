@@ -12,13 +12,12 @@ const nextConfig = {
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
   
-  // Optimize chunk loading and reduce chunk errors
+  // Enhanced chunk optimization for all environments (dev, test, production)
   webpack: (config, { isServer, dev }) => {
-    // Only optimize in production builds
-    if (!dev && !isServer) {
+    // Optimize chunking for both dev and production
+    if (!isServer) {
       config.optimization = {
         ...config.optimization,
-        // Better chunk splitting to reduce loading errors
         splitChunks: {
           chunks: 'all',
           cacheGroups: {
@@ -32,6 +31,31 @@ const nextConfig = {
               name: 'vendors',
               priority: -10,
               chunks: 'all',
+              enforce: true,
+            },
+            // Separate large UI libraries
+            radix: {
+              test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
+              name: 'radix-ui',
+              priority: 20,
+              chunks: 'all',
+              enforce: true,
+            },
+            // Separate chart libraries
+            charts: {
+              test: /[\\/]node_modules[\\/](recharts)[\\/]/,
+              name: 'charts',
+              priority: 20,
+              chunks: 'all',
+              enforce: true,
+            },
+            // Separate export libraries (large dependencies)
+            exportLibs: {
+              test: /[\\/]node_modules[\\/](xlsx|jspdf|docx|file-saver|html2canvas|jszip)[\\/]/,
+              name: 'export-libs',
+              priority: 20,
+              chunks: 'all',
+              enforce: true,
             },
             framework: {
               test: /[\\/]node_modules[\\/](react|react-dom|next)[\\/]/,
@@ -40,7 +64,19 @@ const nextConfig = {
               chunks: 'all',
               enforce: true,
             },
+            // Audit components - separate chunk for better code splitting
+            auditComponents: {
+              test: /[\\/]components[\\/](audit-|project-|custom-url)/,
+              name: 'audit-components',
+              priority: 15,
+              chunks: 'all',
+              enforce: true,
+            },
           },
+        },
+        // Add runtime chunk to isolate webpack runtime
+        runtimeChunk: {
+          name: 'runtime',
         },
       }
     }
@@ -94,6 +130,17 @@ const nextConfig = {
           {
             key: 'Cache-Control',
             value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
+        // Build manifest - never cache (critical for chunk loading)
+        // This ensures clients always get the latest chunk references
+        source: '/_next/static/buildManifest.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-store, no-cache, must-revalidate',
           },
         ],
       },
