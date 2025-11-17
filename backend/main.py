@@ -88,6 +88,7 @@ if not os.getenv("ENVIRONMENT"):
 from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.sessions import SessionMiddleware
 from sqlmodel import Session
 from pydantic import BaseModel
 
@@ -116,8 +117,23 @@ except ImportError:
 try:
     from admin import setup_admin
     admin_available = True
-except ImportError:
+    print("✅ SQLAdmin module imported successfully")
+    if 'logger' in globals():
+        logger.info("✅ SQLAdmin module imported successfully")
+except ImportError as e:
     admin_available = False
+    error_msg = f"⚠️ SQLAdmin not available: {e}. Install with: pip install sqladmin"
+    print(error_msg)
+    if 'logger' in globals():
+        logger.warning(error_msg)
+except Exception as e:
+    admin_available = False
+    error_msg = f"❌ Error importing SQLAdmin: {e}"
+    print(error_msg)
+    import traceback
+    traceback.print_exc()
+    if 'logger' in globals():
+        logger.error(error_msg)
 
 try:
     from models import *
@@ -609,6 +625,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Add Session middleware (required for SQLAdmin authentication)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.getenv("SECRET_KEY", "supersecretkey-change-in-production"),
+    max_age=86400,  # 24 hours
+    same_site="lax"
+)
+
 # Startup event
 # @app.on_event("startup")
 # async def startup_event():
@@ -647,8 +671,17 @@ app.add_middleware(
 
 # Setup admin if available
 if admin_available:
-    admin = setup_admin(app)
-    logger.info(" Admin panel setup completed")
+    try:
+        admin = setup_admin(app)
+        logger.info("✅ Admin panel setup completed successfully")
+        port = os.getenv('PORT', '8000')
+        logger.info(f"   Admin panel available at: http://localhost:{port}/admin")
+    except Exception as e:
+        logger.error(f"❌ Failed to setup admin panel: {e}")
+        logger.exception("Full error traceback:")
+        admin_available = False
+else:
+    logger.warning("⚠️ Admin panel not available - SQLAdmin module not installed or import failed")
 
 # Include routers if available
 if routers_available:
@@ -1054,6 +1087,18 @@ admin_status = "active" if admin_available else "disabled"
 database_status = "active" if database_available else "disabled"
 novnc_status = "active" if platform.system() != "Windows" else "not_available"
 validation_status = "active" if validation_available else "disabled"
+
+# Admin diagnostic endpoint
+@app.get("/api/admin/status", tags=["Admin"])
+def get_admin_status():
+    """Check if admin panel is available and configured."""
+    return {
+        "admin_available": admin_available,
+        "admin_status": admin_status,
+        "admin_url": "/admin" if admin_available else None,
+        "message": "Admin panel is available" if admin_available else "Admin panel is not available - check logs for details",
+        "session_middleware": "configured"
+    }
 
 # Root endpoint
 @app.get("/", tags=["Root"])

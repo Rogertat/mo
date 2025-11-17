@@ -34,18 +34,31 @@ PROJECT_TITLE = "project.title"
 # SQLAdmin Authentication
 class AdminAuth(AuthenticationBackend):
     async def login(self, request: Request) -> bool:
-        form = await request.form()
-        username = form.get("username")
-        password = form.get("password")
-        
-        # Use environment variables for admin credentials
-        admin_username = os.getenv('ADMIN_USERNAME', 'admin')
-        admin_password = os.getenv('ADMIN_PASSWORD', 'admin123')
-        
-        if username == admin_username and password == admin_password:
-            request.session.update({"token": "..."})
-            return True
-        return False
+        try:
+            form = await request.form()
+            username = form.get("username") or form.get("email", "")
+            password = form.get("password", "")
+            
+            # Use environment variables for admin credentials
+            admin_username = os.getenv('ADMIN_USERNAME', 'admin')
+            admin_password = os.getenv('ADMIN_PASSWORD', 'admin123')
+            
+            # Debug logging (remove in production)
+            print(f"[AdminAuth] Login attempt - Username: {username}, Expected: {admin_username}")
+            print(f"[AdminAuth] Password match: {password == admin_password}")
+            
+            if username == admin_username and password == admin_password:
+                request.session.update({"token": "authenticated"})
+                print("[AdminAuth] Login successful")
+                return True
+            else:
+                print("[AdminAuth] Login failed - invalid credentials")
+                return False
+        except Exception as e:
+            print(f"[AdminAuth] Login error: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
 
     async def logout(self, request: Request) -> bool:
         request.session.clear()
@@ -55,7 +68,8 @@ class AdminAuth(AuthenticationBackend):
         token = request.session.get("token")
         if not token:
             return False
-        return True
+        # Token should be "authenticated" (matching what we set in login)
+        return token == "authenticated" or token == "..."
 
 # Enhanced User Admin with new columns
 class UserAdmin(ModelView, model=UserDB):
@@ -603,7 +617,9 @@ class MapGoalKpiCategoryKpiAdmin(ModelView, model=MapGoalKpiCategoryKpiDB):
 
 def setup_admin(app):
     # Setup SQLAdmin
-    authentication_backend = AdminAuth(secret_key="supersecretkey")
+    # Use the same secret key as SessionMiddleware
+    secret_key = os.getenv("SECRET_KEY", "supersecretkey-change-in-production")
+    authentication_backend = AdminAuth(secret_key=secret_key)
     admin = Admin(
         app, 
         engine, 

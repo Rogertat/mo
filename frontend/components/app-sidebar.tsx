@@ -3,7 +3,8 @@
 import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
+import { useApiConfig } from "@/hooks/use-api-config"
 
 import {
   Sidebar,

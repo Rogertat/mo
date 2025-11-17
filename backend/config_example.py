@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2025-07-21T19:33:24.674833+00:00
+# Generated on: 2025-11-15T10:55:24.927048+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 389,
-    "created_date": "2025-07-21T19:33:24.673Z",
-    "updated_date": "2025-07-21T19:33:24.673Z",
-    "project_title": "HOC Bank",
-    "project_domain": "test455.com",
+    "project_id": 691,
+    "created_date": "2025-11-15T10:55:24.923Z",
+    "updated_date": "2025-11-15T10:55:24.923Z",
+    "project_title": "citibanktestsample",
+    "project_domain": "citibank.ae",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -28,7 +28,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
-                                                "datalayer_event_name": "formLoad"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 10,
@@ -42,7 +42,15 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
-                                                "datalayer_event_name": "formStart"
+                                                "datalayer_event_name": ""
+                                            },
+                                            {
+                                                "event_id": 22,
+                                                "event_name": "event8",
+                                                "event_scope": "Global",
+                                                "event_details": null,
+                                                "event_trigger_type": "Pageload",
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 11,
@@ -56,7 +64,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
-                                                "datalayer_event_name": "formComplete"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 12,
@@ -70,7 +78,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
-                                                "datalayer_event_name": "formStepsComplete"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 13,
@@ -84,7 +92,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
-                                                "datalayer_event_name": "formAbandonment"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 14,
@@ -98,7 +106,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
-                                                "datalayer_event_name": "formCompletionTime"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 15,
@@ -112,7 +120,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Multiple",
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
-                                                "datalayer_event_name": "formValidationError"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 16,
@@ -238,104 +246,6 @@ SAMPLE_XDR_CONFIG = {
                 ]
             },
             {
-                "goal_id": 10,
-                "goal_name": "Increase user engagement with specific calls-to-action (CTAs) to drive conversions and revenue",
-                "kpi_categories": [
-                    {
-                        "kpis": [
-                            {
-                                "kpi_id": 13,
-                                "metrics": [
-                                    {
-                                        "events": [
-                                            {
-                                                "event_id": 34,
-                                                "event_name": "event20",
-                                                "event_scope": "Global",
-                                                "event_details": null,
-                                                "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": "internalcampaignClick"
-                                            }
-                                        ],
-                                        "metric_id": 27,
-                                        "metric_name": "Internal Campaign Click"
-                                    }
-                                ],
-                                "kpi_name": "Click-Through Rate (CTR)",
-                                "dimensions": [
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 30,
-                                                "evar_name": "eVar20",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.category"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 17,
-                                        "dimension_name": "Internal Campaign Category",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 31,
-                                                "evar_name": "eVar21",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.title"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 18,
-                                        "dimension_name": "Internal Campaign Title",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 32,
-                                                "evar_name": "eVar22",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.ctatext"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 19,
-                                        "dimension_name": "Internal Campaign CTA Text",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 33,
-                                                "evar_name": "eVar23",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.slot"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 20,
-                                        "dimension_name": "Internal Campaign Slot",
-                                        "dimension_details": null
-                                    }
-                                ]
-                            }
-                        ],
-                        "kpi_category_id": 3,
-                        "kpi_category_name": "Traffic and Engagement"
-                    }
-                ]
-            },
-            {
                 "goal_id": 13,
                 "goal_name": "Ensure that users can efficiently find relavant information through the internal search function and better engagement with the bank's digital offerings",
                 "kpi_categories": [
@@ -352,7 +262,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Global",
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": "searcheswithResult"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 31,
@@ -366,7 +276,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Global",
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": "searcheswithoutResult"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 32,
@@ -380,7 +290,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_scope": "Global",
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": "searchresultClick"
+                                                "datalayer_event_name": ""
                                             }
                                         ],
                                         "metric_id": 33,
@@ -414,8 +324,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "HOC Bank",
-        "project_domain": "test455.com",
+        "project_title": "citibanktestsample",
+        "project_domain": "citibank.ae",
         "project_details": null,
         "project_platform": "Web"
     },
@@ -425,11 +335,11 @@ SAMPLE_XDR_CONFIG = {
 
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
-    "client_secret": "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB",
-    "api_key": os.getenv("ADOBE_CLIENT_ID_CONFIG_GEN"),
-    "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
-    "technical_account_id": "COb1810b6d6b6e44b396ec27f59817a292",
+    "client_secret": "dfhtrd45645`",
+    "api_key": "dxrdt45645",
+    "ims_org": "rdrty5645",
+    "technical_account_id": "serset645",
     "ims": "ims-na1.adobelogin.com",
-    "scopes": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-    "company_id": "COb1810b6d6b6e44b396ec27f59817a292"
+    "scopes": "sergte457645",
+    "company_id": "serset645"
 }
