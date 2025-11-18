@@ -611,30 +611,13 @@ export async function getProjectCompleteDetailsAction(projectId: number) {
     
   } catch (error: any) {
     // Handle 404 as expected (no details exist yet for new projects)
-    // Check multiple ways the error might be structured
-    const errorMessage = error?.message || error?.toString() || '';
-    const errorStatus = error?.status || error?.response?.status || error?.data?.status;
-    
-    const isNotFoundError = 
-      errorStatus === 404 ||
-      errorMessage.includes("No complete details found") ||
-      errorMessage.includes("not found") ||
-      errorMessage.includes("404") ||
-      (error?.name === 'ApiError' && errorStatus === 404);
-    
-    if (isNotFoundError) {
+    if (error?.status === 404 || error?.message?.includes("No complete details found") || error?.message?.includes("not found")) {
       console.log(`Project ${projectId} has no complete details yet (expected for new projects)`);
       return { success: true, data: null };
     }
     
     // Log unexpected errors for debugging
     console.error(`Unexpected error fetching complete details for project ${projectId}:`, error);
-    console.error('Error details:', {
-      name: error?.name,
-      message: error?.message,
-      status: error?.status,
-      stack: error?.stack
-    });
     return { success: true, data: null };
   }
 }
