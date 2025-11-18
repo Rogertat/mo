@@ -1,58 +1,16 @@
 "use client"
 
-import { useState, useEffect, useCallback, Suspense } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useSearchParams, useRouter } from "next/navigation"
-import { dynamicWithRetry } from "@/utils/dynamic-import-with-retry"
+import { AuditDashboard } from "@/components/audit-dashboard"
+import { AuditLoading } from "@/components/audit-loading"
+import { AuditResults } from "@/components/audit-results-real"
+import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService } from "@/lib/audit-api"
 
-// Dynamic imports with retry - these will be loaded only when needed
-// This prevents chunk errors by splitting large components into separate chunks
-const AuditDashboard = dynamicWithRetry(
-  () => import("@/components/audit-dashboard").then(m => ({ default: m.AuditDashboard })),
-  { 
-    loading: () => (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
-      </div>
-    )
-  }
-)
-
-const AuditLoading = dynamicWithRetry(
-  () => import("@/components/audit-loading").then(m => ({ default: m.AuditLoading })),
-  { 
-    loading: () => (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
-      </div>
-    )
-  }
-)
-
-const AuditResults = dynamicWithRetry(
-  () => import("@/components/audit-results-real").then(m => ({ default: m.AuditResults })),
-  { 
-    loading: () => (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
-      </div>
-    )
-  }
-)
-
-const AuditDepthDialog = dynamicWithRetry(
-  () => import("@/components/audit-depth-dialog").then(m => ({ default: m.AuditDepthDialog })),
-  { ssr: false }
-)
-
-const ProjectSelectionDialog = dynamicWithRetry(
-  () => import("@/components/project-selection-dialog").then(m => ({ default: m.ProjectSelectionDialog })),
-  { ssr: false }
-)
-
-// Inner component that uses searchParams - must be wrapped in Suspense
-function AuditPageContent() {
+export default function AuditPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const isOpenedInNewTab = searchParams.get('fromNewTab') === 'true'
@@ -749,17 +707,4 @@ function useAuditStatusPolling(
       if (timer) clearTimeout(timer)
     }
   }, [view, auditSessionId, onCompleted])
-}
-
-// Export default with Suspense boundary for Next.js 15
-export default function AuditPage() {
-  return (
-    <Suspense fallback={
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
-      </div>
-    }>
-      <AuditPageContent />
-    </Suspense>
-  )
 }
