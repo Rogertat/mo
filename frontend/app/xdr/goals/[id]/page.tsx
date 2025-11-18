@@ -1353,8 +1353,21 @@ export default function GoalDefinition() {
             setCompleteDetails(null);
             setIsInitialized(true);
           }
-        } catch (error) {
-          console.error("Error fetching complete details:", error);
+        } catch (error: any) {
+          // Handle expected 404 errors gracefully (project has no complete details yet)
+          const errorMessage = error?.message || error?.toString() || '';
+          const isNotFoundError = 
+            error?.status === 404 ||
+            error?.name === 'ApiError' ||
+            errorMessage.includes("No complete details found") ||
+            errorMessage.includes("not found");
+          
+          if (isNotFoundError) {
+            console.log("Project has no complete details yet (this is expected for new projects)");
+          } else {
+            console.error("Error fetching complete details:", error);
+          }
+          
           setCompleteDetails(null);
           setIsInitialized(true);
         }

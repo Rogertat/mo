@@ -237,16 +237,23 @@ export class ApiClient {
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new ApiError(
-          errorData.detail || errorData.message || `HTTP error! status: ${response.status}`,
-          response.status,
-          errorData
-        );
+        const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
+        const apiError = new ApiError(errorMessage, response.status, errorData);
+        
+        // Only log non-404 errors to console (404s are often expected for missing resources)
+        if (response.status !== 404) {
+          console.error('❌ API Request failed:', apiError);
+        }
+        
+        throw apiError;
       }
 
       return await response.json();
     } catch (error) {
-      console.error('❌ API Request failed:', error);
+      // Don't log ApiError again if it was already logged above
+      if (!(error instanceof ApiError)) {
+        console.error('❌ API Request failed:', error);
+      }
       
       if (error instanceof ApiError) {
         throw error;
