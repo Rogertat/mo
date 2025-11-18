@@ -9,8 +9,7 @@
     "start": "next start",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage && node scripts/fix-coverage-xml.js",
-    "verify:chunks": "node scripts/verify-chunk-config.js"
+    "test:coverage": "jest --coverage && node scripts/fix-coverage-xml.js"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",

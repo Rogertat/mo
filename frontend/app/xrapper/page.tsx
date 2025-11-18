@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
-import { useEffect, useState, useMemo, Suspense } from "react"
+import { useEffect, useState, useMemo } from "react"
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
 import {
   Dialog,
@@ -14,10 +14,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { useRouter } from "next/navigation"
+} from "@/components/ui/dialog" // Added imports for Dialog
+import { Input } from "@/components/ui/input" // Added Input import
+import { Label } from "@/components/ui/label" // Added Label import
+import { useRouter } from "next/navigation" // Added useRouter
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,30 +30,13 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
+
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
 import { ValidationApi, type ValidationResponse, type ValidationResults, type ValidationLogs } from "@/lib/api/validation-api"
 import { useValidationApi } from "@/hooks/use-api-config"
-import { dynamicWithRetry } from "@/utils/dynamic-import-with-retry"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-
-// Dynamic import with retry for Tabs component (the one causing chunk errors)
-const Tabs = dynamicWithRetry(
-  () => import("@/components/ui/tabs").then(m => ({ default: m.Tabs })),
-  { ssr: false }
-)
-const TabsContent = dynamicWithRetry(
-  () => import("@/components/ui/tabs").then(m => ({ default: m.TabsContent })),
-  { ssr: false }
-)
-const TabsList = dynamicWithRetry(
-  () => import("@/components/ui/tabs").then(m => ({ default: m.TabsList })),
-  { ssr: false }
-)
-const TabsTrigger = dynamicWithRetry(
-  () => import("@/components/ui/tabs").then(m => ({ default: m.TabsTrigger })),
-  { ssr: false }
-)
 
 
 const getStatusIcon = (status: string) => {
