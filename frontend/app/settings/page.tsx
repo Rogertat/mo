@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Checkbox } from "@/components/ui/checkbox"
 import { useActionState, useState, useEffect } from "react"
 import { addUser, getUsers, type User, type UserRole, type UserFeature } from "@/app/actions"
-import { toast } from "@/hooks/use-toast"
+import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 
 const allFeatures: UserFeature[] = [
