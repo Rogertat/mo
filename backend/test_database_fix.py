@@ -41,15 +41,27 @@ class MockSession:
             self.scenarios.append(obj)
 
     def flush(self):
+        # Intentionally empty: Mock method to match database session interface.
+        # In a real session, this would flush pending changes to the database,
+        # but in this mock implementation, changes are already tracked in memory.
         pass
 
     def commit(self):
+        # Intentionally empty: Mock method to match database session interface.
+        # In a real session, this would commit the transaction, but in this
+        # mock implementation, no actual database transaction needs to be committed.
         pass
 
     def rollback(self):
+        # Intentionally empty: Mock method to match database session interface.
+        # In a real session, this would rollback the transaction, but in this
+        # mock implementation, no actual database transaction needs to be rolled back.
         pass
 
     def close(self):
+        # Intentionally empty: Mock method to match database session interface.
+        # In a real session, this would close the database connection, but in this
+        # mock implementation, there is no actual connection to close.
         pass
 
     def get(self, model, id):

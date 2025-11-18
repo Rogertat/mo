@@ -264,7 +264,7 @@ class QuickAnalyticsScanService:
                         rsid = match.group(1)
                         rsid_list = [r.strip() for r in rsid.split(',')]
                         rsids_found.update(rsid_list)
-                except:
+                except (AttributeError, IndexError, ValueError):
                     pass
             
             # Detect Adobe Launch scripts
@@ -294,7 +294,7 @@ class QuickAnalyticsScanService:
         # Wait for network to settle
         try:
             await self.page.wait_for_load_state("networkidle", timeout=5000)
-        except:
+        except TimeoutError:
             pass
         
         # Additional buffer for delayed scripts after network idle
@@ -327,7 +327,7 @@ class QuickAnalyticsScanService:
                 scan_status_manager.update_progress(
                     scan_session_id, 65, "loading", "Analytics scripts detected"
                 )
-        except:
+        except TimeoutError:
             # Continue even if scripts not found yet
             pass
         
@@ -348,7 +348,7 @@ class QuickAnalyticsScanService:
         try:
             await self.page.mouse.move(100, 100)
             await self.page.mouse.move(500, 500)
-        except:
+        except Exception:
             pass
         
         # Final wait for any delayed beacons
@@ -371,7 +371,7 @@ class QuickAnalyticsScanService:
                         rsid = match.group(1)
                         rsid_list = [r.strip() for r in rsid.split(',')]
                         rsids_found.update(rsid_list)
-                except:
+                except (AttributeError, IndexError, ValueError):
                     pass
         
         # Phase 2 complete - end at 70%
@@ -474,7 +474,7 @@ class QuickAnalyticsScanService:
                     logger.debug("Cookie consent accepted")
                     await asyncio.sleep(2)
                     return
-            except:
+            except Exception:
                 continue
         
         logger.debug("No cookie consent popup found")
