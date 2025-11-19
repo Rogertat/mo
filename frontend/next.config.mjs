@@ -12,6 +12,9 @@ const nextConfig = {
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
   
+  // Explicitly use webpack (Next.js 16 defaults to Turbopack)
+  // Turbopack is disabled - we use webpack for advanced chunk optimization
+  
   // Enhanced chunk optimization for all environments (dev, test, production)
   webpack: (config, { isServer, dev }) => {
     // Optimize chunking for both dev and production
