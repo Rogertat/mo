@@ -293,8 +293,14 @@ export class AuditWebSocketService {
         const status = await AuditApiService.getAuditStatus(this.auditSessionId);
         this.listeners.onStatusUpdate?.(status);
         
+        // Check for all completed statuses, not just 'COMPLETED'
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+        const isCompleted = status?.status && completedStatuses.includes(status.status.toUpperCase())
+        const isProgressComplete = status?.progress_percentage === 100 && status?.status !== 'RUNNING'
+        
         // If audit is completed, trigger completion and stop polling
-        if (status?.status === 'COMPLETED') {
+        if (isCompleted || isProgressComplete) {
+          console.log('Polling detected audit completion, stopping polling:', status?.status)
           this.listeners.onComplete?.(status);
           clearInterval(pollInterval);
           (this as any).pollingInterval = null;

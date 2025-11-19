@@ -15,10 +15,12 @@ const nextConfig = {
   // Explicitly use webpack (Next.js 16 defaults to Turbopack)
   // Turbopack is disabled - we use webpack for advanced chunk optimization
   
-  // Enhanced chunk optimization for all environments (dev, test, production)
+  // Enhanced chunk optimization for production only
+  // In development, use simpler chunking to avoid frequent rebuilds and page refreshes
   webpack: (config, { isServer, dev }) => {
-    // Optimize chunking for both dev and production
-    if (!isServer) {
+    // Only apply aggressive chunking in production to avoid frequent dev rebuilds
+    if (!isServer && !dev) {
+      // Production: Apply aggressive chunk splitting for optimal bundle size
       config.optimization = {
         ...config.optimization,
         splitChunks: {
@@ -81,6 +83,27 @@ const nextConfig = {
         runtimeChunk: {
           name: 'runtime',
         },
+      }
+    } else if (!isServer && dev) {
+      // Development: Use simpler configuration to reduce rebuilds and prevent frequent refreshes
+      config.optimization = {
+        ...config.optimization,
+        // Use Next.js default chunking in development for faster rebuilds
+        splitChunks: {
+          chunks: 'all',
+          cacheGroups: {
+            default: false,
+            vendors: false,
+          },
+        },
+      }
+      
+      // Optimize watch options to reduce unnecessary rebuilds
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: ['**/node_modules/**', '**/.next/**'],
+        aggregateTimeout: 300,
+        poll: false,
       }
     }
     return config
