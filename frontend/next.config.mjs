@@ -12,15 +12,6 @@ const nextConfig = {
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
   
-  // Disable Next.js error overlay in development
-  // This prevents "Application error: a client-side exception has occurred" from showing
-  onDemandEntries: {
-    // Period (in ms) where the server will keep pages in the buffer
-    maxInactiveAge: 25 * 1000,
-    // Number of pages that should be kept simultaneously without being disposed
-    pagesBufferLength: 2,
-  },
-  
   // Explicitly use webpack (Next.js 16 defaults to Turbopack)
   // Turbopack is disabled - we use webpack for advanced chunk optimization
   
