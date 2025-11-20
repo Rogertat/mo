@@ -233,12 +233,27 @@ export class ApiClient {
     try {
       const response = await fetch(url, requestConfig);
       
-      console.log(`📡 API Response: ${response.status} ${response.statusText}`);
+      // Only log non-404 responses to reduce noise
+      if (response.status !== 404) {
+        console.log(`📡 API Response: ${response.status} ${response.statusText}`);
+      }
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
+        const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
+        
+        // Don't log expected 404 errors (like scan session not found during initialization)
+        const isExpected404 = 
+          response.status === 404 && 
+          (errorMessage.toLowerCase().includes('scan session not found') ||
+           errorMessage.toLowerCase().includes('not found'))
+        
+        if (!isExpected404) {
+          console.error(`❌ API Error (${response.status}):`, errorMessage);
+        }
+        
         throw new ApiError(
-          errorData.detail || errorData.message || `HTTP error! status: ${response.status}`,
+          errorMessage,
           response.status,
           errorData
         );
@@ -246,7 +261,11 @@ export class ApiClient {
 
       return await response.json();
     } catch (error) {
-      console.error('❌ API Request failed:', error);
+      // Only log non-ApiError exceptions (network errors, etc.)
+      // ApiErrors are already logged above if needed
+      if (!(error instanceof ApiError)) {
+        console.error('❌ API Request failed:', error);
+      }
       
       if (error instanceof ApiError) {
         throw error;

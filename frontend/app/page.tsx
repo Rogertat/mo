@@ -35,7 +35,7 @@ import {
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { TipCard } from "@/components/ui/tip-card";
-import { useToast } from "@/hooks/use-toast";
+import { useToast } from "@/components/ui/use-toast";
 import { BentoGridItem } from "@/components/ui/bento-grid";
 import { WelcomeCard } from "@/components/welcome-card";
 import { RecentProjectsSummary } from "@/components/recent-projects-summary";
@@ -506,7 +506,7 @@ export default function Dashboard() {
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              Welcome to TagKPI
+              Welcome to AutoAnalytics
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is

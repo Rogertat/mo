@@ -33,8 +33,8 @@ export default function RootLayout({ children }: RootLayoutProps) {
 }
 
 export const metadata: Metadata = {
-  title: "TagKPI - Analytics Tag Manager",
-  description: "TagKPI - Web analytics and tag management platform",
+  title: "AutoAnalytics - Analytics Tag Manager",
+  description: "AutoAnalytics - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

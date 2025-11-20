@@ -20,7 +20,7 @@ import {
   Copy,
   ArrowLeft,
 } from "lucide-react";
-import { toast } from "@/hooks/use-toast";
+import { toast } from "@/components/ui/use-toast";
 import {
   getImplementationStatus,
   ImplementationStatus,

@@ -22,6 +22,33 @@ from core_services import (
     log_capture
 )
 
+# Compound domain suffixes for apex domain detection
+_COMPOUND_SUFFIXES = {
+    'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 
+    'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
+}
+
+def _is_apex_domain(host: str) -> bool:
+    """Check if host is an apex domain that needs www prefix"""
+    if not host or host.startswith('www.'):
+        return False
+    
+    labels = host.split('.')
+    if len(labels) == 2:
+        return True
+    
+    if len(labels) == 3:
+        compound = f"{labels[1]}.{labels[2]}"
+        return compound in _COMPOUND_SUFFIXES
+    
+    return False
+
+def _add_www_if_needed(host: str) -> str:
+    """Add www prefix to apex domains"""
+    if _is_apex_domain(host):
+        return f'www.{host}'
+    return host
+
 def normalize_website_url(url: str) -> str:
     """
     Normalize website URL to ensure it has proper protocol and format
@@ -41,30 +68,20 @@ def normalize_website_url(url: str) -> str:
     if url.startswith('https://'):
         parts = urlsplit(url)
         host = parts.netloc.lower()
-        if host and not host.startswith('www.'):
-            labels = host.split('.')
-            compound_suffixes = {
-                'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
-            }
-            if len(labels) == 2 or (len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes):
-                host = f'www.{host}'
+        host = _add_www_if_needed(host)
         return urlunsplit(('https', host, parts.path or '/', parts.query, ''))
 
     # Add HTTPS protocol if none is specified and add www for apex domains
     candidate = f"https://{url}"
     parts = urlsplit(candidate)
     host = parts.netloc.lower()
-    if host and not host.startswith('www.'):
-        labels = host.split('.')
-        compound_suffixes = {
-            'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
-        }
-        if len(labels) == 2 or (len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes):
-            host = f'www.{host}'
+    host = _add_www_if_needed(host)
     return urlunsplit(('https', host, parts.path or '/', parts.query, ''))
 
 # Constants
 SERVICE_NAME = "XRapper Analytics Validation"
+SUMMARY_REPORT_FILENAME = "summary_report.json"
+ERROR_LOG_FILENAME = "final_Error_log1.json"
 
 # Create router
 router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
@@ -118,6 +135,155 @@ async def validation_health():
             "error": str(e)
         }
 
+async def _fetch_configuration_from_api() -> tuple[int, str]:
+    """Fetch project configuration from API"""
+    print("Fetching configuration from API...")
+    try:
+        response = requests.get("/api/xrapper", timeout=30)
+        
+        if response.status_code != 200:
+            raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")
+            
+        xdr_res = response.json()
+        
+        if not xdr_res or 'project_id' not in xdr_res or 'website_url' not in xdr_res:
+            raise HTTPException(status_code=400, detail="API response missing required fields")
+            
+        project_id = xdr_res['project_id']
+        url = normalize_website_url(xdr_res['website_url'])
+        
+        if not project_id or not url:
+            raise HTTPException(status_code=400, detail="Invalid project_id or website_url from API")
+            
+        print(f"INFO: Website URL: {url}")
+        return project_id, url
+        
+    except requests.exceptions.RequestException as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch configuration: {str(e)}")
+
+async def _initialize_validation_services(headless_mode: bool) -> tuple:
+    """Initialize validation services"""
+    try:
+        data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
+        validation_service = ExactValidationService(log_capture=log_capture)
+        return data_layer_service, validation_service
+    except Exception as service_error:
+        logger.error(f"Failed to initialize services: {str(service_error)}")
+        raise HTTPException(status_code=500, detail=f"Service initialization failed: {str(service_error)}")
+
+async def _extract_data_layers(data_layer_service, url: str) -> tuple:
+    """Extract data layers from website"""
+    print("\nRunning Script 1 (data_layer.py)...")
+    total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
+    
+    if web_data is None:
+        web_data = {}
+        
+    print(f"INFO: Total pages: {total_pages}")
+    print(f"INFO: Scanned pages: {scanned_pages}")
+    print(f"INFO: Web data length: {len(str(web_data))} characters")
+    return total_pages, scanned_pages, web_data
+
+async def _run_validation_service(validation_service, total_pages: int, scanned_pages: int, web_data: str, project_id: int) -> Dict[str, Any]:
+    """Run validation service"""
+    print("\nRunning Script 2 (jsonvalidation.py)...")
+    validation_results = await validation_service.validate_data(
+        total_pages, scanned_pages, web_data, project_id
+    )
+    
+    if validation_results is None:
+        raise HTTPException(status_code=500, detail="Validation service returned no results")
+    
+    print("SUCCESS: Script 2 completed successfully")
+    return validation_results
+
+def _fetch_project_data_from_db(project_id: int) -> tuple[str, str, list]:
+    """Fetch project data from database"""
+    project_title = f"Project {project_id}"
+    project_domain_url = None
+    events_data = []
+    
+    try:
+        db_host = os.environ.get("DB_HOST", "localhost")
+        db_user = os.environ.get("DB_USER", "francis")
+        db_password = os.environ.get("DB_PASSWORD", "")
+        db_name = os.environ.get("DB_NAME", "acc_xdr")
+        
+        if not db_password:
+            logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
+            raise ValueError("Database password not configured")
+        
+        connection = pymysql.connect(
+            host=db_host,
+            user=db_user,
+            password=db_password,
+            database=db_name,
+            connect_timeout=10
+        )
+        cursor = connection.cursor()
+        
+        sql_query = "SELECT title, datalayer_json, project_name, project_domain_url FROM acc_xdr.projects WHERE id=%s"
+        cursor.execute(sql_query, (project_id,))
+        project_row = cursor.fetchone()
+        
+        if project_row:
+            db_title = project_row[0]
+            datalayer_json = project_row[1]
+            project_name = project_row[2]
+            project_domain_url = project_row[3]
+            
+            if project_name:
+                project_title = project_name
+            elif db_title:
+                project_title = db_title
+            else:
+                project_title = f"Project {project_id}"
+            
+            print(f"INFO: Project data - title: {db_title}, name: {project_name}, domain: {project_domain_url}")
+            
+            if datalayer_json:
+                try:
+                    parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
+                    events_data = parsed_data.get("events", [])
+                except (json.JSONDecodeError, TypeError) as parse_error:
+                    logger.warning(f"Could not parse datalayer_json for project {project_id}: {str(parse_error)}")
+                    events_data = []
+        
+        cursor.close()
+        connection.close()
+        
+    except Exception as db_error:
+        logger.warning(f"Could not fetch project data from database: {str(db_error)}")
+    
+    return project_title, project_domain_url, events_data
+
+def _build_validation_response(
+    events_data: list, 
+    project_title: str, 
+    project_domain_url: str,
+    total_pages: int,
+    scanned_pages: int,
+    failed_pages: int,
+    passed_pages: int,
+    execution_time: str
+) -> Dict[str, Any]:
+    """Build validation response"""
+    return {
+        "events": events_data,
+        "project_title": project_title,
+        "project_domain_url": project_domain_url,
+        "validation_summary": {
+            "status": "completed",
+            "message": "Validation completed successfully",
+            "total_pages": total_pages,
+            "scanned_pages": scanned_pages,
+            "failed_pages": failed_pages,
+            "passed_pages": passed_pages,
+            "execution_time": execution_time,
+            "results_files": [f"output/{SUMMARY_REPORT_FILENAME}", f"output/{ERROR_LOG_FILENAME}"]
+        }
+    }
+
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
     """
@@ -126,77 +292,33 @@ async def validate_synchronous(request: ValidationRequest):
     start_time = datetime.now()
     
     try:
-        # Clear previous logs
         log_capture.clear_logs()
         
         # Get configuration
         if not request.project_id and not request.website_url:
-            print("Fetching configuration from API...")
-            try:
-                response = requests.get("/api/xrapper", timeout=30)
-                
-                if response.status_code != 200:
-                    raise HTTPException(status_code=400, detail=f"API returned status {response.status_code}")
-                    
-                xdr_res = response.json()
-                
-                # Check if the response has the required fields
-                if not xdr_res or 'project_id' not in xdr_res or 'website_url' not in xdr_res:
-                    raise HTTPException(status_code=400, detail="API response missing required fields")
-                    
-                project_id = xdr_res['project_id']
-                url = normalize_website_url(xdr_res['website_url'])
-                
-                if not project_id or not url:
-                    raise HTTPException(status_code=400, detail="Invalid project_id or website_url from API")
-                    
-                print(f"INFO: Website URL: {url}")
-                
-            except requests.exceptions.RequestException as e:
-                raise HTTPException(status_code=500, detail=f"Failed to fetch configuration: {str(e)}")
+            project_id, url = await _fetch_configuration_from_api()
         else:
             project_id = request.project_id
             url = normalize_website_url(request.website_url)
         
-        # Log headless mode
         headless_mode = getattr(request, 'headless', True)
         print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
             
-        # Initialize services with error handling
-        try:
-            data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
-            validation_service = ExactValidationService(log_capture=log_capture)
-        except Exception as service_error:
-            logger.error(f"Failed to initialize services: {str(service_error)}")
-            raise HTTPException(status_code=500, detail=f"Service initialization failed: {str(service_error)}")
+        # Initialize services
+        data_layer_service, validation_service = await _initialize_validation_services(headless_mode)
         
-        # Run data layer extraction with error handling
+        # Run data layer extraction
         try:
-            print("\nRunning Script 1 (data_layer.py)...")
-            total_pages, scanned_pages, web_data = await data_layer_service.extract_data_layers(url)
-            
-            # Add validation for the extracted data
-            if web_data is None:
-                web_data = {}
-                
-            print(f"INFO: Total pages: {total_pages}")
-            print(f"INFO: Scanned pages: {scanned_pages}")
-            print(f"INFO: Web data length: {len(str(web_data))} characters")
+            total_pages, scanned_pages, web_data = await _extract_data_layers(data_layer_service, url)
         except Exception as extraction_error:
             logger.error(f"Data layer extraction failed: {str(extraction_error)}")
             raise HTTPException(status_code=500, detail=f"Data extraction failed: {str(extraction_error)}")
         
-        # Run validation with error handling
+        # Run validation
         try:
-            print("\nRunning Script 2 (jsonvalidation.py)...")
-            validation_results = await validation_service.validate_data(
-                total_pages, scanned_pages, str(web_data), project_id
+            validation_results = await _run_validation_service(
+                validation_service, total_pages, scanned_pages, str(web_data), project_id
             )
-            
-            if validation_results is None:
-                raise HTTPException(status_code=500, detail="Validation service returned no results")
-            
-            print("SUCCESS: Script 2 completed successfully")
         except Exception as validation_error:
             logger.error(f"Validation failed: {str(validation_error)}")
             raise HTTPException(status_code=500, detail=f"Validation failed: {str(validation_error)}")
@@ -211,89 +333,18 @@ async def validate_synchronous(request: ValidationRequest):
         print(f"🔍 DEBUG [ENV]: Final validation results: failed_pages={failed_pages}, passed_pages={passed_pages}")
         print(f"🔍 DEBUG [ENV]: validation_results keys: {list(validation_results.keys())}")
         
-        # Fetch the project to get structured data for the response
-        project_title = f"Project {project_id}"
-        project_domain_url = None
-        events_data = []
-        
-        try:
-            # Get database configuration from environment variables
-            db_host = os.environ.get("DB_HOST", "localhost")
-            db_user = os.environ.get("DB_USER", "francis")
-            db_password = os.environ.get("DB_PASSWORD", "")
-            db_name = os.environ.get("DB_NAME", "acc_xdr")
-            
-            if not db_password:
-                logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
-                raise ValueError("Database password not configured")
-            
-            connection = pymysql.connect(
-                host=db_host,
-                user=db_user,
-                password=db_password,
-                database=db_name,
-                connect_timeout=10
-            )
-            cursor = connection.cursor()
-            
-            # Get project data including title, project_name, project_domain_url, and datalayer_json
-            sql_query = "SELECT title, datalayer_json, project_name, project_domain_url FROM acc_xdr.projects WHERE id=%s"
-            cursor.execute(sql_query, (project_id,))
-            project_row = cursor.fetchone()
-            
-            if project_row:
-                db_title = project_row[0]
-                datalayer_json = project_row[1]
-                project_name = project_row[2]
-                project_domain_url = project_row[3]
-                
-                # Prioritize project_name over title, then title, then fallback
-                if project_name:
-                    project_title = project_name
-                elif db_title:
-                    project_title = db_title
-                else:
-                    project_title = f"Project {project_id}"
-                
-                print(f"INFO: Project data - title: {db_title}, name: {project_name}, domain: {project_domain_url}")
-                
-                # Parse the datalayer_json to get events
-                if datalayer_json:
-                    try:
-                        parsed_data = json.loads(datalayer_json) if isinstance(datalayer_json, str) else datalayer_json
-                        events_data = parsed_data.get("events", [])
-                    except (json.JSONDecodeError, TypeError) as parse_error:
-                        logger.warning(f"Could not parse datalayer_json for project {project_id}: {str(parse_error)}")
-                        events_data = []
-            
-            cursor.close()
-            connection.close()
-            
-        except Exception as db_error:
-            logger.warning(f"Could not fetch project data from database: {str(db_error)}")
-            # Continue with default values - this is not a critical failure
+        # Fetch project data
+        project_title, project_domain_url, events_data = _fetch_project_data_from_db(project_id)
         
         print("\nSUCCESS: Both scripts completed successfully!")
         print("INFO: Check the 'output' directory for results:")
-        print("   - output/final_Error_log1.json")
-        print("   - output/summary_report.json")
+        print(f"   - output/{ERROR_LOG_FILENAME}")
+        print(f"   - output/{SUMMARY_REPORT_FILENAME}")
         
-        # Return the response in the requested format
-        return {
-            "events": events_data,
-            "project_title": project_title,
-            "project_domain_url": project_domain_url,
-            "validation_summary": {
-                "status": "completed",
-                "message": "Validation completed successfully",
-                "total_pages": total_pages,
-                "scanned_pages": scanned_pages,
-                "failed_pages": failed_pages,
-                "passed_pages": passed_pages,
-                "execution_time": execution_time,
-                "results_files": ["output/summary_report.json", "output/final_Error_log1.json"]
-            }
-        }
+        return _build_validation_response(
+            events_data, project_title, project_domain_url,
+            total_pages, scanned_pages, failed_pages, passed_pages, execution_time
+        )
         
     except Exception as e:
         logging.error(f"Validation failed: {str(e)}")
@@ -422,8 +473,8 @@ async def get_latest_results(
         db_connected = _check_database_connectivity()
         
         # Set up file paths
-        summary_path = os.path.join(current_dir, "output", "summary_report.json")
-        error_log_path = os.path.join(current_dir, "output", "final_Error_log1.json")
+        summary_path = os.path.join(current_dir, "output", SUMMARY_REPORT_FILENAME)
+        error_log_path = os.path.join(current_dir, "output", ERROR_LOG_FILENAME)
         
         print(f"DEBUG: Looking for summary file at: {summary_path}")
         print(f"DEBUG: Summary file exists: {os.path.exists(summary_path)}")
@@ -521,7 +572,7 @@ async def get_validation_status():
             "logs": "/api/validation/logs",
             "status": "/api/validation/status"
         },
-        "output_files": ["output/summary_report.json", "output/final_Error_log1.json"],
+        "output_files": [f"output/{SUMMARY_REPORT_FILENAME}", f"output/{ERROR_LOG_FILENAME}"],
         "timestamp": datetime.now().isoformat()
     }
 
@@ -548,7 +599,7 @@ async def download_file(filename: str):
     from fastapi.responses import FileResponse
     import os
     
-    allowed_files = ["summary_report.json", "final_Error_log1.json"]
+    allowed_files = [SUMMARY_REPORT_FILENAME, ERROR_LOG_FILENAME]
     
     if filename not in allowed_files:
         raise HTTPException(status_code=400, detail="File not allowed")
@@ -583,7 +634,7 @@ async def get_raw_file_content(filename: str):
     import os
     import json
     
-    allowed_files = ["summary_report.json", "final_Error_log1.json"]
+    allowed_files = [SUMMARY_REPORT_FILENAME, ERROR_LOG_FILENAME]
     
     if filename not in allowed_files:
         raise HTTPException(status_code=400, detail="File not allowed")

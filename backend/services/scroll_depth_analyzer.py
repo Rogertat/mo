@@ -3,6 +3,12 @@ import json
 from playwright.async_api import async_playwright
 from .cta_tracking_engine import handle_cookie_consent
 
+# Constants
+ADOBE_ANALYTICS_TYPE = "Adobe Analytics"
+WEBSDK_TYPE = "WebSDK"
+HTTPS_PROTOCOL = "https://"
+HTTP_PROTOCOL = "http://"
+
 class ScrollDepthAnalyzer:
     def __init__(self, url):
         self.url = url
@@ -17,7 +23,7 @@ class ScrollDepthAnalyzer:
         # Adobe Analytics detection
         if any(x in url for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net']):
             event_data = {
-                'type': 'Adobe Analytics',
+                'type': ADOBE_ANALYTICS_TYPE,
                 'url': url,
                 'during_scroll': not self.page_loaded
             }
@@ -31,7 +37,7 @@ class ScrollDepthAnalyzer:
         elif any(x in url for x in ['interact', 'collect', 'edge']) and \
              any(x in url for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']):
             event_data = {
-                'type': 'WebSDK',
+                'type': WEBSDK_TYPE,
                 'url': url,
                 'during_scroll': not self.page_loaded
             }
@@ -111,8 +117,8 @@ class ScrollDepthAnalyzer:
         
         if result == "PASS":
             print(f"✓ Events captured during scroll: {len(self.scroll_events)}")
-            adobe_analytics = sum(1 for e in self.scroll_events if e['type'] == 'Adobe Analytics')
-            websdk = sum(1 for e in self.scroll_events if e['type'] == 'WebSDK')
+            adobe_analytics = sum(1 for e in self.scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
+            websdk = sum(1 for e in self.scroll_events if e['type'] == WEBSDK_TYPE)
             if adobe_analytics > 0:
                 print(f"  - Adobe Analytics: {adobe_analytics} event(s)")
             if websdk > 0:
@@ -124,13 +130,68 @@ async def main():
     url = input("Enter URL to analyze: ").strip()
     
     if not url.startswith('http'):
-        url = 'https://' + url
+        url = HTTPS_PROTOCOL + url
     
     analyzer = ScrollDepthAnalyzer(url)
     await analyzer.analyze_scroll()
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+# Helper functions to reduce cognitive complexity
+def _normalize_url(url: str) -> str:
+    """Normalize URL by adding protocol if missing"""
+    if not url.startswith((HTTP_PROTOCOL, HTTPS_PROTOCOL)):
+        return HTTPS_PROTOCOL + url
+    return url
+
+def _strip_protocol(url: str) -> str:
+    """Remove protocol from URL for comparison"""
+    return url.replace(HTTPS_PROTOCOL, '').replace(HTTP_PROTOCOL, '').rstrip('/')
+
+async def _ensure_navigation(page, url: str, logger=None) -> None:
+    """Ensure page is navigated to the target URL"""
+    try:
+        current_url = page.url
+    except Exception:
+        current_url = ''
+    
+    normalized_current = _strip_protocol(current_url)
+    normalized_target = _strip_protocol(url)
+    
+    if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
+        await page.goto(url, wait_until="networkidle", timeout=60000)
+    else:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+
+async def _perform_scroll_sequence(page) -> None:
+    """Perform incremental scrolls through the page"""
+    page_height = await page.evaluate('document.body.scrollHeight')
+    
+    for ratio in [0.25, 0.50, 0.75, 0.90, 1.0]:
+        await page.evaluate(
+            'percent => window.scrollTo({ top: document.body.scrollHeight * percent, behavior: "smooth" })',
+            ratio
+        )
+        await asyncio.sleep(2)
+
+def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
+    """Build analysis result dictionary"""
+    result = "PASS" if len(scroll_events) > 0 else "FAIL"
+    adobe_scroll = sum(1 for e in scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
+    websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
+    
+    return {
+        'result': result,
+        'page_load_events': page_load_events,
+        'scroll_events': scroll_events,
+        'scroll_events_count': len(scroll_events),
+        'adobe_analytics_scroll_count': adobe_scroll,
+        'websdk_scroll_count': websdk_scroll
+    }
 
 # New reusable function for integration with existing Playwright Page
 async def run_scroll_depth_analysis(page, url, logger=None):
@@ -154,13 +215,13 @@ async def run_scroll_depth_analysis(page, url, logger=None):
         nonlocal page_loaded
         req_url = request.url
         if _is_adobe_analytics(req_url):
-            event = {'type': 'Adobe Analytics', 'url': req_url}
+            event = {'type': ADOBE_ANALYTICS_TYPE, 'url': req_url}
             if page_loaded:
                 scroll_events.append(event)
             else:
                 page_load_events.append(event)
         elif _is_websdk(req_url):
-            event = {'type': 'WebSDK', 'url': req_url}
+            event = {'type': WEBSDK_TYPE, 'url': req_url}
             if page_loaded:
                 scroll_events.append(event)
             else:
@@ -170,29 +231,13 @@ async def run_scroll_depth_analysis(page, url, logger=None):
     page.on("request", _on_request)
     try:
         # Ensure proper URL
-        if not url.startswith(('http://', 'https://')):
-            url = 'https://' + url
+        url = _normalize_url(url)
 
         if logger:
             logger.info(f"[ScrollDepth] Navigating to: {url}")
 
         # Navigate if needed
-        try:
-            current_url = page.url
-        except Exception:
-            current_url = ''
-
-        normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
-        normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
-
-        if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
-            await page.goto(url, wait_until="networkidle", timeout=60000)
-        else:
-            # still ensure network settles
-            try:
-                await page.wait_for_load_state("networkidle", timeout=10000)
-            except Exception:
-                pass
+        await _ensure_navigation(page, url, logger)
 
         # attempt cookie consent before scroll so analytics can fire
         try:
@@ -206,36 +251,19 @@ async def run_scroll_depth_analysis(page, url, logger=None):
         await asyncio.sleep(3)
         page_loaded = True
 
-        # Determine page height
-        page_height = await page.evaluate('document.body.scrollHeight')
+        # Perform scroll sequence
+        await _perform_scroll_sequence(page)
 
-        # Perform incremental smooth scrolls similar to standalone
-        for ratio in [0.25, 0.50, 0.75, 0.90, 1.0]:
-            await page.evaluate(
-                'percent => window.scrollTo({ top: document.body.scrollHeight * percent, behavior: "smooth" })',
-                ratio
-            )
-            await asyncio.sleep(2)
-
-        # Build result like standalone decision: PASS if any scroll_events
-        result = "PASS" if len(scroll_events) > 0 else "FAIL"
-        adobe_scroll = sum(1 for e in scroll_events if e['type'] == 'Adobe Analytics')
-        websdk_scroll = sum(1 for e in scroll_events if e['type'] == 'WebSDK')
-
+        # Build and return result
+        result_dict = _build_analysis_result(page_load_events, scroll_events)
+        
         if logger:
             logger.info(
-                f"[ScrollDepth] Result={result}, scroll_events={len(scroll_events)}, "
-                f"AA={adobe_scroll}, WebSDK={websdk_scroll}"
+                f"[ScrollDepth] Result={result_dict['result']}, scroll_events={result_dict['scroll_events_count']}, "
+                f"AA={result_dict['adobe_analytics_scroll_count']}, WebSDK={result_dict['websdk_scroll_count']}"
             )
 
-        return {
-            'result': result,
-            'page_load_events': page_load_events,
-            'scroll_events': scroll_events,
-            'scroll_events_count': len(scroll_events),
-            'adobe_analytics_scroll_count': adobe_scroll,
-            'websdk_scroll_count': websdk_scroll
-        }
+        return result_dict
     finally:
         # Detach listener to avoid leaks for future analyses
         try:

@@ -259,20 +259,17 @@ class DatabaseConnectionPoolTester:
         
         return analysis
     
-    def print_results(self, stats: Dict[str, Any]):
-        """Print comprehensive test results"""
-        print("\n" + "=" * 70)
-        print("📊 LOAD TEST RESULTS")
-        print("=" * 70)
-        
-        # Performance metrics
+    def _print_performance_metrics(self, stats: Dict[str, Any]) -> None:
+        """Print performance metrics section"""
         print(f"\n🏁 PERFORMANCE METRICS:")
         print(f"   Total Requests:        {stats['total_requests']}")
         print(f"   Successful:            {stats['successful']} ({stats['success_rate']}%)")
         print(f"   Failed:                {stats['failed']} ({100 - stats['success_rate']:.2f}%)")
         print(f"   Total Time:            {stats['total_time_seconds']} seconds")
         print(f"   Requests per Second:   {stats['requests_per_second']}")
-        
+    
+    def _print_response_time_metrics(self, stats: Dict[str, Any]) -> None:
+        """Print response time metrics section"""
         if stats.get('avg_response_time_ms'):
             print(f"\n⏱️  RESPONSE TIME METRICS:")
             print(f"   Average:               {stats['avg_response_time_ms']} ms")
@@ -281,9 +278,9 @@ class DatabaseConnectionPoolTester:
             print(f"   Median (50th):         {stats['median_response_time_ms']} ms")
             print(f"   95th Percentile:       {stats['p95_response_time_ms']} ms")
             print(f"   99th Percentile:       {stats['p99_response_time_ms']} ms")
-        
-        # Connection leak analysis
-        leak_analysis = self.analyze_connection_leaks()
+    
+    def _print_leak_analysis(self, leak_analysis: Dict[str, Any]) -> None:
+        """Print connection leak analysis section"""
         print(f"\n🔍 CONNECTION LEAK ANALYSIS:")
         
         if leak_analysis["leak_detected"]:
@@ -299,8 +296,9 @@ class DatabaseConnectionPoolTester:
             print(f"\n💡 RECOMMENDATIONS:")
             for rec in leak_analysis["recommendations"]:
                 print(f"   {rec}")
-        
-        # Pool comparison table
+    
+    def _print_pool_comparison(self) -> None:
+        """Print pool status comparison table"""
         if "error" not in self.baseline_pool_status and "error" not in self.final_pool_status:
             print(f"\n📊 POOL STATUS COMPARISON:")
             print(f"   {'Metric':<25} {'Before':<15} {'After':<15} {'Change':<15}")
@@ -314,8 +312,9 @@ class DatabaseConnectionPoolTester:
             print(f"   {'Connections In Use':<25} {baseline_in_use:<15} {final_in_use:<15} {final_in_use - baseline_in_use:+d}")
             print(f"   {'Utilization %':<25} {baseline_util:<15.2f} {final_util:<15.2f} {final_util - baseline_util:+.2f}")
             print(f"   {'Available':<25} {self.baseline_pool_status.get('available', 'N/A'):<15} {self.final_pool_status.get('available', 'N/A'):<15}")
-        
-        # Final verdict
+    
+    def _print_final_verdict(self, stats: Dict[str, Any], leak_analysis: Dict[str, Any]) -> None:
+        """Print final verdict section"""
         print(f"\n{'=' * 70}")
         if stats['success_rate'] >= 95 and not leak_analysis['leak_detected']:
             print(" VERDICT: Database connection pool is HEALTHY")
@@ -324,6 +323,20 @@ class DatabaseConnectionPoolTester:
         else:
             print("❌ VERDICT: Database connection pool has CRITICAL ISSUES")
         print("=" * 70)
+    
+    def print_results(self, stats: Dict[str, Any]):
+        """Print comprehensive test results"""
+        print("\n" + "=" * 70)
+        print("📊 LOAD TEST RESULTS")
+        print("=" * 70)
+        
+        self._print_performance_metrics(stats)
+        self._print_response_time_metrics(stats)
+        
+        leak_analysis = self.analyze_connection_leaks()
+        self._print_leak_analysis(leak_analysis)
+        self._print_pool_comparison()
+        self._print_final_verdict(stats, leak_analysis)
 
 
 def main():

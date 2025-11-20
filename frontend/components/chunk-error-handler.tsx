@@ -205,7 +205,14 @@ export function ChunkErrorHandler() {
     const originalConsoleError = console.error
     console.error = (...args) => {
       const errorString = args.join(' ')
-      if (isChunkLoadError({ message: errorString, stack: errorString })) {
+      
+      // Only intercept if it's actually a chunk error
+      // Ignore application-level errors like "Max retry attempts" or "Scan session not found"
+      const isApplicationError = 
+        /max retry|scan session|polling|timeout|failed to get/i.test(errorString) &&
+        !/_next\/static\/chunks|webpack|chunk.*failed|loading chunk/i.test(errorString)
+      
+      if (!isApplicationError && isChunkLoadError({ message: errorString, stack: errorString })) {
         console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
         handleError(new ErrorEvent('error', { error: new Error(errorString) }))
       }

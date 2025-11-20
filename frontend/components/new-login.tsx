@@ -142,8 +142,7 @@ const NewLogin = () => {
           
           {/* Branding Text */}
           <p className="text-lg text-gray-600 leading-relaxed text-center -mt-1">
-            Business KPI Tagging Automation
-          </p>
+             Automate and Optimize Digital Analytics Implementation          </p>
         </div>
       </div>
       

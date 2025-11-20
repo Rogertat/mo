@@ -248,6 +248,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   useEffect(() => {
     if (!auditSessionId) return
 
+    // Check if audit is already completed - if so, don't connect WebSocket
+    const isAuditCompleted = (status: string | null | undefined): boolean => {
+      if (!status) return false
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      return completedStatuses.includes(status.toUpperCase())
+    }
+
+    // If audit data is already loaded and completed, skip WebSocket connection
+    if (auditData && isAuditCompleted(auditData.overall_status)) {
+      console.log('Audit already completed, skipping WebSocket connection')
+      return
+    }
+
     // Add debug function to window for testing
     (window as any).debugWebSocket = async () => {
       console.log('🔧 Testing WebSocket connectivity...');
@@ -270,14 +283,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
     auditWebSocket.onComplete((finalResults) => {
       console.log('WebSocket audit completed:', finalResults)
-      // Use audit_id from WebSocket message if available, otherwise use existing auditId
-      const webSocketAuditId = finalResults?.audit_id
-      if (webSocketAuditId) {
-        fetchAuditData(webSocketAuditId)
-      } else if (auditId) {
-        fetchAuditData(auditId)
-      } else if (auditSessionId) {
-        fetchAuditBySessionId(auditSessionId)
+      
+      // Disconnect WebSocket immediately when audit completes to prevent further updates
+      auditWebSocket.disconnect()
+      
+      // Only refetch if we don't already have the audit data
+      // This prevents unnecessary refetches that cause page refreshes
+      if (!auditData || !auditData.id) {
+        const webSocketAuditId = finalResults?.audit_id
+        if (webSocketAuditId) {
+          fetchAuditData(webSocketAuditId)
+        } else if (auditId) {
+          fetchAuditData(auditId)
+        } else if (auditSessionId) {
+          fetchAuditBySessionId(auditSessionId)
+        }
+      } else {
+        console.log('Audit data already loaded, skipping refetch to prevent refresh')
       }
     })
 
@@ -313,7 +335,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       // Remove debug function
       delete (window as any).debugWebSocket;
     }
-  }, [auditSessionId, auditId])
+  }, [auditSessionId, auditId, auditData])
 
 
   const fetchAuditData = async (id: number) => {
@@ -347,6 +369,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const fetchAuditBySessionId = async (sessionId: string, retryCount: number = 0) => {
     const maxRetries = 15 // 30 seconds max (15 * 2 seconds)
     
+    // Check if audit is already completed - if so, don't retry
+    const isAuditCompleted = (status: string | null | undefined): boolean => {
+      if (!status) return false
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      return completedStatuses.includes(status.toUpperCase())
+    }
+    
+    // If we already have completed audit data, don't refetch
+    if (auditData && auditData.id && isAuditCompleted(auditData.overall_status)) {
+      console.log('Audit already completed and loaded, skipping refetch')
+      return
+    }
+    
     try {
       setLoading(true)
       const audit = await AuditApiService.getAuditBySessionId(sessionId)
@@ -359,6 +394,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
         setScenarios(scenariosData)
         setLoading(false)
+        
+        // If audit is completed, stop any further retries
+        if (isAuditCompleted(audit.overall_status)) {
+          console.log('Audit completed, stopping retries')
+          return
+        }
       } else if (retryCount < maxRetries) {
         // Audit not ready yet, retry after a short delay
         console.log(`Audit not ready yet, retrying in 2 seconds... (attempt ${retryCount + 1}/${maxRetries})`)
