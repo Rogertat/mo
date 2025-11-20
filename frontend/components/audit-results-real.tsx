@@ -256,8 +256,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
 
     // If audit data is already loaded and completed, skip WebSocket connection
+    // This prevents unnecessary polling after audit is done
     if (auditData && isAuditCompleted(auditData.overall_status)) {
-      console.log('Audit already completed, skipping WebSocket connection')
+      console.log('Audit already completed, skipping WebSocket connection and polling')
+      // Ensure WebSocket is disconnected to stop any polling fallback
+      auditWebSocket.disconnect()
       return
     }
 
@@ -285,6 +288,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       console.log('WebSocket audit completed:', finalResults)
       
       // Disconnect WebSocket immediately when audit completes to prevent further updates
+      // This also stops any polling fallback
       auditWebSocket.disconnect()
       
       // Only refetch if we don't already have the audit data
