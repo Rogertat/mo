@@ -2,28 +2,14 @@ import type React from "react"
 import type { Metadata } from "next"
 import { Inter } from "next/font/google"
 import "./globals.css"
-import dynamic from "next/dynamic"
 
-// Defer non-critical components to reduce initial JS bundle
-const Toaster = dynamic(() => import("@/components/ui/toaster").then(mod => ({ default: mod.Toaster })), {
-  ssr: false,
-})
-
-const ChunkErrorHandler = dynamic(() => import("@/components/chunk-error-handler").then(mod => ({ default: mod.ChunkErrorHandler })), {
-  ssr: false,
-})
-
-// Keep critical components for SSR
+// Import components directly - layout is a server component
+// Client-only components will be handled by their own "use client" directives
+import { Toaster } from "@/components/ui/toaster"
+import { ChunkErrorHandler } from "@/components/chunk-error-handler"
 import { QueryProvider } from "@/components/query-provider"
-
-// Defer non-critical layout components
-const LayoutWrapper = dynamic(() => import("@/components/layout-wrapper").then(mod => ({ default: mod.LayoutWrapper })), {
-  ssr: true, // Keep SSR for layout wrapper
-});
-
-const AuthGuard = dynamic(() => import("@/components/AuthGuard"), {
-  ssr: true, // Keep SSR for auth guard
-});
+import { LayoutWrapper } from "@/components/layout-wrapper"
+import AuthGuard from "@/components/AuthGuard"
 
 const inter = Inter({ 
   subsets: ["latin"],
