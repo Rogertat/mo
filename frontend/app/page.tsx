@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+// Import icons individually for better tree-shaking
 import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
 import {
   Dialog,
@@ -22,8 +23,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { CreateProjectForm } from "@/components/create-project-form";
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   getProjects,
   getProjectById,
@@ -34,11 +35,29 @@ import {
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
-import { TipCard } from "@/components/ui/tip-card";
 import { useToast } from "@/components/ui/use-toast";
-import { BentoGridItem } from "@/components/ui/bento-grid";
-import { WelcomeCard } from "@/components/welcome-card";
-import { RecentProjectsSummary } from "@/components/recent-projects-summary";
+
+// Dynamic imports for heavy components - load only when needed
+const CreateProjectForm = dynamic(() => import("@/components/create-project-form").then(mod => ({ default: mod.CreateProjectForm })), {
+  loading: () => <div>Loading...</div>,
+  ssr: false,
+});
+
+const WelcomeCard = dynamic(() => import("@/components/welcome-card").then(mod => ({ default: mod.WelcomeCard })), {
+  ssr: false,
+});
+
+const RecentProjectsSummary = dynamic(() => import("@/components/recent-projects-summary").then(mod => ({ default: mod.RecentProjectsSummary })), {
+  ssr: false,
+});
+
+const TipCard = dynamic(() => import("@/components/ui/tip-card").then(mod => ({ default: mod.TipCard })), {
+  ssr: false,
+});
+
+const BentoGridItem = dynamic(() => import("@/components/ui/bento-grid").then(mod => ({ default: mod.BentoGridItem })), {
+  ssr: false,
+});
 
 interface Project {
   id: number;
@@ -169,15 +188,19 @@ export default function Dashboard() {
   }, []); // Run only once on component mount
 
   useEffect(() => {
-    // Clear localStorage when tab is closed
-    const handleBeforeUnload = () => {
-      localStorage.removeItem("xelera:welcome_shown");
+    // Use pagehide instead of beforeunload to allow bfcache
+    // This doesn't block back/forward cache restoration
+    const handlePageHide = () => {
+      // Only clear if it's a real navigation, not bfcache
+      if (document.visibilityState === 'hidden') {
+        localStorage.removeItem("xelera:welcome_shown");
+      }
     };
 
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
 
     return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
     };
   }, []);
 

@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
 import { Eye, EyeOff, User, Lock, Check } from 'lucide-react';
 import { useReplaceHistory } from '@/hooks/usePreventBackNavigation';
 import { API_CONFIG } from '@/lib/api-config';
@@ -12,11 +11,25 @@ const NewLogin = () => {
   const { replaceHistory } = useReplaceHistory();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const logoRef = React.useRef<HTMLImageElement>(null);
   const [formData, setFormData] = useState({
     username: '',
     password: '',
     rememberMe: false
   });
+
+  // Force eager loading of logo image
+  useEffect(() => {
+    if (logoRef.current) {
+      // Explicitly set loading to eager and remove any Next.js attributes
+      logoRef.current.loading = 'eager';
+      logoRef.current.setAttribute('fetchpriority', 'high');
+      logoRef.current.setAttribute('decoding', 'sync');
+      // Remove Next.js image optimization attributes if present
+      logoRef.current.removeAttribute('data-nimg');
+      logoRef.current.removeAttribute('data-next-image');
+    }
+  }, []);
 
   // Check if already logged in and handle back navigation
   useEffect(() => {
@@ -129,19 +142,30 @@ const NewLogin = () => {
       {/* Left Panel - Branding */}
       <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-green-50 to-green-100 justify-center items-center">
         <div className="text-center px-8 max-w-md">
-          {/* Logo */}
-          <div className="mb-0">
-            <Image
+          {/* Logo - Using regular img for maximum control and performance */}
+          {/* Explicitly prevent Next.js from optimizing this image */}
+          <div className="mb-0" data-logo-container>
+            <img
+              ref={logoRef}
               src="/tagkpi_logo.png"
               alt="TagKPI Logo"
               width={250}
               height={125}
+              loading="eager"
+              fetchPriority="high"
+              decoding="sync"
               className="mx-auto"
+              style={{ 
+                color: 'transparent',
+                display: 'block',
+                maxWidth: '100%',
+                height: 'auto'
+              }}
             />
           </div>
           
           {/* Branding Text */}
-          <p className="text-lg text-gray-600 leading-relaxed text-center -mt-1">
+          <p className="text-lg text-gray-700 leading-relaxed text-center -mt-1">
              Automate and Optimize Digital Analytics Implementation          </p>
         </div>
       </div>
@@ -151,7 +175,7 @@ const NewLogin = () => {
         <div className="w-full max-w-md">
           {/* Form Header */}
           <div className="mb-8">
-            <h2 className="text-lg font-semibold text-gray-600 mb-4">
+            <h2 className="text-lg font-semibold text-gray-800 mb-4">
               Enter your credentials to access your account
             </h2>
           </div>
@@ -165,7 +189,7 @@ const NewLogin = () => {
           <form onSubmit={handleSubmit} className="space-y-4 text-left">
             {/* Email Field */}
             <div>
-              <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="username" className="block text-sm font-medium text-gray-900 mb-1">
                 Email
               </label>
               <div className="relative">
@@ -186,7 +210,7 @@ const NewLogin = () => {
             
             {/* Password Field */}
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="password" className="block text-sm font-medium text-gray-900 mb-1">
                 Password
               </label>
               <div className="relative">
@@ -228,14 +252,14 @@ const NewLogin = () => {
                   checked={formData.rememberMe}
                   onChange={handleChange}
                 />
-                <label htmlFor="rememberMe" className="ml-2 block text-sm text-gray-700">
+                <label htmlFor="rememberMe" className="ml-2 block text-sm text-gray-900">
                   Remember me
                 </label>
               </div>
               <div className="text-sm">
                 <button 
                   type="button" 
-                  className="text-gray-600 hover:text-green-600 transition-colors"
+                  className="text-gray-700 hover:text-green-700 transition-colors font-medium"
                 >
                   Forgot password?
                 </button>
@@ -261,7 +285,7 @@ const NewLogin = () => {
                 <div className="w-full border-t border-gray-300" />
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">OR CONTINUE WITH</span>
+                <span className="px-2 bg-white text-gray-700 font-medium">OR CONTINUE WITH</span>
               </div>
             </div>
             
