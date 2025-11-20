@@ -11,11 +11,6 @@ export function ChunkErrorHandler() {
   const MAX_RELOAD_ATTEMPTS = 3
 
   useEffect(() => {
-    // Safety check - ensure we're on client side
-    if (typeof window === 'undefined') {
-      return
-    }
-
     // Enhanced detection function for all chunk error types
     const isChunkLoadError = (error: any): boolean => {
       if (!error) return false
@@ -58,19 +53,6 @@ export function ChunkErrorHandler() {
     const handleError = (event: ErrorEvent) => {
       const error = event.error
       
-      // Log all errors for debugging (but don't interfere with non-chunk errors)
-      if (error && !isChunkLoadError(error)) {
-        // Log non-chunk errors for debugging but don't prevent them
-        console.error('[ChunkErrorHandler] Non-chunk error detected (allowing normal error handling):', {
-          errorName: error?.name,
-          errorMessage: error?.message,
-          errorStack: error?.stack?.substring(0, 200), // Limit stack trace length
-          timestamp: new Date().toISOString()
-        })
-        // Let the error propagate to Next.js error boundary
-        return
-      }
-      
       if (isChunkLoadError(error)) {
         // Get current attempt count from sessionStorage
         let attempt = 1
@@ -96,12 +78,7 @@ export function ChunkErrorHandler() {
         // Check if we've exceeded max reload attempts
         if (attempt > MAX_RELOAD_ATTEMPTS) {
           console.error('[ChunkErrorHandler] Max reload attempts reached. Showing error to user.')
-          // Clear session storage and let error propagate to error boundary
-          try {
-            sessionStorage.removeItem('chunkReloadAttempts')
-          } catch {
-            // Ignore sessionStorage errors
-          }
+          // Could show a user-friendly error message here
           return
         }
         
@@ -140,6 +117,7 @@ export function ChunkErrorHandler() {
           globalThis.location.reload()
         }, delay)
       }
+      // For all other errors, let them propagate normally
     }
 
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
@@ -226,30 +204,19 @@ export function ChunkErrorHandler() {
     // These might not always trigger the standard error handlers
     const originalConsoleError = console.error
     console.error = (...args) => {
-      try {
-        const errorString = args.join(' ')
-        
-        // Only intercept if it's actually a chunk error
-        // Ignore application-level errors like "Max retry attempts" or "Scan session not found"
-        const isApplicationError = 
-          /max retry|scan session|polling|timeout|failed to get/i.test(errorString) &&
-          !/_next\/static\/chunks|webpack|chunk.*failed|loading chunk/i.test(errorString)
-        
-        if (!isApplicationError && isChunkLoadError({ message: errorString, stack: errorString })) {
-          console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
-          handleError(new ErrorEvent('error', { error: new Error(errorString) }))
-        }
-      } catch (e) {
-        // If error handler itself fails, just log and continue
-        console.warn('[ChunkErrorHandler] Error in console.error handler:', e)
+      const errorString = args.join(' ')
+      
+      // Only intercept if it's actually a chunk error
+      // Ignore application-level errors like "Max retry attempts" or "Scan session not found"
+      const isApplicationError = 
+        /max retry|scan session|polling|timeout|failed to get/i.test(errorString) &&
+        !/_next\/static\/chunks|webpack|chunk.*failed|loading chunk/i.test(errorString)
+      
+      if (!isApplicationError && isChunkLoadError({ message: errorString, stack: errorString })) {
+        console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
+        handleError(new ErrorEvent('error', { error: new Error(errorString) }))
       }
-      // Always call original console.error
-      try {
-        originalConsoleError.apply(console, args)
-      } catch (e) {
-        // Fallback if apply fails
-        originalConsoleError(...args)
-      }
+      originalConsoleError.apply(console, args)
     }
 
     return () => {

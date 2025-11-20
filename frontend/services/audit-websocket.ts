@@ -281,7 +281,7 @@ export class AuditWebSocketService {
     // Clear any existing polling interval
     this.disablePollingFallback();
     
-    // Start polling every 5 seconds as fallback (reduced frequency)
+    // Start polling every 3 seconds as fallback
     const pollInterval = setInterval(async () => {
       if (!this.auditSessionId) {
         clearInterval(pollInterval);
@@ -295,9 +295,8 @@ export class AuditWebSocketService {
         
         // Check for all completed statuses, not just 'COMPLETED'
         const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
-        const statusUpper = status?.status?.toUpperCase()
-        const isCompleted = statusUpper && completedStatuses.includes(statusUpper)
-        const isProgressComplete = status?.progress_percentage === 100 && status?.status?.toUpperCase() !== 'RUNNING'
+        const isCompleted = status?.status && completedStatuses.includes(status.status.toUpperCase())
+        const isProgressComplete = status?.progress_percentage === 100 && status?.status !== 'RUNNING'
         
         // If audit is completed, trigger completion and stop polling
         if (isCompleted || isProgressComplete) {
@@ -306,13 +305,12 @@ export class AuditWebSocketService {
           clearInterval(pollInterval);
           (this as any).pollingInterval = null;
           this.isPollingActive = false;
-          return; // Exit early to prevent further polling
         }
       } catch (error) {
         console.warn('Polling fallback error:', error);
         // Don't stop polling on individual errors, just log them
       }
-    }, 5000);
+    }, 3000);
 
     // Store interval ID for cleanup
     (this as any).pollingInterval = pollInterval;

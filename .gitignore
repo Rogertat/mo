@@ -27,14 +27,8 @@ adobe_aep_integration.log
 adobe_aep_integration.jsonl
 backend/logs/system/adobe_aep_integration.log
 backend/logs/system/adobe_aep_integration.jsonl
-backend/logs/system/errors.log
 **/adobe_aep_integration.log
 **/adobe_aep_integration.jsonl
-
-# Output and generated files
-backend/output/
-backend/output/**/*
-backend/output/*.json
 
 # IDE and editor files
 .vscode/

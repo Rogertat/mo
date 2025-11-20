@@ -128,9 +128,9 @@ const NewLogin = () => {
     <div className="min-h-screen flex">
       {/* Left Panel - Branding */}
       <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-green-50 to-green-100 justify-center items-center">
-        <div className="text-center px-8 max-w-md w-full">
+        <div className="text-center px-8 max-w-md">
           {/* Logo */}
-          <div className="mb-4 flex justify-center">
+          <div className="mb-0">
             <Image
               src="/tagkpi_logo.png"
               alt="TagKPI Logo"
@@ -141,9 +141,8 @@ const NewLogin = () => {
           </div>
           
           {/* Branding Text */}
-          <p className="text-lg text-gray-600 leading-relaxed text-center whitespace-nowrap mx-auto -ml-12">
-            Automate and Optimize Digital Analytics Implementation
-          </p>
+          <p className="text-lg text-gray-600 leading-relaxed text-center -mt-1">
+             Automate and Optimize Digital Analytics Implementation          </p>
         </div>
       </div>
       

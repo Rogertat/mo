@@ -654,60 +654,56 @@ function useAuditStatusPolling(
 
     let active = true
     let timer: any = null
-    let backoffMs = 10000 // Start with 10 seconds (less aggressive, AuditLoading handles main polling)
-    let isCompleted = false
+    let backoffMs = 1500
+    let disableStatusEndpoint = false
 
     // Define completed statuses that indicate audit is finished
     const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
     
     const poll = async () => {
-      if (!active || isCompleted) return
-      
       try {
         // First, try to get the audit directly to check overall_status
         try {
           const audit = await AuditApiService.getAuditBySessionId(auditSessionId)
           if (audit && active) {
             if (checkAuditCompletion(audit, completedStatuses)) {
-              isCompleted = true
               onCompleted()
               return
             }
           }
         } catch (auditError) {
-          // Silently continue - AuditLoading component handles the main polling
+          console.log('Audit record not found yet, checking status endpoint...')
         }
         
-        // Also check the status endpoint as a fallback (less frequently)
+        // Also check the status endpoint as a fallback
         const status = await AuditApiService.getAuditStatus(auditSessionId)
-        if (!active || isCompleted) return
+        if (!active) return
+        
+        console.log('Polling audit status:', status)
         
         if (checkStatusCompletion(status, completedStatuses)) {
-          isCompleted = true
           onCompleted()
           return
         }
         
+        console.log('Audit still running:', status)
+        
       } catch (e: any) {
         const newBackoff = await handlePollError(e, auditSessionId, completedStatuses, active, onCompleted, backoffMs)
-        if (newBackoff === 0) {
-          isCompleted = true
-          return // Stop polling if completed
-        }
+        if (newBackoff === 0) return // Stop polling if completed
         backoffMs = newBackoff
       }
       
-      // Continue polling with longer intervals (backup polling, AuditLoading handles main polling)
+      // Continue polling with exponential backoff
       timer = setTimeout(poll, backoffMs)
-      backoffMs = Math.min(backoffMs * 1.1, 15000) // Slower growth, max 15s (backup polling)
+      backoffMs = Math.min(backoffMs * 1.2, 5000) // Slower growth, max 5s
     }
 
-    // Start polling after a delay (AuditLoading component handles immediate polling)
-    timer = setTimeout(poll, 10000) // Start after 10 seconds as backup
+    // Start polling immediately (reduced from 8 seconds to give faster feedback)
+    timer = setTimeout(poll, 2000)
 
     return () => {
       active = false
-      isCompleted = true
       if (timer) clearTimeout(timer)
     }
   }, [view, auditSessionId, onCompleted])
