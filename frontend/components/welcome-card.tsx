@@ -17,7 +17,7 @@ export function WelcomeCard({ dashboardCounts, onCreateProject }: WelcomeCardPro
   return (
     <div className="space-y-6">
       <div className="flex flex-col space-y-2">
-        <h2 className="text-2xl font-bold tracking-tight">Welcome to TagKPI</h2>
+        <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
         <p className="text-muted-foreground">
           Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
         </p>

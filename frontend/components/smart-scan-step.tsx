@@ -168,7 +168,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       } catch (error) {
         if (signal.aborted) return
         
-        console.error("Scan failed:", error)
+        // Use console.warn for expected scan failures to avoid triggering chunk error handler
+        console.warn("Scan failed:", error)
         handleScanFailure(error instanceof Error ? error.message : "Failed to start scan. Please try again.")
       } finally {
         isScanningRef.current = false
@@ -188,7 +189,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         if (pollingStartTimeRef.current) {
           const elapsed = Date.now() - pollingStartTimeRef.current
           if (elapsed > MAX_POLLING_DURATION) {
-            console.error("Polling timeout reached, stopping poll")
+            // Use console.warn to avoid triggering chunk error handler
+            console.warn("Polling timeout reached, stopping poll")
             handleScanFailure("Scan took too long to complete. Please try again.")
             return
           }
@@ -196,7 +198,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
 
         const scanSessionId = scanSessionIdRef.current;
         if (!scanSessionId) {
-          console.error('Scan session ID is not available');
+          // Use console.warn to avoid triggering chunk error handler
+          console.warn('Scan session ID is not available');
           return;
         }
         const status = await AuditApiService.getQuickScanStatus(scanSessionId)
@@ -220,7 +223,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           // Get final results
           const scanSessionIdForResults = scanSessionIdRef.current;
           if (!scanSessionIdForResults) {
-            console.error('Scan session ID is not available');
+            // Use console.warn to avoid triggering chunk error handler
+            console.warn('Scan session ID is not available');
             return;
           }
           const results = await AuditApiService.getQuickScanResults(scanSessionIdForResults)
@@ -229,15 +233,41 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           handleScanFailure(status.error ?? "Scan failed unexpectedly")
         }
         // If status is still "RUNNING", continue polling
-      } catch (error) {
-        console.error("Error polling scan status:", error)
+      } catch (error: any) {
+        // Handle "Scan session not found" errors gracefully
+        const isSessionNotFound = 
+          error?.status === 404 || 
+          error?.message?.toLowerCase().includes('scan session not found') ||
+          error?.message?.toLowerCase().includes('not found')
+        
+        if (isSessionNotFound) {
+          // Session might not be ready yet or was cleaned up
+          // Silently retry without logging to console
+          retryCountRef.current += 1
+          
+          // Only fail if we've retried many times (session likely doesn't exist)
+          if (retryCountRef.current >= MAX_RETRY_ATTEMPTS * 2) {
+            // Log only after many retries
+            console.warn("Scan session not found after multiple retries, stopping poll")
+            handleScanFailure("Scan session expired or was not found. Please try again.")
+            return
+          }
+          
+          // Continue polling silently - session might be initializing
+          return
+        }
+        
+        // For other errors, log them but continue retrying
+        // Use console.warn instead of console.error to avoid triggering chunk error handler
+        console.warn("Error polling scan status:", error)
         
         // Increment retry count
         retryCountRef.current += 1
         
         // Stop polling after max retries
         if (retryCountRef.current >= MAX_RETRY_ATTEMPTS) {
-          console.error("Max retry attempts reached, stopping poll")
+          // Use console.warn to avoid triggering chunk error handler for expected failures
+          console.warn("Max retry attempts reached, stopping poll")
           handleScanFailure("Failed to get scan status after multiple attempts. Please try again.")
           return
         }
@@ -254,7 +284,8 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       }
       
       if (!scanSessionIdRef.current) {
-        console.error("No scan session ID available for polling")
+        // Use console.warn to avoid triggering chunk error handler
+        console.warn("No scan session ID available for polling")
         return
       }
 
@@ -273,20 +304,27 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
           console.log(`Session ${sessionId} confirmed to exist after ${Date.now() - waitStartTime}ms`)
           break
         } catch (error: any) {
-          // If error is "Scan session not found", wait and retry
-          if (error?.status === 404 || error?.message?.includes('not found')) {
-            // Session not ready yet, wait and retry
+          // Check if error is "Scan session not found" (404)
+          const isSessionNotFound = 
+            error?.status === 404 || 
+            error?.message?.toLowerCase().includes('scan session not found') ||
+            error?.message?.toLowerCase().includes('not found')
+          
+          if (isSessionNotFound) {
+            // Session not ready yet, wait and retry silently
             await new Promise(resolve => setTimeout(resolve, SESSION_WAIT_INTERVAL))
             continue
           } else {
             // Different error - still wait and retry (might be temporary network issue)
+            // Don't log these errors during wait phase - they're expected
             await new Promise(resolve => setTimeout(resolve, SESSION_WAIT_INTERVAL))
           }
         }
       }
       
       if (!sessionExists) {
-        console.error(`Session ${sessionId} not found after ${SESSION_WAIT_TIMEOUT}ms timeout`)
+        // Use console.warn to avoid triggering chunk error handler
+        console.warn(`Session ${sessionId} not found after ${SESSION_WAIT_TIMEOUT}ms timeout`)
         handleScanFailure("Scan session could not be initialized. Please try again.")
         return
       }

@@ -39,6 +39,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+  const isCompletedRef = useRef(false)
+  const pendingRequestsRef = useRef<{ logs: boolean; status: boolean }>({ logs: false, status: false })
 
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
@@ -68,6 +70,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       setLogs(prev => [...prev, `[${fmtUtc()}] 🛑 Audit cancelled by user`])
       
       // Stop polling
+      isCompletedRef.current = true
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
         pollingRef.current = null
@@ -206,14 +209,24 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     }
 
     const fetchLogs = async () => {
+      // Skip if completed or request in progress
+      if (isCompletedRef.current || pendingRequestsRef.current.logs) return
+      
+      pendingRequestsRef.current.logs = true
       try {
         const logResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/logs`)
-        if (!logResponse.ok) return
+        if (!logResponse.ok) {
+          pendingRequestsRef.current.logs = false
+          return
+        }
         
         const logData = await logResponse.json()
         const serverLogs = logData.logs || []
         
-        if (serverLogs.length <= lastLogIndexRef.current) return
+        if (serverLogs.length <= lastLogIndexRef.current) {
+          pendingRequestsRef.current.logs = false
+          return
+        }
         
         const delta = serverLogs.slice(lastLogIndexRef.current)
         const formatted = formatLogs(delta)
@@ -233,6 +246,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         handleCompletionIfDetected(allFormattedLogs)
       } catch (error) {
         console.error('Error fetching logs:', error)
+      } finally {
+        pendingRequestsRef.current.logs = false
       }
     }
 
@@ -395,6 +410,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         currentProgressRef.current = 100
         setProgress(100)
         setActivity("Completed")
+        isCompletedRef.current = true
+        // Stop polling when completed
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
       }
       emitCompletionEvents(auditId)
     } else if (99 > currentProgressRef.current) {
@@ -464,15 +485,34 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   }
 
   const fetchStatus = async () => {
+    // Skip if completed or request in progress
+    if (isCompletedRef.current || pendingRequestsRef.current.status) return
+    
+    pendingRequestsRef.current.status = true
     try {
       const statusResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/status`)
-      if (!statusResponse.ok) return
+      if (!statusResponse.ok) {
+        pendingRequestsRef.current.status = false
+        return
+      }
 
       const statusData = await statusResponse.json()
 
-      // Check for explicit completion status first
-      if (statusData.status === 'COMPLETED') {
+      // Check for all completion statuses
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      const statusUpper = statusData.status?.toUpperCase()
+      const isCompleted = completedStatuses.includes(statusUpper) || 
+                         (statusData.progress_percentage === 100 && statusData.status !== 'RUNNING')
+      
+      if (isCompleted) {
+        isCompletedRef.current = true
         handleCompletionStatus(logs)
+        // Stop polling immediately
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
+        pendingRequestsRef.current.status = false
         return
       }
 
@@ -486,12 +526,27 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       updateUrlInformation(statusData)
     } catch (error) {
       console.error('Error fetching status:', error)
+    } finally {
+      pendingRequestsRef.current.status = false
     }
   }
 
   // Start polling when component mounts
   useEffect(() => {
+    // Reset completion state when starting new audit
+    isCompletedRef.current = false
+    pendingRequestsRef.current = { logs: false, status: false }
+    
     const handlePollingTick = () => {
+      // Stop polling if completed
+      if (isCompletedRef.current) {
+        if (pollingRef.current) {
+          clearInterval(pollingRef.current)
+          pollingRef.current = null
+        }
+        return
+      }
+      
       if (auditSessionId) {
         fetchLogs()
         fetchStatus()
@@ -512,7 +567,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     }
 
     const startPolling = () => {
-      pollingRef.current = setInterval(handlePollingTick, 2000)
+      // Use longer interval to reduce API calls (5 seconds instead of 2)
+      pollingRef.current = setInterval(handlePollingTick, 5000)
       
       // Initial fetch if session ID is available
       if (auditSessionId) {
@@ -526,6 +582,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     return () => {
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
+        pollingRef.current = null
       }
     }
   }, [auditSessionId, depth])
