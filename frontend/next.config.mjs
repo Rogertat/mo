@@ -7,7 +7,11 @@ const nextConfig = {
     ignoreBuildErrors: true,
   },
   images: {
-    unoptimized: true,
+    unoptimized: false, // Enable Next.js image optimization
+    formats: ['image/avif', 'image/webp'],
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
+    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
+    minimumCacheTTL: 31536000, // Cache optimized images for 1 year (immutable)
   },
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
@@ -18,18 +22,34 @@ const nextConfig = {
   // Enhanced chunk optimization for production only
   // In development, use simpler chunking to avoid frequent rebuilds and page refreshes
   webpack: (config, { isServer, dev }) => {
+    // Configure for modern browsers - disable legacy transforms
+    if (!isServer) {
+      // Target modern browsers - no IE11, no legacy polyfills
+      config.target = ['web', 'es2020'];
+    }
+    
     // Only apply aggressive chunking in production to avoid frequent dev rebuilds
     if (!isServer && !dev) {
       // Production: Apply aggressive chunk splitting for optimal bundle size
       config.optimization = {
         ...config.optimization,
+        // Ensure minification is enabled for ALL chunks including runtime
+        minimize: true,
+        minimizer: [
+          // Use SWC minifier (faster than Terser)
+          // This ensures webpack runtime chunk is also minified
+          ...(config.optimization.minimizer || []),
+        ],
         splitChunks: {
           chunks: 'all',
+          // Don't set global maxSize - let cacheGroups control it
+          minSize: 20000, // 20KB min - prevents too many tiny chunks
           cacheGroups: {
             default: {
               minChunks: 2,
               priority: -20,
               reuseExistingChunk: true,
+              maxSize: 200000,
             },
             vendor: {
               test: /[\\/]node_modules[\\/]/,
@@ -37,6 +57,20 @@ const nextConfig = {
               priority: -10,
               chunks: 'all',
               enforce: true,
+              maxSize: 200000, // 200KB max per vendor chunk
+            },
+            // Separate lucide-react into its own chunk and ensure tree-shaking
+            // This prevents it from being split into multiple chunks
+            // Note: Login page uses inline SVGs, so lucide-react won't load there
+            lucide: {
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              name: 'lucide-icons',
+              priority: 25,
+              chunks: 'all',
+              enforce: true,
+              reuseExistingChunk: true,
+              // Prevent splitting - keep all lucide icons in one chunk
+              // Remove maxSize constraint to allow single chunk
             },
             // Separate large UI libraries
             radix: {
@@ -45,6 +79,7 @@ const nextConfig = {
               priority: 20,
               chunks: 'all',
               enforce: true,
+              maxSize: 300000, // 300KB max for Radix UI
             },
             // Separate chart libraries
             charts: {
@@ -53,6 +88,7 @@ const nextConfig = {
               priority: 20,
               chunks: 'all',
               enforce: true,
+              maxSize: 300000, // 300KB max for charts
             },
             // Separate export libraries (large dependencies)
             exportLibs: {
@@ -61,6 +97,7 @@ const nextConfig = {
               priority: 20,
               chunks: 'all',
               enforce: true,
+              maxSize: 500000, // 500KB max for export libraries (they're large)
             },
             framework: {
               test: /[\\/]node_modules[\\/](react|react-dom|next)[\\/]/,
@@ -68,6 +105,7 @@ const nextConfig = {
               priority: 10,
               chunks: 'all',
               enforce: true,
+              maxSize: 500000, // 500KB max for framework chunk
             },
             // Audit components - separate chunk for better code splitting
             auditComponents: {
@@ -79,7 +117,7 @@ const nextConfig = {
             },
           },
         },
-        // Add runtime chunk to isolate webpack runtime
+        // Add runtime chunk to isolate webpack runtime (will be minified)
         runtimeChunk: {
           name: 'runtime',
         },
@@ -170,8 +208,119 @@ const nextConfig = {
           },
         ],
       },
+      {
+        // Cache images aggressively
+        source: '/:path*.{png,jpg,jpeg,gif,webp,svg,ico}',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
+        // Cache fonts aggressively
+        source: '/:path*.{woff,woff2,ttf,otf,eot}',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
+        // Cache CSS files aggressively
+        source: '/:path*.css',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          {
+            key: 'Content-Type',
+            value: 'text/css; charset=utf-8',
+          },
+        ],
+      },
+      {
+        // Cache JavaScript files aggressively
+        source: '/:path*.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          {
+            key: 'Content-Type',
+            value: 'application/javascript; charset=utf-8',
+          },
+        ],
+      },
+      {
+        // Add security headers for better performance and security
+        source: '/:path*',
+        headers: [
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'X-Frame-Options',
+            value: 'DENY',
+          },
+          {
+            key: 'X-XSS-Protection',
+            value: '1; mode=block',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+        ],
+      },
     ]
   },
+  
+  // Enable SWC minification for better performance
+  // SWC automatically targets modern browsers and avoids legacy transforms
+  swcMinify: true,
+  
+  // Compiler options for better minification and modern JavaScript
+  compiler: {
+    // Remove console.log in production
+    removeConsole: process.env.NODE_ENV === 'production' ? {
+      exclude: ['error', 'warn'],
+    } : false,
+  },
+  
+  // Experimental optimizations
+  experimental: {
+    // Enable CSS optimization - removes unused CSS and inlines critical CSS
+    // This uses critters (already in devDependencies) to optimize CSS
+    optimizeCss: true,
+    optimizePackageImports: [
+      'lucide-react', 
+      '@radix-ui/react-icons',
+      '@radix-ui/react-accordion',
+      '@radix-ui/react-dialog',
+      '@radix-ui/react-dropdown-menu',
+      '@radix-ui/react-select',
+      '@radix-ui/react-tabs',
+      '@radix-ui/react-toast',
+    ], // Tree-shake icon and UI libraries
+  },
+  
+  // Production optimizations
+  productionBrowserSourceMaps: false, // Disable source maps in production for smaller bundles
+  
+  // Optimize font loading
+  optimizeFonts: true,
+  
+  // Compress responses
+  compress: true,
+  
+  // PoweredByHeader removal for security and performance
+  poweredByHeader: false,
 }
 
 export default nextConfig

@@ -207,16 +207,28 @@ export function ChunkErrorHandler() {
       const errorString = args.join(' ')
       
       // Only intercept if it's actually a chunk error
-      // Ignore application-level errors like "Max retry attempts" or "Scan session not found"
+      // Ignore application-level errors like "Max retry attempts", "Scan session not found", "No complete details found", "autotag configuration not found"
       const isApplicationError = 
-        /max retry|scan session|polling|timeout|failed to get/i.test(errorString) &&
+        /max retry|scan session|polling|timeout|failed to get|no complete details found|complete details not found|no autotag configuration found|autotag configuration not found/i.test(errorString) &&
         !/_next\/static\/chunks|webpack|chunk.*failed|loading chunk/i.test(errorString)
       
       if (!isApplicationError && isChunkLoadError({ message: errorString, stack: errorString })) {
         console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
         handleError(new ErrorEvent('error', { error: new Error(errorString) }))
       }
-      originalConsoleError.apply(console, args)
+      // Guard against undefined originalConsoleError
+      if (originalConsoleError && typeof originalConsoleError === 'function') {
+        originalConsoleError.apply(console, args)
+      } else {
+        // Fallback to native console.error if original is not available
+        try {
+          const nativeError = console.error.bind(console)
+          nativeError(...args)
+        } catch (e) {
+          // Last resort: just log to console without apply
+          console.log('[ChunkErrorHandler] Error logging failed:', args)
+        }
+      }
     }
 
     return () => {

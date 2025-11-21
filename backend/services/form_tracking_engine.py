@@ -88,11 +88,12 @@ def _extract_query(url: str):
 def _parse_post(body: str):
     if not body: return {}
     try: return json.loads(body)
-    except: 
+    except (json.JSONDecodeError, ValueError): 
         try:
             q = urlparse.parse_qs(body)
             return {k: (v[0] if isinstance(v, list) else v) for k, v in q.items()}
-        except:
+        except Exception as e:
+            # If both JSON and query string parsing fail, return empty dict
             return {}
 
 def _platform(url: str):
@@ -141,7 +142,8 @@ def _snippet(url: str, payload: dict):
     head = url.split("?")[0]
     try:
         return f"{head} | {json.dumps(payload)[:200]}"
-    except:
+    except (TypeError, ValueError) as e:
+        # If payload cannot be serialized to JSON, return just the URL head
         return head
 
 async def _visible_forms(frame: Frame):

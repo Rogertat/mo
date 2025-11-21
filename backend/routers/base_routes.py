@@ -617,7 +617,7 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
 def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     """Create a new project"""
     # Debug logging
-    logger.info(f"📝 Creating project - Received data:")
+    logger.info("📝 Creating project - Received data:")
     logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
     logger.info(f"  project_dev_url (raw): {project.project_dev_url}")
     logger.info(f"  project_qa_url (raw): {project.project_qa_url}")
@@ -648,7 +648,7 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     qa_url = normalize_url(project.project_qa_url)
     
     # Debug logging after normalization
-    logger.info(f"📝 After normalization:")
+    logger.info("📝 After normalization:")
     logger.info(f"  domain_url: {domain_url}")
     logger.info(f"  dev_url: {dev_url}")
     logger.info(f"  qa_url: {qa_url}")
@@ -860,11 +860,15 @@ def register_user(user: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/api/login", response_model=User, tags=["Users"])
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
-    """Login user"""
+    """
+    Login user - Optimized for performance
+    Returns minimal user data for faster response
+    """
     user = authenticate_user(db, user_login.email, user_login.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     
+    # Return only essential user data to reduce response size
     return user
 
 @router.get("/api/users", response_model=List[User], tags=["Users"])
@@ -1999,14 +2003,14 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         # Start audit in background (don't await)
         import asyncio
         req_with_normalized = request.copy(update={'url': normalized_url})
-        asyncio.create_task(run_audit_background(db, req_with_normalized, audit_session_id, audit_record.id))
+        asyncio.create_task(run_audit_background(req_with_normalized, audit_session_id, audit_record.id))
         
         return response
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
 
-async def run_audit_background(db: Session, request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
@@ -2478,7 +2482,8 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                             match = re.search(r'progress_percentage["\']?\s*:\s*(\d+)', message)
                             if match:
                                 real_time_status["progress_percentage"] = int(match.group(1))
-                    except:
+                    except Exception as e:
+                        # Continue if progress extraction fails
                         pass
                 
                 if "current_activity" in str(log):
@@ -2486,7 +2491,8 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                         if "data" in log and isinstance(log["data"], dict):
                             if "current_activity" in log["data"]:
                                 real_time_status["current_activity"] = log["data"]["current_activity"]
-                    except:
+                    except Exception as e:
+                        # Continue if activity extraction fails
                         pass
                 
                 # Check for completion

@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+// Import icons individually for better tree-shaking
 import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
 import {
   Dialog,
@@ -22,8 +23,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { CreateProjectForm } from "@/components/create-project-form";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
+import dynamic from "next/dynamic";
 import {
   getProjects,
   getProjectById,
@@ -34,11 +35,54 @@ import {
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
-import { TipCard } from "@/components/ui/tip-card";
 import { useToast } from "@/components/ui/use-toast";
-import { BentoGridItem } from "@/components/ui/bento-grid";
-import { WelcomeCard } from "@/components/welcome-card";
-import { RecentProjectsSummary } from "@/components/recent-projects-summary";
+import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
+
+// Dynamic imports for heavy components - load only when needed
+const CreateProjectForm = dynamic(() => import("@/components/create-project-form").then(mod => ({ default: mod.CreateProjectForm })), {
+  loading: () => <div>Loading...</div>,
+  ssr: false,
+});
+
+const WelcomeCard = dynamic(() => import("@/components/welcome-card").then(mod => ({ default: mod.WelcomeCard })), {
+  ssr: false,
+});
+
+const RecentProjectsSummary = dynamic(
+  () => import("@/components/recent-projects-summary")
+    .then((mod) => {
+      if (!mod || !mod.RecentProjectsSummary) {
+        throw new Error('RecentProjectsSummary export not found');
+      }
+      return { default: mod.RecentProjectsSummary };
+    })
+    .catch((err) => {
+      console.error('[Dashboard] Failed to load RecentProjectsSummary:', err);
+      // Return a fallback component
+      return { 
+        default: ({ projects, onViewProject }: any) => (
+          <div className="p-4 text-center text-muted-foreground">
+            Failed to load recent projects. Please refresh the page.
+            {process.env.NODE_ENV === 'development' && (
+              <div className="mt-2 text-xs text-red-500">{String(err)}</div>
+            )}
+          </div>
+        )
+      };
+    }),
+  {
+    ssr: false,
+    loading: () => <div className="p-4 text-center text-muted-foreground">Loading recent projects...</div>,
+  }
+);
+
+const TipCard = dynamic(() => import("@/components/ui/tip-card").then(mod => ({ default: mod.TipCard })), {
+  ssr: false,
+});
+
+const BentoGridItem = dynamic(() => import("@/components/ui/bento-grid").then(mod => ({ default: mod.BentoGridItem })), {
+  ssr: false,
+});
 
 interface Project {
   id: number;
@@ -130,6 +174,7 @@ export default function Dashboard() {
 
   const [configurationsCount, setConfigurationsCount] = useState(0);
 
+  // Critical: Fetch projects immediately (needed for main content)
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects();
@@ -138,61 +183,71 @@ export default function Dashboard() {
     fetchProjects();
   }, []);
 
+  // Non-critical: Defer dashboard counts (can load after initial render)
   useEffect(() => {
     const fetchCounts = async () => {
       const counts = await getDashboardCounts();
       setDashboardCounts(counts);
       console.log("Dashboard Counts API response:", counts);
     };
-    fetchCounts();
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchCounts);
   }, []);
 
+  // Non-critical: Defer configurations count (can load after initial render)
   useEffect(() => {
     const fetchConfigurationsCount = async () => {
       const count = await getDeployStatusConfigurationsCount();
       setConfigurationsCount(count);
       console.log("Deploy Status Configurations Count:", count);
     };
-    fetchConfigurationsCount();
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchConfigurationsCount);
   }, []);
 
+  // Non-critical: Welcome modal can be deferred
   useEffect(() => {
     // Check localStorage - if already shown, don't show again
     const hasSeenWelcomeBefore = localStorage.getItem("xelera:welcome_shown");
 
     if (!hasSeenWelcomeBefore) {
-      const timer = setTimeout(() => {
+      // Defer welcome modal to avoid blocking initial render
+      deferNonCritical(() => {
         setIsWelcomeModalOpen(true);
-      }, 3000); // Open after 3 seconds
-      return () => clearTimeout(timer);
+      }, 3000); // Open after 3 seconds (deferred)
     }
   }, []); // Run only once on component mount
 
   useEffect(() => {
-    // Clear localStorage when tab is closed
-    const handleBeforeUnload = () => {
-      localStorage.removeItem("xelera:welcome_shown");
+    // Use pagehide instead of beforeunload to allow bfcache
+    // This doesn't block back/forward cache restoration
+    const handlePageHide = () => {
+      // Only clear if it's a real navigation, not bfcache
+      if (document.visibilityState === 'hidden') {
+        localStorage.removeItem("xelera:welcome_shown");
+      }
     };
 
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
 
     return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
     };
   }, []);
 
-  const handleProjectCreated = async () => {
+  // Memoize callbacks to prevent unnecessary re-renders
+  const handleProjectCreated = useCallback(async () => {
     setIsCreateModalOpen(false);
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
-  };
+  }, []);
 
-  const refreshProjectsList = async () => {
+  const refreshProjectsList = useCallback(async () => {
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
-  };
+  }, []);
 
-  const handleViewProject = async (projectId: number) => {
+  const handleViewProject = useCallback(async (projectId: number) => {
     setLoadingDetails(true);
     setDetailsError(null);
     try {
@@ -209,17 +264,17 @@ export default function Dashboard() {
     } finally {
       setLoadingDetails(false);
     }
-  };
+  }, []);
 
   const { enableTips } = useTips();
   const { toast } = useToast();
 
-  const handleDeleteProject = (id: number) => {
+  const handleDeleteProject = useCallback((id: number) => {
     setProjectToDelete(id);
     setShowDeleteConfirmation(true);
-  };
+  }, []);
 
-  const confirmDeleteProject = async () => {
+  const confirmDeleteProject = useCallback(async () => {
     if (!projectToDelete) return;
 
     try {
@@ -255,30 +310,32 @@ export default function Dashboard() {
         variant: "destructive",
       });
     }
-  };
-  
+  }, [toast]);
 
-  const handleGetStarted = () => {
+  const handleGetStarted = useCallback(() => {
     setIsWelcomeModalOpen(false);
     enableTips();
     localStorage.setItem("xelera:welcome_shown", "true");
-  };
+  }, [enableTips]);
 
-  let projectDetailsContent = null;
-  if (loadingDetails) {
-    projectDetailsContent = (
-      <div className="flex items-center justify-center h-48">
-        <p>Loading project details...</p>
-      </div>
-    );
-  } else if (detailsError) {
-    projectDetailsContent = (
-      <div className="flex items-center justify-center h-48">
-        <p className="text-red-500">{detailsError}</p>
-      </div>
-    );
-  } else if (selectedProject) {
-    projectDetailsContent = (
+  // Memoize project details content to avoid re-rendering
+  const projectDetailsContent = useMemo(() => {
+    if (loadingDetails) {
+      return (
+        <div className="flex items-center justify-center h-48">
+          <p>Loading project details...</p>
+        </div>
+      );
+    }
+    if (detailsError) {
+      return (
+        <div className="flex items-center justify-center h-48">
+          <p className="text-red-500">{detailsError}</p>
+        </div>
+      );
+    }
+    if (selectedProject) {
+      return (
       <div className="space-y-6 py-4">
         {/* Project Details */}
         <Card>
@@ -395,8 +452,10 @@ export default function Dashboard() {
           </Button>
         </div>
       </div>
-    );
-  }
+      );
+    }
+    return null;
+  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
 
   return (
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">

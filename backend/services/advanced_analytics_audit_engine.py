@@ -36,15 +36,13 @@ class AdvancedAnalyticsAuditEngine:
         self.page = None
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
     
-    async def run_comprehensive_audit(self, project_id: int, url: str, audit_logger: AuditLogger, audit_depth: str = "single", audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
+    async def run_comprehensive_audit(self, url: str, audit_logger: AuditLogger, audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
         Run comprehensive Adobe Analytics audit on a website
         
         Args:
-            project_id: Project ID
             url: Website URL to audit
             audit_logger: Logger instance
-            audit_depth: Audit depth (single, 10, 50, 100, all)
             audit_session_id: Optional audit session ID for cancellation checks
             base_url: Optional base URL to identify if this is the base URL (for 404 tracking)
             
@@ -59,7 +57,7 @@ class AdvancedAnalyticsAuditEngine:
             # Check for cancellation before starting
             audit_logger.info(f"🔍 Checking cancellation status for session: {audit_session_id}")
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled before browser initialization")
+                audit_logger.info("🛑 Audit cancelled before browser initialization")
                 return self._create_cancelled_result(url)
             
             # Initialize browser
@@ -67,7 +65,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after browser initialization
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled after browser initialization")
+                audit_logger.info("🛑 Audit cancelled after browser initialization")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -76,7 +74,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled after Adobe Analytics detection")
+                audit_logger.info("🛑 Audit cancelled after Adobe Analytics detection")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -85,7 +83,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled after CTA tracking analysis")
+                audit_logger.info("🛑 Audit cancelled after CTA tracking analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -94,7 +92,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after form analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled after form tracking analysis")
+                audit_logger.info("🛑 Audit cancelled after form tracking analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -103,7 +101,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Audit cancelled after scroll depth analysis")
+                audit_logger.info("🛑 Audit cancelled after scroll depth analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -121,12 +119,12 @@ class AdvancedAnalyticsAuditEngine:
                 
                 # Check for cancellation after 404 tracking analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                    audit_logger.info(f"🛑 Audit cancelled after 404 tracking analysis")
+                    audit_logger.info("🛑 Audit cancelled after 404 tracking analysis")
                     await self._cleanup_browser()
                     return self._create_cancelled_result(url)
             
             # Generate scenario results based on detection and CTA results
-            scenario_results = self._generate_scenario_results(detection_results, cta_results, form_results, scroll_results, url)
+            scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
@@ -360,7 +358,8 @@ class AdvancedAnalyticsAuditEngine:
                         rsid = match.group(1)
                         rsid_list = [r.strip() for r in rsid.split(',')]
                         rsids_found.update(rsid_list)
-                except:
+                except Exception as e:
+                    # Silently continue if regex extraction fails
                     pass
                 
                 # Extract pageName from query parameters
@@ -375,7 +374,8 @@ class AdvancedAnalyticsAuditEngine:
                         if gn_match:
                             pagename = gn_match.group(1)
                             pagenames_found.append(pagename)
-                except:
+                except Exception as e:
+                    # Silently continue if regex extraction fails
                     pass
             
             # Check for Adobe Launch Container
@@ -387,6 +387,12 @@ class AdvancedAnalyticsAuditEngine:
                 dtm_scripts.append(url_str)
         
         async def handle_response(response):
+            """
+            Handle response events from the page.
+            
+            TODO: Implement response handling logic if needed for future enhancements.
+            Currently a placeholder for potential response monitoring functionality.
+            """
             pass
         
         self.page.on("request", handle_request)
@@ -395,7 +401,7 @@ class AdvancedAnalyticsAuditEngine:
         try:
             # Check for cancellation before navigation
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled before page navigation")
+                self.audit_logger.info("🛑 Audit cancelled before page navigation")
                 return self._create_cancelled_result(url)
             
             # Navigate to the page
@@ -405,25 +411,27 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after navigation
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled after page navigation")
+                self.audit_logger.info("🛑 Audit cancelled after page navigation")
                 return self._create_cancelled_result(url)
             
             # Wait for network to settle
             try:
                 await self.page.wait_for_load_state("networkidle", timeout=15000)
-            except:
+            except Exception as e:
+                # Network may not settle within timeout, continue anyway
+                self.audit_logger.debug(f"Network did not settle within timeout: {e}")
                 pass
             
             # Check for cancellation after network settles
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled after network settled")
+                self.audit_logger.info("🛑 Audit cancelled after network settled")
                 return self._create_cancelled_result(url)
             
             await asyncio.sleep(3)
             
             # Check for cancellation after sleep
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled after sleep")
+                self.audit_logger.info("🛑 Audit cancelled after sleep")
                 return self._create_cancelled_result(url)
             
             # Try to accept cookies silently
@@ -448,9 +456,12 @@ class AdvancedAnalyticsAuditEngine:
                             await button.click()
                             await asyncio.sleep(2)
                             break
-                    except:
+                    except Exception as e:
+                        # Continue trying other selectors if this one fails
                         continue
-            except:
+            except Exception as e:
+                # Silently continue if cookie consent handling fails
+                self.audit_logger.debug(f"Error handling cookie consent: {e}")
                 pass
             
             # Simulate user interactions
@@ -460,7 +471,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after first scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("🛑 Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
@@ -468,7 +479,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after second scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("🛑 Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, 0)")
@@ -476,13 +487,15 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after third scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info(f"🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("🛑 Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             try:
                 await self.page.mouse.move(100, 100)
                 await self.page.mouse.move(500, 500)
-            except:
+            except Exception as e:
+                # Mouse movement is optional, continue if it fails
+                self.audit_logger.debug(f"Error moving mouse: {e}")
                 pass
             
             await asyncio.sleep(10)
@@ -515,7 +528,7 @@ class AdvancedAnalyticsAuditEngine:
             # Analyze multiple server calls
             server_call_analysis = self._analyze_multiple_server_calls(ss_call_timestamps, page_load_start)
             
-            self.audit_logger.info(f"Detection Results:")
+            self.audit_logger.info("Detection Results:")
             self.audit_logger.info(f"  - Adobe Analytics beacons: {len(ss_calls)} found")
             self.audit_logger.info(f"  - Adobe Analytics JS objects: s={js_check['hasS']}, AppMeasurement={js_check['hasAppMeasurement']}")
             self.audit_logger.info(f"  - Adobe Launch scripts: {len(launch_scripts)} found")
@@ -531,7 +544,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Log sample of network requests for debugging
             if all_requests:
-                self.audit_logger.info(f"Sample network requests:")
+                self.audit_logger.info("Sample network requests:")
                 for i, req in enumerate(all_requests[:10]):  # Show first 10 requests
                     self.audit_logger.info(f"  {i+1}. {req['type']}: {req['url'][:80]}...")
                 if len(all_requests) > 10:
@@ -778,7 +791,7 @@ class AdvancedAnalyticsAuditEngine:
             'weighted_sum': weighted_sum
         }
     
-    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, form_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None, page_url: Optional[str] = None) -> List[Dict[str, Any]]:
+    def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
         
@@ -1095,7 +1108,9 @@ class AdvancedAnalyticsAuditEngine:
                 # Wait for page to be fully loaded
                 try:
                     await self.page.wait_for_load_state("networkidle", timeout=10000)
-                except:
+                except Exception as e:
+                    # Network may not settle within timeout, continue anyway
+                    self.audit_logger.debug(f"Network did not settle within timeout: {e}")
                     pass
                 await asyncio.sleep(2)
             else:

@@ -48,7 +48,7 @@ def test_database_formatting():
     }
     
     formatted_scenario = DatabaseFormatter.format_scenario_data(scenario_data)
-    print(f"✅ Scenario formatting:")
+    print("✅ Scenario formatting:")
     print(f"   - Recommendation type: {type(formatted_scenario['recommendation'])}")
     print(f"   - Recommendation length: {len(formatted_scenario['recommendation'])}")
     print(f"   - Evidence type: {type(formatted_scenario['evidence'])}")

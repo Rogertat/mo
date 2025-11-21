@@ -106,7 +106,8 @@ class RealTimeAuditMonitor:
                                 status["progress_percentage"] = data["progress_percentage"]
                             if "current_activity" in data:
                                 status["current_activity"] = data["current_activity"]
-                        except:
+                        except Exception as e:
+                            # Continue if status extraction fails
                             pass
             
             if audit:

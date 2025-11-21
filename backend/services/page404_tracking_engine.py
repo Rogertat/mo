@@ -139,9 +139,11 @@ class FourOhFourFinder:
                                 await button.click()
                                 await asyncio.sleep(1)
                                 break
-                        except:
+                        except Exception as e:
+                            # Continue trying other selectors if this one fails
                             continue
-                except:
+                except Exception as e:
+                    # Silently continue if cookie consent handling fails
                     pass
                 
                 # Step 4: Wait 3 seconds and capture network calls
@@ -154,7 +156,6 @@ class FourOhFourFinder:
                     adobe_requests=adobe_requests,
                     web_sdk_requests=web_sdk_requests,
                     ga_gtm_requests=ga_gtm_requests,
-                    status_404_responses=status_404_responses,
                     http_status=response.status if response else None
                 )
                 
@@ -177,7 +178,6 @@ class FourOhFourFinder:
         adobe_requests: List[Dict],
         web_sdk_requests: List[Dict],
         ga_gtm_requests: List[Dict],
-        status_404_responses: List[Dict],
         http_status: Optional[int]
     ) -> Dict[str, Any]:
         """

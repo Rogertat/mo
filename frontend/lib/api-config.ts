@@ -242,11 +242,16 @@ export class ApiClient {
         const errorData = await response.json().catch(() => ({}));
         const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
         
-        // Don't log expected 404 errors (like scan session not found during initialization)
+        // Don't log expected 404 errors (like scan session not found, complete details not found, autotag config not found, etc.)
+        const errorMessageLower = errorMessage.toLowerCase();
         const isExpected404 = 
           response.status === 404 && 
-          (errorMessage.toLowerCase().includes('scan session not found') ||
-           errorMessage.toLowerCase().includes('not found'))
+          (errorMessageLower.includes('scan session not found') ||
+           errorMessageLower.includes('no complete details found') ||
+           errorMessageLower.includes('complete details not found') ||
+           errorMessageLower.includes('no autotag configuration found') ||
+           errorMessageLower.includes('autotag configuration not found') ||
+           errorMessageLower.includes('not found'))
         
         if (!isExpected404) {
           console.error(`❌ API Error (${response.status}):`, errorMessage);

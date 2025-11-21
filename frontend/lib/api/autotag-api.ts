@@ -338,6 +338,12 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
     );
 
     if (!response.ok) {
+      // 404 is expected when a project doesn't have autotag configuration yet
+      if (response.status === 404) {
+        return null;
+      }
+      
+      // For other errors, throw as usual
       throw new Error(
         `Failed to get autotag configuration: ${response.status} ${response.statusText}`
       );
@@ -345,7 +351,10 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
 
     return await response.json();
   } catch (error) {
-    console.error("Error getting autotag configuration:", error);
+    // Only log unexpected errors (not 404s which are handled above)
+    if (error instanceof Error && !error.message.includes('404')) {
+      console.error("Error getting autotag configuration:", error);
+    }
     throw error;
   }
 }

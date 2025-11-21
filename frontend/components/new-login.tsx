@@ -1,15 +1,63 @@
 "use client"
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
-import { Eye, EyeOff, User, Lock, Check } from 'lucide-react';
-import { useReplaceHistory } from '@/hooks/usePreventBackNavigation';
-import { API_CONFIG } from '@/lib/api-config';
+
+// Inline SVG icons to eliminate lucide-react bundle on login page
+// This significantly reduces initial bundle size and TBT
+const UserIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+  </svg>
+);
+
+const LockIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+  </svg>
+);
+
+const EyeIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+  </svg>
+);
+
+const EyeOffIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+  </svg>
+);
+
+const CheckIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+  </svg>
+);
+
+// Memoize API URL to prevent re-computation on every render
+const getApiUrl = (): string => {
+  if (typeof window === 'undefined') return '/api';
+  
+  // Check environment variable first
+  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (envApiUrl) return envApiUrl;
+  
+  // Auto-detect from hostname
+  const hostname = window.location.hostname.toLowerCase();
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return 'http://localhost:8000/api';
+  } else if (hostname.includes('tagkpitest')) {
+    return 'https://tagkpitest-api.xerago.com/api';
+  } else if (hostname.includes('tagkpidev')) {
+    return 'https://tagkpidev-api.xerago.com/api';
+  }
+  return 'https://tagkpitest-api.xerago.com/api';
+};
 
 const NewLogin = () => {
   const router = useRouter();
-  const { replaceHistory } = useReplaceHistory();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [formData, setFormData] = useState({
@@ -18,57 +66,96 @@ const NewLogin = () => {
     rememberMe: false
   });
 
-  // Check if already logged in and handle back navigation
-  useEffect(() => {
-    const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-    if (authToken) {
-      router.push('/');
-      return;
+  // Simple replaceHistory function - no hook needed
+  const replaceHistory = useCallback((path: string) => {
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', path);
     }
+  }, []);
 
-    // Handle browser back button - prevent going back to login if authenticated
-    const handlePopState = (event: PopStateEvent) => {
-      const currentAuthToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-      if (currentAuthToken) {
-        // User is authenticated, prevent going back to login
-        window.history.pushState(null, '', '/');
+  // Icons are now inline SVGs - no need to defer rendering
+  // This eliminates the lucide-react bundle completely from login page
+
+  // Defer auth check aggressively to avoid blocking initial render
+  useEffect(() => {
+    let cleanup: (() => void) | undefined;
+    
+    const checkAuth = () => {
+      const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
+      if (authToken) {
         router.push('/');
+        return;
       }
+
+      // Handle browser back button - prevent going back to login if authenticated
+      const handlePopState = () => {
+        const currentAuthToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
+        if (currentAuthToken) {
+          window.history.pushState(null, '', '/');
+          router.push('/');
+        }
+      };
+
+      window.addEventListener('popstate', handlePopState);
+      cleanup = () => window.removeEventListener('popstate', handlePopState);
     };
 
-    // Add popstate listener
-    window.addEventListener('popstate', handlePopState);
-
-    // Cleanup listener on unmount
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
+    // Aggressively defer to avoid blocking - use multiple layers of deferral
+    if (typeof window !== 'undefined') {
+      // First defer with requestAnimationFrame, then scheduler
+      requestAnimationFrame(() => {
+        if ('scheduler' in window && 'postTask' in (window as any).scheduler) {
+          const task = (window as any).scheduler.postTask(checkAuth, { priority: 'background' });
+          return () => {
+            task.abort?.();
+            cleanup?.();
+          };
+        } else if ('requestIdleCallback' in window) {
+          const idleId = window.requestIdleCallback(checkAuth, { timeout: 500 });
+          return () => {
+            window.cancelIdleCallback(idleId);
+            cleanup?.();
+          };
+        } else {
+          // Multiple setTimeout layers to break up task
+          setTimeout(() => {
+            setTimeout(checkAuth, 0);
+          }, 0);
+          return cleanup;
+        }
+      });
+    }
+    
+    return cleanup;
   }, [router]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Memoize handlers to prevent unnecessary re-renders
+  // Use functional updates to avoid dependency on loginError
+  const handleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
     setFormData(prev => ({
       ...prev,
       [name]: type === 'checkbox' ? checked : value
     }));
     
-    // Clear error when typing
-    if (loginError) {
-      setLoginError('');
-    }
-  };
+    // Clear error when typing - use functional update
+    setLoginError(prev => prev ? '' : prev);
+  }, []);
 
-  const togglePasswordVisibility = () => {
-    setShowPassword(!showPassword);
-  };
+  const togglePasswordVisibility = useCallback(() => {
+    setShowPassword(prev => !prev);
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // Memoize API URL to prevent re-computation
+  const apiUrl = useMemo(() => getApiUrl(), []);
+
+  const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
     
     try {
       // Call the backend login API
-      const response = await fetch(`${API_CONFIG.BASE_URL}/login`, {
+      const response = await fetch(`${apiUrl}/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -122,27 +209,37 @@ const NewLogin = () => {
       console.error('Login error:', error);
       setLoginError('Network error. Please try again.');
     }
-  };
+  }, [formData, replaceHistory, router, apiUrl]);
 
   return (
     <div className="min-h-screen flex">
       {/* Left Panel - Branding */}
       <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-green-50 to-green-100 justify-center items-center">
         <div className="text-center px-8 max-w-md">
-          {/* Logo */}
-          <div className="mb-0">
-            <Image
+          {/* Logo - Using regular img for maximum control and performance */}
+          {/* Explicitly prevent Next.js from optimizing this image */}
+          <div className="mb-0" data-logo-container>
+            <img
               src="/tagkpi_logo.png"
               alt="TagKPI Logo"
               width={250}
               height={125}
+              loading="eager"
+              decoding="async"
               className="mx-auto"
+              style={{ 
+                color: 'transparent',
+                display: 'block',
+                maxWidth: '100%',
+                height: 'auto'
+              }}
             />
           </div>
           
           {/* Branding Text */}
-          <p className="text-lg text-gray-600 leading-relaxed text-center -mt-1">
-             Automate and Optimize Digital Analytics Implementation          </p>
+          <p className="text-lg text-gray-700 leading-relaxed text-center mt-4 whitespace-nowrap -ml-8">
+            Automate and Optimize Digital Analytics Implementation
+          </p>
         </div>
       </div>
       
@@ -151,7 +248,7 @@ const NewLogin = () => {
         <div className="w-full max-w-md">
           {/* Form Header */}
           <div className="mb-8">
-            <h2 className="text-lg font-semibold text-gray-600 mb-4">
+            <h2 className="text-lg font-semibold text-gray-800 mb-4">
               Enter your credentials to access your account
             </h2>
           </div>
@@ -162,15 +259,15 @@ const NewLogin = () => {
             </div>
           )}
           
-          <form onSubmit={handleSubmit} className="space-y-4 text-left">
+          <form onSubmit={handleSubmit} className="space-y-4 text-left" noValidate>
             {/* Email Field */}
             <div>
-              <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="username" className="block text-sm font-medium text-gray-900 mb-1">
                 Email
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <User className="h-5 w-5 text-gray-400" />
+                  <UserIcon className="h-5 w-5 text-gray-400" />
                 </div>
                 <input
                   type="email"
@@ -186,12 +283,12 @@ const NewLogin = () => {
             
             {/* Password Field */}
             <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="password" className="block text-sm font-medium text-gray-900 mb-1">
                 Password
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-gray-400" />
+                  <LockIcon className="h-5 w-5 text-gray-400" />
                 </div>
                 <input
                   type={showPassword ? "text" : "password"}
@@ -209,9 +306,9 @@ const NewLogin = () => {
                   aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? (
-                    <EyeOff className="h-5 w-5 text-gray-400 hover:text-gray-600" />
+                    <EyeOffIcon className="h-5 w-5 text-gray-400 hover:text-gray-600" />
                   ) : (
-                    <Eye className="h-5 w-5 text-gray-400 hover:text-gray-600" />
+                    <EyeIcon className="h-5 w-5 text-gray-400 hover:text-gray-600" />
                   )}
                 </button>
               </div>
@@ -228,14 +325,14 @@ const NewLogin = () => {
                   checked={formData.rememberMe}
                   onChange={handleChange}
                 />
-                <label htmlFor="rememberMe" className="ml-2 block text-sm text-gray-700">
+                <label htmlFor="rememberMe" className="ml-2 block text-sm text-gray-900">
                   Remember me
                 </label>
               </div>
               <div className="text-sm">
                 <button 
                   type="button" 
-                  className="text-gray-600 hover:text-green-600 transition-colors"
+                  className="text-gray-700 hover:text-green-700 transition-colors font-medium"
                 >
                   Forgot password?
                 </button>
@@ -261,7 +358,7 @@ const NewLogin = () => {
                 <div className="w-full border-t border-gray-300" />
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-500">OR CONTINUE WITH</span>
+                <span className="px-2 bg-white text-gray-700 font-medium">OR CONTINUE WITH</span>
               </div>
             </div>
             
@@ -271,7 +368,7 @@ const NewLogin = () => {
                 type="button"
                 className="w-full bg-blue-800 text-white py-2 px-4 rounded-lg hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors flex items-center justify-center"
               >
-                <Check className="mr-2 h-4 w-4" />
+                <CheckIcon className="mr-2 h-4 w-4" />
                 SSO
               </button>
             </div>

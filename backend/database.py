@@ -170,7 +170,8 @@ class DatabaseSessionManager:
                 # Force rollback if commit fails
                 try:
                     self.session.rollback()
-                except:
+                except Exception as e:
+                    logger.error(f"❌ Error during rollback: {str(e)}")
                     pass
             finally:
                 # Always close the session
@@ -332,7 +333,7 @@ def test_connection():
             
         # Log connection pool status
         pool = engine.pool
-        logger.info(f"📊 Connection Pool Status:")
+        logger.info("📊 Connection Pool Status:")
         logger.info(f"   Pool Size: {pool.size()}")
         logger.info(f"   Checked Out: {pool.checkedout()}")
         logger.info(f"   Max Overflow: {pool.overflow()}")

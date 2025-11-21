@@ -1,0 +1,20 @@
+# Modern browsers only - no legacy support
+# This prevents unnecessary polyfills and transforms
+
+# Production: Support browsers with >0.2% market share, but exclude dead/legacy browsers
+>0.2%
+not dead
+not op_mini all
+not ie 11
+not chrome < 90
+not firefox < 88
+not safari < 14
+not edge < 90
+
+# Development: Latest versions only for faster builds
+[development]
+last 1 chrome version
+last 1 firefox version
+last 1 safari version
+last 1 edge version
+

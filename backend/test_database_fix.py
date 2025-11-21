@@ -174,7 +174,7 @@ async def test_database_fix():
         assert len(scenario_db.recommendation) <= 1000
         assert isinstance(scenario_db.evidence, list)
         
-        logger.info(f"✅ Database fix test PASSED!")
+        logger.info("✅ Database fix test PASSED!")
         logger.info(f"   - Recommendation type: {type(scenario_db.recommendation)}")
         logger.info(f"   - Recommendation length: {len(scenario_db.recommendation)}")
         logger.info(f"   - Recommendation preview: {scenario_db.recommendation[:100]}...")

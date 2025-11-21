@@ -80,7 +80,7 @@ def check_link_tracking_in_payload(url):
         return True, 'lnk_e (Exit Link)'
     return False, None
 
-async def is_menu_element(element, page):
+async def is_menu_element(element):
     """Use regex patterns to detect if element is part of menu/navigation bar"""
     try:
         menu_patterns = [
@@ -153,7 +153,8 @@ async def is_menu_element(element, page):
                 return True
         
         return False
-    except:
+    except Exception as e:
+        logger.debug(f"Error checking if element is menu: {e}")
         return False
 
 async def handle_cookie_consent(page):
@@ -173,13 +174,15 @@ async def handle_cookie_consent(page):
                     await button.click()
                     await asyncio.sleep(2)
                     return True
-            except:
+            except Exception as e:
+                logger.debug(f"Error clicking cookie consent button with selector {selector}: {e}")
                 continue
-    except:
+    except Exception as e:
+        logger.debug(f"Error handling cookie consent: {e}")
         pass
     return False
 
-async def filter_clickable_elements(buttons, page):
+async def filter_clickable_elements(buttons):
     """Filter out non-clickable or truly empty decorative elements"""
     filtered = []
     
@@ -205,7 +208,9 @@ async def filter_clickable_elements(buttons, page):
                     continue
             
             filtered.append(button)
-        except:
+        except Exception as e:
+            logger.debug(f"Error filtering button element: {e}")
+            # On error, include button anyway to avoid losing potentially valid buttons
             filtered.append(button)
     
     return filtered
@@ -215,7 +220,7 @@ async def filter_menu_elements(buttons, page):
     non_menu_elements = []
     
     for button in buttons:
-        is_menu = await is_menu_element(button, page)
+        is_menu = await is_menu_element(button)
         if not is_menu:
             non_menu_elements.append(button)
     
@@ -242,7 +247,8 @@ async def check_popup_exists(page):
             }
         """)
         return popup_exists
-    except:
+    except Exception as e:
+        logger.debug(f"Error checking popup existence: {e}")
         return False
 
 async def try_close_button(page):
@@ -261,7 +267,8 @@ async def try_close_button(page):
             if await button.is_visible(timeout=400):
                 await button.click(timeout=800)
                 return True
-        except:
+        except Exception as e:
+            logger.debug(f"Error clicking close button with selector {selector}: {e}")
             continue
     return False
 
@@ -270,7 +277,8 @@ async def try_escape_key(page):
     try:
         await page.keyboard.press('Escape')
         return True
-    except:
+    except Exception as e:
+        logger.debug(f"Error pressing Escape key: {e}")
         return False
 
 async def try_backdrop_click(page):
@@ -292,7 +300,8 @@ async def try_backdrop_click(page):
             }
         """)
         return backdrop_clicked
-    except:
+    except Exception as e:
+        logger.debug(f"Error clicking backdrop: {e}")
         return False
 
 async def try_cancel_button(page):
@@ -310,7 +319,8 @@ async def try_cancel_button(page):
             if await button.is_visible(timeout=400):
                 await button.click(timeout=800)
                 return True
-        except:
+        except Exception as e:
+            logger.debug(f"Error clicking cancel button with selector {selector}: {e}")
             continue
     return False
 
@@ -334,7 +344,8 @@ async def try_js_removal(page):
             }
         """)
         return True
-    except:
+    except Exception as e:
+        logger.debug(f"Error removing popup via JavaScript: {e}")
         return False
 
 async def escape_popup(page):
@@ -355,7 +366,8 @@ async def escape_popup(page):
                 popup_gone = not await check_popup_exists(page)
                 if popup_gone:
                     return True, method_name
-        except:
+        except Exception as e:
+            logger.debug(f"Error in escape method {method_name}: {e}")
             continue
     
     return False, None
@@ -377,7 +389,8 @@ async def handle_navigation_and_new_tabs(page, context, original_url):
             await page.go_back(timeout=8000)
             await asyncio.sleep(2)
             navigation_occurred = True
-    except:
+    except Exception as e:
+        logger.debug(f"Error handling navigation and new tabs: {e}")
         pass
     
     return navigation_occurred
@@ -449,14 +462,15 @@ async def get_comprehensive_button_info(button):
         parts.append(f"pos=({pos['left']},{pos['top']})")
         
         return " ".join(parts)
-    except:
+    except Exception as e:
+        logger.debug(f"Error getting comprehensive button info: {e}")
         return "<unknown>"
 
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
 # ============================================================================
 async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
-                url: str, proxy: Optional[Dict], all_buttons: List, page_context: Dict):
+                url: str, proxy: Optional[Dict]):
     """
     Worker that processes iterations from the work queue
     Each worker maintains its own browser context
@@ -501,7 +515,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             await page.goto(url, wait_until="domcontentloaded", timeout=90000)
             try:
                 await page.wait_for_load_state("networkidle", timeout=15000)
-            except:
+            except Exception as e:
+                logger.debug(f"Error waiting for networkidle state: {e}")
                 pass
             await asyncio.sleep(1.5)
             
@@ -513,7 +528,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             
             # Get worker's copy of buttons
             buttons = await page.locator('button, a, [role="button"], input[type="button"], input[type="submit"]').all()
-            buttons = await filter_clickable_elements(buttons, page)
+            buttons = await filter_clickable_elements(buttons)
             buttons = await filter_menu_elements(buttons, page)
             
             print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
@@ -579,7 +594,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                                     await popup_button.click()
                                     await asyncio.sleep(1.5)
                                     break
-                            except:
+                            except Exception as e:
+                                logger.debug(f"Error clicking popup button with selector {selector}: {e}")
                                 continue
                         
                         # If no tracking, try to escape popup
@@ -589,7 +605,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     else:
                         try:
                             await page.wait_for_load_state("networkidle", timeout=8000)
-                        except:
+                        except Exception as e:
+                            logger.debug(f"Error waiting for networkidle state after popup: {e}")
                             pass
                         await asyncio.sleep(1.5)
                     
@@ -675,7 +692,7 @@ async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id:
     
     worker_tasks = [
         asyncio.create_task(
-            worker(i+1, work_queue, result_queue, url, worker_proxies[i], None, {})
+            worker(i+1, work_queue, result_queue, url, worker_proxies[i])
         )
         for i in range(NUM_WORKERS)
     ]
@@ -901,7 +918,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 status = "PASS"
                 # No ui_details needed for PASS (not shown in UI)
             else:
-                result_text = f"Duplicate calls detected"
+                result_text = "Duplicate calls detected"
                 status = "WARN"
                 ui_details = "Button Click - Duplicate calls detected"  # Simple for UI
             details_parts.append(f"Result: {result_text}")

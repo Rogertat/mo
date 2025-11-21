@@ -142,17 +142,26 @@ export function AutoTagConfigureForm({
 
   // Helper function to load configuration data
   const loadExistingConfiguration = async () => {
-    const existingConfig = await getAutotagByProject(projectId);
-    
-    if (!existingConfig?.configurations?.[0]) {
-      return;
-    }
+    try {
+      const existingConfig = await getAutotagByProject(projectId);
+      
+      // null means no configuration exists yet (expected for new projects)
+      if (!existingConfig?.configurations?.[0]) {
+        return;
+      }
 
-    const latestConfig = existingConfig.configurations[0];
-    const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
-    
-    setFormStateFromSchema(schemaDetails);
-    storeSchemaInSession(schemaDetails);
+      const latestConfig = existingConfig.configurations[0];
+      const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
+      
+      setFormStateFromSchema(schemaDetails);
+      storeSchemaInSession(schemaDetails);
+    } catch (error) {
+      // Only log unexpected errors (404s are handled gracefully by getAutotagByProject)
+      if (error instanceof Error && !error.message.includes('404')) {
+        console.error('Error loading existing configuration:', error);
+      }
+      // Silently handle - no config exists yet, which is expected
+    }
   };
 
   // Initialize form and clean up old data
@@ -162,12 +171,18 @@ export function AutoTagConfigureForm({
       await prepareNewAutotagProject(projectId);
       await loadExistingConfiguration();
     } catch (error) {
-      console.error('Error initializing form:', error);
-      toast({
-        title: "Error",
-        description: "Failed to initialize form. Please try again.",
-        variant: "destructive",
-      });
+      // Only show error toast for unexpected errors (not 404s from missing config)
+      const isExpectedError = error instanceof Error && 
+        (error.message.includes('404') || error.message.includes('not found'));
+      
+      if (!isExpectedError) {
+        console.error('Error initializing form:', error);
+        toast({
+          title: "Error",
+          description: "Failed to initialize form. Please try again.",
+          variant: "destructive",
+        });
+      }
     } finally {
       setLoading(false);
     }
