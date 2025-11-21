@@ -48,9 +48,33 @@ const WelcomeCard = dynamic(() => import("@/components/welcome-card").then(mod =
   ssr: false,
 });
 
-const RecentProjectsSummary = dynamic(() => import("@/components/recent-projects-summary").then(mod => ({ default: mod.RecentProjectsSummary })), {
-  ssr: false,
-});
+const RecentProjectsSummary = dynamic(
+  () => import("@/components/recent-projects-summary")
+    .then((mod) => {
+      if (!mod || !mod.RecentProjectsSummary) {
+        throw new Error('RecentProjectsSummary export not found');
+      }
+      return { default: mod.RecentProjectsSummary };
+    })
+    .catch((err) => {
+      console.error('[Dashboard] Failed to load RecentProjectsSummary:', err);
+      // Return a fallback component
+      return { 
+        default: ({ projects, onViewProject }: any) => (
+          <div className="p-4 text-center text-muted-foreground">
+            Failed to load recent projects. Please refresh the page.
+            {process.env.NODE_ENV === 'development' && (
+              <div className="mt-2 text-xs text-red-500">{String(err)}</div>
+            )}
+          </div>
+        )
+      };
+    }),
+  {
+    ssr: false,
+    loading: () => <div className="p-4 text-center text-muted-foreground">Loading recent projects...</div>,
+  }
+);
 
 const TipCard = dynamic(() => import("@/components/ui/tip-card").then(mod => ({ default: mod.TipCard })), {
   ssr: false,

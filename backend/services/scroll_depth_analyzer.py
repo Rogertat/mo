@@ -149,7 +149,7 @@ def _strip_protocol(url: str) -> str:
     """Remove protocol from URL for comparison"""
     return url.replace(HTTPS_PROTOCOL, '').replace(HTTP_PROTOCOL, '').rstrip('/')
 
-async def _ensure_navigation(page, url: str, logger=None) -> None:
+async def _ensure_navigation(page, url: str) -> None:
     """Ensure page is navigated to the target URL"""
     try:
         current_url = page.url
@@ -237,7 +237,7 @@ async def run_scroll_depth_analysis(page, url, logger=None):
             logger.info(f"[ScrollDepth] Navigating to: {url}")
 
         # Navigate if needed
-        await _ensure_navigation(page, url, logger)
+        await _ensure_navigation(page, url)
 
         # attempt cookie consent before scroll so analytics can fire
         try:

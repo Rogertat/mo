@@ -58,7 +58,9 @@ async def websocket_audit_endpoint(
         logger.error(f"WebSocket error for audit session {audit_session_id}: {e}")
         try:
             await websocket.close(code=1011, reason="Internal server error")
-        except:
+        except Exception as e:
+            # WebSocket may already be closed, ignore error
+            logger.debug(f"Error closing websocket: {e}")
             pass
 
 @router.get("/audit/{audit_session_id}/status")

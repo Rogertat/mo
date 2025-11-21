@@ -237,8 +237,9 @@ const NewLogin = () => {
           </div>
           
           {/* Branding Text */}
-          <p className="text-lg text-gray-700 leading-relaxed text-center -mt-1">
-             Automate and Optimize Digital Analytics Implementation          </p>
+          <p className="text-lg text-gray-700 leading-relaxed text-center mt-4 whitespace-nowrap -ml-8">
+            Automate and Optimize Digital Analytics Implementation
+          </p>
         </div>
       </div>
       

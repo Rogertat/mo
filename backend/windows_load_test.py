@@ -107,9 +107,9 @@ class DatabaseConnectionPoolTester:
         
         if "error" in self.baseline_pool_status:
             print(f"   ⚠️  WARNING: Could not fetch pool status: {self.baseline_pool_status['error']}")
-            print(f"   Make sure /health/pool endpoint exists and server is running")
+            print("   Make sure /health/pool endpoint exists and server is running")
         else:
-            print(f"    Baseline captured:")
+            print("    Baseline captured:")
             print(f"      • In use: {self.baseline_pool_status.get('in_use', 'N/A')}")
             print(f"      • Available: {self.baseline_pool_status.get('available', 'N/A')}")
             print(f"      • Utilization: {self.baseline_pool_status.get('utilization_percentage', 'N/A')}%")
@@ -138,21 +138,21 @@ class DatabaseConnectionPoolTester:
         total_time = time.time() - start_time
         
         # Step 3: Immediately check pool status
-        print(f"\n📋 STEP 3: Checking pool status immediately after load...")
+        print("\n📋 STEP 3: Checking pool status immediately after load...")
         immediate_pool = self.get_pool_status()
         
         if "error" not in immediate_pool:
-            print(f"   📊 Immediate post-load:")
+            print("   📊 Immediate post-load:")
             print(f"      • In use: {immediate_pool.get('in_use', 'N/A')}")
             print(f"      • Utilization: {immediate_pool.get('utilization_percentage', 'N/A')}%")
         
         # Step 4: Wait and check again
-        print(f"\n⏳ STEP 4: Waiting 10 seconds for pool to settle...")
+        print("\n⏳ STEP 4: Waiting 10 seconds for pool to settle...")
         time.sleep(10)
         self.final_pool_status = self.get_pool_status()
         
         if "error" not in self.final_pool_status:
-            print(f"    Final pool status:")
+            print("    Final pool status:")
             print(f"      • In use: {self.final_pool_status.get('in_use', 'N/A')}")
             print(f"      • Available: {self.final_pool_status.get('available', 'N/A')}")
             print(f"      • Utilization: {self.final_pool_status.get('utilization_percentage', 'N/A')}%")
@@ -261,7 +261,7 @@ class DatabaseConnectionPoolTester:
     
     def _print_performance_metrics(self, stats: Dict[str, Any]) -> None:
         """Print performance metrics section"""
-        print(f"\n🏁 PERFORMANCE METRICS:")
+        print("\n🏁 PERFORMANCE METRICS:")
         print(f"   Total Requests:        {stats['total_requests']}")
         print(f"   Successful:            {stats['successful']} ({stats['success_rate']}%)")
         print(f"   Failed:                {stats['failed']} ({100 - stats['success_rate']:.2f}%)")
@@ -271,7 +271,7 @@ class DatabaseConnectionPoolTester:
     def _print_response_time_metrics(self, stats: Dict[str, Any]) -> None:
         """Print response time metrics section"""
         if stats.get('avg_response_time_ms'):
-            print(f"\n⏱️  RESPONSE TIME METRICS:")
+            print("\n⏱️  RESPONSE TIME METRICS:")
             print(f"   Average:               {stats['avg_response_time_ms']} ms")
             print(f"   Minimum:               {stats['min_response_time_ms']} ms")
             print(f"   Maximum:               {stats['max_response_time_ms']} ms")
@@ -281,26 +281,26 @@ class DatabaseConnectionPoolTester:
     
     def _print_leak_analysis(self, leak_analysis: Dict[str, Any]) -> None:
         """Print connection leak analysis section"""
-        print(f"\n🔍 CONNECTION LEAK ANALYSIS:")
+        print("\n🔍 CONNECTION LEAK ANALYSIS:")
         
         if leak_analysis["leak_detected"]:
             severity_emoji = "🔴" if leak_analysis["severity"] == "critical" else "🟡"
             print(f"   {severity_emoji} STATUS: LEAK DETECTED ({leak_analysis['severity'].upper()})")
         else:
-            print(f"   🟢 STATUS: NO LEAKS DETECTED")
+            print("   🟢 STATUS: NO LEAKS DETECTED")
         
         for finding in leak_analysis["findings"]:
             print(f"   {finding}")
         
         if leak_analysis["recommendations"]:
-            print(f"\n💡 RECOMMENDATIONS:")
+            print("\n💡 RECOMMENDATIONS:")
             for rec in leak_analysis["recommendations"]:
                 print(f"   {rec}")
     
     def _print_pool_comparison(self) -> None:
         """Print pool status comparison table"""
         if "error" not in self.baseline_pool_status and "error" not in self.final_pool_status:
-            print(f"\n📊 POOL STATUS COMPARISON:")
+            print("\n📊 POOL STATUS COMPARISON:")
             print(f"   {'Metric':<25} {'Before':<15} {'After':<15} {'Change':<15}")
             print(f"   {'-'*25} {'-'*15} {'-'*15} {'-'*15}")
             
@@ -353,7 +353,7 @@ def main():
     # Print comprehensive results
     tester.print_results(stats)
     
-    print(f"\n💾 Full results saved in memory. Access via tester.results")
+    print("\n💾 Full results saved in memory. Access via tester.results")
     
     return tester
 

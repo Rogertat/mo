@@ -222,7 +222,7 @@ class ComprehensiveAuditService:
                     all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
                 )
                 
-                audit_logger.info(f" All analysis complete")
+                audit_logger.info(" All analysis complete")
                 audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
                 audit_logger.info(f"Total scenario results: {len(audit_data.get('scenario_results', []))}")
                 
@@ -389,8 +389,8 @@ class ComprehensiveAuditService:
             })
             
             # Final summary logging
-            audit_logger.info(f"🎉 Audit completed successfully!")
-            audit_logger.info(f"📈 Final Results Summary:")
+            audit_logger.info("🎉 Audit completed successfully!")
+            audit_logger.info("📈 Final Results Summary:")
             audit_logger.info(f"   🔍 URL processed: {url}")
             audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
             audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
@@ -414,7 +414,7 @@ class ComprehensiveAuditService:
             
             raise
     
-    async def _process_single_url(self, project_id: int, url: str, audit_session_id: str, audit_id: int, audit_logger: AuditLogger, url_index: int = 1, total_urls: int = 1) -> Dict[str, Any]:
+    async def _process_single_url(self, project_id: int, url: str, audit_session_id: str, audit_logger: AuditLogger, url_index: int = 1, total_urls: int = 1) -> Dict[str, Any]:
         """
         Process a single URL through the audit engine
         """
@@ -450,7 +450,7 @@ class ComprehensiveAuditService:
             audit_logger.info(" Advanced analytics audit engine initialized successfully")
             audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
             
-            audit_data = await advanced_engine.run_comprehensive_audit(project_id, url, audit_logger, audit_depth="single")
+            audit_data = await advanced_engine.run_comprehensive_audit(url, audit_logger)
             
             audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
@@ -481,7 +481,7 @@ class ComprehensiveAuditService:
             })
             
             # Use mock data for Adobe Analytics
-            audit_data = self._get_comprehensive_audit_data(url, audit_logger)
+            audit_data = self._get_comprehensive_audit_data(url)
             audit_logger.info(f"📊 Mock data generated for URL {url_index}/{total_urls}")
             return audit_data
     
@@ -519,7 +519,7 @@ class ComprehensiveAuditService:
                 
                 # Run comprehensive audit for this URL
                 audit_data = await advanced_engine.run_comprehensive_audit(
-                    project_id, url, audit_logger, audit_depth="single"
+                    url, audit_logger
                 )
                 
                 audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
@@ -762,7 +762,7 @@ class ComprehensiveAuditService:
         
         return scenarios
 
-    def _get_comprehensive_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
+    def _get_comprehensive_audit_data(self, url: str, audit_depth: str = "single") -> Dict[str, Any]:
         """
         Generate comprehensive audit data dynamically
         """
@@ -828,8 +828,8 @@ class ComprehensiveAuditService:
         
         # Technical details with dynamic categorization
         technical_details = {
-            "issues_by_category": self._categorize_issues(scenarios, passed_scenarios, failed_scenarios),
-            "tag_performance": self._calculate_tag_performance(scenarios),
+            "issues_by_category": self._categorize_issues(scenarios, failed_scenarios),
+            "tag_performance": self._calculate_tag_performance(),
             "key_issues": []  # Initialize empty key_issues
         }
         
@@ -843,10 +843,10 @@ class ComprehensiveAuditService:
             "evidence_summary": evidence_summary,
             "recommendations": recommendations,
             "technical_details": technical_details,
-            "scenario_results": self._generate_scenario_results(scenarios, passed_scenarios, failed_scenarios)
+            "scenario_results": self._generate_scenario_results(scenarios, passed_scenarios)
         }
     
-    def _categorize_issues(self, scenarios: List[Dict[str, Any]], passed_scenarios: int, failed_scenarios: int) -> Dict[str, int]:
+    def _categorize_issues(self, scenarios: List[Dict[str, Any]], failed_scenarios: int) -> Dict[str, int]:
         """Categorize issues dynamically"""
         categories = {}
         for scenario in scenarios[:failed_scenarios]:
@@ -854,7 +854,7 @@ class ComprehensiveAuditService:
             categories[category] = categories.get(category, 0) + 1
         return categories
     
-    def _calculate_tag_performance(self, scenarios: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    def _calculate_tag_performance(self) -> Dict[str, Dict[str, Any]]:
         """Calculate tag performance metrics dynamically"""
         import random
         
@@ -869,7 +869,7 @@ class ComprehensiveAuditService:
         
         return performance
     
-    def _generate_scenario_results(self, scenarios: List[Dict[str, Any]], passed_scenarios: int, failed_scenarios: int) -> List[Dict[str, Any]]:
+    def _generate_scenario_results(self, scenarios: List[Dict[str, Any]], passed_scenarios: int) -> List[Dict[str, Any]]:
         """Generate scenario results dynamically"""
         scenario_results = []
         

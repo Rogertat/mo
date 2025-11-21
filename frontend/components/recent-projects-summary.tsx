@@ -60,10 +60,18 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
 
+  // Ensure projects is always an array
+  const safeProjects = Array.isArray(projects) ? projects : [];
+
   // Sort projects by creation date (newest first)
   const sortedProjects = useMemo(() => {
-    return projects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime());
-  }, [projects]);
+    // Create a copy to avoid mutating the original array
+    return [...safeProjects].sort((a, b) => {
+      const dateA = a.createdDate ? new Date(a.createdDate).getTime() : 0;
+      const dateB = b.createdDate ? new Date(b.createdDate).getTime() : 0;
+      return dateB - dateA;
+    });
+  }, [safeProjects]);
 
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {

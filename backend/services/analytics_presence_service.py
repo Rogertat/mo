@@ -29,14 +29,13 @@ class AnalyticsPresenceService:
     def __init__(self, db: Session):
         self.db = db
     
-    async def run_audit(self, project_id: int, url: str, enable_proxy_rotation: bool = True) -> Dict[str, Any]:
+    async def run_audit(self, project_id: int, url: str) -> Dict[str, Any]:
         """
         Run analytics presence audit for a given URL
         
         Args:
             project_id: ID of the project
             url: URL to audit
-            enable_proxy_rotation: Whether to use proxy rotation
             
         Returns:
             Dictionary with audit results
@@ -63,7 +62,7 @@ class AnalyticsPresenceService:
                 audit_logger.info("Initializing AdvancedAnalyticsAuditEngine")
 
                 engine = AdvancedAnalyticsAuditEngine(self.db)
-                engine_result = await engine.run_comprehensive_audit(project_id, url, audit_logger)
+                engine_result = await engine.run_comprehensive_audit(url, audit_logger)
 
                 # Transform engine result into report shape expected by _save_audit_results
                 summary = {

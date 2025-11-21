@@ -216,7 +216,19 @@ export function ChunkErrorHandler() {
         console.warn('[ChunkErrorHandler] Detected chunk error in console.error')
         handleError(new ErrorEvent('error', { error: new Error(errorString) }))
       }
-      originalConsoleError.apply(console, args)
+      // Guard against undefined originalConsoleError
+      if (originalConsoleError && typeof originalConsoleError === 'function') {
+        originalConsoleError.apply(console, args)
+      } else {
+        // Fallback to native console.error if original is not available
+        try {
+          const nativeError = console.error.bind(console)
+          nativeError(...args)
+        } catch (e) {
+          // Last resort: just log to console without apply
+          console.log('[ChunkErrorHandler] Error logging failed:', args)
+        }
+      }
     }
 
     return () => {
