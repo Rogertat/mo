@@ -33,6 +33,9 @@ export function ChunkErrorHandler() {
         /Error loading chunk/i,
         /webpack.*chunk/i,
         /react-server-dom-webpack/i, // React Server Component chunk errors
+        /vendors.*lucide-react/i, // Lucide-react icon chunks
+        /circle-check-big/i, // Specific icon chunk errors
+        /timeout.*chunk/i, // Timeout errors for chunks
       ]
       
       // Check if error message or stack contains chunk path
