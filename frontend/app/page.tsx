@@ -432,6 +432,8 @@ export default function Dashboard() {
     }
     return null;
   }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
+
+  return (
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
