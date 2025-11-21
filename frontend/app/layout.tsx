@@ -17,6 +17,10 @@ const inter = Inter({
   preload: true,
   fallback: ['system-ui', 'arial'],
   variable: '--font-inter',
+  // Optimize font loading - reduce layout shift
+  adjustFontFallback: true,
+  // Preload critical font weights
+  weight: ['400', '500', '600', '700'],
 })
 
 interface RootLayoutProps {
@@ -27,9 +31,19 @@ export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en" suppressHydrationWarning className="overflow-x-hidden overflow-y-hidden max-w-full h-full">
       <head>
-        {/* Preconnect to API for faster requests */}
+        {/* Preconnect to API for faster requests - Critical for LCP */}
         <link rel="preconnect" href="https://tagkpitest-api.xerago.com" />
         <link rel="dns-prefetch" href="https://tagkpitest-api.xerago.com" />
+        
+        {/* Resource hints for fonts - Optimize font loading */}
+        <link rel="preconnect" href="https://fonts.googleapis.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
+        
+        {/* Preload critical resources for faster initial load */}
+        <link rel="preload" href="/tagkpi_logo.png" as="image" fetchPriority="high" />
+        
+        {/* DNS prefetch for external resources */}
+        <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
       </head>
       <body className={`${inter.variable} font-sans overflow-x-hidden overflow-y-hidden max-w-full h-full`} suppressHydrationWarning>
         <ChunkErrorHandler />

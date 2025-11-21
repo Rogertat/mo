@@ -11,7 +11,7 @@ const nextConfig = {
     formats: ['image/avif', 'image/webp'],
     deviceSizes: [640, 750, 828, 1080, 1200, 1920],
     imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
-    minimumCacheTTL: 60,
+    minimumCacheTTL: 31536000, // Cache optimized images for 1 year (immutable)
   },
   // Disable dev tools UI (Speed Insights indicator/toolbar)
   devIndicators: false,
@@ -33,10 +33,11 @@ const nextConfig = {
       // Production: Apply aggressive chunk splitting for optimal bundle size
       config.optimization = {
         ...config.optimization,
-        // Ensure minification is enabled
+        // Ensure minification is enabled for ALL chunks including runtime
         minimize: true,
         minimizer: [
           // Use SWC minifier (faster than Terser)
+          // This ensures webpack runtime chunk is also minified
           ...(config.optimization.minimizer || []),
         ],
         splitChunks: {
@@ -115,7 +116,7 @@ const nextConfig = {
             },
           },
         },
-        // Add runtime chunk to isolate webpack runtime
+        // Add runtime chunk to isolate webpack runtime (will be minified)
         runtimeChunk: {
           name: 'runtime',
         },
@@ -226,6 +227,56 @@ const nextConfig = {
           },
         ],
       },
+      {
+        // Cache CSS files aggressively
+        source: '/:path*.css',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          {
+            key: 'Content-Type',
+            value: 'text/css; charset=utf-8',
+          },
+        ],
+      },
+      {
+        // Cache JavaScript files aggressively
+        source: '/:path*.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+          {
+            key: 'Content-Type',
+            value: 'application/javascript; charset=utf-8',
+          },
+        ],
+      },
+      {
+        // Add security headers for better performance and security
+        source: '/:path*',
+        headers: [
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'X-Frame-Options',
+            value: 'DENY',
+          },
+          {
+            key: 'X-XSS-Protection',
+            value: '1; mode=block',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+        ],
+      },
     ]
   },
   
@@ -243,7 +294,9 @@ const nextConfig = {
   
   // Experimental optimizations
   experimental: {
-    optimizeCss: true, // Enable CSS optimization (requires critters package)
+    // Enable CSS optimization - removes unused CSS and inlines critical CSS
+    // This uses critters (already in devDependencies) to optimize CSS
+    optimizeCss: true,
     optimizePackageImports: [
       'lucide-react', 
       '@radix-ui/react-icons',
@@ -258,6 +311,15 @@ const nextConfig = {
   
   // Production optimizations
   productionBrowserSourceMaps: false, // Disable source maps in production for smaller bundles
+  
+  // Optimize font loading
+  optimizeFonts: true,
+  
+  // Compress responses
+  compress: true,
+  
+  // PoweredByHeader removal for security and performance
+  poweredByHeader: false,
 }
 
 export default nextConfig

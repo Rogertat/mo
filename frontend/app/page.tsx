@@ -23,7 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
 import {
   getProjects,
@@ -36,6 +36,7 @@ import {
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
+import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
 
 // Dynamic imports for heavy components - load only when needed
 const CreateProjectForm = dynamic(() => import("@/components/create-project-form").then(mod => ({ default: mod.CreateProjectForm })), {
@@ -149,6 +150,7 @@ export default function Dashboard() {
 
   const [configurationsCount, setConfigurationsCount] = useState(0);
 
+  // Critical: Fetch projects immediately (needed for main content)
   useEffect(() => {
     const fetchProjects = async () => {
       const fetchedProjects = await getProjects();
@@ -157,33 +159,38 @@ export default function Dashboard() {
     fetchProjects();
   }, []);
 
+  // Non-critical: Defer dashboard counts (can load after initial render)
   useEffect(() => {
     const fetchCounts = async () => {
       const counts = await getDashboardCounts();
       setDashboardCounts(counts);
       console.log("Dashboard Counts API response:", counts);
     };
-    fetchCounts();
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchCounts);
   }, []);
 
+  // Non-critical: Defer configurations count (can load after initial render)
   useEffect(() => {
     const fetchConfigurationsCount = async () => {
       const count = await getDeployStatusConfigurationsCount();
       setConfigurationsCount(count);
       console.log("Deploy Status Configurations Count:", count);
     };
-    fetchConfigurationsCount();
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchConfigurationsCount);
   }, []);
 
+  // Non-critical: Welcome modal can be deferred
   useEffect(() => {
     // Check localStorage - if already shown, don't show again
     const hasSeenWelcomeBefore = localStorage.getItem("xelera:welcome_shown");
 
     if (!hasSeenWelcomeBefore) {
-      const timer = setTimeout(() => {
+      // Defer welcome modal to avoid blocking initial render
+      deferNonCritical(() => {
         setIsWelcomeModalOpen(true);
-      }, 3000); // Open after 3 seconds
-      return () => clearTimeout(timer);
+      }, 3000); // Open after 3 seconds (deferred)
     }
   }, []); // Run only once on component mount
 
@@ -204,18 +211,19 @@ export default function Dashboard() {
     };
   }, []);
 
-  const handleProjectCreated = async () => {
+  // Memoize callbacks to prevent unnecessary re-renders
+  const handleProjectCreated = useCallback(async () => {
     setIsCreateModalOpen(false);
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
-  };
+  }, []);
 
-  const refreshProjectsList = async () => {
+  const refreshProjectsList = useCallback(async () => {
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
-  };
+  }, []);
 
-  const handleViewProject = async (projectId: number) => {
+  const handleViewProject = useCallback(async (projectId: number) => {
     setLoadingDetails(true);
     setDetailsError(null);
     try {
@@ -232,17 +240,17 @@ export default function Dashboard() {
     } finally {
       setLoadingDetails(false);
     }
-  };
+  }, []);
 
   const { enableTips } = useTips();
   const { toast } = useToast();
 
-  const handleDeleteProject = (id: number) => {
+  const handleDeleteProject = useCallback((id: number) => {
     setProjectToDelete(id);
     setShowDeleteConfirmation(true);
-  };
+  }, []);
 
-  const confirmDeleteProject = async () => {
+  const confirmDeleteProject = useCallback(async () => {
     if (!projectToDelete) return;
 
     try {
@@ -278,30 +286,32 @@ export default function Dashboard() {
         variant: "destructive",
       });
     }
-  };
-  
+  }, [toast]);
 
-  const handleGetStarted = () => {
+  const handleGetStarted = useCallback(() => {
     setIsWelcomeModalOpen(false);
     enableTips();
     localStorage.setItem("xelera:welcome_shown", "true");
-  };
+  }, [enableTips]);
 
-  let projectDetailsContent = null;
-  if (loadingDetails) {
-    projectDetailsContent = (
-      <div className="flex items-center justify-center h-48">
-        <p>Loading project details...</p>
-      </div>
-    );
-  } else if (detailsError) {
-    projectDetailsContent = (
-      <div className="flex items-center justify-center h-48">
-        <p className="text-red-500">{detailsError}</p>
-      </div>
-    );
-  } else if (selectedProject) {
-    projectDetailsContent = (
+  // Memoize project details content to avoid re-rendering
+  const projectDetailsContent = useMemo(() => {
+    if (loadingDetails) {
+      return (
+        <div className="flex items-center justify-center h-48">
+          <p>Loading project details...</p>
+        </div>
+      );
+    }
+    if (detailsError) {
+      return (
+        <div className="flex items-center justify-center h-48">
+          <p className="text-red-500">{detailsError}</p>
+        </div>
+      );
+    }
+    if (selectedProject) {
+      return (
       <div className="space-y-6 py-4">
         {/* Project Details */}
         <Card>
@@ -418,10 +428,10 @@ export default function Dashboard() {
           </Button>
         </div>
       </div>
-    );
-  }
-
-  return (
+      );
+    }
+    return null;
+  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">

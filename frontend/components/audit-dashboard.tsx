@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, ChevronDown as ChevronDownIcon, Eye } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -584,7 +584,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               title={expandedProjects.has(project.id) ? "Collapse URLs" : "Expand URLs"}
             >
               {expandedProjects.has(project.id) ? (
-                <ChevronDownIcon className="h-3.5 w-3.5 text-gray-500" />
+                <ChevronDown className="h-3.5 w-3.5 text-gray-500" />
               ) : (
                 <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
               )}
