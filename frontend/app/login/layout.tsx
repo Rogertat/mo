@@ -13,22 +13,15 @@ export default function LoginLayout({
 }) {
   return (
     <>
-      {/* Aggressive preloading for critical resources - multiple strategies */}
+      {/* Preload logo image - critical for LCP optimization */}
       <link 
         rel="preload" 
         as="image" 
         href="/tagkpi_logo.png" 
-        fetchPriority="high"
         type="image/png"
-        crossOrigin="anonymous"
       />
-      {/* Additional preload with different attributes for browser compatibility */}
-      <link 
-        rel="prefetch" 
-        as="image" 
-        href="/tagkpi_logo.png"
-      />
-      <link rel="preconnect" href="https://tagkpitest-api.xerago.com" />
+      {/* Preconnect to API early - reduces connection time */}
+      <link rel="preconnect" href="https://tagkpitest-api.xerago.com" crossOrigin="anonymous" />
       <link rel="dns-prefetch" href="https://tagkpitest-api.xerago.com" />
       {children}
     </>

@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 
 interface AuthGuardProps {
@@ -138,13 +138,22 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     checkAuth();
   }, [router, pathname, searchParams]);
 
+  // Optimize login page: Skip loading state to improve performance
+  const isLoginPage = pathname === '/login';
+  
   // Show loading or nothing while checking authentication
-  if (isAuthenticated === null) {
+  // Skip loading state on login page for better performance
+  if (isAuthenticated === null && !isLoginPage) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
       </div>
     );
+  }
+
+  // On login page, render immediately (AuthGuard will handle redirect if needed)
+  if (isLoginPage && isAuthenticated === null) {
+    return <>{children}</>;
   }
 
   // Don't render children if not authenticated (redirect is in progress)

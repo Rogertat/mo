@@ -61,6 +61,7 @@ const nextConfig = {
             },
             // Separate lucide-react into its own chunk and ensure tree-shaking
             // This prevents it from being split into multiple chunks
+            // Note: Login page uses inline SVGs, so lucide-react won't load there
             lucide: {
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
               name: 'lucide-icons',

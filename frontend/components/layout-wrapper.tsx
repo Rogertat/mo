@@ -15,12 +15,16 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const isLoginPage = pathname === "/login"
 
   // Prevent back navigation to login page for authenticated users
+  // Hook is called unconditionally (React rules), but only active on non-login pages
   usePreventBackNavigation('/')
 
+  // Login page: Return children immediately without heavy components
+  // This significantly improves login page performance by skipping sidebar, tips, etc.
   if (isLoginPage) {
     return <>{children}</>
   }
 
+  // Other pages: Full layout with sidebar and all features
   return (
     <TipsProvider>
       <SidebarProvider>

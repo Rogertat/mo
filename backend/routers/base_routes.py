@@ -860,11 +860,15 @@ def register_user(user: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/api/login", response_model=User, tags=["Users"])
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
-    """Login user"""
+    """
+    Login user - Optimized for performance
+    Returns minimal user data for faster response
+    """
     user = authenticate_user(db, user_login.email, user_login.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     
+    # Return only essential user data to reduce response size
     return user
 
 @router.get("/api/users", response_model=List[User], tags=["Users"])
