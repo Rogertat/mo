@@ -4,8 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Eye, MoreHorizontal, ChevronLeft, ChevronRight } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useState, useMemo } from "react";
+import { 
+  DropdownMenu, 
+  DropdownMenuContent, 
+  DropdownMenuItem, 
+  DropdownMenuTrigger 
+} from "@/components/ui/dropdown-menu";
+import React, { useState, useMemo } from "react";
 
 interface Project {
   readonly id: number;
@@ -256,3 +261,6 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
     </div>
   );
 } 
+
+// Ensure both named and default exports for compatibility
+export default RecentProjectsSummary; 

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle, Activity, TrendingUp, Upload } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -32,11 +32,21 @@ import {
   type ProjectStatus,
   getDashboardCounts,
   getDeployStatusConfigurationsCount,
+  getXrapperValidatedProjectsCount,
+  getAutotagStats,
+  getIndustries,
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
 import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
+import { ScanResultStep } from "@/components/scan-result-step";
+import { AuditDepthDialog } from "@/components/audit-depth-dialog";
+import { AuditApiService } from "@/lib/audit-api";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import * as z from "zod";
 
 // Dynamic imports for heavy components - load only when needed
 const CreateProjectForm = dynamic(() => import("@/components/create-project-form").then(mod => ({ default: mod.CreateProjectForm })), {
@@ -46,33 +56,66 @@ const CreateProjectForm = dynamic(() => import("@/components/create-project-form
 
 const WelcomeCard = dynamic(() => import("@/components/welcome-card").then(mod => ({ default: mod.WelcomeCard })), {
   ssr: false,
+  loading: () => (
+    <div className="space-y-6">
+      <div className="flex flex-col space-y-2">
+        <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
+        <p className="text-muted-foreground">
+          Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className="flex items-center space-x-4 rounded-lg border p-4 animate-pulse">
+            <div className="rounded-full bg-gray-200 p-2 w-10 h-10"></div>
+            <div className="flex-1">
+              <div className="h-4 bg-gray-200 rounded w-20 mb-2"></div>
+              <div className="h-8 bg-gray-200 rounded w-12"></div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  ),
 });
 
 const RecentProjectsSummary = dynamic(
-  () => import("@/components/recent-projects-summary")
-    .then((mod) => {
-      if (!mod || !mod.RecentProjectsSummary) {
-        throw new Error('RecentProjectsSummary export not found');
+  () => import("@/components/recent-projects-summary").then((mod) => {
+    // Try to get the component from either named or default export
+    const Component = mod?.RecentProjectsSummary || mod?.default;
+    
+    if (!Component) {
+      throw new Error('RecentProjectsSummary component not found in module');
       }
-      return { default: mod.RecentProjectsSummary };
-    })
-    .catch((err) => {
+    
+    // Return as default export for dynamic import
+    return { default: Component };
+  }).catch((err) => {
       console.error('[Dashboard] Failed to load RecentProjectsSummary:', err);
-      // Return a fallback component
+    // Return a safe fallback component
       return { 
-        default: ({ projects, onViewProject }: any) => (
+      default: function FallbackRecentProjects({ projects = [], onViewProject }: any) {
+        return (
           <div className="p-4 text-center text-muted-foreground">
-            Failed to load recent projects. Please refresh the page.
+            <p>Failed to load recent projects. Please refresh the page.</p>
             {process.env.NODE_ENV === 'development' && (
               <div className="mt-2 text-xs text-red-500">{String(err)}</div>
             )}
           </div>
-        )
+        );
+      }
       };
     }),
   {
   ssr: false,
-    loading: () => <div className="p-4 text-center text-muted-foreground">Loading recent projects...</div>,
+    loading: () => (
+      <div className="p-4 text-center text-muted-foreground">
+        <div className="animate-pulse space-y-4">
+          <div className="h-4 bg-gray-200 rounded w-32 mx-auto"></div>
+          <div className="h-32 bg-gray-200 rounded"></div>
+        </div>
+      </div>
+    ),
   }
 );
 
@@ -173,6 +216,47 @@ export default function Dashboard() {
   });
 
   const [configurationsCount, setConfigurationsCount] = useState(0);
+  const [validatedCount, setValidatedCount] = useState(0);
+  const [deployCount, setDeployCount] = useState(0);
+
+  const router = useRouter();
+  
+  // State for dynamic container
+  const [containerStep, setContainerStep] = useState<1 | 2>(1);
+  const [domainUrl, setDomainUrl] = useState("");
+  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null);
+  const [scanResults, setScanResults] = useState<any>(null);
+  const [isCreatingProject, setIsCreatingProject] = useState(false);
+  const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
+  const [isAnalyzingIndustry, setIsAnalyzingIndustry] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [currentActivity, setCurrentActivity] = useState("");
+  const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
+  
+  // Form schema for project creation
+  const projectFormSchema = z.object({
+    projectName: z.string()
+      .min(3, "Project name must be at least 3 characters")
+      .max(100, "Project name must be less than 100 characters")
+      .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
+      .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces"),
+    industry: z.string().min(1, "Please select an industry"),
+    industryId: z.number().optional(),
+  });
+
+  type ProjectFormValues = z.infer<typeof projectFormSchema>;
+
+  // Form for project creation
+  const projectForm = useForm<ProjectFormValues>({
+    resolver: zodResolver(projectFormSchema),
+    mode: "onBlur",
+    defaultValues: {
+      projectName: "",
+      industry: "",
+      industryId: undefined,
+    },
+  });
 
   // Critical: Fetch projects immediately (needed for main content)
   useEffect(() => {
@@ -205,6 +289,34 @@ export default function Dashboard() {
     deferToIdle(fetchConfigurationsCount);
   }, []);
 
+  // Non-critical: Defer validated projects count (can load after initial render)
+  useEffect(() => {
+    const fetchValidatedCount = async () => {
+      const count = await getXrapperValidatedProjectsCount();
+      setValidatedCount(count);
+      console.log("Validated Projects Count:", count);
+    };
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchValidatedCount);
+  }, []);
+
+  // Non-critical: Defer deploy count (can load after initial render)
+  useEffect(() => {
+    const fetchDeployCount = async () => {
+      // For now, use autotag stats to get deploy count
+      try {
+        const stats = await getAutotagStats();
+        setDeployCount(stats.auto_tags_initiated || 0);
+        console.log("Deploy Count:", stats.auto_tags_initiated);
+      } catch (error) {
+        console.error("Error fetching deploy count:", error);
+        setDeployCount(0);
+      }
+    };
+    // Defer to idle to avoid blocking main thread
+    deferToIdle(fetchDeployCount);
+  }, []);
+
   // Non-critical: Welcome modal can be deferred
   useEffect(() => {
     // Check localStorage - if already shown, don't show again
@@ -234,6 +346,403 @@ export default function Dashboard() {
       window.removeEventListener("pagehide", handlePageHide);
     };
   }, []);
+
+  const { enableTips } = useTips();
+  const { toast } = useToast();
+
+  // Fetch industries on mount
+  useEffect(() => {
+    const fetchIndustries = async () => {
+      try {
+        const fetchedIndustries = await getIndustries();
+        setIndustries(fetchedIndustries || []);
+      } catch (error) {
+        console.error("Failed to fetch industries:", error);
+        toast({
+          title: "Error",
+          description: "Failed to load industries. Please refresh the page.",
+          variant: "destructive",
+        });
+      }
+    };
+    fetchIndustries();
+  }, []);
+
+  // Generate suggested project name from domain
+  const generateProjectName = (url: string): string => {
+    try {
+      // Remove protocol and www
+      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
+      // Remove path and query
+      domain = domain.split('/')[0];
+      // Remove port
+      domain = domain.split(':')[0];
+      // Capitalize first letter of each part
+      const parts = domain.split('.');
+      const mainPart = parts[0] || domain;
+      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1) + " Project";
+    } catch {
+      return "New Project";
+    }
+  };
+
+  // Suggest industry based on domain keywords
+  const suggestIndustryFromDomain = async (url: string): Promise<{ id: number; name: string } | null> => {
+    if (!url || industries.length === 0) return null;
+
+    try {
+      setIsAnalyzingIndustry(true);
+      
+      // Extract domain from URL
+      let domain = url.replace(/^https?:\/\//, '').replace(/^www\./, '');
+      domain = domain.split('/')[0].split(':')[0].toLowerCase();
+      
+      // Keyword mapping for industries
+      const industryKeywords: Record<string, string[]> = {
+        'Banking': ['bank', 'banking', 'financial', 'finance', 'credit', 'loan', 'mortgage', 'investment', 'wealth', 'capital', 'trading', 'broker', 'insurance', 'hlb'],
+        'E-commerce': ['shop', 'store', 'buy', 'cart', 'checkout', 'product', 'sale', 'retail', 'merchant', 'marketplace', 'ecommerce', 'e-commerce'],
+        'Healthcare': ['health', 'medical', 'hospital', 'clinic', 'pharmacy', 'doctor', 'patient', 'care', 'wellness', 'therapy'],
+        'Education': ['school', 'university', 'college', 'education', 'learn', 'course', 'student', 'academy', 'training'],
+        'Technology': ['tech', 'software', 'app', 'digital', 'cloud', 'data', 'ai', 'it', 'developer', 'code'],
+        'Retail': ['retail', 'shop', 'store', 'boutique', 'outlet', 'mall'],
+        'Travel': ['travel', 'hotel', 'flight', 'trip', 'vacation', 'booking', 'resort', 'tour'],
+        'Food & Beverage': ['food', 'restaurant', 'cafe', 'dining', 'beverage', 'bar', 'kitchen'],
+        'Real Estate': ['real estate', 'property', 'home', 'house', 'apartment', 'rent', 'lease'],
+        'Entertainment': ['entertainment', 'movie', 'music', 'game', 'sport', 'event', 'ticket'],
+      };
+
+      // Find matching industry
+      for (const [industryName, keywords] of Object.entries(industryKeywords)) {
+        const matchedKeyword = keywords.find(keyword => domain.includes(keyword));
+        if (matchedKeyword) {
+          const industry = industries.find(ind => 
+            ind.name.toLowerCase() === industryName.toLowerCase()
+          );
+          if (industry) {
+            return industry;
+          }
+        }
+      }
+
+      // If no direct match, try to fetch website content for better analysis
+      // This is a fallback - you could enhance this with an API call to fetch page content
+      return null;
+    } catch (error) {
+      console.error("Error suggesting industry:", error);
+      return null;
+    } finally {
+      setIsAnalyzingIndustry(false);
+    }
+  };
+
+  // Handle Start Smart Scan button click (Step 1 -> Step 2, auto-creates project)
+  const handleStartSmartScan = async () => {
+    const url = domainUrl.trim();
+    if (!url) {
+      toast({
+        title: "Error",
+        description: "Please enter a domain URL",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsCreatingProject(true);
+    try {
+      // Generate suggested project name
+      const suggestedName = generateProjectName(url);
+      
+      // Suggest and auto-select industry based on domain keywords
+      const suggestedIndustry = await suggestIndustryFromDomain(url);
+      
+      // Use detected industry or default to first available industry
+      const industryName = suggestedIndustry?.name || industries[0]?.name || "";
+      const industryId = suggestedIndustry?.id || industries[0]?.id;
+
+      if (!industryName || !industryId) {
+        toast({
+          title: "Error",
+          description: "No industries available. Please refresh the page.",
+          variant: "destructive",
+        });
+        setIsCreatingProject(false);
+        return;
+      }
+
+      // Create project automatically
+      const project = await ProjectsApi.createProject({
+        projectName: suggestedName,
+        platform: "Web",
+        prodUrl: url,
+        industry: industryName,
+        industryId: industryId,
+        analyticsTool: "Adobe Analytics",
+      });
+
+      setCreatedProject({
+        id: project.id,
+        name: project.name ?? project.project_name ?? suggestedName,
+        url: project.project_domain_url || url,
+      });
+
+      // Refresh projects list
+      await refreshProjectsList();
+
+      toast({
+        title: "Project Created!",
+        description: suggestedIndustry 
+          ? `Project "${suggestedName}" created with industry "${industryName}" detected from your website. Starting scan...`
+          : `Project "${suggestedName}" created. Starting scan...`,
+      });
+
+      // Start scanning immediately
+      setIsScanning(true);
+      setScanProgress(0);
+      setCurrentActivity("Initializing...");
+      
+      // Start the scan
+      startSmartScan(project.id, project.project_domain_url || url);
+    } catch (error: any) {
+      console.error("Failed to create project:", error);
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to create project. Please try again.",
+        variant: "destructive",
+      });
+      setIsCreatingProject(false);
+    }
+  };
+
+  // Start smart scan and track progress
+  const startSmartScan = async (projectId: number, url: string) => {
+    try {
+      const { AuditApiService } = await import("@/lib/audit-api");
+      
+      // Ensure URL has protocol
+      let scanUrl = url.trim();
+      if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
+        scanUrl = `https://${scanUrl}`;
+      }
+      
+      // Start the quick scan
+      const scanResponse = await AuditApiService.quickAnalyticsScan({
+        project_id: projectId,
+        url: scanUrl,
+      });
+
+      if (!scanResponse.scan_session_id) {
+        throw new Error("Failed to start scan: No session ID returned");
+      }
+
+      // Poll for progress
+      const maxDuration = 5 * 60 * 1000; // 5 minutes
+      const startTime = Date.now();
+      const interval = 500; // 500ms
+
+      const poll = async () => {
+        try {
+          const status = await AuditApiService.getQuickScanStatus(
+            scanResponse.scan_session_id
+          );
+
+          setScanProgress(status.progress_percentage || 0);
+          setCurrentActivity(status.current_activity || "Scanning...");
+
+          if (status.status === "COMPLETED") {
+            setIsScanning(false);
+            setScanProgress(100);
+            setCurrentActivity("Scan complete");
+            
+            // Get final results
+            const results = await AuditApiService.getQuickScanResults(
+              scanResponse.scan_session_id
+            );
+            
+            setScanResults(results);
+            setIsCreatingProject(false);
+            setContainerStep(2); // Move to Step 2 (Scan Results)
+            return;
+          }
+
+          if (status.status === "FAILED") {
+            setIsScanning(false);
+            setIsCreatingProject(false);
+            throw new Error(status.error || "Scan failed");
+          }
+
+          if (Date.now() - startTime < maxDuration) {
+            setTimeout(poll, interval);
+          } else {
+            setIsScanning(false);
+            setIsCreatingProject(false);
+            throw new Error("Scan timeout");
+          }
+        } catch (error: any) {
+          setIsScanning(false);
+          setIsCreatingProject(false);
+          console.error("Scan error:", error);
+          toast({
+            title: "Scan Error",
+            description: error?.message || "Failed to complete scan",
+            variant: "destructive",
+          });
+        }
+      };
+
+      poll();
+    } catch (error: any) {
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      console.error("Failed to start scan:", error);
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to start scan. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  // Handle Smart Scan completion (no longer used as separate step, but kept for compatibility)
+  const handleSmartScanComplete = useCallback((results: any) => {
+    setScanResults(results);
+    setContainerStep(2);
+  }, []);
+
+  // Handle Run Full Audit (Step 2 -> Show Dialog)
+  const handleRunAudit = () => {
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setShowAuditDepthDialog(true);
+  };
+
+  // Handle Audit Depth Confirm (Dialog -> Redirect)
+  const handleAuditDepthConfirm = async (depth: string) => {
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const cleanDepth = String(depth).trim();
+    if (!cleanDepth) {
+      toast({
+        title: "Error",
+        description: "Please select an audit depth.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      let auditUrl = createdProject.url;
+      if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
+        auditUrl = `https://${auditUrl}`;
+      }
+
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: createdProject.id,
+        url: auditUrl,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: cleanDepth,
+      });
+
+      toast({
+        title: "Audit Started!",
+        description: "Your audit has been started successfully. Redirecting...",
+      });
+
+      setTimeout(() => {
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`;
+        router.push(auditPageUrl);
+      }, 500);
+    } catch (error: any) {
+      console.error("Failed to start audit:", error);
+      toast({
+        title: "Error",
+        description: `Failed to start audit: ${error?.message || "Unknown error"}. Please try again.`,
+        variant: "destructive",
+      });
+    }
+  };
+
+  // Handle Start with KPIs
+  const handleStartKPIs = () => {
+    router.push('/xdr');
+  };
+
+
+  // Handle create new project button (Step 2 -> Reset to Step 1)
+  const handleCreateNewProject = () => {
+    setContainerStep(1);
+    setDomainUrl("");
+    setCreatedProject(null);
+    setScanResults(null);
+    setIsScanning(false);
+    setScanProgress(0);
+    setCurrentActivity("");
+    projectForm.reset();
+  };
+
+  // Helper function to get dynamic heading based on step
+  const getStepHeading = (step: typeof containerStep) => {
+    switch (step) {
+      case 1:
+        return { title: "Project Setup", description: "Enter your website details to begin." };
+      case 2:
+        return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
+      default:
+        return { title: "Project Setup", description: "" };
+    }
+  };
+
+  // Circular Progress Component
+  const CircularProgress = ({ progress, size = 40 }: { progress: number; size?: number }) => {
+    const radius = (size - 8) / 2;
+    const circumference = 2 * Math.PI * radius;
+    const offset = circumference - (progress / 100) * circumference;
+
+    return (
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg
+          className="transform -rotate-90"
+          width={size}
+          height={size}
+        >
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="currentColor"
+            strokeWidth="4"
+            fill="none"
+            className="text-gray-200"
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="currentColor"
+            strokeWidth="4"
+            fill="none"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            className="text-green-600 transition-all duration-300"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+    );
+  };
 
   // Memoize callbacks to prevent unnecessary re-renders
   const handleProjectCreated = useCallback(async () => {
@@ -265,9 +774,6 @@ export default function Dashboard() {
       setLoadingDetails(false);
     }
   }, []);
-
-  const { enableTips } = useTips();
-  const { toast } = useToast();
 
   const handleDeleteProject = useCallback((id: number) => {
     setProjectToDelete(id);
@@ -461,42 +967,153 @@ export default function Dashboard() {
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
-        {/* Welcome Card - Large section (8 columns) */}
-        <div className="col-span-12 lg:col-span-8">
-          <BentoGridItem className="min-h-[300px]">
-            <WelcomeCard 
-              dashboardCounts={dashboardCounts} 
-              onCreateProject={() => setIsCreateModalOpen(true)}
-            />
-          </BentoGridItem>
-          </div>
-
-        {/* Status Dashboard Cards - Right sidebar (4 columns) */}
-        <div className="col-span-12 lg:col-span-4 space-y-4">
-          {/* Module Status Cards */}
-          <BentoGridItem className="min-h-[140px]" icon={<Target />} title="Design Status">
-            <div className="space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Projects Created</span>
-                <span className="font-bold">{dashboardCounts.total_projects}</span>
+        {/* Combined Container: Welcome + Stats + Project Setup */}
+        <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
+            {/* Create New Project Button - Top Right Corner (only visible after scan complete) */}
+            {containerStep === 2 && (
+              <div className="absolute top-6 right-6 z-10">
+                <Button
+                  onClick={handleCreateNewProject}
+                  variant="outline"
+                  className="flex items-center gap-1.5 text-sm h-9 px-4 whitespace-nowrap"
+                >
+                  <span className="text-lg leading-none">+</span>
+                  <span>Create New Project</span>
+                </Button>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Goals Defined</span>
-                <span className="font-bold">{dashboardCounts.total_goals}</span>
+            )}
+
+            {/* Welcome Text Section */}
+            <div className="p-6">
+            <div className="flex flex-col space-y-2">
+              <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
+              <p className="text-muted-foreground">
+                Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
+              </p>
+          </div>
+        </div>
+
+        {/* Project Setup Container - Dynamic */}
+            <div className="p-8">
+            {/* Step 1: Domain URL Input */}
+            {containerStep === 1 && (
+              <div className="flex flex-col">
+                <div className="mb-8">
+                  <div className="flex items-center gap-3 mb-2">
+                    <h2 className="text-2xl font-semibold">{getStepHeading(containerStep).title}</h2>
+                    <Badge variant="outline" className="text-xs font-medium">
+                      Step {containerStep} of 2
+                    </Badge>
+                  </div>
+              <p className="text-sm text-muted-foreground">
+                    {getStepHeading(containerStep).description}
+              </p>
+            </div>
+            <div className="flex items-end gap-4">
+              <div className="flex-1">
+                <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
+                  Domain URL
+                </label>
+                <input
+                  id="domainUrl"
+                  type="text"
+                  placeholder="https://example.com"
+                      value={domainUrl}
+                      onChange={(e) => setDomainUrl(e.target.value)}
+                      disabled={isScanning || isCreatingProject}
+                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
+                          handleStartSmartScan();
+                    }
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-3">
+                {isScanning && (
+                  <CircularProgress progress={scanProgress} size={40} />
+                )}
+                <Button 
+                      onClick={handleStartSmartScan}
+                      disabled={!domainUrl.trim() || isCreatingProject || isScanning}
+                      className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 h-10 rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Start Smart Scan"}
+                </Button>
               </div>
             </div>
-          </BentoGridItem>
-
-          <BentoGridItem className="min-h-[140px]" icon={<Tag />} title="Deploy Status">
-            <div className="space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-muted-foreground">Total Active Configurations</span>
-                <span className="font-bold">{configurationsCount}</span>
-              </div>
           </div>
-          </BentoGridItem>
+            )}
+
+            {/* Step 2: Scan Results */}
+            {containerStep === 2 && (
+              <div className="flex flex-col">
+                <div className="mb-6">
+                  <div className="flex items-center gap-3 mb-2">
+                    <h2 className="text-2xl font-semibold">{getStepHeading(containerStep).title}</h2>
+                    <Badge variant="outline" className="text-xs font-medium">
+                      Step {containerStep} of 2
+                    </Badge>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {getStepHeading(containerStep).description}
+                  </p>
+                </div>
+                <div className="-mx-8 -mb-8">
+                  <ScanResultStep 
+                    scanResults={scanResults}
+                    onRunAudit={handleRunAudit}
+                    onStartKPIs={handleStartKPIs}
+                  />
+                </div>
+              </div>
+            )}
+
         </div>
-       
+        </div>
+
+        {/* Stats Section - Metrics Cards */}
+        <div className="col-span-12">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
+              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                <div className="rounded-full bg-blue-100 p-2 flex-shrink-0">
+                  <Activity className="h-6 w-6 text-blue-600" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-muted-foreground">Active Projects</p>
+                  <h3 className="text-2xl font-bold">{dashboardCounts.total_projects}</h3>
+                </div>
+              </div>
+              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                <div className="rounded-full bg-green-100 p-2 flex-shrink-0">
+                  <TrendingUp className="h-6 w-6 text-green-600" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
+                  <h3 className="text-2xl font-bold">{dashboardCounts.total_goals}</h3>
+                </div>
+              </div>
+              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
+                  <Upload className="h-6 w-6 text-orange-600" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-muted-foreground">Deploy</p>
+                  <h3 className="text-2xl font-bold">{deployCount}</h3>
+                </div>
+              </div>
+              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                <div className="rounded-full bg-purple-100 p-2 flex-shrink-0">
+                  <CheckCircle className="h-6 w-6 text-purple-600" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-muted-foreground">Validate</p>
+                  <h3 className="text-2xl font-bold">{validatedCount}</h3>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Recent Projects Summary - Full width second row */}
         <div className="col-span-12">
           <BentoGridItem className="min-h-[400px]">
@@ -657,6 +1274,14 @@ export default function Dashboard() {
     </AlertDialogFooter>
   </AlertDialogContent>
 </AlertDialog>
+
+      {/* Audit Depth Dialog */}
+      <AuditDepthDialog
+        open={showAuditDepthDialog}
+        onClose={() => setShowAuditDepthDialog(false)}
+        onConfirm={handleAuditDepthConfirm}
+        projectName={createdProject?.name}
+      />
 
     </div>
   );

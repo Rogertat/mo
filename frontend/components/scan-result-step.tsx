@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
-import { CheckCircle, XCircle, AlertCircle } from "lucide-react"
 
 interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
@@ -151,218 +150,69 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
   // Calculate overall scan status
   const scanStatus = calculateScanStatus(scanResults)
 
-  // Helper functions to extract nested ternary operations
-  const getCardClassName = (status: typeof scanStatus): string => {
-    if (status === 'PASS') return 'p-4 border-2 overflow-visible max-h-[500px] border-green-300 bg-green-50/30'
-    if (status === 'FAIL') return 'p-4 border-2 overflow-visible max-h-[500px] border-red-300 bg-red-50/30'
-    return 'p-4 border-2 overflow-visible max-h-[500px] border-yellow-300 bg-yellow-50/30'
-  }
-
-  const getBadgeClassName = (status: typeof scanStatus): string => {
-    if (status === 'PASS') return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-50 border border-green-200'
-    if (status === 'FAIL') return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 border border-red-200'
-    return 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-yellow-50 border border-yellow-200'
-  }
-
-  const getStatusTextClassName = (status: typeof scanStatus): string => {
-    if (status === 'PASS') return 'text-sm font-semibold text-green-700'
-    if (status === 'FAIL') return 'text-sm font-semibold text-red-700'
-    return 'text-sm font-semibold text-yellow-700'
-  }
-
   return (
-    <div className="flex-1 bg-white p-8 overflow-hidden flex flex-col">
-      <div className="max-w-3xl mx-auto space-y-4 flex-1 flex flex-col min-h-0">
-        <div>
-          <h2 className="text-xl font-semibold mb-1">Scan Result</h2>
+    <div className="flex-1 bg-white p-6 overflow-hidden flex flex-col">
+      <div className="w-full space-y-4 flex-1 flex flex-col min-h-0">
+        {/* Scan Results - Status Message Only */}
+        <div className="flex items-center -mt-2">
+          {/* Status-Specific Messaging */}
+          {scanStatus === 'PASS' && (
+            <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 font-medium">
+              ✓ Analytics Detected.
+            </div>
+          )}
+
+          {scanStatus === 'PARTIALLY PASSED' && (
+            <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-700 font-medium">
+              ⚠ Analytics Partially Detected.
+            </div>
+          )}
+
+          {scanStatus === 'FAIL' && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 font-medium">
+              ✗ Analytics Not Detected.
+            </div>
+          )}
         </div>
 
-        {/* Scan Results */}
-        <Card className={getCardClassName(scanStatus)}>
-          <div className="space-y-3">
-            {/* Simplified Adobe Analytics Status with Badge and Icon */}
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-gray-900">
-                Analytics:
-              </span>
-              <div className={getBadgeClassName(scanStatus)}>
-                {scanStatus === 'PASS' && <CheckCircle className="h-4 w-4 text-green-600" />}
-                {scanStatus === 'FAIL' && <XCircle className="h-4 w-4 text-red-600" />}
-                {scanStatus === 'PARTIALLY PASSED' && <AlertCircle className="h-4 w-4 text-yellow-600" />}
-                <span className={getStatusTextClassName(scanStatus)}>
-                  {scanStatus}
+        {/* Error message if scan failed - Show below status */}
+        {errorInfo && (
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+            <div className="space-y-1.5">
+              <div className="flex items-start gap-2">
+                <span className="text-sm font-semibold text-red-600">
+                  {errorInfo.title}:
                 </span>
-              </div>
-            </div>
-
-            {/* Status-Specific Messaging */}
-            {scanStatus === 'PASS' && (
-              <div className="p-2.5 bg-green-50 border border-green-200 rounded text-xs text-green-700">
-                ✓ Analytics Detected.
-              </div>
-            )}
-
-            {scanStatus === 'PARTIALLY PASSED' && (
-              <div className="p-2.5 bg-yellow-50 border border-yellow-200 rounded text-xs text-yellow-700">
-                ⚠ Analytics Partially Detected.
-              </div>
-            )}
-
-            {scanStatus === 'FAIL' && (
-              <div className="p-2.5 bg-red-50 border border-red-200 rounded text-xs text-red-700">
-                ✗ Analytics Not Detected.
-              </div>
-            )}
-
-            {/* Expandable Details Section - Commented out for future use */}
-            {/*
-            <div className="pt-2 border-t border-gray-200">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowDetails(!showDetails)}
-                className="text-xs text-gray-600 hover:text-gray-900 h-auto p-1"
-              >
-                {showDetails ? 'Hide Details' : 'View Details'}
-                <ChevronDown className={`h-3 w-3 ml-1 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
-              </Button>
-
-              {showDetails && (
-                <div className="mt-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-200">
-                  Adobe Analytics Beacons
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                Adobe Analytics Beacons:
-              </span>
-              {scanResults.adobe_beacons_detected ? (
-                <span className="text-xs font-semibold text-green-600">PASS</span>
-              ) : (
-                <span className="text-xs font-semibold text-red-600">FAIL</span>
-              )}
-            </div>
-
-                  Adobe Launch Container
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                Adobe Launch Container:
-              </span>
-              {scanResults.launch_container_detected ? (
-                <span className="text-xs font-semibold text-green-600">PASS</span>
-              ) : (
-                <span className="text-xs font-semibold text-red-600">FAIL</span>
-              )}
-            </div>
-
-                  Report Suite IDs
-            <div className="flex items-start gap-2">
-              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                Report Suite IDs (RSIDs):
-              </span>
-              <div className="flex-1">
-                {scanResults.rsids_found.length > 0 ? (
-                  <>
-                    <span className="text-xs font-semibold text-green-600">PASS</span>
-                    <div className="mt-1 space-y-0.5">
-                      {scanResults.rsids_found.map((rsid, index) => (
-                        <div key={index} className="text-xs text-gray-700 pl-3">
-                          └─ {rsid}
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <span className="text-xs font-semibold text-red-600">FAIL</span>
-                )}
-              </div>
-            </div>
-
-                  JavaScript Objects
-            <div className="flex items-start gap-2">
-              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                JavaScript Objects:
-              </span>
-              <div className="flex-1 space-y-0.5">
-                <div className="text-xs text-gray-700">
-                  └─ window.s: {scanResults.js_objects.hasS ? (
-                    <span className="text-green-600">✓</span>
-                  ) : (
-                    <span className="text-red-600">✗</span>
-                  )}
-                </div>
-                <div className="text-xs text-gray-700">
-                  └─ window._satellite: {scanResults.js_objects.hasSatellite ? (
-                    <span className="text-green-600">✓</span>
-                  ) : (
-                    <span className="text-red-600">✗</span>
-                  )}
-                </div>
-                <div className="text-xs text-gray-700">
-                  └─ window.AppMeasurement: {scanResults.js_objects.hasAppMeasurement ? (
-                    <span className="text-green-600">✓</span>
-                  ) : (
-                    <span className="text-red-600">✗</span>
+                <div className="flex-1">
+                  <p className="text-sm text-gray-700">{errorInfo.message}</p>
+                  {errorInfo.suggestion && (
+                    <p className="text-sm text-gray-600 mt-1 italic">
+                      {errorInfo.suggestion}
+                    </p>
                   )}
                 </div>
               </div>
             </div>
-                </div>
-              )}
-            </div>
-            */}
-
-
-            {/* Scan Duration - Commented out for future use */}
-            {/*
-            <div className="flex items-center gap-2 pt-1 border-t border-gray-200">
-              <span className="text-xs font-medium text-gray-900 min-w-[180px]">
-                Scan Duration:
-              </span>
-              <span className="text-xs text-gray-700">
-                {scanResults.scan_duration_formatted}
-              </span>
-            </div>
-            */}
-
-            {/* Error message if scan failed - User-friendly version */}
-            {errorInfo && (
-              <div className="pt-2 border-t border-red-200">
-                <div className="space-y-1.5">
-                  <div className="flex items-start gap-2">
-                    <span className="text-xs font-semibold text-red-600 min-w-[180px]">
-                      {errorInfo.title}:
-                    </span>
-                    <div className="flex-1">
-                      <p className="text-xs text-gray-700">{errorInfo.message}</p>
-                      {errorInfo.suggestion && (
-                        <p className="text-xs text-gray-600 mt-1 italic">
-                          {errorInfo.suggestion}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
-        </Card>
+        )}
 
         {/* Conditional: How would you like to proceed / We recommend */}
-        <div className="flex-shrink-0">
+        <div className="flex-shrink-0 mt-4">
           {scanStatus === 'FAIL' ? (
             // FAIL status: Show "We recommend" with single Design option
             <>
-              <h3 className="text-base font-semibold mb-2">We recommend</h3>
-              <div className="space-y-2">
-                <Card className="p-3 border-2 border-green-200 bg-green-50/50">
-                  <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-semibold mb-3">We recommend</h3>
+              <div className="space-y-3">
+                <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                  <div className="flex items-center justify-between gap-4">
                     <div className="flex-1">
-                      <p className="text-xs text-gray-700">
+                      <p className="text-sm text-gray-700 leading-relaxed">
                         Start new implementation and choose the business KPIs you want to track and measure.
                       </p>
                     </div>
                     <Button
                       onClick={onStartKPIs}
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-8 text-xs rounded-md shadow-sm transition-colors flex-shrink-0"
+                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors flex-shrink-0"
                     >
                       Design
                     </Button>
@@ -373,19 +223,19 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
           ) : (
             // PASS or PARTIALLY PASSED status: Show existing two options
             <>
-              <h3 className="text-base font-semibold mb-2">How would you like to proceed?</h3>
-              <div className="space-y-2">
+              <h3 className="text-base font-semibold mb-3">How would you like to proceed?</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Option 1: Run Full Audit */}
                 <Card 
-                  className="p-3 border-2 border-green-200 bg-green-50/50"
+                  className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
                   onClick={(e) => {
                     // Prevent card click from interfering with button
                     e.stopPropagation()
                   }}
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
-                      <p className="text-xs text-gray-700">
+                      <p className="text-sm text-gray-700 leading-relaxed">
                         Get a complete review of your existing tracking setup to identify issues, data gaps, and misconfigurations.
                       </p>
                     </div>
@@ -396,7 +246,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                         onRunAudit()
                       }}
                       type="button"
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-8 text-xs rounded-md shadow-sm transition-colors flex-shrink-0"
+                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
                     >
                       Run Full Audit
                     </Button>
@@ -404,16 +254,16 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                 </Card>
 
                 {/* Option 2: Start with KPIs */}
-                <Card className="p-3 border-2 border-green-200 bg-green-50/50">
-                  <div className="flex items-center justify-between gap-3">
+                <Card className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col">
+                  <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
-                      <p className="text-xs text-gray-700">
+                      <p className="text-sm text-gray-700 leading-relaxed">
                         Skip the audit and choose the business KPIs you want to track and measure.
                       </p>
                     </div>
                     <Button
                       onClick={onStartKPIs}
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-8 text-xs rounded-md shadow-sm transition-colors flex-shrink-0"
+                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
                     >
                       Start with KPIs
                     </Button>

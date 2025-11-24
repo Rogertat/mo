@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
-import { FileSearch, Clock } from "lucide-react"
+import { Clock } from "lucide-react"
 
 interface AuditDepthStepProps {
   readonly projectName?: string
@@ -25,10 +25,7 @@ export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = f
     <div className="flex-1 bg-white p-[21.6px] overflow-y-hidden">
       <div className="max-w-2xl mx-auto">
         <div className="mb-[14.4px]">
-          <div className="flex items-center gap-[7.2px] mb-[3.6px]">
-            <div className="p-[5.4px] bg-blue-100 rounded-lg">
-              <FileSearch className="h-4 w-4 text-blue-600" />
-            </div>
+          <div className="mb-[3.6px]">
             <h2 className="text-xl font-semibold">Select Audit Depth</h2>
           </div>
           <p className="text-sm text-muted-foreground">
