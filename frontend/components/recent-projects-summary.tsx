@@ -3,8 +3,9 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Eye, MoreHorizontal, ChevronLeft, ChevronRight } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Eye, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { useState, useMemo } from "react";
 
 interface Project {
@@ -59,28 +60,99 @@ const getStageColor = (stage: string) => {
 export function RecentProjectsSummary({ projects, onViewProject }: RecentProjectsSummaryProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterIndustry, setFilterIndustry] = useState<string>("all");
+  const [filterStage, setFilterStage] = useState<string>("all");
+  const [filterStatus, setFilterStatus] = useState<string>("all");
 
   // Ensure projects is always an array
   const safeProjects = Array.isArray(projects) ? projects : [];
 
-  // Sort projects by creation date (newest first)
-  const sortedProjects = useMemo(() => {
-    // Create a copy to avoid mutating the original array
-    return [...safeProjects].sort((a, b) => {
+  // Get unique values for filters
+  const uniqueIndustries = useMemo(() => {
+    const industries = safeProjects
+      .map(p => p.industry)
+      .filter((industry): industry is string => Boolean(industry))
+      .filter((value, index, self) => self.indexOf(value) === index)
+      .sort();
+    return industries;
+  }, [safeProjects]);
+
+  const uniqueStages = useMemo(() => {
+    const stages = safeProjects
+      .map(p => p.stage)
+      .filter((value, index, self) => self.indexOf(value) === index)
+      .sort();
+    return stages;
+  }, [safeProjects]);
+
+  const uniqueStatuses = useMemo(() => {
+    const statuses = safeProjects
+      .map(p => p.status)
+      .filter((value, index, self) => self.indexOf(value) === index)
+      .sort();
+    return statuses;
+  }, [safeProjects]);
+
+  // Filter and sort projects
+  const filteredAndSortedProjects = useMemo(() => {
+    let filtered = [...safeProjects];
+
+    // Apply search filter (project name or domain)
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase().trim();
+      filtered = filtered.filter(project => 
+        project.name.toLowerCase().includes(query) ||
+        (project.domain && project.domain.toLowerCase().includes(query))
+      );
+    }
+
+    // Apply industry filter
+    if (filterIndustry !== "all") {
+      filtered = filtered.filter(project => project.industry === filterIndustry);
+    }
+
+    // Apply stage filter
+    if (filterStage !== "all") {
+      filtered = filtered.filter(project => project.stage === filterStage);
+    }
+
+    // Apply status filter
+    if (filterStatus !== "all") {
+      filtered = filtered.filter(project => project.status === filterStatus);
+    }
+
+    // Sort by creation date (newest first)
+    return filtered.sort((a, b) => {
       const dateA = a.createdDate ? new Date(a.createdDate).getTime() : 0;
       const dateB = b.createdDate ? new Date(b.createdDate).getTime() : 0;
       return dateB - dateA;
     });
-  }, [safeProjects]);
+  }, [safeProjects, searchQuery, filterIndustry, filterStage, filterStatus]);
+
+  // Reset to page 1 when filters change
+  const handleFilterChange = () => {
+    setCurrentPage(1);
+  };
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setFilterIndustry("all");
+    setFilterStage("all");
+    setFilterStatus("all");
+    setCurrentPage(1);
+  };
+
+  const hasActiveFilters = searchQuery.trim() !== "" || filterIndustry !== "all" || filterStage !== "all" || filterStatus !== "all";
 
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
     const startIdx = (currentPage - 1) * pageSize;
-    return sortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [sortedProjects, currentPage, pageSize]);
+    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
+  }, [filteredAndSortedProjects, currentPage, pageSize]);
 
   // Calculate total pages
-  const totalPages = Math.ceil(sortedProjects.length / pageSize) || 1;
+  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
 
   return (
     <div className="space-y-4">
@@ -88,7 +160,10 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
         <div>
           <h3 className="text-lg font-semibold">Recent Projects</h3>
           <p className="text-sm text-muted-foreground">
-            Showing {paginatedProjects.length} of {sortedProjects.length} projects
+            Showing {paginatedProjects.length} of {filteredAndSortedProjects.length} projects
+            {safeProjects.length !== filteredAndSortedProjects.length && (
+              <span> (filtered from {safeProjects.length} total)</span>
+            )}
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -98,79 +173,198 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
         </div>
       </div>
 
-      {sortedProjects.length === 0 ? (
+      {/* Search and Filters */}
+      <div className="space-y-3 p-4 bg-muted/30 rounded-lg border border-border/50">
+        <div className="flex flex-col sm:flex-row gap-3">
+          {/* Search Bar */}
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search by project name or domain..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                handleFilterChange();
+              }}
+              className="pl-9 bg-background"
+            />
+          </div>
+          
+          {/* Clear Filters Button */}
+          {hasActiveFilters && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={clearFilters}
+              className="whitespace-nowrap"
+            >
+              <X className="h-4 w-4 mr-2" />
+              Clear Filters
+            </Button>
+          )}
+        </div>
+
+        {/* Filter Dropdowns */}
+        <div className="flex flex-wrap gap-3">
+          {/* Industry Filter */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-muted-foreground">Industry</label>
+            <Select
+              value={filterIndustry}
+              onValueChange={(value) => {
+                setFilterIndustry(value);
+                handleFilterChange();
+              }}
+            >
+              <SelectTrigger className="w-[180px] bg-background">
+                <SelectValue placeholder="All Industries" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Industries</SelectItem>
+                {uniqueIndustries.map((industry) => (
+                  <SelectItem key={industry} value={industry}>
+                    {industry}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Stage Filter */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-muted-foreground">Stage</label>
+            <Select
+              value={filterStage}
+              onValueChange={(value) => {
+                setFilterStage(value);
+                handleFilterChange();
+              }}
+            >
+              <SelectTrigger className="w-[180px] bg-background">
+                <SelectValue placeholder="All Stages" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Stages</SelectItem>
+                {uniqueStages.map((stage) => (
+                  <SelectItem key={stage} value={stage}>
+                    {stage}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Status Filter */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-muted-foreground">Status</label>
+            <Select
+              value={filterStatus}
+              onValueChange={(value) => {
+                setFilterStatus(value);
+                handleFilterChange();
+              }}
+            >
+              <SelectTrigger className="w-[180px] bg-background">
+                <SelectValue placeholder="All Statuses" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Statuses</SelectItem>
+                {uniqueStatuses.map((status) => (
+                  <SelectItem key={status} value={status}>
+                    {status}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      {filteredAndSortedProjects.length === 0 ? (
         <div className="text-center py-8">
-          <p className="text-muted-foreground">No projects found</p>
-          <p className="text-sm text-muted-foreground">Create your first project to get started</p>
+          <p className="text-muted-foreground">
+            {hasActiveFilters ? "No projects match your filters" : "No projects found"}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {hasActiveFilters 
+              ? "Try adjusting your search or filters" 
+              : "Create your first project to get started"}
+          </p>
+          {hasActiveFilters && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={clearFilters}
+              className="mt-4"
+            >
+              Clear All Filters
+            </Button>
+          )}
         </div>
       ) : (
         <>
-          <div className="rounded-md border">
+          <div className="rounded-lg border border-border/50 bg-card shadow-sm overflow-hidden">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-11">Name</TableHead>
-                  <TableHead className="text-center">Industry</TableHead>
-                  <TableHead className="text-center">Platform</TableHead>
-                  <TableHead className="text-center">Analytics Tool</TableHead>
-                  <TableHead className="text-center">Status</TableHead>
-                  <TableHead className="text-center">Stage</TableHead>
-                  <TableHead className="w-[70px] text-center">Actions</TableHead>
+                <TableRow className="border-b border-border/50">
+                  <TableHead className="pl-11 min-w-[200px] w-[25%]">Name</TableHead>
+                  <TableHead className="text-center min-w-[120px] w-[15%]">Industry</TableHead>
+                  <TableHead className="text-center min-w-[100px] w-[12%]">Platform</TableHead>
+                  <TableHead className="text-center min-w-[140px] w-[18%]">Analytics Tool</TableHead>
+                  <TableHead className="text-center min-w-[110px] w-[12%]">Status</TableHead>
+                  <TableHead className="text-center min-w-[110px] w-[12%]">Stage</TableHead>
+                  <TableHead className="text-center min-w-[140px] w-[15%]">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedProjects.map((project) => (
-                  <TableRow key={project.id}>
-                    <TableCell className="font-medium pl-11">
+                  <TableRow key={project.id} className="border-b border-border/30">
+                    <TableCell className="font-medium pl-11 min-w-[200px] w-[25%]">
                       <div>
-                        <div className="truncate max-w-[150px]">{project.name}</div>
+                        <div className="truncate max-w-[200px]">{project.name}</div>
                         {project.domain && (
-                          <div className="text-xs text-muted-foreground truncate max-w-[150px]">
+                          <div className="text-xs text-muted-foreground truncate max-w-[200px]">
                             {project.domain}
                           </div>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[120px] w-[15%]">
                       <div className="text-sm">
                         {project.industry || "Not specified"}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[100px] w-[12%]">
                       <div className="text-sm">
                         {project.platform}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[140px] w-[18%]">
                       <div className="text-sm">
                         {project.analyticsTool}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[110px] w-[12%]">
                       <Badge className={getStatusColor(project.status)}>
                         {project.status}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[110px] w-[12%]">
                       <Badge className={getStageColor(project.stage)}>
                         {project.stage}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="text-center min-w-[140px] w-[15%]">
                       <div className="flex justify-center">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" className="h-8 w-8 p-0">
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => onViewProject?.(project.id)}>
-                              <Eye className="mr-2 h-4 w-4" />
-                              View Details
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <Button 
+                          variant="ghost" 
+                          size="sm"
+                          onClick={() => onViewProject?.(project.id)}
+                          className="h-8 whitespace-nowrap"
+                        >
+                          <Eye className="mr-2 h-4 w-4" />
+                          View Details
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>

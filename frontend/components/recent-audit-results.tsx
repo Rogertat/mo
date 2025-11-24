@@ -103,47 +103,47 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
         </Link>
       </div>
 
-      <div className="rounded-md border border-gray-200">
+      <div className="rounded-lg border border-border/50 bg-card shadow-sm overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead>Project / URL</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Health Score</TableHead>
-              <TableHead>Date</TableHead>
-              <TableHead>Actions</TableHead>
+            <TableRow className="border-b border-border/50">
+              <TableHead className="min-w-[250px] w-[35%]">Project / URL</TableHead>
+              <TableHead className="min-w-[110px] w-[15%]">Status</TableHead>
+              <TableHead className="min-w-[130px] w-[18%]">Health Score</TableHead>
+              <TableHead className="min-w-[120px] w-[17%]">Date</TableHead>
+              <TableHead className="min-w-[140px] w-[15%]">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {audits.map((audit) => (
-              <TableRow key={audit.id}>
-                <TableCell className="font-medium">
-                  <div className="truncate max-w-[200px]" title={audit.url}>
+              <TableRow key={audit.id} className="border-b border-border/30">
+                <TableCell className="font-medium min-w-[250px] w-[35%]">
+                  <div className="truncate max-w-[250px]" title={audit.url}>
                     {audit.url}
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="min-w-[110px] w-[15%]">
                   <Badge className={getStatusColor(audit.overall_status)}>
                     {audit.overall_status}
                   </Badge>
                 </TableCell>
-                <TableCell>
+                <TableCell className="min-w-[130px] w-[18%]">
                   <span className={`font-semibold ${getHealthScoreColor(audit.health_score)}`}>
                     {getHealthScoreBadge(audit.health_score)} ({audit.health_score}%)
                   </span>
                 </TableCell>
-                <TableCell>
+                <TableCell className="min-w-[120px] w-[17%]">
                   <div className="text-sm text-muted-foreground">
                     {formatAuditDate(audit.created_date)}
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="min-w-[140px] w-[15%]">
                   {(() => {
                     const projectIdParam = audit.project_id ? `&projectId=${audit.project_id}` : '';
                     const href = `/audit?auditId=${audit.id}&auditSessionId=${audit.audit_session_id}${projectIdParam}`;
                     return (
                       <Link href={href}>
-                        <Button variant="ghost" size="sm" className="text-primary">
+                        <Button variant="ghost" size="sm" className="text-primary whitespace-nowrap">
                           <Eye className="mr-2 h-4 w-4" />
                           View Details
                         </Button>
