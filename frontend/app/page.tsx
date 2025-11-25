@@ -43,6 +43,7 @@ import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
 import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { AuditApiService } from "@/lib/audit-api";
+import { ApiError } from "@/lib/api-config";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -447,6 +448,9 @@ export default function Dashboard() {
       return;
     }
 
+    // Clear previous scan results when starting a new scan
+    setScanResults(null);
+    setContainerStep(1);
     setIsCreatingProject(true);
     try {
       // Generate suggested project name
@@ -567,7 +571,35 @@ export default function Dashboard() {
           if (status.status === "FAILED") {
             setIsScanning(false);
             setIsCreatingProject(false);
-            throw new Error(status.error || "Scan failed");
+            
+            // Check if it's a DNS/domain error (user input issue, not system error)
+            const errorMessage = status.error || "Scan failed";
+            const isDnsError = (
+              errorMessage.toLowerCase().includes('name not resolved') ||
+              errorMessage.toLowerCase().includes('err_name_not_resolved') ||
+              errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
+              errorMessage.toLowerCase().includes('dns')
+            );
+            
+            if (isDnsError) {
+              // Handle DNS errors gracefully - show user-friendly message and reset form
+              toast({
+                title: "Domain Not Found",
+                description: errorMessage.includes("Domain") 
+                  ? errorMessage 
+                  : `The domain could not be found. Please check that the domain name is correct and exists.`,
+                variant: "default",
+              });
+              // Reset to step 1 so user can enter a correct domain
+              setContainerStep(1);
+              setDomainUrl("");
+              setCreatedProject(null);
+              setScanResults(null);
+              return;
+            }
+            
+            // For other errors, throw normally
+            throw new Error(errorMessage);
           }
 
           if (Date.now() - startTime < maxDuration) {
@@ -580,10 +612,55 @@ export default function Dashboard() {
         } catch (error: any) {
           setIsScanning(false);
           setIsCreatingProject(false);
+          
+          const errorMessage = error?.message || "Failed to complete scan";
+          
+          // Handle "Scan session not found" error gracefully
+          if (error instanceof ApiError && 
+              error.status === 404 && 
+              errorMessage.toLowerCase().includes('scan session not found')) {
+            console.warn("Scan session not found - session may have expired or been cleaned up");
+            toast({
+              title: "Scan Session Expired",
+              description: "The scan session is no longer available. Please try starting a new scan.",
+              variant: "default",
+            });
+            // Reset to step 1 so user can start a new scan
+            setContainerStep(1);
+            setDomainUrl("");
+            setCreatedProject(null);
+            setScanResults(null);
+            return;
+          }
+          
+          // Handle DNS/domain errors gracefully
+          const isDnsError = (
+            errorMessage.toLowerCase().includes('name not resolved') ||
+            errorMessage.toLowerCase().includes('err_name_not_resolved') ||
+            errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
+            errorMessage.toLowerCase().includes('dns')
+          );
+          
+          if (isDnsError) {
+            toast({
+              title: "Domain Not Found",
+              description: errorMessage.includes("Domain") 
+                ? errorMessage 
+                : "The domain could not be found. Please check that the domain name is correct and exists.",
+              variant: "default",
+            });
+            // Reset to step 1 so user can enter a correct domain
+            setContainerStep(1);
+            setDomainUrl("");
+            setCreatedProject(null);
+            setScanResults(null);
+            return;
+          }
+          
           console.error("Scan error:", error);
           toast({
             title: "Scan Error",
-            description: error?.message || "Failed to complete scan",
+            description: errorMessage,
             variant: "destructive",
           });
         }
@@ -969,111 +1046,84 @@ export default function Dashboard() {
       <div className="grid grid-cols-12 gap-6">
         {/* Combined Container: Welcome + Stats + Project Setup */}
         <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
-            {/* Create New Project Button - Top Right Corner (only visible after scan complete) */}
-            {containerStep === 2 && (
-              <div className="absolute top-6 right-6 z-10">
-                <Button
-                  onClick={handleCreateNewProject}
-                  variant="outline"
-                  className="flex items-center gap-1.5 text-sm h-9 px-4 whitespace-nowrap"
-                >
-                  <span className="text-lg leading-none">+</span>
-                  <span>Create New Project</span>
-                </Button>
-              </div>
-            )}
-
             {/* Welcome Text Section */}
-            <div className="p-6">
-            <div className="flex flex-col space-y-2">
-              <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
-              <p className="text-muted-foreground">
-                Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
-              </p>
-          </div>
-        </div>
-
-        {/* Project Setup Container - Dynamic */}
-            <div className="p-8">
-            {/* Step 1: Domain URL Input */}
-            {containerStep === 1 && (
-              <div className="flex flex-col">
-                <div className="mb-8">
-                  <div className="flex items-center gap-3 mb-2">
-                    <h2 className="text-2xl font-semibold">{getStepHeading(containerStep).title}</h2>
-                    <Badge variant="outline" className="text-xs font-medium">
-                      Step {containerStep} of 2
-                    </Badge>
-                  </div>
-              <p className="text-sm text-muted-foreground">
-                    {getStepHeading(containerStep).description}
-              </p>
+            <div className="px-8 pt-6 pb-6">
+              <div className="flex flex-col space-y-2">
+                <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
+                <p className="text-muted-foreground">
+                  Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
+                </p>
+              </div>
             </div>
-            <div className="flex items-end gap-4">
-              <div className="flex-1">
-                <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
-                  Domain URL
-                </label>
-                <input
-                  id="domainUrl"
-                  type="text"
-                  placeholder="https://example.com"
+
+            {/* Project Setup Container - Dynamic */}
+            <div className="px-8 pb-8">
+              {/* Step 1: Domain URL Input - Always visible */}
+              <div className="flex flex-col">
+                <div className="mb-6">
+                  <h2 className="text-2xl font-semibold mb-2">{getStepHeading(1).title}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {getStepHeading(1).description}
+                  </p>
+                </div>
+                <div className="flex items-end gap-4">
+                  <div className="flex-1">
+                    <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
+                      Domain URL
+                    </label>
+                    <input
+                      id="domainUrl"
+                      type="text"
+                      placeholder="https://example.com"
                       value={domainUrl}
                       onChange={(e) => setDomainUrl(e.target.value)}
                       disabled={isScanning || isCreatingProject}
                       className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
                           handleStartSmartScan();
-                    }
-                  }}
-                />
-              </div>
-              <div className="flex items-center gap-3">
-                {isScanning && (
-                  <CircularProgress progress={scanProgress} size={40} />
-                )}
-                <Button 
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {isScanning && (
+                      <CircularProgress progress={scanProgress} size={40} />
+                    )}
+                    <Button 
                       onClick={handleStartSmartScan}
                       disabled={!domainUrl.trim() || isCreatingProject || isScanning}
                       className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 h-10 rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Start Smart Scan"}
-                </Button>
-              </div>
-            </div>
-          </div>
-            )}
-
-            {/* Step 2: Scan Results */}
-            {containerStep === 2 && (
-              <div className="flex flex-col">
-                <div className="mb-6">
-                  <div className="flex items-center gap-3 mb-2">
-                    <h2 className="text-2xl font-semibold">{getStepHeading(containerStep).title}</h2>
-                    <Badge variant="outline" className="text-xs font-medium">
-                      Step {containerStep} of 2
-                    </Badge>
+                    >
+                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Start Smart Scan"}
+                    </Button>
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    {getStepHeading(containerStep).description}
-                  </p>
                 </div>
-                <div className="-mx-8 -mb-8">
+              </div>
+
+              {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
+              {containerStep === 2 && scanResults && (
+                <div className="flex flex-col mt-8">
+                  <div className="mb-6">
+                    <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
+                    <p className="text-sm text-muted-foreground">
+                      {getStepHeading(2).description}
+                    </p>
+                  </div>
                   <ScanResultStep 
                     scanResults={scanResults}
                     onRunAudit={handleRunAudit}
                     onStartKPIs={handleStartKPIs}
                   />
                 </div>
-              </div>
-            )}
+              )}
 
         </div>
         </div>
 
         {/* Stats Section - Metrics Cards */}
-        <div className="col-span-12">
+        {dashboardCounts.total_projects > 0 && (
+          <div className="col-span-12">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
               <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
                 <div className="rounded-full bg-blue-100 p-2 flex-shrink-0">
@@ -1109,10 +1159,11 @@ export default function Dashboard() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-muted-foreground">Validate</p>
                   <h3 className="text-2xl font-bold">{validatedCount}</h3>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Recent Projects Summary - Full width second row */}
         <div className="col-span-12">

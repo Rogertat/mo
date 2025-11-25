@@ -144,17 +144,21 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
     )
   }
 
-  // Format error message if present
-  const errorInfo = scanResults.error ? formatErrorMessage(scanResults.error) : null
+  // Format error message if present (but exclude timeout errors)
+  const errorInfo = scanResults.error && 
+    !scanResults.error.toLowerCase().includes('err_connection_timed_out') && 
+    !scanResults.error.toLowerCase().includes('timeout')
+    ? formatErrorMessage(scanResults.error) 
+    : null
   
   // Calculate overall scan status
   const scanStatus = calculateScanStatus(scanResults)
 
   return (
-    <div className="flex-1 bg-white p-6 overflow-hidden flex flex-col">
-      <div className="w-full space-y-4 flex-1 flex flex-col min-h-0">
+    <div className="flex-1 bg-white overflow-hidden flex flex-col">
+      <div className="w-full space-y-6 flex-1 flex flex-col min-h-0">
         {/* Scan Results - Status Message Only */}
-        <div className="flex items-center -mt-2">
+        <div className="flex items-center">
           {/* Status-Specific Messaging */}
           {scanStatus === 'PASS' && (
             <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 font-medium">
@@ -177,7 +181,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
 
         {/* Error message if scan failed - Show below status */}
         {errorInfo && (
-          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
             <div className="space-y-1.5">
               <div className="flex items-start gap-2">
                 <span className="text-sm font-semibold text-red-600">
@@ -197,7 +201,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
         )}
 
         {/* Conditional: How would you like to proceed / We recommend */}
-        <div className="flex-shrink-0 mt-4">
+        <div className="flex-shrink-0">
           {scanStatus === 'FAIL' ? (
             // FAIL status: Show "We recommend" with single Design option
             <>

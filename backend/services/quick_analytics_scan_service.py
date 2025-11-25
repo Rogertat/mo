@@ -112,11 +112,40 @@ class QuickAnalyticsScanService:
             duration_seconds = end_time - start_time
             duration_formatted = self._format_duration(duration_seconds)
             
-            logger.error(f"Quick scan failed: {str(e)}")
+            # Categorize errors for appropriate handling
+            error_str = str(e)
+            
+            # Check for DNS/domain errors (user input issues, not system errors)
+            is_dns_error = (
+                'name not resolved' in error_str.lower() or
+                'ERR_NAME_NOT_RESOLVED' in error_str or
+                'domain' in error_str.lower() and 'could not be found' in error_str.lower() or
+                isinstance(e, ValueError) and 'domain' in error_str.lower()
+            )
+            
+            # Check for timeout errors (expected for sites without analytics)
+            is_timeout_error = (
+                isinstance(e, TimeoutError) or
+                'timeout' in error_str.lower() or
+                'Page.wait_for_function' in error_str or
+                'wait_for_function' in error_str
+            )
+            
+            # Log errors appropriately
+            if is_dns_error:
+                # DNS errors are user input issues - log as warning, not error
+                logger.warning(f"Quick scan DNS error: {error_str}")
+            elif is_timeout_error:
+                logger.debug(f"Quick scan timeout (expected): {error_str}")
+            else:
+                logger.error(f"Quick scan failed: {error_str}")
             
             if scan_session_id:
                 from services.quick_scan_status_manager import scan_status_manager
-                scan_status_manager.fail_scan(scan_session_id, str(e))
+                # Only fail scan for non-timeout, non-DNS errors
+                # DNS errors are handled gracefully with user-friendly messages
+                if not is_timeout_error and not is_dns_error:
+                    scan_status_manager.fail_scan(scan_session_id, error_str)
             
             return {
                 "success": False,
@@ -283,8 +312,34 @@ class QuickAnalyticsScanService:
             )
         
         logger.debug(f"Loading page: {url}")
-        await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        logger.debug("Page loaded")
+        try:
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            logger.debug("Page loaded")
+        except Exception as goto_error:
+            error_str = str(goto_error)
+            # Check for DNS/network errors
+            is_dns_error = (
+                'ERR_NAME_NOT_RESOLVED' in error_str or
+                'net::ERR_NAME_NOT_RESOLVED' in error_str or
+                'name not resolved' in error_str.lower() or
+                'dns' in error_str.lower() and 'error' in error_str.lower()
+            )
+            
+            if is_dns_error:
+                # Extract domain from URL for better error message
+                from urllib.parse import urlparse
+                try:
+                    parsed = urlparse(url)
+                    domain = parsed.netloc or parsed.path.split('/')[0]
+                except:
+                    domain = url
+                
+                error_msg = f"Domain '{domain}' could not be found. Please check that the domain name is correct and exists."
+                logger.warning(f"DNS resolution failed for {url}: {error_msg}")
+                raise ValueError(error_msg) from goto_error
+            else:
+                # Re-raise other navigation errors
+                raise
         
         if scan_session_id:
             scan_status_manager.update_progress(
@@ -294,7 +349,10 @@ class QuickAnalyticsScanService:
         # Wait for network to settle
         try:
             await self.page.wait_for_load_state("networkidle", timeout=5000)
-        except TimeoutError:
+        except Exception as e:
+            # Network idle timeout is expected for busy sites
+            if 'timeout' in str(e).lower():
+                logger.debug("Network idle timeout (expected for busy sites)")
             pass
         
         # Additional buffer for delayed scripts after network idle
@@ -313,23 +371,65 @@ class QuickAnalyticsScanService:
         
         if scan_session_id:
             scan_status_manager.update_progress(
-                scan_session_id, 60, "loading", "Waiting for analytics scripts..."
+                scan_session_id, 60, "loading", "Checking for analytics scripts..."
             )
         
-        # Wait for specific analytics scripts to load (if available)
+        # First, check if we already detected analytics (beacons or scripts)
+        # If we already have evidence, we don't need to wait
+        analytics_already_detected = (
+            len(beacon_urls) > 0 or 
+            len(launch_scripts) > 0 or 
+            len(dtm_scripts) > 0
+        )
+        
+        # Also check if JavaScript objects are already present
         try:
-            await self.page.wait_for_function(
-                "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined'",
-                timeout=10000
+            js_check_early = await self.page.evaluate("""
+                () => ({
+                    hasS: typeof window.s !== 'undefined',
+                    hasSatellite: typeof window._satellite !== 'undefined',
+                    hasAppMeasurement: typeof window.AppMeasurement !== 'undefined'
+                })
+            """)
+            analytics_already_detected = analytics_already_detected or (
+                js_check_early.get('hasS') or 
+                js_check_early.get('hasSatellite') or 
+                js_check_early.get('hasAppMeasurement')
             )
-            logger.debug("Analytics scripts detected")
+        except Exception:
+            pass
+        
+        # Only wait for analytics scripts if we haven't detected anything yet
+        # This prevents unnecessary timeouts for sites without analytics or sites where analytics is already working
+        if not analytics_already_detected:
             if scan_session_id:
                 scan_status_manager.update_progress(
-                    scan_session_id, 65, "loading", "Analytics scripts detected"
+                    scan_session_id, 62, "loading", "Waiting for analytics scripts to load..."
                 )
-        except TimeoutError:
-            # Continue even if scripts not found yet
-            pass
+            
+            logger.debug("No analytics detected yet, waiting for scripts to load...")
+            try:
+                # Use shorter timeout since we're only waiting if nothing detected
+                await self.page.wait_for_function(
+                    "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined'",
+                    timeout=5000  # Reduced from 10000ms to 5000ms
+                )
+                logger.debug("Analytics scripts detected after wait")
+                if scan_session_id:
+                    scan_status_manager.update_progress(
+                        scan_session_id, 65, "loading", "Analytics scripts detected"
+                    )
+            except Exception as e:
+                # This is expected for sites without analytics - no need to log as error
+                if 'timeout' in str(e).lower() or 'Page.wait_for_function' in str(e):
+                    logger.debug("Analytics scripts not found (site may not have analytics)")
+                pass
+        else:
+            logger.debug("Analytics already detected via beacons/scripts, skipping wait")
+            if scan_session_id:
+                scan_status_manager.update_progress(
+                    scan_session_id, 65, "loading", "Analytics already detected"
+                )
         
         # Simulate user interactions to trigger delayed analytics
         logger.debug("Simulating user interactions...")
