@@ -2413,6 +2413,9 @@ export default function GoalDefinition() {
   if (!project)
     return <div className="flex-1 p-8 overflow-x-hidden max-w-full">Project data is unavailable.</div>;
 
+  const goalDefinitionStatus = project.xdrStatus === 100 ? "Completed" : "In Progress";
+  const goalStatusBadgeVariant = goalDefinitionStatus === "Completed" ? "default" : "secondary";
+
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center space-x-2">
@@ -2451,9 +2454,12 @@ export default function GoalDefinition() {
               <p className="font-medium">{project.industry || "N/A"}</p>
             </div>
           </div>
-          <div className="mt-4 flex items-center space-x-4 text-sm text-muted-foreground">
+          <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
             <Badge variant="outline" className="font-medium">
               Stage: {project.stage}
+            </Badge>
+            <Badge variant={goalStatusBadgeVariant} className="font-medium">
+              Goal Status: {goalDefinitionStatus}
             </Badge>
             <span>Created: {project.createdDate || "N/A"}</span>
           </div>

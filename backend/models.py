@@ -62,6 +62,7 @@ class ProjectDB(SQLModel, table=True):
     created_date: datetime = Field(default_factory=utc_now)
     xdr_status: int = Field(default=50)
     tagxpert_status: int = Field(default=50)
+    validate_status: int = Field(default=0)
     project_type: Optional[str] = Field(default=None, max_length=50)
     project_name: Optional[str] = Field(default=None, max_length=255)
     project_description: Optional[str] = Field(default=None, max_length=1000)

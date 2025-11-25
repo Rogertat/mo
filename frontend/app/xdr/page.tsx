@@ -34,11 +34,18 @@ import { TipCard } from '@/components/ui/tip-card'
 
 // Removed the hardcoded 'projects' array as it will be fetched dynamically
 
-const getStatusColor = (status: ProjectStatus) => {
+// Helper function to get goal-specific status based on xdr_status only
+const getGoalStatus = (xdrStatus: number): "Goal Defined" | "In Progress" => {
+  return xdrStatus === 100 ? "Goal Defined" : "In Progress";
+};
+
+const getStatusColor = (status: string) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800"
     case "Completed":
+      return "bg-green-100 text-green-800"
+    case "Goal Defined":
       return "bg-green-100 text-green-800"
     case "In Progress":
       return "bg-blue-100 text-blue-800"
@@ -182,7 +189,9 @@ const fetchDashboardData = async () => {
       currentProjects = currentProjects.filter((project) => project.stage === filterStage)
     }
     if (filterStatus) {
-      currentProjects = currentProjects.filter((project) => project.status === filterStatus)
+      currentProjects = currentProjects.filter(
+        (project) => getGoalStatus(project.xdrStatus) === filterStatus
+      )
     }
 
     // Apply sort
@@ -200,7 +209,10 @@ const fetchDashboardData = async () => {
   const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+  const uniqueStatuses = useMemo(
+    () => [...new Set(projects.map((p) => getGoalStatus(p.xdrStatus)))],
+    [projects]
+  )
 
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
@@ -453,7 +465,9 @@ const fetchDashboardData = async () => {
                     <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
                   </TableCell>
                   <TableCell className="text-center">
-                    <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
+                    <Badge className={getStatusColor(getGoalStatus(project.xdrStatus))}>
+                      {getGoalStatus(project.xdrStatus)}
+                    </Badge>
                   </TableCell>
                   <TableCell className="text-center">
                     <div className="flex items-center justify-center space-x-2">

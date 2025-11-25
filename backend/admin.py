@@ -107,7 +107,7 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     icon = "fa-plus"
     column_list = [
         ProjectDB.id, ProjectDB.title, ProjectDB.owner, ProjectDB.created_date, 
-        ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.project_type,
+        ProjectDB.xdr_status, ProjectDB.tagxpert_status, ProjectDB.validate_status, ProjectDB.project_type,
         ProjectDB.project_name, ProjectDB.project_description,
         ProjectDB.project_industry, ProjectDB.project_platform, ProjectDB.project_domain_url,
         ProjectDB.project_environment, ProjectDB.project_analytics_tool
@@ -119,7 +119,7 @@ class ProjectAdmin(ModelView, model=ProjectDB):
     ]
     column_sortable_list = [
         ProjectDB.id, ProjectDB.created_date, ProjectDB.xdr_status, 
-        ProjectDB.tagxpert_status
+        ProjectDB.tagxpert_status, ProjectDB.validate_status
     ]
     column_details_exclude_list = []
     column_default_sort = ("created_date", True)
@@ -624,7 +624,7 @@ def setup_admin(app):
         app, 
         engine, 
         authentication_backend=authentication_backend,
-        title="Quantix Admin Dashboard",
+        title="Admin Dashboard",
         base_url="/admin"
     )
     

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   Card,
@@ -38,6 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useProgress } from "@/context/progress-context";
+import { updateProjectStatus } from "@/app/actions";
 
 interface ProcessStatus {
   status:
@@ -68,6 +69,14 @@ export default function AutoTagProcessPage() {
   const { id } = useParams();
   const searchParams = useSearchParams();
   const implementationId = searchParams.get("implementationId");
+
+  const projectId = useMemo(() => {
+    if (typeof id === "string") {
+      const parsed = Number(id);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }, [id]);
 
   const [status, setStatus] = useState<ProcessStatus>({
     status: "pending",
@@ -144,6 +153,14 @@ export default function AutoTagProcessPage() {
       const headTagScripts = pollResponse.head_tag_scripts;
       if (headTagScripts?.development) {
         setEmbedCode(headTagScripts.development);
+      }
+
+      if (projectId !== null) {
+        try {
+          await updateProjectStatus(projectId, { tagxpert_status: 100 });
+        } catch (statusError) {
+          console.error("Failed to update TagXpert status:", statusError);
+        }
       }
     } catch (pollError) {
       console.warn("Could not poll for script data:", pollError);

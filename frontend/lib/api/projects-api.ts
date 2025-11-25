@@ -8,6 +8,7 @@ export interface Project {
   created_date: string;
   xdr_status: number;
   tagxpert_status: number;
+  validate_status: number;
   project_type: string;
   project_name: string;
   project_description?: string;

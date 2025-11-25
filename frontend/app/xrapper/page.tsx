@@ -56,7 +56,12 @@ const getStatusIcon = (status: string) => {
   }
 }
 
-const getStatusColor = (status: ProjectStatus) => {
+// Helper function to get validate-specific status based on validate_status only
+const getValidateStatus = (validateStatus: number): "Validated" | "In Progress" => {
+  return validateStatus === 100 ? "Validated" : "In Progress";
+};
+
+const getStatusColor = (status: string) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800"
@@ -308,7 +313,9 @@ export default function XrapperPage() {
       currentProjects = currentProjects.filter((project) => project.stage === filterStage)
     }
     if (filterStatus) {
-      currentProjects = currentProjects.filter((project) => project.status === filterStatus)
+      currentProjects = currentProjects.filter(
+        (project) => getValidateStatus(project.validateStatus) === filterStatus
+      )
     }
 
     // Apply sort
@@ -326,7 +333,10 @@ export default function XrapperPage() {
   const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
   const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
   const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(() => [...new Set(projects.map((p) => p.status))], [projects])
+  const uniqueStatuses = useMemo(
+    () => [...new Set(projects.map((p) => getValidateStatus(p.validateStatus)))],
+    [projects]
+  )
 
   // Find a project to use for the "Run Xrapper" button, e.g., the first one
   const defaultProjectId = projects.length > 0 ? projects[0].id : null
@@ -890,7 +900,9 @@ export default function XrapperPage() {
                   <TableCell className="text-center">{project.platform}</TableCell>
                   <TableCell className="text-center">{project.industry}</TableCell>
                   <TableCell className="text-center">
-                    <Badge className={getStatusColor(project.status)}>{project.status}</Badge>
+                    <Badge className={getStatusColor(getValidateStatus(project.validateStatus))}>
+                      {getValidateStatus(project.validateStatus)}
+                    </Badge>
                   </TableCell>
                   <TableCell className="text-center">{project.createdDate}</TableCell>
                   <TableCell className="text-center">

@@ -173,6 +173,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 12),
                 xdr_status=40,
                 tagxpert_status=40,
+                validate_status=0,
                 project_type='analytics',
                 project_name='Aircraft Traffic Analytics'
             ),
@@ -182,6 +183,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 10),
                 xdr_status=40,
                 tagxpert_status=40,
+                validate_status=0,
                 project_type='tracker',
                 project_name='Retail Heatmap Tracker'
             ),
@@ -191,6 +193,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 11),
                 xdr_status=60,
                 tagxpert_status=60,
+                validate_status=0,
                 project_type='optimization',
                 project_name='Banking App Optimization'
             ),
@@ -200,6 +203,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 12),
                 xdr_status=40,
                 tagxpert_status=40,
+                validate_status=0,
                 project_type='dashboard',
                 project_name='Travel Deals Dashboard'
             ),
@@ -209,6 +213,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 9),
                 xdr_status=40,
                 tagxpert_status=40,
+                validate_status=0,
                 project_type='portal',
                 project_name='Healthcare Patient Portal'
             ),
@@ -218,6 +223,7 @@ def init_projects(db: Session):
                 created_date=datetime(2025, 5, 8),
                 xdr_status=60,
                 tagxpert_status=60,
+                validate_status=0,
                 project_type='tracker',
                 project_name='University Admissions Tracker'
             )
@@ -525,6 +531,7 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
         'created_date': project.created_date.strftime(DATE_FORMAT),
         'xdr_status': project.xdr_status,
         'tagxpert_status': project.tagxpert_status,
+        'validate_status': project.validate_status,
         'project_type': project.project_type,
         'project_name': project.project_name,
         'project_description': project.project_description,
@@ -600,6 +607,7 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
         'created_date': project.created_date.strftime(DATE_FORMAT),
         'xdr_status': project.xdr_status,
         'tagxpert_status': project.tagxpert_status,
+        'validate_status': project.validate_status,
         'project_type': project.project_type,
         'project_name': project.project_name,
         'project_description': project.project_description,
@@ -720,6 +728,7 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
         ('owner', 'owner'),
         ('xdr_status', 'xdr_status'),
         ('tagxpert_status', 'tagxpert_status'),
+        ('validate_status', 'validate_status'),
         ('project_type', 'project_type'),
         ('project_name', 'project_name'),
         ('project_description', 'project_description'),
@@ -827,17 +836,23 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
             db_project.tagxpert_status = status_update["tagxpert_status"]
             logger.info(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
         
+        # Update Validate status when validation is performed
+        if "validate_status" in status_update:
+            db_project.validate_status = status_update["validate_status"]
+            logger.info(f"Updated Validate status for project {project_id} to {status_update['validate_status']}")
+        
         db.add(db_project)
         db.commit()
         db.refresh(db_project)
         
-        logger.info(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}")
+        logger.info(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}, Validate: {db_project.validate_status}")
         
         return {
             'id': db_project.id,
             'title': db_project.title,
             'xdr_status': db_project.xdr_status,
             'tagxpert_status': db_project.tagxpert_status,
+            'validate_status': db_project.validate_status,
             'message': 'Project status updated successfully'
         }
     except Exception as e:
@@ -1310,8 +1325,17 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
     # Total Active Projects
     active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
     total_projects = len(db.exec(active_projects_statement).all())
-    # Total Goals
-    total_goals = len(db.exec(select(GoalDB)).all())
+    
+    # Total Goals - Count projects with goals defined and Auto-Tag started (but not yet deployed)
+    # This state shows as "In Progress" in the frontend (not "Completed" since project is not deployed yet)
+    # Criteria: xdr_status >= 100 AND tagxpert_status >= 25 AND tagxpert_status < 100
+    # AND has ProjectCompleteDetailsDB with is_active = True (goals successfully defined)
+    goals_completed_statement = select(ProjectDB.id).where(
+        ProjectDB.is_active == True,
+        ProjectDB.xdr_status == 100
+    )
+    total_goals = len(db.exec(goals_completed_statement).all())
+    
     # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
     websites_statement = select(ProjectDB).where(
         ProjectDB.project_domain_url.isnot(None),

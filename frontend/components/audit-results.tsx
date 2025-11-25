@@ -623,7 +623,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     const evidence = auditData.evidence_summary as any || {};
     
     // Header Section
-    csvData.push("QUANTIX ANALYTICS AUDIT REPORT");
+    csvData.push("ANALYTICS AUDIT REPORT");
     csvData.push(`Generated: ${new Date().toLocaleString()}`);
     csvData.push(`URL: ${auditData.url || 'N/A'}`);
     csvData.push(`Health Score: ${auditData.health_score || 0}/100`);
@@ -751,7 +751,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `quantix-audit-report-${timestamp}.csv`;
+    a.download = `audit-report-${timestamp}.csv`;
     a.style.display = "none";
     a.setAttribute("type", "text/csv");
     

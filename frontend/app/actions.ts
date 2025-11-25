@@ -16,6 +16,9 @@ export interface Project {
   analyticsTool: string
   stage: ProjectStage
   status: ProjectStatus
+  xdrStatus: number
+  tagxpertStatus: number
+  validateStatus: number
   createdDate: string
   description?: string
   industry?: string
@@ -495,9 +498,22 @@ function transformApiProject(apiProject: any): Project {
   }
   
   console.log('Processed industryId:', industryId);
+
+  const normalizedXdrStatus =
+    typeof apiProject.xdr_status === "number"
+      ? apiProject.xdr_status
+      : Number(apiProject.xdr_status ?? 0);
+  const normalizedTagxpertStatus =
+    typeof apiProject.tagxpert_status === "number"
+      ? apiProject.tagxpert_status
+      : Number(apiProject.tagxpert_status ?? 0);
+  const normalizedValidateStatus =
+    typeof apiProject.validate_status === "number"
+      ? apiProject.validate_status
+      : Number(apiProject.validate_status ?? 0);
   
-  const mappedStage = mapStatusToStage(apiProject.xdr_status, apiProject.tagxpert_status);
-  const mappedStatus = mapStatusToProjectStatus(apiProject.xdr_status, apiProject.tagxpert_status);
+  const mappedStage = mapStatusToStage(normalizedXdrStatus, normalizedTagxpertStatus, normalizedValidateStatus);
+  const mappedStatus = mapStatusToProjectStatus(normalizedXdrStatus, normalizedTagxpertStatus);
   
   console.log('Mapped stage:', mappedStage, 'Mapped status:', mappedStatus);
   
@@ -516,6 +532,9 @@ function transformApiProject(apiProject: any): Project {
     environment: apiProject.project_environment || apiProject.environment,
     has_details: apiProject.has_details,
     industry_name: apiProject.industry_name,
+    xdrStatus: normalizedXdrStatus,
+    tagxpertStatus: normalizedTagxpertStatus,
+    validateStatus: normalizedValidateStatus,
     goals: [],
     tagConfig: {},
     validationResults: {
@@ -532,43 +551,59 @@ function transformApiProject(apiProject: any): Project {
   return transformedProject;
 }
 
-function mapStatusToStage(xdrStatus: number, tagxpertStatus: number): ProjectStage {
-  console.log(`🔍 Mapping stage - XDR: ${xdrStatus}, TagXpert: ${tagxpertStatus}`);
+function mapStatusToStage(xdrStatus: number, tagxpertStatus: number, validateStatus: number): ProjectStage {
+  const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
+  const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
+  console.log(`🔍 Mapping stage - XDR: ${normalizedXdr}, TagXpert: ${normalizedTagxpert}, Validate: ${normalizedValidate}`);
   
-  // If both are complete, project is complete
-  if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log(' Both complete -> Complete stage');
+  // 4. Complete -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is 100
+  if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate === 100) {
+    console.log('✅ All complete -> Complete stage');
     return "Complete"
   }
-  // If XDR is complete but Auto-Tag is not complete, we're in Deploy stage
-  if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log('🔄 XDR complete, Auto-Tag in progress -> Deploy stage');
+  
+  // 3. Validate -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is less than 100
+  if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate < 100) {
+    console.log('🔍 XDR and TagXpert complete, Validation in progress -> Validate stage');
+    return "Validate"
+  }
+  
+  // 2. Deploy -> when xdr_status is 100 and tagxpert_status is less than 100
+  if (normalizedXdr === 100 && normalizedTagxpert < 100) {
+    console.log('🔄 XDR complete, TagXpert in progress -> Deploy stage');
     return "Deploy"
   }
-  // If XDR is not complete, we're in Design stage
+  
+  // 1. Design -> when xdr_status is less than 100
   console.log('📝 XDR in progress -> Design stage');
   return "Design"
 }
 
 function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
-  console.log(`🔍 Mapping status - XDR: ${xdrStatus}, TagXpert: ${tagxpertStatus}`);
+  const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
+  const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  console.log(`🔍 Mapping status - XDR: ${normalizedXdr}, TagXpert: ${normalizedTagxpert}`);
   
-  // If both are complete, project is validated
-  if (xdrStatus >= 100 && tagxpertStatus >= 100) {
-    console.log(' Both complete -> Validated status');
+  // If both XDR and Auto-Tag are fully complete (== 100), project is validated
+  if (normalizedXdr === 100 && normalizedTagxpert === 100) {
+    console.log('✅ Both complete -> Validated status');
     return "Validated"
   }
-  // If XDR is complete but Auto-Tag is in progress, show completed for XDR
-  if (xdrStatus >= 100 && tagxpertStatus >= 25 && tagxpertStatus < 100) {
-    console.log(' XDR complete, Auto-Tag in progress -> Completed status');
+  
+  // Status is only marked as Completed when XDR hits exactly 100
+  if (normalizedXdr === 100) {
+    console.log('🎯 XDR reached 100 -> Completed status');
     return "Completed"
   }
-  // If XDR is in progress, show in progress
-  if (xdrStatus >= 25) {
+  
+  // If XDR is in progress, show In Progress
+  if (normalizedXdr >= 25 || normalizedTagxpert >= 25) {
     console.log('🔄 XDR in progress -> In Progress status');
     return "In Progress"
   }
-  // Default to issue if nothing has been started
+  
+  // Default to Issue if nothing has been started
   console.log('❌ Nothing started -> Issue status');
   return "Issue"
 }
@@ -819,7 +854,7 @@ function formatErrorResponse(error: unknown): { success: false; message: string 
   }
 }
 
-export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
+export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number; validate_status?: number }) {
   try {
     console.log(`🔄 Updating project ${projectId} status:`, statusUpdate);
     
