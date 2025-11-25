@@ -156,7 +156,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
 
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
-      <div className="w-full space-y-6 flex-1 flex flex-col min-h-0">
+      <div className="w-full space-y-4 flex-1 flex flex-col min-h-0">
         {/* Scan Results - Status Message Only */}
         <div className="flex items-center">
           {/* Status-Specific Messaging */}
@@ -227,7 +227,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
           ) : (
             // PASS or PARTIALLY PASSED status: Show existing two options
             <>
-              <h3 className="text-base font-semibold mb-3">How would you like to proceed?</h3>
+              <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Option 1: Run Full Audit */}
                 <Card 
@@ -240,7 +240,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        Get a complete review of your existing tracking setup to identify issues, data gaps, and misconfigurations.
+                        Analyze your current analytics setup to detect missing tags, payload issues, and event gaps for a reliable tracking foundation.
                       </p>
                     </div>
                     <Button
@@ -262,7 +262,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        Skip the audit and choose the business KPIs you want to track and measure.
+                        Begin by selecting the KPIs you want to measure. AutoAnalytics will build your measurement framework based on your goals.
                       </p>
                     </div>
                     <Button

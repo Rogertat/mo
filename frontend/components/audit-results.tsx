@@ -909,11 +909,11 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
       <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
         {/* Left Column - Summary Metrics */}
         <div className="space-y-6">
-          {/* Overall Health Score Card */}
+          {/* Analytic score Card */}
           <Card>
             <CardContent className="p-4">
               <div className="flex flex-col items-center">
-                <h2 className="mb-4 text-lg font-bold text-gray-900">Overall Health Score</h2>
+                <h2 className="mb-4 text-lg font-bold text-gray-900">Analytic score</h2>
 
                 <div className="relative mb-4">
                   <svg width="220" height="130" viewBox="0 0 280 160" className="overflow-visible">

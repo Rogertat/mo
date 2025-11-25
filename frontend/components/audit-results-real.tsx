@@ -1237,13 +1237,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </div>
       </div>
 
-      {/* Row 1: Overall Health Score (left) and Analytical Issues by Category (right) - Same Height */}
+      {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - Same Height */}
       <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
-        {/* Left: Overall Health Score */}
+        {/* Left: Analytic score */}
         <Card className="h-full">
           <CardContent className="p-4">
             <div className="flex flex-col items-center">
-              <h2 className="mb-4 text-lg font-bold text-gray-900">Overall Health Score</h2>
+              <h2 className="mb-4 text-lg font-bold text-gray-900">Analytic score</h2>
 
               <div className="relative mb-4">
                 <svg width="240" height="120" viewBox="0 0 240 120" className="overflow-visible">
@@ -1292,7 +1292,52 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         {/* Right: Analytical Issues by Category */}
         <Card className="h-full">
           <CardContent className="p-6">
-            <h2 className="mb-1 text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
+            <div className="flex items-center justify-between mb-1">
+              <h2 className="text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
+              {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
+                <div className="relative overflow-hidden rounded-md animate-button-bounce">
+                  <Button 
+                    size="sm"
+                    className="relative h-7 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                    onClick={() => {
+                      // Extract categories with FAIL/WARN issues
+                      const categoriesWithIssues = categoryGroups
+                        .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                        .map(group => group.category);
+
+                      if (categoriesWithIssues.length === 0) {
+                        console.warn('No categories with issues found');
+                        return;
+                      }
+
+                      // Build URL with query params - include audit context for AuthGuard
+                      const params = new URLSearchParams({
+                        autoSelect: 'true',
+                        auditCategories: categoriesWithIssues.join(',')
+                      });
+
+                      // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
+                      if (auditSessionId) {
+                        params.append('auditSessionId', auditSessionId);
+                      }
+                      if (auditId) {
+                        params.append('auditId', auditId.toString());
+                      }
+
+                      // Open in new tab based on projectId availability
+                      if (projectId) {
+                        window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                      } else {
+                        window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                      }
+                    }}
+                  >
+                    Fix Now
+                  </Button>
+                  <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none"></div>
+                </div>
+              )}
+            </div>
             <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {dynamicIssueCategories.map((category) => {
@@ -1385,46 +1430,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         Design Now
                       </Button>
                     </>
-                  )}
-                  {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
-                    <Button 
-                      size="sm"
-                      className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
-                      onClick={() => {
-                        // Extract categories with FAIL/WARN issues
-                        const categoriesWithIssues = categoryGroups
-                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
-                          .map(group => group.category);
-
-                        if (categoriesWithIssues.length === 0) {
-                          console.warn('No categories with issues found');
-                          return;
-                        }
-
-                        // Build URL with query params - include audit context for AuthGuard
-                        const params = new URLSearchParams({
-                          autoSelect: 'true',
-                          auditCategories: categoriesWithIssues.join(',')
-                        });
-
-                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
-                        if (auditSessionId) {
-                          params.append('auditSessionId', auditSessionId);
-                        }
-                        if (auditId) {
-                          params.append('auditId', auditId.toString());
-                        }
-
-                        // Open in new tab based on projectId availability
-                        if (projectId) {
-                          window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
-                        } else {
-                          window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
-                        }
-                      }}
-                    >
-                      Fix Now
-                    </Button>
                   )}
                 </div>
               </div>

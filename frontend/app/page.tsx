@@ -1042,25 +1042,23 @@ export default function Dashboard() {
 
   return (
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
+      {/* Welcome Text Section - Above Container */}
+      <div className="flex flex-col space-y-2 mb-6">
+        <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
+        <p className="text-muted-foreground">
+          Automate and Optimize Digital Analytics Implementation
+        </p>
+      </div>
+
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
-        {/* Combined Container: Welcome + Stats + Project Setup */}
+        {/* Combined Container: Project Setup */}
         <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
-            {/* Welcome Text Section */}
-            <div className="px-8 pt-6 pb-6">
-              <div className="flex flex-col space-y-2">
-                <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
-                <p className="text-muted-foreground">
-                  Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
-                </p>
-              </div>
-            </div>
-
             {/* Project Setup Container - Dynamic */}
-            <div className="px-8 pb-8">
+            <div className="px-6 pb-6 pt-6">
               {/* Step 1: Domain URL Input - Always visible */}
               <div className="flex flex-col">
-                <div className="mb-6">
+                <div className="mb-4">
                   <h2 className="text-2xl font-semibold mb-2">{getStepHeading(1).title}</h2>
                   <p className="text-sm text-muted-foreground">
                     {getStepHeading(1).description}
@@ -1103,8 +1101,8 @@ export default function Dashboard() {
 
               {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
               {containerStep === 2 && scanResults && (
-                <div className="flex flex-col mt-8">
-                  <div className="mb-6">
+                <div className="flex flex-col mt-6">
+                  <div className="mb-4">
                     <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
                     <p className="text-sm text-muted-foreground">
                       {getStepHeading(2).description}
@@ -1123,42 +1121,50 @@ export default function Dashboard() {
 
         {/* Stats Section - Metrics Cards */}
         {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
-              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                <div className="rounded-full bg-blue-100 p-2 flex-shrink-0">
-                  <Activity className="h-6 w-6 text-blue-600" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-muted-foreground">Active Projects</p>
-                  <h3 className="text-2xl font-bold">{dashboardCounts.total_projects}</h3>
-                </div>
+          <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
+            <div className="px-4 pt-4 pb-4">
+              <div className="mb-6">
+                <h2 className="text-2xl font-semibold mb-2">Project Overview</h2>
+                <p className="text-sm text-muted-foreground">
+                  Manage and monitor all your analytics projects with complete visibility.
+                </p>
               </div>
-              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                <div className="rounded-full bg-green-100 p-2 flex-shrink-0">
-                  <TrendingUp className="h-6 w-6 text-green-600" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
+                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                  <div className="rounded-full bg-blue-100 p-2 flex-shrink-0">
+                    <Activity className="h-6 w-6 text-blue-600" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-muted-foreground">Active Projects</p>
+                    <h3 className="text-2xl font-bold">{dashboardCounts.total_projects}</h3>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
-                  <h3 className="text-2xl font-bold">{dashboardCounts.total_goals}</h3>
+                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                  <div className="rounded-full bg-green-100 p-2 flex-shrink-0">
+                    <TrendingUp className="h-6 w-6 text-green-600" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
+                    <h3 className="text-2xl font-bold">{dashboardCounts.total_goals}</h3>
+                  </div>
                 </div>
-              </div>
-              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
-                  <Upload className="h-6 w-6 text-orange-600" />
+                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                  <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
+                    <Upload className="h-6 w-6 text-orange-600" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-muted-foreground">Deploy</p>
+                    <h3 className="text-2xl font-bold">{deployCount}</h3>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-muted-foreground">Deploy</p>
-                  <h3 className="text-2xl font-bold">{deployCount}</h3>
-                </div>
-              </div>
-              <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                <div className="rounded-full bg-purple-100 p-2 flex-shrink-0">
-                  <CheckCircle className="h-6 w-6 text-purple-600" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-muted-foreground">Validate</p>
-                  <h3 className="text-2xl font-bold">{validatedCount}</h3>
+                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
+                  <div className="rounded-full bg-purple-100 p-2 flex-shrink-0">
+                    <CheckCircle className="h-6 w-6 text-purple-600" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-muted-foreground">Validate</p>
+                    <h3 className="text-2xl font-bold">{validatedCount}</h3>
+                  </div>
                 </div>
               </div>
             </div>
