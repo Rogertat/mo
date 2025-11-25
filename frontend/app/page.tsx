@@ -776,7 +776,7 @@ export default function Dashboard() {
       case 1:
         return { title: "Project Setup", description: "Enter your website details to begin." };
       case 2:
-        return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
+        return { title: "Result", description: "Review your scan results and choose how to proceed." };
       default:
         return { title: "Project Setup", description: "" };
     }
@@ -1103,13 +1103,7 @@ export default function Dashboard() {
 
               {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
               {containerStep === 2 && scanResults && (
-                <div className="flex flex-col mt-8">
-                  <div className="mb-6">
-                    <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
-                    <p className="text-sm text-muted-foreground">
-                      {getStepHeading(2).description}
-                    </p>
-                  </div>
+                  <div className="flex flex-col mt-8">
                   <ScanResultStep 
                     scanResults={scanResults}
                     onRunAudit={handleRunAudit}

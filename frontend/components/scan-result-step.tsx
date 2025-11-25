@@ -137,7 +137,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
     return (
       <div className="flex-1 bg-white p-8 overflow-hidden">
         <div className="max-w-3xl mx-auto">
-          <h2 className="text-2xl font-semibold mb-2">Scan Result</h2>
+          <h2 className="text-2xl font-semibold mb-2">Result</h2>
           <p className="text-gray-600">No scan results available.</p>
         </div>
       </div>
@@ -153,30 +153,41 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
   
   // Calculate overall scan status
   const scanStatus = calculateScanStatus(scanResults)
+  const statusBadge = (() => {
+    const baseClasses =
+      "flex h-10 min-w-[100px] items-center justify-center rounded-lg border px-6 text-sm font-medium whitespace-nowrap";
+
+    if (scanStatus === 'PASS') {
+      return (
+        <div className={`${baseClasses} bg-green-50 border-green-200 text-green-700`}>
+          ✓ Analytics Detected.
+        </div>
+      )
+    }
+    if (scanStatus === 'PARTIALLY PASSED') {
+      return (
+        <div className={`${baseClasses} bg-yellow-50 border-yellow-200 text-yellow-700`}>
+          ⚠ Analytics Partially Detected.
+        </div>
+      )
+    }
+    return (
+      <div className={`${baseClasses} bg-red-50 border-red-200 text-red-700`}>
+        ✗ Analytics Not Detected.
+      </div>
+    )
+  })()
 
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
       <div className="w-full space-y-6 flex-1 flex flex-col min-h-0">
-        {/* Scan Results - Status Message Only */}
-        <div className="flex items-center">
-          {/* Status-Specific Messaging */}
-          {scanStatus === 'PASS' && (
-            <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 font-medium">
-              ✓ Analytics Detected.
-            </div>
-          )}
-
-          {scanStatus === 'PARTIALLY PASSED' && (
-            <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-700 font-medium">
-              ⚠ Analytics Partially Detected.
-            </div>
-          )}
-
-          {scanStatus === 'FAIL' && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 font-medium">
-              ✗ Analytics Not Detected.
-            </div>
-          )}
+        {/* Heading with status badge */}
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h2 className="text-2xl font-semibold">Result</h2>
+            <p className="text-sm text-gray-600">Review your scan results and choose how to proceed.</p>
+          </div>
+          {statusBadge}
         </div>
 
         {/* Error message if scan failed - Show below status */}
