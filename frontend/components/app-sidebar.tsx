@@ -76,7 +76,13 @@ export function AppSidebar() {
       matchPaths: ["/"] // Exact match for dashboard
     },
     {
-      title: "Design",
+      title: "Audit",
+      url: "/audit",
+      icon: FileSearch,
+      matchPaths: ["/audit"] // Match audit pages
+    },
+    {
+      title: "Define Goals",
       url: "/xdr",
       icon: FileText,
       matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
@@ -92,12 +98,6 @@ export function AppSidebar() {
       url: "/xrapper",
       icon: CheckCircle,
       matchPaths: ["/xrapper"] // Match xrapper pages
-    },
-    {
-      title: "Audit",
-      url: "/audit",
-      icon: FileSearch,
-      matchPaths: ["/audit"] // Match audit pages
     },
     {
       title: "Settings",
