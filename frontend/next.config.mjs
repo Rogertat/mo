@@ -143,6 +143,13 @@ const nextConfig = {
         aggregateTimeout: 300,
         poll: false,
       }
+      
+      // Improve module resolution for dynamic imports in dev mode
+      config.resolve = {
+        ...config.resolve,
+        // Ensure proper module resolution for dynamic imports
+        fullySpecified: false,
+      }
     }
     return config
   },
