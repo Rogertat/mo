@@ -1095,7 +1095,7 @@ export default function Dashboard() {
                       disabled={!domainUrl.trim() || isCreatingProject || isScanning}
                       className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 h-10 rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Start Smart Scan"}
+                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "+ Create Project"}
                     </Button>
                   </div>
                 </div>
