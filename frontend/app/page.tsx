@@ -122,10 +122,12 @@ const RecentProjectsSummary = dynamic(
 
 const TipCard = dynamic(() => import("@/components/ui/tip-card").then(mod => ({ default: mod.TipCard })), {
   ssr: false,
+  loading: () => <div>Loading...</div>,
 });
 
 const BentoGridItem = dynamic(() => import("@/components/ui/bento-grid").then(mod => ({ default: mod.BentoGridItem })), {
   ssr: false,
+  loading: () => <div>Loading...</div>,
 });
 
 interface Project {
@@ -893,7 +895,7 @@ export default function Dashboard() {
         variant: "destructive",
       });
     }
-  }, [toast]);
+  }, [toast, projectToDelete]);
 
   const handleGetStarted = useCallback(() => {
     setIsWelcomeModalOpen(false);

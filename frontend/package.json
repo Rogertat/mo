@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "prebuild": "rm -rf .next || rmdir /s /q .next || true",
     "build": "next build",
     "dev": "next dev --webpack",
     "lint": "next lint",

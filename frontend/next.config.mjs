@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Disable ETags in production to prevent stale chunk issues
+  // Keep ETags enabled in dev for better HMR performance
+  generateEtags: process.env.NODE_ENV === 'production' ? false : true,
+  
   eslint: {
     ignoreDuringBuilds: true,
   },
@@ -150,11 +154,24 @@ const nextConfig = {
         // Ensure proper module resolution for dynamic imports
         fullySpecified: false,
       }
+      
+      // Ensure proper public path for chunks in dev
+      if (!config.output) {
+        config.output = {}
+      }
+      config.output.publicPath = '/_next/'
     }
     return config
   },
 
   async headers() {
+    // In production: use no-store to prevent stale chunks
+    // In development: allow short cache for HMR to work properly
+    const isProduction = process.env.NODE_ENV === 'production'
+    const chunkCacheControl = isProduction 
+      ? 'no-store' 
+      : 'public, max-age=0, must-revalidate' // Short cache in dev for HMR
+    
     return [
       {
         // Prevent HTML/document caching - always serve fresh HTML
@@ -184,23 +201,14 @@ const nextConfig = {
         ],
       },
       {
-        // Static chunks - cache forever (immutable, content-based hashing)
-        // These are safe to cache because filenames include content hash
-        source: '/_next/static/chunks/:path*',
+        // All _next/* files - environment-aware caching
+        // Production: no-store to prevent stale chunks
+        // Development: short cache for HMR compatibility
+        source: '/_next/:path*',
         headers: [
           {
             key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable',
-          },
-        ],
-      },
-      {
-        // Other static assets - cache aggressively
-        source: '/_next/static/:path*',
-        headers: [
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable',
+            value: chunkCacheControl,
           },
         ],
       },
@@ -325,6 +333,9 @@ const nextConfig = {
   
   // Compress responses
   compress: true,
+  
+  // Explicit distDir for CDN compatibility
+  distDir: '.next',
   
   // PoweredByHeader removal for security and performance
   poweredByHeader: false,
