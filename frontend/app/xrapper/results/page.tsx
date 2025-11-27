@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { ValidationApi } from "@/lib/api/validation-api"
 import { CheckCircle, RotateCcw, Play, ExternalLink } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
+import { updateProjectStatus } from "@/app/actions"
 // import { EnvironmentDebug } from "@/components/environment-debug"
 
 
@@ -174,6 +175,16 @@ export default function XrapperResultsPage() {
         if (pollingRef.current) clearInterval(pollingRef.current)
         
         console.log(' Validation completed, waiting for logs to finish before fetching results')
+        
+        // Update validate_status to 100 when validation completes
+        if (storedProjectId !== null) {
+          try {
+            await updateProjectStatus(storedProjectId, { validate_status: 100 });
+            console.log('✅ Updated validate_status to 100 for project:', storedProjectId);
+          } catch (statusError) {
+            console.error("Failed to update Validate status:", statusError);
+          }
+        }
         
         // Mark logs as completed after a short delay, then fetch results
         setTimeout(() => {

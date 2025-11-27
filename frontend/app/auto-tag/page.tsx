@@ -57,11 +57,18 @@ import { ProjectPagination } from "@/components/project-pagination";
 
 // Helper functions to reduce nesting levels
 
-const getStatusColor = (status: ProjectStatus) => {
+// Helper function to get deploy-specific status based on tagxpert_status only
+const getDeployStatus = (tagxpertStatus: number): "Deployed" | "In Progress" => {
+  return tagxpertStatus === 100 ? "Deployed" : "In Progress";
+};
+
+const getStatusColor = (status: string) => {
   switch (status) {
     case "Validated":
       return "bg-green-100 text-green-800";
     case "Completed":
+      return "bg-green-100 text-green-800";
+    case "Deployed":
       return "bg-green-100 text-green-800";
     case "In Progress":
       return "bg-blue-100 text-blue-800";
@@ -279,7 +286,7 @@ export default function AutoTagPage() {
     }
     if (filterStatus) {
       currentProjects = currentProjects.filter(
-        (project) => project.status === filterStatus
+        (project) => getDeployStatus(project.tagxpertStatus) === filterStatus
       );
     }
 
@@ -343,7 +350,7 @@ export default function AutoTagPage() {
     [allProjects]
   );
   const uniqueStatuses = useMemo(
-    () => [...new Set(allProjects.map((p) => p.status))],
+    () => [...new Set(allProjects.map((p) => getDeployStatus(p.tagxpertStatus)))],
     [allProjects]
   );
 
@@ -656,8 +663,8 @@ export default function AutoTagPage() {
                   <TableCell className="text-center">{project.platform}</TableCell>
                   <TableCell className="text-center">{project.industry}</TableCell>
                   <TableCell className="text-center">
-                    <Badge className={getStatusColor(project.status)}>
-                      {project.status}
+                    <Badge className={getStatusColor(getDeployStatus(project.tagxpertStatus))}>
+                      {getDeployStatus(project.tagxpertStatus)}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-center">{project.createdDate}</TableCell>

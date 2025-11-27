@@ -168,6 +168,7 @@ class ProjectBase(BaseModel):
     owner: Optional[str] = "Ganesh"
     xdr_status: Optional[int] = 0
     tagxpert_status: Optional[int] = 0
+    validate_status: Optional[int] = 0
     project_type: Optional[str] = "general"
     project_name: Optional[str] = None
     project_description: Optional[str] = None
@@ -191,6 +192,7 @@ class ProjectUpdate(BaseModel):
     owner: Optional[str] = None
     xdr_status: Optional[int] = None
     tagxpert_status: Optional[int] = None
+    validate_status: Optional[int] = None
     project_type: Optional[str] = None
     project_name: Optional[str] = None
     project_description: Optional[str] = None

@@ -28,15 +28,14 @@ interface RecentProjectsSummaryProps {
 
 const getStatusColor = (status: string) => {
   switch (status) {
-    case "Validated":
     case "Completed":
       return "bg-green-100 text-green-800";
     case "In Progress":
       return "bg-blue-100 text-blue-800";
-    case "Warning":
-      return "bg-yellow-100 text-yellow-800";
-    case "Issue":
-      return "bg-red-100 text-red-800";
+    // case "Warning":
+    //   return "bg-yellow-100 text-yellow-800";
+    // case "Issue":
+    //   return "bg-red-100 text-red-800";
     default:
       return "bg-gray-100 text-gray-800";
   }
@@ -44,17 +43,22 @@ const getStatusColor = (status: string) => {
 
 const getStageColor = (stage: string) => {
   switch (stage) {
-    case "Definition":
-      return "bg-blue-100 text-blue-800";
-    case "Implementation":
-      return "bg-yellow-100 text-yellow-800";
-    case "Validation":
-      return "bg-purple-100 text-purple-800";
-    case "Completed":
+    case "Complete":
       return "bg-green-100 text-green-800";
+    case "Deploy":
+      return "bg-blue-100 text-blue-800";
+    case "Validate":
+      return "bg-purple-100 text-purple-800";
+    case "Design":
+      return "bg-orange-100 text-orange-800";
     default:
       return "bg-gray-100 text-gray-800";
   }
+};
+
+// Helper function to get dashboard-specific status based on stage
+const getDashboardStatus = (stage: string): "Completed" | "In Progress" => {
+  return stage === "Complete" ? "Completed" : "In Progress";
 };
 
 export function RecentProjectsSummary({ projects, onViewProject }: RecentProjectsSummaryProps) {
@@ -88,7 +92,7 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
 
   const uniqueStatuses = useMemo(() => {
     const statuses = safeProjects
-      .map(p => p.status)
+      .map(p => getDashboardStatus(p.stage))
       .filter((value, index, self) => self.indexOf(value) === index)
       .sort();
     return statuses;
@@ -119,7 +123,7 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
 
     // Apply status filter
     if (filterStatus !== "all") {
-      filtered = filtered.filter(project => project.status === filterStatus);
+      filtered = filtered.filter(project => getDashboardStatus(project.stage) === filterStatus);
     }
 
     // Sort by creation date (newest first)
@@ -345,8 +349,8 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">
-                      <Badge className={getStatusColor(project.status)}>
-                        {project.status}
+                      <Badge className={getStatusColor(getDashboardStatus(project.stage))}>
+                        {getDashboardStatus(project.stage)}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">
