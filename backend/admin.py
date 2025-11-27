@@ -624,7 +624,7 @@ def setup_admin(app):
         app, 
         engine, 
         authentication_backend=authentication_backend,
-        title="Quantix Admin Dashboard",
+        title="Admin Dashboard",
         base_url="/admin"
     )
     

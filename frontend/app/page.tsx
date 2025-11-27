@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle, Activity, TrendingUp, Upload } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle, Activity, TrendingUp, Upload, Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -1095,7 +1095,8 @@ export default function Dashboard() {
                       disabled={!domainUrl.trim() || isCreatingProject || isScanning}
                       className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 h-10 rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "+ Create Project"}
+                      <Plus className="mr-1 h-4 w-4" />
+                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Create Project"}
                     </Button>
                   </div>
                 </div>

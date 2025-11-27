@@ -194,7 +194,7 @@ export function transformAuditData(
 
   return {
     header: {
-      title: 'QUANTIX ANALYTICS AUDIT REPORT',
+      title: 'ANALYTICS AUDIT REPORT',
       generated: new Date().toLocaleString(),
       url: auditData.url || 'N/A',
       healthScore: auditData.health_score ?? 0,
@@ -543,7 +543,7 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   // Page 1: Header and Summary
   pdf.setFontSize(18);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(data.header.title || 'QUANTIX ANALYTICS AUDIT REPORT', margin, yPosition);
+  pdf.text(data.header.title || 'ANALYTICS AUDIT REPORT', margin, yPosition);
   yPosition += 10;
 
   pdf.setFontSize(10);
@@ -670,6 +670,6 @@ export function generateFilename(url: string, format: 'csv' | 'xlsx' | 'pdf'): s
     host = 'site';
   }
   const safeHost = host.replace(/[^a-z0-9.-]/gi, '-');
-  return `quantix-audit-${safeHost}-${timestamp}.${format}`;
+  return `audit-${safeHost}-${timestamp}.${format}`;
 }
 

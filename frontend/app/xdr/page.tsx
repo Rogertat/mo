@@ -235,7 +235,7 @@ const fetchDashboardData = async () => {
       <div className="flex items-center justify-between space-y-2 relative">
         <div>
         <div className="flex items-center space-x-2">
-          <h2 className="text-xl md:text-2xl font-bold tracking-tight">Design Dashboard</h2>
+          <h2 className="text-xl md:text-2xl font-bold tracking-tight">Goals Dashboard</h2>
         </div>
         <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
@@ -244,7 +244,7 @@ const fetchDashboardData = async () => {
           </div>
           </div>
         <div className="flex items-center space-x-2">
-          <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
+          {/* <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
             <DialogTrigger asChild>
               <Button>
                 <Plus className="mr-2 h-4 w-4" />
@@ -264,7 +264,7 @@ const fetchDashboardData = async () => {
             >
               <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
-          </Dialog>
+          </Dialog> */}
           <TipCard
             id="xdr-create-project"
             title="Didn't create a project earlier? You can still do it now."
